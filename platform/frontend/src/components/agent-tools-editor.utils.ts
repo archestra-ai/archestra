@@ -234,12 +234,15 @@ type EnvScopedCatalog = {
   name: string;
   serverType?: string | null;
   environmentId?: string | null;
+  /** Further environments the server is shared with. */
+  sharedEnvironmentIds?: string[];
 };
 
 /**
  * A catalog belongs to an agent's environment when it's a builtin (the
- * Archestra platform tools, available in every environment) or its environment
- * matches. `null`/`undefined` (Default runtime) is its own bucket.
+ * Archestra platform tools, available in every environment), its environment
+ * matches, or it is shared with that environment. `null`/`undefined` (Default
+ * runtime) is its own bucket, and never a share target.
  */
 export function isCatalogInEnvironment(
   catalog: EnvScopedCatalog,
@@ -247,7 +250,9 @@ export function isCatalogInEnvironment(
 ): boolean {
   return (
     catalog.serverType === "builtin" ||
-    (catalog.environmentId ?? null) === (agentEnvironmentId ?? null)
+    (catalog.environmentId ?? null) === (agentEnvironmentId ?? null) ||
+    (!!agentEnvironmentId &&
+      (catalog.sharedEnvironmentIds ?? []).includes(agentEnvironmentId))
   );
 }
 

@@ -1,0 +1,62 @@
+{
+  "problems": [
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p0",
+      "what": "ran the suite without strict mode",
+      "project": "nocturne-demo",
+      "day": "2026-12-16"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p1",
+      "what": "reran by hand after flaky mocks",
+      "project": "nocturne-demo",
+      "day": "2026-12-16"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000002",
+      "entryId": "p0",
+      "what": "ran the suite without strict mode",
+      "project": "nocturne-demo",
+      "day": "2026-12-17"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000002",
+      "entryId": "p1",
+      "what": "reran by hand after flaky mocks",
+      "project": "nocturne-demo",
+      "day": "2026-12-17"
+    }
+  ],
+  "insights": [
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "what": "tests need strict mode",
+      "kind": "problem",
+      "entries": 2
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "what": "strict mode is set by hand",
+      "kind": "problem",
+      "entries": 2
+    }
+  ],
+  "proposals": [
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "changeKind": "rule",
+      "scope": "team",
+      "target": "AGENTS.md",
+      "rationale": "Both sessions reran the suite in strict mode by hand."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "changeKind": "rule",
+      "scope": "personal",
+      "target": "~/.claude/CLAUDE.md",
+      "rationale": "Both sessions reran the suite in strict mode by hand."
+    }
+  ]
+}

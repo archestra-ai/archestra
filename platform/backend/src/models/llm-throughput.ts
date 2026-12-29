@@ -40,6 +40,10 @@ type ThroughputAdmission =
         limitType: string;
         oversized: boolean;
         retryAfter: number | null;
+        /** The rule's cap: dollars for token_cost, otherwise tokens or requests. */
+        limitValue: number;
+        /** Usage counted against the cap, in the same unit. */
+        usage: number;
       };
     };
 
@@ -104,6 +108,8 @@ class LlmThroughputModel {
               entityType: rule.entityType,
               limitType: rule.limitType,
               oversized: false,
+              limitValue: rule.limitValue,
+              usage: counters[index].count,
               retryAfter: counters[index].periodEnd
                 ? Math.max(
                     1,

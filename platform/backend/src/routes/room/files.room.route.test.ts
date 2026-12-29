@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { describe, expect, test } from "@/test";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { overrideConfig } from "@/test/config";
+import {
+  storeFilesOnFilesystem,
+  useFilesystemVolume,
+} from "@/test/file-storage";
 import { useRoomTestApp } from "@/test/room-route-app";
 
 describe("room files", () => {
@@ -251,5 +258,115 @@ describe("room file size cap", () => {
         .select({ name: schema.roomFilesTable.name })
         .from(schema.roomFilesTable),
     ).toEqual([{ name: "fits.bin" }]);
+  });
+});
+
+describe("room files in a blob provider", () => {
+  const ctx = useRoomTestApp();
+  let volume: string;
+  let restoreVolume: () => void;
+
+  beforeEach(async () => {
+    volume = await fs.mkdtemp(path.join(os.tmpdir(), "room-files-"));
+    restoreVolume = useFilesystemVolume(volume);
+    await storeFilesOnFilesystem({ organizationId: ctx.organizationId });
+  });
+  afterEach(async () => {
+    restoreVolume();
+    await fs.rm(volume, { recursive: true, force: true });
+  });
+
+  /** The room's stored objects, as paths under its folder. */
+  async function storedObjects(roomId: string): Promise<string[]> {
+    const folder = path.join(volume, ctx.organizationId, ".room-files", roomId);
+    try {
+      return await fs.readdir(folder);
+    } catch {
+      return [];
+    }
+  }
+
+  test("an upload goes to the organization's blob provider and comes back byte for byte", async () => {
+    const roomId = await ctx.makeRoom();
+    const data = Buffer.from([0, 255, 10, 13, 0, 128, 7]);
+
+    const uploaded = await ctx.upload(ctx.alice, roomId, {
+      name: "trace.bin",
+      data,
+    });
+    expect(uploaded.statusCode, uploaded.body).toBe(200);
+    const [row] = await db
+      .select({
+        storageProvider: schema.roomFilesTable.storageProvider,
+        data: schema.roomFilesTable.data,
+      })
+      .from(schema.roomFilesTable);
+    expect(row).toEqual({ storageProvider: "blob_provider", data: null });
+    expect(await storedObjects(roomId)).toHaveLength(1);
+
+    const fetched = await ctx.app.inject({
+      method: "GET",
+      url: `/api/rooms/${roomId}/files/${uploaded.json().id}`,
+      headers: ctx.as(ctx.alice),
+    });
+    expect(fetched.statusCode).toBe(200);
+    expect(fetched.rawPayload.equals(data)).toBe(true);
+  });
+
+  test("a retried upload stores its bytes once", async () => {
+    const roomId = await ctx.makeRoom();
+    const clientRequestId = randomUUID();
+    const first = await ctx.upload(ctx.alice, roomId, {
+      name: "a.txt",
+      data: Buffer.from("a"),
+      clientRequestId,
+    });
+    const retried = await ctx.upload(ctx.alice, roomId, {
+      name: "a.txt",
+      data: Buffer.from("a"),
+      clientRequestId,
+    });
+
+    expect(retried.json().id).toBe(first.json().id);
+    expect(await storedObjects(roomId)).toHaveLength(1);
+  });
+
+  test("dropping a stale upload removes its bytes", async () => {
+    const roomId = await ctx.makeRoom();
+    const stale = (
+      await ctx.upload(ctx.alice, roomId, {
+        name: "stale.txt",
+        data: Buffer.from("stale"),
+      })
+    ).json();
+    await db
+      .update(schema.roomFilesTable)
+      .set({ createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) })
+      .where(eq(schema.roomFilesTable.id, stale.id));
+
+    await ctx.upload(ctx.alice, roomId, {
+      name: "next.txt",
+      data: Buffer.from("next"),
+    });
+
+    expect(await storedObjects(roomId)).toHaveLength(1);
+  });
+
+  test("deleting the room removes its files' bytes", async () => {
+    const roomId = await ctx.makeRoom();
+    await ctx.upload(ctx.alice, roomId, {
+      name: "a.txt",
+      data: Buffer.from("a"),
+    });
+    expect(await storedObjects(roomId)).toHaveLength(1);
+
+    const deleted = await ctx.app.inject({
+      method: "DELETE",
+      url: `/api/rooms/${roomId}`,
+      headers: ctx.as(ctx.alice),
+    });
+
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    expect(await storedObjects(roomId)).toEqual([]);
   });
 });

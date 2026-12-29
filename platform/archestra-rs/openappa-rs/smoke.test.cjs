@@ -45,6 +45,16 @@ test('native typed remedies are durable, scoped, and replayed by logical call id
     });
   });
   await new Promise((resolve) => annotator.listen(0, '127.0.0.1', resolve));
+  // A script that rules on a page before the person who also may.
+  let checked;
+  const checker = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      response.writeHead(checked.status, { 'content-type': 'application/json' });
+      response.end(checked.body);
+    });
+  });
+  await new Promise((resolve) => checker.listen(0, '127.0.0.1', resolve));
   const policyPath = path.join(dir, 'policy.toml');
   writeFileSync(policyPath, `${readFileSync(path.join(__dirname, 'test-policy.toml'), 'utf8')}
 [[policy.tool]]
@@ -106,6 +116,34 @@ permits = { attention = ["post-review"] }
 builtin = "hitl"
 [externals.authorities.post-legal]
 builtin = "hitl"
+[[policy.tool]]
+name = "publish_page"
+parameters = { type = "object", properties = { title = { type = "string" } }, required = ["title"] }
+requires = { attention = ["page-review"] }
+delta = {}
+[[policy.authority]]
+name = "page-check"
+permits = { attention = ["page-review"] }
+[[policy.authority]]
+name = "page-owner"
+hint = "Review this page as its owner."
+permits = { attention = ["page-review"] }
+[externals.authorities.page-check]
+url = "http://127.0.0.1:${checker.address().port}/"
+[externals.authorities.page-owner]
+builtin = "hitl"
+[[policy.tool]]
+name = "send_note"
+parameters = { type = "object", properties = { body = { type = "string" } }, required = ["body"] }
+requires = { audience = { contains = ["public"] }, attention = ["email-review"] }
+delta = {}
+[[policy.sanitizer]]
+name = "redact"
+on = ["tool_input"]
+[policy.sanitizer.permits]
+audience = { from = ["insider"], to = ["public"] }
+[externals.sanitizers.redact]
+builtin = "redact-email"
 `);
   // Names this process's ledger connections so a test can end exactly those.
   const ledgerName = `openappa-smoke-${randomUUID()}`;
@@ -126,8 +164,10 @@ builtin = "hitl"
     // close() waits for open keep-alive and held connections; force them shut.
     sanitizer.closeAllConnections();
     annotator.closeAllConnections();
+    checker.closeAllConnections();
     sanitizer.close();
     annotator.close();
+    checker.close();
     await client.end();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1401,23 +1441,95 @@ builtin = "hitl"
     assert.ok(!/Authorized/.test(JSON.stringify(revived)), JSON.stringify(revived));
   });
 
-  await t.test('a denial by one reviewer keeps the options that do not need them', async () => {
+  await t.test('a denial by one person leaves no other reviewer to ask', async () => {
     const session = scope();
     const post = await call(session, 'post', 'publish_post', { title: 'Launch' });
     assert.equal(post.review.length, 2, JSON.stringify(post));
-    const denied = post.review[0].offer_id;
+    const [denied, other] = post.review.map((entry) => entry.offer_id);
     const denial = await byOffer(session, {
       tool_call_id: 'post-deny', tool: 'publish_post', arguments: { offer_id: denied }, ruling: 'deny',
     });
     assert.match(denial.approved_output, /^\[appa\] Denied: the human reviewer refused this call to publish_post\./);
-    assert.match(denial.approved_output, /The policy still offers options that do not need this reviewer:\n\[appa\] Blocked:/);
-    const remaining = denial.approved_output.match(/offer_id: "([0-9a-f]{16})"/)?.[1];
-    assert.ok(remaining && remaining !== denied, denial.approved_output);
-    // The option it keeps is live: the other reviewer can still authorize.
+    assert.doesNotMatch(denial.approved_output, /offer_id/);
+    assert.equal(denial.review, undefined);
+    // The offer made before the denial, and the same call again, reach nobody else.
     const approved = await byOffer(session, {
-      tool_call_id: 'post-other-approve', tool: 'publish_post', arguments: { offer_id: remaining }, ruling: 'approve',
+      tool_call_id: 'post-other-approve', tool: 'publish_post', arguments: { offer_id: other }, ruling: 'approve',
     });
-    assert.match(approved.approved_output, /^\[appa\] Authorized\. Tell the user in your reply which plan was accepted\..* Call the publish_post tool again/);
+    assert.doesNotMatch(approved.approved_output, /Authorized/);
+    const again = await call(session, 'post-again', 'publish_post', { title: 'Launch' });
+    assert.equal(again.decision, 'deny_call', JSON.stringify(again));
+    assert.deepEqual(again.offers, [], JSON.stringify(again));
+  });
+
+  for (const [outcome, answer] of [
+    ['refuses', { status: 200, body: '{"version":1,"answer":{"ruling":"deny"}}' }],
+    ['gives no answer', { status: 503, body: '' }],
+  ]) {
+    await t.test(`a person is asked about the call after a script ${outcome}`, async () => {
+      checked = answer;
+      const session = scope();
+      const page = await call(session, 'page', 'publish_page', { title: 'Launch' });
+      assert.deepEqual(page.review, [], JSON.stringify(page));
+      const ruled = await byOffer(session, {
+        tool_call_id: 'page-check', tool: 'publish_page', arguments: { offer_id: page.offers[0].offer_id },
+      });
+      assert.doesNotMatch(ruled.approved_output, /Authorized/);
+      assert.equal(ruled.review?.length, 1, JSON.stringify(ruled));
+      const { offer_id } = ruled.review[0];
+      assert.ok(ruled.approved_output.includes(offer_id), ruled.approved_output);
+      const review = await native.loadOfferReview(session.organization_id, session.session_id, offer_id, 'attended');
+      assert.equal(review?.tool, 'publish_page');
+      assert.deepEqual(JSON.parse(review.arguments), { title: 'Launch' });
+      assert.equal(review.hint, 'Review this page as its owner.');
+      // Both offers lead back to the call that was blocked, so a host can hold one of them.
+      const { rows } = await client.query(
+        `SELECT o.decision->'blocked_call'->>'operation' AS blocked, c.operation_id FROM openappa_operations o
+           JOIN openappa_operations c ON c.session_id = o.session_id AND c.decision->'offers' @> $2::jsonb AND c.decision->>'decision' = 'deny_call'
+           WHERE o.session_id = $1 AND o.decision->'blocked_call' IS NOT NULL`,
+        [session.session_id, JSON.stringify([{ offer_id: page.offers[0].offer_id }])],
+      );
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].blocked, rows[0].operation_id);
+      const approved = await byOffer(session, {
+        tool_call_id: 'page-approve', tool: 'publish_page', arguments: { offer_id }, ruling: 'approve',
+      });
+      assert.match(approved.approved_output, /^\[appa\] Authorized\..* Call the publish_page tool again/);
+      const released = await call(session, 'page-again', 'publish_page', { title: 'Launch' });
+      assert.equal(released.decision, 'allow_call', JSON.stringify(released));
+    });
+  }
+
+  await t.test('a person is asked about the call as a sanitizer rewrote it', async () => {
+    const session = scope();
+    const read = await call(session, 'read', 'read_return_only', {});
+    await byOffer(session, {
+      tool_call_id: 'read-accept', tool: 'read_return_only', arguments: { offer_id: read.offers[0].offer_id },
+    });
+    assert.equal((await call(session, 'read-again', 'read_return_only', {})).decision, 'allow_call');
+    await result(session, 'read-again', 'internal notes');
+
+    const proposed = { body: 'mail alice@corp.example today' };
+    const note = await call(session, 'note', 'send_note', proposed);
+    assert.equal(note.decision, 'deny_call', JSON.stringify(note));
+    const rewritten = await byOffer(session, {
+      tool_call_id: 'note-redact', tool: 'send_note', arguments: { offer_id: note.offers[0].offer_id },
+    });
+    assert.equal(rewritten.review?.length, 1, JSON.stringify(rewritten));
+    const { offer_id } = rewritten.review[0];
+    const review = await native.loadOfferReview(session.organization_id, session.session_id, offer_id, 'attended');
+    assert.equal(review?.tool, 'send_note');
+    const reviewed = JSON.parse(review.arguments);
+    assert.notDeepEqual(reviewed, proposed);
+    assert.ok(!review.arguments.includes('alice@corp.example'), review.arguments);
+
+    // What the person read is what the approval releases, and nothing else is.
+    await byOffer(session, {
+      tool_call_id: 'note-approve', tool: 'send_note', arguments: { offer_id }, ruling: 'approve',
+    });
+    assert.equal((await call(session, 'note-raw', 'send_note', proposed)).decision, 'deny_call');
+    const released = await call(session, 'note-again', 'send_note', reviewed);
+    assert.equal(released.decision, 'allow_call', JSON.stringify(released));
   });
 
   await t.test('a precheck refusal answers the remedy without touching the offer', async () => {

@@ -61,6 +61,8 @@ def pages(path, key, request=api):
     result = []
     for page in range(1, 101):
         rows = request(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")[key]
+        if not isinstance(rows, list):
+            raise ValueError(f"Invalid GitHub listing for {key}")
         result.extend(rows)
         if len(rows) < 100:
             return result
@@ -87,7 +89,7 @@ def load_module(name):
 def inventory(sha):
     """Read the release's inventory without checking out or executing its code."""
     files = ["platform/shared/agent-catalog-images.json", "platform/Dockerfile",
-             *[f"platform/docker_images/{name}/Dockerfile" for name in ("agent", "mcp_server", "p4_shim", "sandbox_base")]]
+             *[f"platform/docker_images/{name}/Dockerfile" for name in ("agent", "runtime_egress", "mcp_server", "p4_shim", "sandbox_base")]]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for name in files:

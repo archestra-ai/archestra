@@ -281,6 +281,20 @@ class AgentRunModel {
   }
 
   /**
+   * When the run last reached a model through the platform, or null when it
+   * never has: the newest interaction recorded for its task.
+   */
+  static async findLastModelActivityAt(taskId: string): Promise<Date | null> {
+    const [interaction] = await db
+      .select({ createdAt: schema.interactionsTable.createdAt })
+      .from(schema.interactionsTable)
+      .where(eq(schema.interactionsTable.runId, taskId))
+      .orderBy(desc(schema.interactionsTable.createdAt))
+      .limit(1);
+    return interaction?.createdAt ?? null;
+  }
+
+  /**
    * Remove a failed attempt's run record, workspace row, and initial permission
    * policy before the supervisor retries or fails over the same task.
    */

@@ -5,6 +5,7 @@ import {
   TOOL_GET_PROJECT_SHORT_NAME,
   TOOL_LINK_APP_TO_PROJECT_SHORT_NAME,
   TOOL_LIST_PROJECTS_SHORT_NAME,
+  TOOL_READ_FILE_SHORT_NAME,
   TOOL_UNLINK_APP_FROM_PROJECT_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -14,6 +15,7 @@ import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import type { ProjectListItem } from "@/types";
 import { ApiError, LabelWithDetailsSchema } from "@/types";
+import { archestraMcpBranding } from "./branding";
 import {
   catchError,
   defineArchestraTool,
@@ -374,7 +376,7 @@ const registry = defineArchestraTools([
         };
         const instructionsLine = content
           ? truncated
-            ? `Instructions (first ${MAX_INLINED_INSTRUCTIONS_CHARS} of ${content.length} chars — page the rest with read_file on ${PROJECT_INSTRUCTIONS_FILENAME}):\n${instructions}`
+            ? `Instructions (first ${MAX_INLINED_INSTRUCTIONS_CHARS} of ${content.length} chars — page the rest with ${archestraMcpBranding.getToolName(TOOL_READ_FILE_SHORT_NAME)} on ${PROJECT_INSTRUCTIONS_FILENAME}):\n${instructions}`
             : `Instructions:\n${instructions}`
           : "Instructions: (none saved yet)";
         const filesLine =

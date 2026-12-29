@@ -519,7 +519,9 @@ describe.each(setupTargets())("Claude Code setup run by the %s", (target) => {
           },
         },
       });
-      expect(result.launchCheck).toBe(true);
+      // The program's plan has no launch check any more; the script keeps
+      // its own.
+      expect(result.launchCheck).toBe(target === "script");
     }, 30_000);
 
     test("enables marketplace auto-update so shipped skill revisions reach the client", async () => {

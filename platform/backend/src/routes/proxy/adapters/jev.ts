@@ -30,6 +30,7 @@ import type {
   UsageView,
 } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { openaiAdapterFactory } from "./openai";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 
@@ -49,17 +50,7 @@ export const jevAdapterFactory: LLMProvider<
   provider: "jev",
   interactionType: "jev:decisions",
 
-  createRequestAdapter(request) {
-    return new JevRequestAdapter(request);
-  },
-
-  createResponseAdapter(response) {
-    return new JevResponseAdapter(response);
-  },
-
-  createStreamAdapter() {
-    return new JevStreamAdapter();
-  },
+  ...createDecisionsAdapters("jev"),
 
   extractApiKey(headers) {
     return headers.authorization;
@@ -72,9 +63,7 @@ export const jevAdapterFactory: LLMProvider<
   spanName: "generate_content",
 
   createClient(apiKey: string | undefined, options: CreateClientOptions) {
-    if (!apiKey) {
-      throw new Error("API key required for Jev");
-    }
+    assertProviderApiKey(apiKey, "jev");
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch("jev", options.agent, options.source)
       : undefined;
@@ -95,7 +84,7 @@ export const jevAdapterFactory: LLMProvider<
   },
 
   async executeStream(): Promise<AsyncIterable<never>> {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   },
 
   extractInternalCode(error) {
@@ -107,16 +96,35 @@ export const jevAdapterFactory: LLMProvider<
   },
 };
 
+/**
+ * The request, response and stream adapters of a System One decisions call,
+ * for any provider that serves that wire format (Jev, Microsoft's decision
+ * models on Azure AI Foundry).
+ */
+export function createDecisionsAdapters(provider: DecisionsProvider) {
+  return {
+    createRequestAdapter: (request: JevRequest) =>
+      new JevRequestAdapter(request, provider),
+    createResponseAdapter: (response: JevResponse) =>
+      new JevResponseAdapter(response, provider),
+    createStreamAdapter: () => new JevStreamAdapter(provider),
+  };
+}
+
 // =============================================================================
 // ADAPTER CLASSES
 // =============================================================================
 
+type DecisionsProvider = "jev" | "azure";
+
 class JevRequestAdapter implements LLMRequestAdapter<JevRequest, JevMessages> {
-  readonly provider = "jev" as const;
   private request: JevRequest;
   private modifiedModel: string | null = null;
 
-  constructor(request: JevRequest) {
+  constructor(
+    request: JevRequest,
+    readonly provider: DecisionsProvider,
+  ) {
     this.request = request;
   }
 
@@ -176,10 +184,12 @@ class JevRequestAdapter implements LLMRequestAdapter<JevRequest, JevMessages> {
 }
 
 class JevResponseAdapter implements LLMResponseAdapter<JevResponse> {
-  readonly provider = "jev" as const;
   private response: JevResponse;
 
-  constructor(response: JevResponse) {
+  constructor(
+    response: JevResponse,
+    readonly provider: DecisionsProvider,
+  ) {
     this.response = response;
   }
 
@@ -226,7 +236,8 @@ class JevResponseAdapter implements LLMResponseAdapter<JevResponse> {
 }
 
 class JevStreamAdapter implements LLMStreamAdapter<never, JevResponse> {
-  readonly provider = "jev" as const;
+  constructor(readonly provider: DecisionsProvider) {}
+
   readonly state: StreamAccumulatorState = {
     responseId: "",
     model: "",
@@ -239,15 +250,15 @@ class JevStreamAdapter implements LLMStreamAdapter<never, JevResponse> {
   };
 
   processChunk(): ChunkProcessingResult {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 
   getSSEHeaders(): Record<string, string> {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 
   formatTextDeltaSSE(): string {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 
   getRawToolCallEvents(): string[] {
@@ -255,14 +266,14 @@ class JevStreamAdapter implements LLMStreamAdapter<never, JevResponse> {
   }
 
   formatCompleteTextSSE(): string[] {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 
   formatEndSSE(): string {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 
   toProviderResponse(): JevResponse {
-    throw new Error("Jev decisions do not support streaming.");
+    throw new Error("Decisions do not support streaming.");
   }
 }

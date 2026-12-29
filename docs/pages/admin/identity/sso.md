@@ -35,7 +35,7 @@ For provider-specific values, use the [Entra ID](/docs/admin/identity/entra-obo)
 | **OIDC** | `https://<domain>/api/auth/sso/callback/{ProviderId}` | `http://localhost:3000/api/auth/sso/callback/{ProviderId}` |
 | **SAML (ACS URL)** | `https://<domain>/api/auth/sso/saml2/sp/acs/{ProviderId}` | `http://localhost:3000/api/auth/sso/saml2/sp/acs/{ProviderId}` |
 
-3. Open **Settings → Identity Providers**, enable the provider, and enter its issuer, client ID, and client secret or SAML metadata.
+3. Open **Settings → Identity Providers → Single Sign-On**, enable the provider, and enter its issuer, client ID, and client secret or SAML metadata.
 4. Set **Allowed Email Domains** if sign-in should be restricted. Subdomains match too: `company.com` allows `eng.company.com`.
 5. Click **Create Provider** and test sign-in in an incognito window.
 
@@ -45,7 +45,7 @@ For a provider used only for MCP token exchange, clear **Use for Single Sign-On*
 
 Rules evaluate token claims at each sign-in. The first [Handlebars](https://handlebarsjs.com/) template returning a non-empty string assigns its target roles.
 
-1. In **Settings → Identity Providers**, edit your provider and select **Role Mapping**.
+1. In **Settings → Identity Providers → Single Sign-On**, edit your provider and select **Role Mapping**.
 2. Add one or more **Mapping Rules** with a template and target roles.
 3. Set **Default Roles** for new users who match no rule.
 4. Optional: Turn on **Strict Mode** to block sign-in for users who match no rule.

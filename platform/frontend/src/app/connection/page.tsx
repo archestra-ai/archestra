@@ -1,19 +1,10 @@
 "use client";
 
-import dynamic from "@/lib/dynamic";
-import { useSearchParams } from "@/lib/navigation";
-
-// Each view in its own chunk: the approval page an installer opens does not
-// load the Connect page's pickers and instructions, and the other way round.
-const ConnectPage = dynamic(() =>
-  import("./connect-page").then((module) => module.ConnectPage),
-);
-const ConnectionConsent = dynamic(() =>
-  import("./connection-consent").then((module) => module.ConnectionConsent),
-);
+import { useLocalMode } from "@/lib/local-mode.context";
+import { LocalConnectPage } from "./_parts/local-connect-page";
+import { ConnectPage } from "./connect-page";
 
 export default function ConnectionPage() {
-  const searchParams = useSearchParams();
-  if (searchParams.get("connectRequest")) return <ConnectionConsent />;
-  return <ConnectPage />;
+  // The local app has only this computer's agents to show.
+  return useLocalMode() ? <LocalConnectPage /> : <ConnectPage />;
 }

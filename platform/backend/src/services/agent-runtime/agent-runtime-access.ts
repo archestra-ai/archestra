@@ -5,11 +5,13 @@ import {
   type CompanyAccountWords,
   companyAccountWords,
   hasScopedPermission,
+  maintainedImageTagConflict,
   PopularAgentIdSchema,
   startingClaudeAuthentication,
   withAgentRuntimeTemplateSettings,
 } from "@archestra/shared";
 import { assertNotManaged } from "@/auth/iac-managed-lock";
+import config from "@/config";
 import { withDbTransaction } from "@/database";
 import {
   AgentModel,
@@ -76,6 +78,10 @@ export async function applyAgentRuntimeAccess<
     isDeepStrictEqual(params.runtime, params.previous ?? null)
   )
     return params.runtime;
+  assertImageLaunchesAsSaved({
+    image: params.runtime?.image,
+    previous: params.previous?.image,
+  });
   const settings = await AgentRuntimeTemplateModel.getSettings(
     params.organizationId,
   );
@@ -110,6 +116,24 @@ export async function applyAgentRuntimeAccess<
   // no Claude account starts on the runtime's.
   if (params.previous && left?.id === target.id) return applied as Runtime;
   return withStartingClaudeAccount({ runtime: applied, target }) as Runtime;
+}
+
+/**
+ * Refuse a newly chosen image that would not launch as written: another tag
+ * of a maintained image runs as this deployment's release, and the agent
+ * would show one image while running another. An image the agent already
+ * stores is left alone, so agents saved on an older release still save.
+ */
+function assertImageLaunchesAsSaved(params: {
+  image: string | null | undefined;
+  previous: string | null | undefined;
+}): void {
+  if (!params.image || params.image === params.previous) return;
+  const conflict = maintainedImageTagConflict({
+    image: params.image,
+    catalogImages: config.agentRuntime.catalogImages,
+  });
+  if (conflict) throw new ApiError(400, conflict);
 }
 
 /**

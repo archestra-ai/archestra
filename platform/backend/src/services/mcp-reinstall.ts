@@ -294,6 +294,7 @@ export function onlyForwardCompatibleEnvDiff(
       oauthConfig: cat.oauthConfig ?? null,
       enterpriseManagedConfig: cat.enterpriseManagedConfig ?? null,
       awsIamConfig: cat.awsIamConfig ?? null,
+      workloadGrantConfig: cat.workloadGrantConfig ?? null,
       // localConfig minus environment (covered by steps 1, 1b, 2 above).
       localConfig: cat.localConfig
         ? {

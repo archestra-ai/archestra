@@ -25,7 +25,10 @@ import { OverviewSummary } from "@/components/overview-summary";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessSection } from "@/components/resource-access-section";
-import { AccountHealthBadge } from "@/components/service-account-status-badge";
+import {
+  AccountHealthBadge,
+  DelegationStatusBadge,
+} from "@/components/service-account-status-badge";
 import {
   SettingsSection,
   SettingsSectionGroup,
@@ -387,6 +390,12 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
                 ),
               }
             : null,
+          account.onBehalfOf
+            ? {
+                label: "Acts on behalf of",
+                value: <OnBehalfOfValue onBehalfOf={account.onBehalfOf} />,
+              }
+            : null,
           account.lastUsedAt
             ? {
                 label: "Last used",
@@ -435,3 +444,21 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
     </SettingsSectionGroup>
   );
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/** The person, and whether they approved it: only they can, on their Account page. */
+function OnBehalfOfValue({
+  onBehalfOf,
+}: {
+  onBehalfOf: NonNullable<ServiceAccountDetail["onBehalfOf"]>;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span>{onBehalfOf.userName ?? onBehalfOf.userId}</span>
+      <DelegationStatusBadge status={onBehalfOf.status} />
+    </span>
+  );
+}
+// SPDX-SnippetEnd

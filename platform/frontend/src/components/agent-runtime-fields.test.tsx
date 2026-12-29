@@ -1,6 +1,12 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -258,9 +264,7 @@ describe("AgentRuntimeFields", () => {
       target: { value: "--permission-mode\nbypassPermissions" },
     });
     await user.type(screen.getByLabelText("Maximum duration"), "12");
-    await user.click(
-      screen.getByRole("button", { name: /^(Add variable|Add)$/ }),
-    );
+    await user.click(screen.getByRole("button", { name: "Add setting" }));
     const variableDialog = screen.getByRole("dialog");
     await user.type(within(variableDialog).getByLabelText("Key"), "WORK_MODE");
     await user.type(within(variableDialog).getByLabelText("Value"), "runtime");
@@ -359,15 +363,11 @@ describe("AgentRuntimeFields", () => {
       screen.getByRole("switch", { name: "Dedicated Agent runtime" }),
     );
 
-    await user.click(
-      screen.getByRole("button", { name: /^(Add variable|Add)$/ }),
-    );
-    let dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByLabelText("Type"));
-    await user.click(screen.getByRole("option", { name: "Secret" }));
-    await user.click(within(dialog).getByLabelText("Secret source"));
+    await user.click(screen.getByRole("button", { name: "Add credential" }));
+    let dialog = screen.getByRole("dialog", { name: "Add credential" });
+    await user.click(within(dialog).getByLabelText("Credential"));
     const githubOption = await screen.findByRole("option", {
-      name: "Repository access",
+      name: /Repository access/,
     });
     expect(githubOption).toHaveTextContent("GitHub connection");
     expect(githubOption.querySelector("svg path")).toHaveAttribute(
@@ -375,10 +375,17 @@ describe("AgentRuntimeFields", () => {
       siGithub.path,
     );
     await user.click(githubOption);
-    expect(within(dialog).getByLabelText("Key")).toHaveValue("GITHUB_TOKEN");
-    expect(within(dialog).getByLabelText("Description")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Environment variable")).toHaveValue(
+      "GITHUB_TOKEN",
+    );
+    // Each person signs in for their own token; the author can do it here,
+    // in a popup, without leaving the form.
+    expect(within(dialog).getByText("Your GitHub account")).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Connect GitHub" }),
+    ).toBeVisible();
     await user.click(
-      within(dialog).getByRole("button", { name: "Add variable" }),
+      within(dialog).getByRole("button", { name: "Add credential" }),
     );
 
     expect(screen.getByText("GitHub connection")).toBeVisible();
@@ -390,60 +397,43 @@ describe("AgentRuntimeFields", () => {
         (path) => path.getAttribute("d"),
       ),
     ).toContain(siGithub.path);
-    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute(
-      "href",
-      "/settings/credentials",
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Actions for GITHUB_TOKEN" }),
-    );
-    await user.click(screen.getByRole("menuitem", { name: /^Edit$/ }));
     expect(
-      within(screen.getByRole("dialog")).getByLabelText("Secret source"),
-    ).toHaveTextContent("Repository access");
-    expect(
-      within(screen.getByRole("dialog")).getByLabelText("Description"),
-    ).toHaveValue("");
-    dialog = screen.getByRole("dialog");
-    await user.type(
-      within(dialog).getByLabelText("Description"),
-      "Use for repository reviews",
-    );
-    await user.click(within(dialog).getByLabelText("Secret source"));
-    await user.click(screen.getByRole("option", { name: "GitLab PAT" }));
-    expect(within(dialog).getByLabelText("Description")).toHaveValue(
-      "Use for repository reviews",
-    );
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Cancel",
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "Discard" }));
+      screen.getAllByRole("link", { name: "Credentials" })[0],
+    ).toHaveAttribute("href", "/settings/credentials");
+
+    // Editing reopens the same dialog on the attached credential; a changed
+    // pick asks before it is thrown away.
     await user.click(screen.getByRole("button", { name: "Edit GITHUB_TOKEN" }));
-    dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByLabelText("Secret source")).toHaveTextContent(
+    dialog = screen.getByRole("dialog", { name: "Edit credential" });
+    expect(within(dialog).getByLabelText("Credential")).toHaveTextContent(
       "Repository access",
     );
-    expect(within(dialog).getByLabelText("Description")).toHaveValue("");
+    await user.click(within(dialog).getByLabelText("Credential"));
+    await user.click(screen.getByRole("option", { name: /GitLab PAT/ }));
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
 
-    await user.click(
-      screen.getByRole("button", { name: /^(Add variable|Add)$/ }),
-    );
-    dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByLabelText("Type"));
-    await user.click(screen.getByRole("option", { name: "Secret" }));
-    await user.click(within(dialog).getByLabelText("Secret source"));
-    await user.click(screen.getByRole("option", { name: "GitLab PAT" }));
-    fireEvent.change(within(dialog).getByLabelText("Key"), {
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Credential/ }));
+    dialog = screen.getByRole("dialog", { name: "Add credential" });
+    await user.click(within(dialog).getByLabelText("Credential"));
+    const gitlabOption = screen.getByRole("option", { name: /GitLab PAT/ });
+    // An organization credential with no value says so before it is picked.
+    expect(gitlabOption).toHaveTextContent("no value yet");
+    await user.click(gitlabOption);
+    // This reader may not edit it, so there is no value to paste here.
+    expect(within(dialog).queryByLabelText(/has no value yet/)).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Environment variable"), {
       target: { value: "DEPLOY_API_KEY" },
     });
     await user.click(
-      within(dialog).getByRole("button", { name: "Add variable" }),
+      within(dialog).getByRole("button", { name: "Add credential" }),
     );
 
-    expect(screen.getByText("Organization credential · set")).toBeVisible();
+    // Its row says it has no value rather than that it is set. This reader may
+    // not edit the credential, so there is no Connect to offer.
+    expect(screen.getByText("Not connected yet")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     const saved = JSON.parse(
       screen.getByTestId("config").textContent ?? "null",
     );
@@ -578,7 +568,7 @@ describe("AgentRuntimeFields", () => {
     ).toMatchObject({ allowAgentSuppliedCredentialValues: false });
   });
 
-  it("creates a credential from the variable dialog and comes back with it selected", async () => {
+  it("creates a credential, connects its value and adds it, all in one dialog", async () => {
     vi.mocked(useAppName).mockReturnValue("Archestra");
     vi.mocked(useFeature).mockImplementation((flag) =>
       flag === "agentRuntime" ? true : undefined,
@@ -590,25 +580,44 @@ describe("AgentRuntimeFields", () => {
     const created = {
       id: "cred-npm",
       key: "npm-token",
-      name: "NPM_TOKEN",
+      name: "NPM token",
       kind: "secret",
-      description: "Install private packages",
+      description: "",
       icon: null,
-      builtIn: false,
       allowPersonal: false,
       allowOrganization: true,
-      personalConfigured: false,
-      organizationConfigured: false,
     };
-    let saved = false;
+    let createdBody: Record<string, unknown> | null = null;
+    let connectedValue: string | null = null;
     server.use(
       http.get("http://localhost:9000/api/credentials", () =>
-        HttpResponse.json(saved ? [created] : []),
+        HttpResponse.json(
+          createdBody
+            ? [
+                {
+                  ...created,
+                  builtIn: false,
+                  personalConfigured: false,
+                  organizationConfigured: connectedValue !== null,
+                },
+              ]
+            : [],
+        ),
       ),
-      http.post("http://localhost:9000/api/credentials", async () => {
-        saved = true;
-        return HttpResponse.json(created);
-      }),
+      http.post(
+        "http://localhost:9000/api/credentials",
+        async ({ request }) => {
+          createdBody = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json(created);
+        },
+      ),
+      http.put(
+        "http://localhost:9000/api/credentials/npm-token/organization",
+        async ({ request }) => {
+          connectedValue = ((await request.json()) as { value: string }).value;
+          return HttpResponse.json({ configured: true });
+        },
+      ),
     );
     const user = userEvent.setup();
     render(
@@ -623,38 +632,100 @@ describe("AgentRuntimeFields", () => {
     await user.click(
       screen.getByRole("switch", { name: "Dedicated Agent runtime" }),
     );
-    await user.click(
-      screen.getByRole("button", { name: /^(Add variable|Add)$/ }),
+    await user.click(screen.getByRole("button", { name: "Add credential" }));
+    const dialog = screen.getByRole("dialog", { name: "Add credential" });
+    // Making one is where the dialog starts; nothing opens on top of it.
+    expect(within(dialog).getByLabelText("Credential")).toHaveTextContent(
+      "New credential",
     );
-    const variableDialog = screen.getByRole("dialog");
-    fireEvent.change(within(variableDialog).getByLabelText("Key"), {
-      target: { value: "NPM_TOKEN" },
-    });
-    await user.click(within(variableDialog).getByLabelText("Type"));
-    await user.click(screen.getByRole("option", { name: "Secret" }));
-    await user.click(within(variableDialog).getByLabelText("Secret source"));
-    await user.click(
-      await screen.findByRole("option", {
-        name: /Create credential "NPM_TOKEN"/,
-      }),
-    );
-
-    const credentialDialog = await screen.findByRole("dialog", {
-      name: "Add credential",
-    });
-    // Prefilled from the variable it was opened for.
-    expect(within(credentialDialog).getByLabelText("Name")).toHaveValue(
+    await user.type(within(dialog).getByLabelText("Name"), "NPM token");
+    // The variable follows the name until someone types their own.
+    expect(within(dialog).getByLabelText("Environment variable")).toHaveValue(
       "NPM_TOKEN",
     );
+    await user.type(within(dialog).getByLabelText("Value"), "npm-test-value");
     await user.click(
-      within(credentialDialog).getByRole("button", { name: "Add" }),
+      within(dialog).getByRole("button", { name: "Add credential" }),
     );
 
-    expect(
-      await within(screen.getByRole("dialog")).findByText("NPM_TOKEN", {
-        selector: "[id='env-var-credential-binding'] *",
+    await waitFor(() => expect(connectedValue).toBe("npm-test-value"));
+    expect(createdBody).toMatchObject({
+      name: "NPM token",
+      kind: "secret",
+      allowOrganization: true,
+      allowPersonal: false,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const saved = JSON.parse(
+      screen.getByTestId("config").textContent ?? "null",
+    );
+    expect(saved.credentials).toEqual([
+      expect.objectContaining({
+        key: "NPM_TOKEN",
+        credentialId: "npm-token",
+        scope: "shared",
       }),
-    ).toBeVisible();
+    ]);
+  });
+
+  it("connects a missing organization value from the variable's row", async () => {
+    vi.mocked(useAppName).mockReturnValue("Archestra");
+    vi.mocked(useFeature).mockImplementation((flag) =>
+      flag === "agentRuntime" ? true : undefined,
+    );
+    let connectedValue: string | null = null;
+    server.use(
+      http.put(
+        "http://localhost:9000/api/credentials/gitlab-pat/organization",
+        async ({ request }) => {
+          connectedValue = ((await request.json()) as { value: string }).value;
+          return HttpResponse.json({ configured: true });
+        },
+      ),
+    );
+    // This reader may edit every credential, so may set its value.
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [
+        { resource: "credential", action: "use", scope: "*" },
+        { resource: "credential", action: "update", scope: "*" },
+      ],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Harness
+          initial={{
+            ...defaultAgentRuntime(),
+            credentials: [
+              {
+                key: "GITLAB_TOKEN",
+                credentialId: "gitlab-pat",
+                scope: "shared",
+                label: "GitLab token",
+                required: true,
+              },
+            ],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Not connected yet")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    // The variable's own dialog asks for the value in place.
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit credential",
+    });
+    await user.type(
+      within(dialog).getByLabelText("GitLab PAT has no value yet"),
+      "glpat-test-value",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(connectedValue).toBe("glpat-test-value"));
   });
 
   it("classifies only archestra-claude-code or custom Anthropic/claudeCode runtimes as Claude Code", () => {

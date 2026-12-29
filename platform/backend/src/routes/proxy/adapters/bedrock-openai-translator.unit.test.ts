@@ -789,17 +789,6 @@ describe("Bedrock reasoning translation", () => {
     });
   });
 
-  test("rejects Claude reasoning until signed tool history can be replayed", () => {
-    expect(() =>
-      openaiToConverse(
-        req({
-          model: "us.anthropic.claude-sonnet-4-6",
-          reasoning_effort: "medium",
-        }),
-      ),
-    ).toThrow("native Converse endpoint");
-  });
-
   test.each([undefined, null, "none" as const])(
     "leaves default reasoning unchanged (%s)",
     (reasoning_effort) => {
@@ -811,27 +800,34 @@ describe("Bedrock reasoning translation", () => {
     },
   );
 
-  test.each(["anthropic.claude-sonnet-4-5", "openai.gpt-oss-20b-1:0"])(
-    "accepts explicitly disabled reasoning for %s",
-    (model) => {
-      expect(
-        openaiToConverse(req({ model, reasoning_effort: "none" })).converseBody
-          .additionalModelRequestFields,
-      ).toBeUndefined();
-    },
-  );
+  test.each([
+    "anthropic.claude-sonnet-4-5",
+    "openai.gpt-oss-20b-1:0",
+    "us.deepseek.r1-v1:0",
+  ])("accepts explicitly disabled reasoning for %s", (model) => {
+    expect(
+      openaiToConverse(req({ model, reasoning_effort: "none" })).converseBody
+        .additionalModelRequestFields,
+    ).toBeUndefined();
+  });
 
   test.each([
     "global.openai.gpt-6-luna",
-    "openai.gpt-oss-20b-1:0",
-    "anthropic.claude-sonnet-4-5",
+    "us.deepseek.r1-v1:0",
+    "qwen.qwen3-32b-v1:0",
+    "global.moonshotai.kimi-k3",
+    "anthropic.claude-3-haiku-20240307-v1:0",
     "amazon.nova-lite-v1:0",
+    "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
     "custom-model",
-  ])("rejects an unverified reasoning dialect: %s", (model) => {
-    expect(() =>
-      openaiToConverse(req({ model, reasoning_effort: "medium" })),
-    ).toThrow("reasoning_effort is not supported");
-  });
+  ])(
+    "rejects an effort for a model without a Converse dialect: %s",
+    (model) => {
+      expect(() =>
+        openaiToConverse(req({ model, reasoning_effort: "medium" })),
+      ).toThrow("AWS documents no Converse reasoning setting");
+    },
+  );
 
   test.each(["minimal", "xhigh", "max"] as const)(
     "rejects unsupported effort %s instead of dropping it",
@@ -908,3 +904,202 @@ describe("Bedrock reasoning translation", () => {
     expect(JSON.stringify(output)).not.toContain("opaque-");
   });
 });
+
+describe("Bedrock reasoning translation — Claude adaptive thinking", () => {
+  test.each([
+    ["us.anthropic.claude-sonnet-4-6", "medium"],
+    ["anthropic.claude-opus-4-6-v1", "max"],
+    ["global.anthropic.claude-opus-4-8", "xhigh"],
+    ["anthropic.claude-opus-5-5", "low"],
+    ["global.anthropic.claude-fable-5-2", "high"],
+  ] as const)(
+    "maps %s/%s to adaptive thinking with an effort",
+    (model, effort) => {
+      const { converseBody } = openaiToConverse(
+        req({ model, reasoning_effort: effort, max_completion_tokens: 4000 }),
+      );
+      expect(converseBody.additionalModelRequestFields).toEqual({
+        thinking: { type: "adaptive", display: "summarized" },
+        output_config: { effort },
+      });
+      // Adaptive thinking has no budget, so the caller's cap is kept as sent.
+      expect(converseBody.inferenceConfig).toEqual({ maxTokens: 4000 });
+    },
+  );
+
+  test("rejects xhigh on the 4.6 models, which take max but not xhigh", () => {
+    expect(() =>
+      openaiToConverse(
+        req({
+          model: "us.anthropic.claude-sonnet-4-6",
+          reasoning_effort: "xhigh",
+        }),
+      ),
+    ).toThrow("must be low, medium, high, or max");
+  });
+
+  test("keeps the effort on a tool-result continuation", () => {
+    const { converseBody } = openaiToConverse(
+      req({
+        model: "us.anthropic.claude-opus-4-7",
+        reasoning_effort: "high",
+        messages: toolLoop(),
+      }),
+    );
+    expect(converseBody.additionalModelRequestFields).toMatchObject({
+      output_config: { effort: "high" },
+    });
+  });
+});
+
+describe("Bedrock reasoning translation — Claude extended thinking", () => {
+  test.each([
+    ["anthropic.claude-sonnet-4-5-20250929-v1:0", "low", 1024],
+    ["us.anthropic.claude-haiku-4-5-20251001-v1:0", "medium", 8192],
+    ["anthropic.claude-opus-4-5-20251101-v1:0", "high", 24576],
+    ["us.anthropic.claude-3-7-sonnet-20250219-v1:0", "medium", 8192],
+    ["anthropic.claude-sonnet-4-20250514-v1:0", "low", 1024],
+    ["anthropic.claude-opus-4-1-20250805-v1:0", "high", 24576],
+  ] as const)(
+    "maps %s/%s to a %i-token thinking budget",
+    (model, effort, budget) => {
+      const { converseBody } = openaiToConverse(
+        req({ model, reasoning_effort: effort }),
+      );
+      expect(converseBody.additionalModelRequestFields).toEqual({
+        thinking: { type: "enabled", budget_tokens: budget },
+      });
+      // Without a caller cap, the answer gets room above the budget.
+      expect(converseBody.inferenceConfig).toEqual({
+        maxTokens: budget + 8192,
+      });
+    },
+  );
+
+  test("fits the budget under the caller's output cap", () => {
+    const { converseBody } = openaiToConverse(
+      req({
+        model: "anthropic.claude-sonnet-4-5",
+        reasoning_effort: "high",
+        max_completion_tokens: 16000,
+      }),
+    );
+    expect(converseBody.additionalModelRequestFields).toEqual({
+      thinking: { type: "enabled", budget_tokens: 15999 },
+    });
+    expect(converseBody.inferenceConfig).toEqual({ maxTokens: 16000 });
+  });
+
+  test("rejects a cap too small for Claude's minimum budget", () => {
+    expect(() =>
+      openaiToConverse(
+        req({
+          model: "anthropic.claude-sonnet-4-5",
+          reasoning_effort: "low",
+          max_tokens: 1024,
+        }),
+      ),
+    ).toThrow("needs max_completion_tokens above 1024");
+  });
+
+  test.each([
+    { temperature: 0.2 },
+    { top_p: 0.9 },
+    { tool_choice: "required" },
+    { tool_choice: { type: "function", function: { name: "get_weather" } } },
+  ])("rejects thinking with incompatible parameter %j", (override) => {
+    expect(() =>
+      openaiToConverse(
+        req({
+          model: "anthropic.claude-sonnet-4-5",
+          reasoning_effort: "medium",
+          tools: [weatherTool()],
+          ...override,
+        } as Partial<OpenAiRequest>),
+      ),
+    ).toThrow("Claude extended thinking cannot be combined with");
+  });
+
+  test("sends no thinking when continuing a tool-use turn", () => {
+    const { converseBody } = openaiToConverse(
+      req({
+        model: "anthropic.claude-sonnet-4-5",
+        reasoning_effort: "medium",
+        temperature: 0.2,
+        max_completion_tokens: 2000,
+        messages: toolLoop(),
+      }),
+    );
+    expect(converseBody.additionalModelRequestFields).toBeUndefined();
+    expect(converseBody.inferenceConfig).toEqual({
+      maxTokens: 2000,
+      temperature: 0.2,
+    });
+  });
+
+  test("thinks again once the user opens a new turn", () => {
+    const { converseBody } = openaiToConverse(
+      req({
+        model: "anthropic.claude-sonnet-4-5",
+        reasoning_effort: "low",
+        messages: [
+          ...toolLoop(),
+          { role: "assistant", content: "It is sunny." },
+          { role: "user", content: "And tomorrow?" },
+        ] as OpenAiRequest["messages"],
+      }),
+    );
+    expect(converseBody.additionalModelRequestFields).toEqual({
+      thinking: { type: "enabled", budget_tokens: 1024 },
+    });
+  });
+});
+
+describe("Bedrock reasoning translation — reasoning_effort models", () => {
+  test.each([
+    ["openai.gpt-oss-20b-1:0", "low"],
+    ["us-gov.openai.gpt-oss-120b-1:0", "high"],
+    ["openai.gpt-oss-safeguard-120b", "medium"],
+    ["us.zai.glm-5.3", "xhigh"],
+    ["global.zai.glm-5.4", "max"],
+  ] as const)("passes %s/%s as reasoning_effort", (model, effort) => {
+    expect(
+      openaiToConverse(req({ model, reasoning_effort: effort })).converseBody
+        .additionalModelRequestFields,
+    ).toEqual({ reasoning_effort: effort });
+  });
+
+  test.each([
+    ["openai.gpt-oss-20b-1:0", "xhigh", "must be low, medium, or high"],
+    ["global.zai.glm-5.4", "medium", "must be low, high, or max"],
+  ] as const)("rejects %s/%s", (model, effort, message) => {
+    expect(() =>
+      openaiToConverse(req({ model, reasoning_effort: effort })),
+    ).toThrow(message);
+  });
+});
+
+function weatherTool() {
+  return {
+    type: "function" as const,
+    function: { name: "get_weather", parameters: { type: "object" } },
+  };
+}
+
+function toolLoop(): OpenAiRequest["messages"] {
+  return [
+    { role: "user", content: "Weather in Paris?" },
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: "call_1",
+          type: "function",
+          function: { name: "get_weather", arguments: '{"city":"Paris"}' },
+        },
+      ],
+    },
+    { role: "tool", tool_call_id: "call_1", content: "20C, sunny" },
+  ] as OpenAiRequest["messages"];
+}

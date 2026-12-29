@@ -25,6 +25,8 @@ import { adminPermissionsSeed, sessionSeed } from "@/mocks/data/auth";
 import { AGENT_ID, SYNTHETIC_SCHEDULES } from "@/mocks/data/scheduled-runs";
 import { AgentSchedulesSection } from "./agent-schedules-section";
 
+vi.mock("@/lib/organization.query");
+
 vi.mock("sonner");
 const origin = "http://localhost:9000";
 const server = setupServer();

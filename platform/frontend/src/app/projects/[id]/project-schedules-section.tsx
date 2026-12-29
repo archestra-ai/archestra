@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { runHref } from "@/app/projects/[id]/schedules/[triggerId]/run-row.utils";
+import { ButtonWithTooltip } from "@/components/button-with-tooltip";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { KebabItem } from "@/components/kebab-item";
+import { LabelTags } from "@/components/label-tags";
 import { ScheduleDialog } from "@/components/scheduled-tasks/schedule-dialog";
 import { useResolveRunChat } from "@/components/scheduled-tasks/use-resolve-run-chat";
 import { useStartScheduleRun } from "@/components/scheduled-tasks/use-start-schedule-run";
@@ -28,6 +31,7 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useDialogUrlParam } from "@/lib/hooks/use-dialog-url-param";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type ScheduleTrigger,
@@ -238,6 +242,8 @@ function ScheduleRow({
   const { resolve, isResolving } = useResolveRunChat();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const paused = !schedule.enabled;
+  // Managed as code: its edit, pause and delete are locked; Run now is not.
+  const lockedReason = useIacManagedLockReason(schedule.labels);
   const cadence = `${formatCronSchedule(schedule.cronExpression)} · ${schedule.timezone}`;
   const { data: runs, isPending: loadingRuns } = useScheduleTriggerRuns(
     schedule.id,
@@ -266,12 +272,15 @@ function ScheduleRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span
-              className="truncate text-sm font-medium"
-              title={schedule.name}
-            >
-              {schedule.name}
-            </span>
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="truncate text-sm font-medium"
+                title={schedule.name}
+              >
+                {schedule.name}
+              </span>
+              <LabelTags labels={schedule.labels ?? []} />
+            </div>
             <Badge size="xs" variant="outline" className="shrink-0">
               {paused ? "Paused" : "Active"}
             </Badge>
@@ -298,20 +307,27 @@ function ScheduleRow({
           Runs
         </Button>
         {canEdit && (
-          <Button
+          <ButtonWithTooltip
             variant="ghost"
             size="xs"
+            disabled={!!lockedReason}
+            disabledText={lockedReason}
             onClick={() => onEdit(schedule)}
             aria-label={`Edit ${schedule.name}`}
           >
             Edit
-          </Button>
+          </ButtonWithTooltip>
         )}
         {canEdit && (
-          <Button
+          <ButtonWithTooltip
             variant="ghost"
             size="xs"
-            disabled={enableSchedule.isPending || disableSchedule.isPending}
+            disabledText={lockedReason}
+            disabled={
+              !!lockedReason ||
+              enableSchedule.isPending ||
+              disableSchedule.isPending
+            }
             onClick={() =>
               (paused ? enableSchedule : disableSchedule).mutate(schedule.id)
             }
@@ -323,7 +339,7 @@ function ScheduleRow({
               <Pause className="size-3.5" />
             )}
             <span>{paused ? "Resume" : "Pause"}</span>
-          </Button>
+          </ButtonWithTooltip>
         )}
         <div className="ml-auto" />
         <DropdownMenu>
@@ -355,14 +371,14 @@ function ScheduleRow({
               )}
             </DropdownMenuItem>
             {canDelete && (
-              <DropdownMenuItem
+              <KebabItem
                 variant="destructive"
-                disabled={deleteSchedule.isPending}
+                icon={<Trash2 className="h-4 w-4" />}
+                label="Delete schedule"
+                reason={lockedReason}
+                isBusy={deleteSchedule.isPending}
                 onSelect={() => setDeleteOpen(true)}
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete schedule
-              </DropdownMenuItem>
+              />
             )}
           </DropdownMenuContent>
         </DropdownMenu>

@@ -82,6 +82,13 @@ const agentRunsTable = pgTable(
       () => serviceAccountTokensTable.id,
       { onDelete: "set null" },
     ),
+    /**
+     * The `client_id` of the OAuth application whose client-credentials token
+     * started the run, which then acts as the service account in `actorId`.
+     * The run stops when that application may no longer use the agent. Not a
+     * foreign key: a deleted application must still be recognised as gone.
+     */
+    oauthClientId: text("oauth_client_id"),
     /** Optional channel callback for a detached run's terminal result. */
     completionTarget:
       jsonb("completion_target").$type<AgentRunCompletionTarget>(),

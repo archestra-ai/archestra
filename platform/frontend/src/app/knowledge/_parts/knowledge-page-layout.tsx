@@ -44,6 +44,7 @@ export function KnowledgePageLayout({
           </span>
         }
         documentTitle={title}
+        tabs={KNOWLEDGE_TABS}
         description={description}
         actionButton={
           <div className="flex items-center gap-2">
@@ -70,3 +71,11 @@ export function KnowledgePageLayout({
     </LoadingWrapper>
   );
 }
+
+// One sidebar row ("Knowledge Base") opens these three pages. They share one
+// permission (`knowledgeSource:read`), so every reader sees every tab.
+const KNOWLEDGE_TABS = [
+  { label: "Knowledge Bases", href: "/knowledge/knowledge-bases" },
+  { label: "Connectors", href: "/knowledge/connectors" },
+  { label: "Files", href: "/knowledge/files" },
+];

@@ -1,4 +1,4 @@
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import logger from "@/logging";
 import { A2APushNotificationConfigModel } from "@/models";
 import {
@@ -111,7 +111,7 @@ class A2APushNotificationService {
       return;
     }
 
-    const dispatcher: UndiciAgent = pinned.dispatcher;
+    const dispatcher: Dispatcher = pinned.dispatcher;
     try {
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         try {

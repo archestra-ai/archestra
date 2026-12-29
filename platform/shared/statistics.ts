@@ -89,7 +89,11 @@ export function getStatisticsBucketIntervalMinutes(
 
     if (durationMinutes <= 2 * MINUTES_PER_HOUR) return 5;
     if (durationMinutes <= 48 * MINUTES_PER_HOUR) return MINUTES_PER_HOUR;
-    if (durationMinutes <= 30 * MINUTES_PER_DAY) return MINUTES_PER_DAY;
+    // Up to a whole calendar month (plus a daylight-saving hour) stays
+    // daily, so a month-to-date range keeps one point per day on its 31st.
+    if (durationMinutes <= 31 * MINUTES_PER_DAY + MINUTES_PER_HOUR) {
+      return MINUTES_PER_DAY;
+    }
     return MINUTES_PER_WEEK;
   }
 

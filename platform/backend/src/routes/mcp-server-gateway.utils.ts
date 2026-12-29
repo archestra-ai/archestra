@@ -31,11 +31,17 @@ type McpListTool = ListToolsResult["tools"][number];
  * gate are enforced by the route before here.
  */
 export function createServerScopedServer(params: {
+  /** The deployment the connection reaches. */
   mcpServerId: string;
+  /**
+   * The install it belongs to: `mcpServerId` itself, or the install whose
+   * environment replica `mcpServerId` is.
+   */
+  installId: string;
   catalogId: string;
   caller: GatedCaller;
 }): { server: McpServer } {
-  const { mcpServerId, catalogId, caller } = params;
+  const { mcpServerId, installId, catalogId, caller } = params;
   const mcpServer = new McpServer(
     {
       name: `archestra-mcp-server-${mcpServerId}`,
@@ -57,9 +63,9 @@ export function createServerScopedServer(params: {
     // its tools the way that installation does.
     const ownDescriptions = (
       await McpServerToolDescriptionModel.findForPairs(
-        tools.map((tool) => ({ mcpServerId, toolId: tool.id })),
+        tools.map((tool) => ({ mcpServerId: installId, toolId: tool.id })),
       )
-    ).get(mcpServerId);
+    ).get(installId);
     const listed: McpListTool[] = tools.map((tool) => {
       const meta = tool.meta as {
         annotations?: McpListTool["annotations"];

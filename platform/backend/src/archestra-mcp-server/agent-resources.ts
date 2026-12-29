@@ -46,6 +46,10 @@ import {
   syncAgentNetworkRuntimes,
 } from "@/services/agent-network-policy";
 import {
+  type AgentRuntimePlacementFields,
+  assertCanWriteAgentRuntimePlacement,
+} from "@/services/agent-runtime-placement";
+import {
   agentPairToCheck,
   assertAgentConnectionModels,
   assertAgentModelSelectionAvailable,
@@ -414,6 +418,8 @@ export async function handleCreateResource<
     subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput;
     networkPolicy?: NetworkPolicyInput;
+    runtimeNamespace?: string | null;
+    runtimePlacement?: string | null;
     llmApiKeyId?: string;
     modelId?: string;
   },
@@ -507,6 +513,10 @@ export async function handleCreateResource<
         existing: null,
       });
     }
+    Object.assign(
+      createParams,
+      await resolveRuntimePlacementForWrite({ context, args, existing: null }),
+    );
 
     // A template-backed agent starts with what the catalog card would give
     // it: a coding-agent prompt and dynamic tool access.
@@ -846,6 +856,8 @@ export async function handleEditResource<
     subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput | null;
     networkPolicy?: NetworkPolicyInput | null;
+    runtimeNamespace?: string | null;
+    runtimePlacement?: string | null;
     llmApiKeyId?: string | null;
     modelId?: string | null;
   },
@@ -986,6 +998,14 @@ export async function handleEditResource<
         existing: existingAgent.networkPolicy,
       });
     }
+    Object.assign(
+      updateData,
+      await resolveRuntimePlacementForWrite({
+        context,
+        args,
+        existing: existingAgent,
+      }),
+    );
 
     if (expectedType === "agent" || expectedType === "mcp_gateway") {
       if (expectedType === "agent" && args.systemPrompt !== undefined) {
@@ -1133,6 +1153,39 @@ async function resolveNetworkPolicyForWrite(params: {
     after: policy,
   });
   return policy;
+}
+
+/**
+ * Check an agent's own namespace and node pool the way the agents REST routes
+ * do, and return only the fields the call sent.
+ */
+async function resolveRuntimePlacementForWrite(params: {
+  context: ArchestraContext;
+  args: AgentRuntimePlacementFields;
+  existing: AgentRuntimePlacementFields | null;
+}): Promise<AgentRuntimePlacementFields> {
+  const { context, args, existing } = params;
+  const fields: AgentRuntimePlacementFields = {};
+  if (args.runtimeNamespace !== undefined) {
+    fields.runtimeNamespace = args.runtimeNamespace;
+  }
+  if (args.runtimePlacement !== undefined) {
+    fields.runtimePlacement = args.runtimePlacement;
+  }
+  if (Object.keys(fields).length === 0) return fields;
+  if (!context.userId || !context.organizationId) {
+    throw new ApiError(
+      403,
+      "User and organization context are required to set a namespace or node pool.",
+    );
+  }
+  await assertCanWriteAgentRuntimePlacement({
+    userId: context.userId,
+    organizationId: context.organizationId,
+    before: existing,
+    after: fields,
+  });
+  return fields;
 }
 
 /**

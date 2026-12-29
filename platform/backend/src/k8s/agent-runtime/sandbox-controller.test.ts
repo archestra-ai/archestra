@@ -296,6 +296,7 @@ test.each([
       resources: { cpuRequest: "500m", memoryRequest: "1Gi" },
       tier: null,
       warmTiers: [],
+      egress: null,
       env: {},
       secretEnv: {},
       inputFileCount: 0,
@@ -354,6 +355,10 @@ test("keeps the terminating-sandbox marker after a deletion timeout so a later l
       http.delete(
         `${origin}/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes/workspace`,
         () => HttpResponse.json({}, { status: 200 }),
+      ),
+      // No pod of the workspace is left waiting on an image pull.
+      http.get(`${origin}/api/v1/namespaces/test/pods`, () =>
+        HttpResponse.json({ items: [] }),
       ),
       http.delete(`${origin}/api/v1/namespaces/test/secrets/:name`, () =>
         HttpResponse.json({ code: 404 }, { status: 404 }),
@@ -445,6 +450,7 @@ test("keeps the terminating-sandbox marker after a deletion timeout so a later l
       resources: { cpuRequest: "500m", memoryRequest: "1Gi" },
       tier: null,
       warmTiers: [],
+      egress: null,
       env: {},
       secretEnv: {},
       inputFileCount: 0,
@@ -570,6 +576,7 @@ test("continuation replaces the retained pod's platform policy with configured D
         resources: null,
         tier: null,
         warmTiers: [],
+        egress: null,
         env: {},
         secretEnv: {},
         inputFileCount: 0,

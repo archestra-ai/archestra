@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   type S3ClientConfig,
@@ -10,7 +11,11 @@ import type {
   S3BlobProviderConfig,
   S3BlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, describeBlobProviderError } from "./blob-provider";
+import {
+  type BlobObject,
+  BlobProvider,
+  describeBlobProviderError,
+} from "./blob-provider";
 
 /**
  * An Amazon S3 bucket, or any S3-compatible store (MinIO, Cloudflare R2, Ceph,
@@ -80,10 +85,21 @@ export class S3BlobProvider extends BlobProvider {
     return describeBlobProviderError(error);
   }
 
+  protected isAlreadyExists(error: unknown): boolean {
+    const e = error as {
+      name?: string;
+      $metadata?: { httpStatusCode?: number };
+    } | null;
+    return (
+      e?.name === "PreconditionFailed" || e?.$metadata?.httpStatusCode === 412
+    );
+  }
+
   protected async putObject(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
+    ifAbsent: boolean;
   }): Promise<void> {
     await this.client.send(
       new PutObjectCommand({
@@ -91,8 +107,35 @@ export class S3BlobProvider extends BlobProvider {
         Key: params.key,
         Body: params.body,
         ContentType: params.contentType,
+        ...(params.ifAbsent ? { IfNoneMatch: "*" } : {}),
       }),
     );
+  }
+
+  protected async listObjects(prefix: string): Promise<BlobObject[]> {
+    const objects: BlobObject[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          Delimiter: "/",
+          ContinuationToken: token,
+        }),
+      );
+      for (const object of page.Contents ?? []) {
+        // An object at the prefix itself is a folder marker, not a file.
+        if (!object.Key || object.Key === prefix) continue;
+        objects.push({
+          key: object.Key,
+          size: object.Size ?? 0,
+          modifiedAt: object.LastModified ?? new Date(0),
+        });
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return objects;
   }
 
   protected async getObject(key: string): Promise<Buffer> {

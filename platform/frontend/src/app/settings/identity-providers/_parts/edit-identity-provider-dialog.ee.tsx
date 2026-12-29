@@ -81,57 +81,7 @@ export function EditIdentityProviderDialog({
 
   useEffect(() => {
     if (provider) {
-      const isSaml = !!provider.samlConfig;
-      form.reset({
-        providerId: provider.providerId,
-        issuer: provider.issuer,
-        ssoLoginEnabled: provider.ssoLoginEnabled ?? true,
-        domain: provider.domain,
-        providerType: isSaml ? "saml" : "oidc",
-        roleMapping: {
-          rules: [],
-          ...provider.roleMapping,
-        },
-        ...(provider.teamSyncConfig && {
-          teamSyncConfig: provider.teamSyncConfig,
-        }),
-        ...(isSaml
-          ? {
-              samlConfig: provider.samlConfig || {
-                issuer: "",
-                entryPoint: "",
-                cert: "",
-                callbackUrl: "",
-                spMetadata: {},
-                idpMetadata: {},
-                mapping: {
-                  id: "",
-                  email: "email",
-                  name: "",
-                  firstName: "firstName",
-                  lastName: "lastName",
-                },
-              },
-            }
-          : {
-              oidcConfig: {
-                issuer: "",
-                pkce: true,
-                enableRpInitiatedLogout: true,
-                clientId: "",
-                clientSecret: "",
-                discoveryEndpoint: "",
-                scopes: ["openid", "email", "profile"],
-                mapping: {
-                  id: "sub",
-                  email: "email",
-                  name: "name",
-                },
-                overrideUserInfo: true,
-                ...provider.oidcConfig,
-              },
-            }),
-      });
+      form.reset(savedIdentityProviderValues(provider));
     }
   }, [provider, form]);
 
@@ -257,4 +207,61 @@ export function EditIdentityProviderDialog({
       />
     </>
   );
+}
+
+/** The form's values for a saved provider; secrets come back empty. */
+export function savedIdentityProviderValues(
+  provider: NonNullable<ReturnType<typeof useIdentityProvider>["data"]>,
+): IdentityProviderFormValues {
+  const isSaml = !!provider.samlConfig;
+  return {
+    providerId: provider.providerId,
+    issuer: provider.issuer,
+    ssoLoginEnabled: provider.ssoLoginEnabled ?? true,
+    domain: provider.domain,
+    providerType: isSaml ? "saml" : "oidc",
+    roleMapping: {
+      rules: [],
+      ...provider.roleMapping,
+    },
+    ...(provider.teamSyncConfig && {
+      teamSyncConfig: provider.teamSyncConfig,
+    }),
+    ...(isSaml
+      ? {
+          samlConfig: provider.samlConfig || {
+            issuer: "",
+            entryPoint: "",
+            cert: "",
+            callbackUrl: "",
+            spMetadata: {},
+            idpMetadata: {},
+            mapping: {
+              id: "",
+              email: "email",
+              name: "",
+              firstName: "firstName",
+              lastName: "lastName",
+            },
+          },
+        }
+      : {
+          oidcConfig: {
+            issuer: "",
+            pkce: true,
+            enableRpInitiatedLogout: true,
+            clientId: "",
+            clientSecret: "",
+            discoveryEndpoint: "",
+            scopes: ["openid", "email", "profile"],
+            mapping: {
+              id: "sub",
+              email: "email",
+              name: "name",
+            },
+            overrideUserInfo: true,
+            ...provider.oidcConfig,
+          },
+        }),
+  };
 }

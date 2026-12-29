@@ -222,7 +222,7 @@ export function buildEmbeddingInteraction(params: {
 
 // ===== Internal helpers =====
 
-async function calculateKbCost(params: {
+export async function calculateKbCost(params: {
   reportedCost: number | undefined;
   model: string;
   provider: SupportedProvider;
@@ -230,6 +230,8 @@ async function calculateKbCost(params: {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The part of `cacheWriteTokens` written at the 1-hour TTL, priced as such. */
+  cacheWrite1hTokens?: number;
 }): Promise<number | undefined> {
   if (params.reportedCost !== undefined) {
     return params.reportedCost;
@@ -243,6 +245,7 @@ async function calculateKbCost(params: {
       {
         readTokens: params.cacheReadTokens,
         writeTokens: params.cacheWriteTokens,
+        write1hTokens: params.cacheWrite1hTokens,
       },
     );
   } catch (error) {

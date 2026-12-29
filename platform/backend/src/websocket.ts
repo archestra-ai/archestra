@@ -12,7 +12,6 @@ import {
   type OpenAppaValidationProgressMessage,
   type ServerWebSocketMessage,
 } from "@archestra/shared";
-import type * as k8s from "@kubernetes/client-node";
 import type { RawData, WebSocket, WebSocketServer } from "ws";
 import { WebSocket as WS, WebSocketServer as WSS } from "ws";
 import { z } from "zod";
@@ -23,6 +22,10 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import { BrowserStreamSocketClientContext } from "@/features/browser-stream/websocket/browser-stream.websocket";
 import McpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import type {
+  ExecSession,
+  ExecStatus,
+} from "@/k8s/mcp-server-runtime/workload";
 import logger from "@/logging";
 import {
   AgentRunModel,
@@ -79,6 +82,11 @@ import type { AgentRunRecord } from "@/types";
 /** `/v1/unified-model/realtime`, the legacy `/v1/model-router/realtime`, and `/v1/openai/realtime`, with or without an agent id. */
 const REALTIME_UPGRADE_PATH =
   /^\/v1\/(?:unified-model|model-router|openai)(?:\/[0-9a-f-]{36})?\/realtime$/i;
+/** The agent bridge's host and run channels (`services/agent-bridge`). */
+const AGENT_BRIDGE_UPGRADE_PREFIX = "/api/agent-bridge/";
+/** Gemini Live API sessions, at the path the Gemini SDKs open. */
+const GEMINI_LIVE_UPGRADE_PATH =
+  /^\/v1\/gemini(?:\/[0-9a-f-]{36})?\/ws\/google\.ai\.generativelanguage\.v1(?:alpha|beta)\.GenerativeService\.BidiGenerateContent$/i;
 
 interface McpLogsSubscription {
   serverId: string;
@@ -116,12 +124,7 @@ interface McpExecSubscription {
   stdin: PassThrough;
   stdout: PassThrough;
   stderr: PassThrough;
-  k8sWs: {
-    readyState: number;
-    close: () => void;
-    on: (event: string, listener: (...args: unknown[]) => void) => void;
-    send: (data: Buffer | string) => void;
-  };
+  session: ExecSession;
   /** Ends the demand an open shell holds on a local server's pod. */
   endDemand?: () => void;
 }
@@ -396,6 +399,28 @@ export class WebSocketService {
             handleRealtimeUpgrade(request, socket, head),
           (error) => {
             logger.error({ error }, "Realtime proxy failed to load");
+            socket.destroy();
+          },
+        );
+        return;
+      }
+      if (GEMINI_LIVE_UPGRADE_PATH.test(pathname)) {
+        import("@/routes/proxy/realtime/gemini-live-proxy").then(
+          ({ handleGeminiLiveUpgrade }) =>
+            handleGeminiLiveUpgrade(request, socket, head),
+          (error) => {
+            logger.error({ error }, "Gemini Live proxy failed to load");
+            socket.destroy();
+          },
+        );
+        return;
+      }
+      if (pathname.startsWith(AGENT_BRIDGE_UPGRADE_PREFIX)) {
+        // Channels a person's computer opens to run coding harnesses for them.
+        import("@/services/agent-bridge").then(
+          ({ agentBridge }) => agentBridge.handleUpgrade(request, socket, head),
+          (error) => {
+            logger.error({ error }, "Agent bridge failed to load");
             socket.destroy();
           },
         );
@@ -1520,11 +1545,10 @@ export class WebSocketService {
     const stderr = new PassThrough();
 
     // Why a session ended (e.g. `/bin/sh` missing on a distroless image) can
-    // arrive on two different K8s exec channels depending on the container
-    // runtime: the status channel (a V1Status) and/or the output stream (the
-    // OCI runtime's stderr). Capture both so the close event can tell the user
-    // the real reason instead of a bare "Session terminated".
-    let execStatus: k8s.V1Status | undefined;
+    // arrive in two places depending on the container runtime: the session's
+    // status and/or the output stream (the OCI runtime's stderr). Capture both
+    // so the close event can tell the user the real reason instead of a bare
+    // "Session terminated".
     let capturedOutput = "";
     const captureExecOutput = (chunk: string) => {
       if (capturedOutput.length >= EXEC_OUTPUT_CAPTURE_LIMIT) return;
@@ -1535,23 +1559,19 @@ export class WebSocketService {
     };
 
     try {
-      const { k8sWs, podName } =
-        await McpServerRuntimeManager.execIntoMcpServer(
-          serverId,
-          stdin,
-          stdout,
-          stderr,
-          (status) => {
-            execStatus = status;
-          },
-        );
+      const session = await McpServerRuntimeManager.execIntoMcpServer(
+        serverId,
+        stdin,
+        stdout,
+        stderr,
+      );
 
       // The client left or re-opened the shell while the exec was attaching.
       if (opening.signal.aborted) {
         stdin.destroy();
         stdout.destroy();
         stderr.destroy();
-        if (k8sWs.readyState <= 1) k8sWs.close();
+        session.close();
         return;
       }
 
@@ -1560,7 +1580,7 @@ export class WebSocketService {
         stdin,
         stdout,
         stderr,
-        k8sWs,
+        session,
         endDemand:
           mcpServer.serverType === "local"
             ? this.holdMcpExecDemand({
@@ -1573,10 +1593,10 @@ export class WebSocketService {
       const command = McpServerRuntimeManager.getExecCommand(serverId);
       this.sendToClient(ws, {
         type: "mcp_exec_started",
-        payload: { serverId, command, podName },
+        payload: { serverId, command, podName: session.targetName },
       });
 
-      // Bridge K8s stdout/stderr -> client
+      // Bridge the shell's stdout/stderr -> client
       stdout.on("data", (chunk: Buffer) => {
         const data = chunk.toString();
         captureExecOutput(data);
@@ -1599,16 +1619,16 @@ export class WebSocketService {
         }
       });
 
-      // K8s WS close -> notify client
-      // A replaced session's socket closes after the new one has started; it
-      // must not end the new session.
+      // Session close -> notify client
+      // A replaced session closes after the new one has started; it must not
+      // end the new session.
       const ownsSession = () =>
-        this.mcpExecSubscriptions.get(ws)?.k8sWs === k8sWs;
+        this.mcpExecSubscriptions.get(ws)?.session === session;
 
-      k8sWs.on("close", () => {
+      session.onClose((status) => {
         if (!ownsSession()) return;
-        const reason = describeExecFailure(execStatus, capturedOutput);
-        logger.info({ serverId, reason }, "K8s exec WebSocket closed");
+        const reason = describeExecFailure(status, capturedOutput);
+        logger.info({ serverId, reason }, "MCP exec session closed");
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
             type: "mcp_exec_closed",
@@ -1618,8 +1638,8 @@ export class WebSocketService {
         this.unsubscribeMcpExec(ws);
       });
 
-      k8sWs.on("error", (err: unknown) => {
-        logger.error({ err, serverId }, "K8s exec WebSocket error");
+      session.onError((err) => {
+        logger.error({ err, serverId }, "MCP exec session error");
         if (!ownsSession()) return;
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
@@ -1779,13 +1799,7 @@ export class WebSocketService {
     const sub = this.mcpExecSubscriptions.get(ws);
     if (!sub || sub.serverId !== serverId) return;
 
-    const resizeMsg = JSON.stringify({ Width: cols, Height: rows });
-    const resizeBuf = Buffer.alloc(resizeMsg.length + 1);
-    resizeBuf[0] = 4; // SPDY channel 4 = resize
-    resizeBuf.write(resizeMsg, 1);
-    if (sub.k8sWs.readyState <= 1) {
-      sub.k8sWs.send(resizeBuf);
-    }
+    sub.session.resize({ cols, rows });
   }
 
   private unsubscribeMcpExec(ws: WebSocket): void {
@@ -1798,9 +1812,7 @@ export class WebSocketService {
     sub.stdin.destroy();
     sub.stdout.destroy();
     sub.stderr.destroy();
-    if (sub.k8sWs.readyState <= 1) {
-      sub.k8sWs.close();
-    }
+    sub.session.close();
     this.mcpExecSubscriptions.delete(ws);
     logger.info({ serverId: sub.serverId }, "MCP exec client unsubscribed");
   }
@@ -2545,25 +2557,25 @@ const SHELL_START_FAILURE =
   /OCI runtime exec failed|unable to start container process|exec:\s+".*?":.*?(?:no such file|not found)|executable file not found|exec format error/i;
 
 /**
- * Translate a K8s exec session's end into a human-readable reason. Returns
+ * Translate an exec session's end into a human-readable reason. Returns
  * undefined for a clean exit so the UI keeps its generic "Session terminated".
  *
- * The cause can land on either of two exec channels depending on the runtime:
- * the status channel (`status.message`) or the output stream (the OCI error
+ * The cause can land in either of two places depending on the runtime: the
+ * session's status or the output stream (the OCI error
  * written to stderr). The most important case — a distroless MCP image with no
  * `/bin/sh` — shows up as a "no such file"/"failed to start container process"
- * error, which we turn into an actionable hint regardless of which channel
+ * error, which we turn into an actionable hint regardless of which one
  * carried it.
  */
 function describeExecFailure(
-  status: k8s.V1Status | undefined,
+  status: ExecStatus | undefined,
   output: string,
 ): string | undefined {
   if (SHELL_START_FAILURE.test(`${status?.message ?? ""}\n${output}`)) {
     return "No shell found in this container image — it looks like a distroless/minimal image without /bin/sh. Use the Logs or Inspector tabs, or attach a debug container to inspect it.";
   }
 
-  if (status?.status === "Failure") {
+  if (status?.failed) {
     return (
       status.message || status.reason || "Session ended with a failure status."
     );

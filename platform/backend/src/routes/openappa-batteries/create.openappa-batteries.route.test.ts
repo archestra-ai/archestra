@@ -240,6 +240,7 @@ describe("guardrails batteries", () => {
         {
           variable: "APPA_PROVIDER_GITHUB_TOKEN",
           key: "github-token",
+          optional: false,
           source: "binding",
         },
       ],
@@ -488,6 +489,7 @@ describe("guardrails batteries", () => {
             {
               variable: "APPA_PROVIDER_GITHUB_TOKEN",
               key: "github-token",
+              optional: false,
               source: "binding",
               readers: ["github", "github-token"],
             },

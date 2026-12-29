@@ -18,6 +18,7 @@ import {
   isAnyAgentRuntimeBackendDriverEnabled,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
+import { stopRunsOfUnauthorizedOAuthApplications } from "./oauth-application-access";
 import { cleanupAgentRun } from "./pod-run";
 
 /**
@@ -69,7 +70,26 @@ class AgentRunReconciler {
         await this.reconcileWorkspace(workspace);
       const sessions = await AgentRunModel.listOpen();
       const retained = await AgentRunModel.listRetainedForCredentialRefresh();
+      // Before credentials are renewed: a run whose OAuth application lost
+      // the agent is stopped, not kept supplied.
+      const refused = await stopRunsOfUnauthorizedOAuthApplications({
+        open: sessions,
+        retained,
+        cancelTask: async ({ run, statusReason }) => {
+          await this.a2aManager.cancelTask({
+            actor: {
+              kind: run.actorKind,
+              id: run.actorId,
+              organizationId: run.organizationId,
+            },
+            agentId: run.agentId,
+            request: { id: run.taskId },
+            statusReason,
+          });
+        },
+      });
       for (const session of [...sessions, ...retained]) {
+        if (refused.has(session.id)) continue;
         try {
           const reconnect =
             (await resolveAgentRuntimeBackendDriver(

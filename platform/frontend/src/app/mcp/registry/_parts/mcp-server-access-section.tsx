@@ -1,8 +1,8 @@
 "use client";
 
 import { grantsAudience } from "@archestra/shared";
-import { AudienceChip } from "@/components/audience-chip";
-import { ResourcePermissions } from "@/components/resource-permissions";
+import { AudienceChip } from "@/components/kit/access/audience-chip";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { SettingsSection } from "@/components/settings-section";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 
@@ -54,8 +54,6 @@ export function McpServerAccessSection({
         <ResourcePermissions
           resource="mcpRegistry"
           scope={catalogId}
-          embedded
-          standalone
           title={null}
           hideAudience
           memberView={memberView}

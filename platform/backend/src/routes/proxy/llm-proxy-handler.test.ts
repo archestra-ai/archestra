@@ -32,6 +32,7 @@ import {
 } from "@/clients/internal-call";
 import db, { schema } from "@/database";
 import {
+  ConnectionSetupModel,
   InteractionModel,
   LlmProviderApiKeyModel,
   ModelModel,
@@ -39,6 +40,10 @@ import {
   VirtualApiKeyModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import {
+  exchangeArchestraCliToken,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   type AnthropicStubOptions,
@@ -2065,6 +2070,61 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
         billingMode: "subscription",
         inputTokens: 12,
         outputTokens: 10,
+      });
+    });
+
+    test("accepts a CLI exchange token as identity beside a Claude subscription credential", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      const owner = await makeUser();
+      await makeMember(owner.id, testAgent.organizationId);
+      const { setup } = await ConnectionSetupModel.create({
+        organizationId: testAgent.organizationId,
+        userId: owner.id,
+        clientId: "claude-code",
+        platform: "linux",
+        baseUrl: "http://localhost:3000/v1",
+        expiresAt: new Date(Date.now() + 600_000),
+      });
+      const grant = await issueArchestraCliGrantForSetups([setup]);
+      const exchanged = await exchangeArchestraCliToken({
+        clientId: "archestra-cli",
+        subjectToken: grant.access_token,
+        subjectTokenType: "urn:ietf:params:oauth:token-type:access_token",
+        scope: "llm:proxy",
+        tokenEndpointOrigin: "http://localhost:3000",
+      });
+      if (!exchanged.ok) throw new Error(JSON.stringify(exchanged.body));
+
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${testAgent.id}/v1/messages`,
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer sk-ant-oat01-test-subscription",
+          "anthropic-version": "2023-06-01",
+          "anthropic-beta": "oauth-2025-04-20",
+          "x-archestra-virtual-key": `Bearer ${exchanged.body.access_token}`,
+        },
+        payload: {
+          model: "claude-3-5-sonnet-20241022",
+          max_tokens: 64,
+          messages: [{ role: "user", content: "Hello" }],
+          stream: true,
+        },
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        testAgent.id,
+      );
+      expect(interactions).toHaveLength(1);
+      expect(interactions[0]).toMatchObject({
+        userId: owner.id,
+        authMethod: "oauth_user",
+        passthroughVirtualKeyId: null,
+        billingMode: "subscription",
       });
     });
 

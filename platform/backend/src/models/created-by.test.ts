@@ -1,9 +1,9 @@
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { beforeEach, describe, expect, test } from "@/test";
 import A2aRemoteAgentModel from "./a2a-remote-agent";
 import AgentModel from "./agent";
 import CreatedByModel from "./created-by";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
-import KbFileModel from "./kb-file";
 import KnowledgeBaseConnectorModel from "./knowledge-base-connector";
 import LlmOauthClientModel from "./llm-oauth-client";
 import McpOauthClientModel from "./mcp-oauth-client";
@@ -62,7 +62,7 @@ describe("service-account authorship across resource models", () => {
     ).toEqual(expectedCreator());
   });
   test("keeps a knowledge file's uploader without inserting a synthetic user", async () => {
-    const file = await KbFileModel.create({
+    const file = await createKnowledgeFile({
       organizationId,
       directoryId: null,
       filename: "release.md",

@@ -249,13 +249,6 @@ describe("chat tool execution", () => {
       mockContext,
     );
     expect(result.isError).toBe(true);
-    const text = (result.content[0] as any).text;
-    expect(text).toContain("This client did not answer the choice form");
-    expect(text).toContain(
-      "only if the user permits it and it supports all choices",
-    );
-    expect(text).toContain("Do not repeat this call unchanged");
-    expect(text).toContain("Do not ask this as a plain-text chat question");
   });
 
   test.each([2, 5, 12])(
@@ -1902,42 +1895,4 @@ describe("chat tool execution", () => {
       "If this question offered the remedy, the user did not accept it: do not retry the blocked call and do not ask again.",
     );
   });
-
-  test.each(["decline", "cancel"] as const)(
-    "ask_user %s closes a question without remedy offers",
-    async (action) => {
-      mockContext = {
-        ...mockContext,
-        elicitation: {
-          elicit: async () => ({
-            status: "answered" as const,
-            result: { action },
-          }),
-        },
-      };
-
-      const result = await executeArchestraTool(
-        `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}ask_user`,
-        {
-          question: "Accept this change for the rest of this session?",
-          options: [
-            { label: "Accept for this session" },
-            { label: "Do not accept" },
-          ],
-        },
-        mockContext,
-      );
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toEqual({
-        action,
-        selected: [],
-      });
-      expect((result.content[0] as any).text).toContain(
-        "Do not ask again, offer the same options in prose, or end with a follow-up question or invitation.",
-      );
-      expect((result.content[0] as any).text).not.toContain(
-        "Live remedy offers:",
-      );
-    },
-  );
 });

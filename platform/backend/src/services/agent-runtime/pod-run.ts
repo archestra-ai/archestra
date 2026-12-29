@@ -12,6 +12,7 @@ import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { settleFailedA2ATask } from "@/agents/a2a/a2a-task-settlement";
 import { notifyRunStartedWithoutConnection } from "@/agents/task-completion-watcher";
 import config from "@/config";
+import { isTransientObservationError } from "@/k8s/agent-runtime/manager";
 import {
   describeK8sApiError,
   isK8sNotFoundError,
@@ -54,6 +55,7 @@ import {
   continuesAfterInterruption,
 } from "./auto-continue";
 import {
+  type AgentRuntimeBackendDriver,
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
@@ -85,6 +87,7 @@ import {
   resolveRunWorkspaceGiB,
   tierWorkspaceGiB,
 } from "./runtime-tiers";
+import { stalledTurnReason, watchForStalledTurn } from "./stall-watch";
 import { subagentLoadBalancer } from "./subagent-load-balancer";
 import { generateAgentRunTitle } from "./title";
 import { agentRunTranscriptStore } from "./transcript-store";
@@ -162,7 +165,9 @@ async function startAgentRunSession(params: {
     : null;
   const organization = await OrganizationModel.getById(params.organizationId);
   const runtimeScope = backend.resolveRuntimeScope({
+    agentScope: params.runtime.runtimeNamespace,
     environmentScope: environment?.namespace,
+    organizationRuntimeScope: organization?.agentRuntimeNamespace,
     organizationScope: organization?.defaultEnvironmentNamespace,
   });
   const effectiveNetworkPolicy = await resolveEffectiveNetworkPolicy({
@@ -256,6 +261,8 @@ async function startAgentRunSession(params: {
     actor: params.actor,
     organizationId: params.organizationId,
     runtimeScope,
+    environment,
+    organization,
     effectiveNetworkPolicy,
     appName: organization?.appName ?? DEFAULT_APP_NAME,
     task,
@@ -312,6 +319,8 @@ async function startAgentRunSession(params: {
     actorKind: params.actor.kind,
     actorId: params.actor.id,
     actorUserId: params.actor.kind === "user" ? params.actor.id : null,
+    // Only an application's own token: a person's token keeps the run theirs.
+    oauthClientId: params.actor.oauthExecution?.clientId ?? null,
     title: placeholderTitle,
     projectId: params.projectId,
     workloadName: spec.frozenName,
@@ -453,8 +462,11 @@ async function startAgentRunSession(params: {
     // claim until stopping that possibly-running turn has been acknowledged.
     try {
       let suspended = false;
-      if (claimedWorkspace)
+      if (claimedWorkspace) {
         suspended = (await backend.stopRun(session)) === "suspended";
+        if (!suspended)
+          suspended = await suspendStoppedRun({ backend, session });
+      }
       if (workspace) {
         await backend.releaseRun(session);
         if (claimedWorkspace)
@@ -522,6 +534,8 @@ export function resolveAgentRuntime(
     | "runtime"
     | "runtimeSecretId"
     | "networkPolicy"
+    | "runtimeNamespace"
+    | "runtimePlacement"
   >,
 ): ResolvedAgentRuntime | null {
   if (!agent.runtime) {
@@ -547,6 +561,8 @@ export function resolveAgentRuntime(
     environmentId: agent.environmentId,
     secretId: agent.runtimeSecretId,
     agentNetworkPolicy: agent.networkPolicy ?? null,
+    runtimeNamespace: agent.runtimeNamespace ?? null,
+    runtimePlacement: agent.runtimePlacement ?? null,
   };
 }
 
@@ -1012,11 +1028,11 @@ export async function cleanupAgentRun(
   // Stop first: the supervisor publishes the final transcript before acknowledging
   // cancellation. Never stop a newer turn that already claimed this workspace.
   let suspended = false;
-  if (
+  const stopped =
     workspace?.activeTaskId === session.taskId &&
     (task?.state === "TASK_STATE_CANCELED" ||
-      task?.state === "TASK_STATE_FAILED")
-  ) {
+      task?.state === "TASK_STATE_FAILED");
+  if (stopped) {
     suspended =
       (await backend.stopRun(session).catch((error) => {
         if (!isK8sNotFoundError(error)) throw error;
@@ -1045,6 +1061,8 @@ export async function cleanupAgentRun(
     output,
     required: options?.requireTranscript || workspace?.state === "deleting",
   });
+  if (stopped && !suspended && workspace?.state !== "deleting")
+    suspended = await suspendStoppedRun({ backend, session });
   await backend.releaseRun(session, {
     retainInteractiveSession:
       !options?.requireTranscript &&
@@ -1079,10 +1097,14 @@ async function followAgentRun(params: {
 
   try {
     if (params.launchedAt === undefined) {
-      await backend.recoverRun(session);
-      await backend.stageInputs({
+      const inputs = await AgentRunInputModel.findByTaskId(session.taskId);
+      await retryReadoption({
         session,
-        inputs: await AgentRunInputModel.findByTaskId(session.taskId),
+        abortSignal: params.abortSignal,
+        step: async () => {
+          await backend.recoverRun(session);
+          await backend.stageInputs({ session, inputs });
+        },
       });
     }
     await backend.waitUntilRunning({
@@ -1107,10 +1129,38 @@ async function followAgentRun(params: {
         : stopStreaming.signal,
     );
 
-    const completion = await backend.waitForCompletion({
-      session,
-      abortSignal: params.abortSignal,
+    // An agent that hangs writes no result and keeps its pod healthy, so the
+    // wait below would last until the run's maximum duration.
+    const stallWatch = watchForStalledTurn({
+      taskId: session.taskId,
+      timeoutMinutes: config.agentRuntime.stallTimeoutMinutes,
+      lastModelActivityAt: () =>
+        AgentRunModel.findLastModelActivityAt(session.taskId),
+      lastTerminalActivityAt: () => backend.getLastWorkspaceActivity(session),
     });
+    const completion = await backend
+      .waitForCompletion({
+        session,
+        abortSignal: params.abortSignal
+          ? AbortSignal.any([params.abortSignal, stallWatch.signal])
+          : stallWatch.signal,
+      })
+      .finally(() => stallWatch.stop());
+    const stalledMinutes = stallWatch.stalledMinutes();
+    // A result that arrived as the watch fired stands; so does the caller's
+    // own stop. Thrown before the outcome is taken, so teardown below stops
+    // the pod and keeps its files as for any failed turn.
+    if (
+      stalledMinutes !== null &&
+      completion.outcome === "aborted" &&
+      !params.abortSignal?.aborted
+    ) {
+      stopStreaming.abort();
+      throw tagAgentRunFailure(
+        new ApiError(504, stalledTurnReason(stalledMinutes)),
+        agentRunFailure("turn.stalled"),
+      );
+    }
     outcome = completion.outcome;
 
     // Give the tail of the log a moment to arrive before settling: the last
@@ -1219,6 +1269,13 @@ async function followAgentRun(params: {
     // Expiry owns strict final capture. Do not let this best-effort follower
     // close the run and make the reaper skip a failed transcript recovery.
     if (workspace?.state === "deleting") cleanupSucceeded = false;
+    if (
+      cleanupSucceeded &&
+      !suspended &&
+      (outcome !== "succeeded" || params.abortSignal?.aborted)
+    ) {
+      suspended = await suspendStoppedRun({ backend, session });
+    }
     // Keep failed cleanup open so terminal reconciliation can retry it.
     if (cleanupSucceeded)
       await AgentRunModel.close({
@@ -1237,6 +1294,71 @@ async function followAgentRun(params: {
         suspended,
       });
     }
+  }
+}
+
+/**
+ * Reach a run that kept working while no control plane owned it. A command that
+ * times out or loses its connection says nothing about that run, so failing it
+ * here would discard hours of work: try again until the cluster answers. Both
+ * steps are safe to repeat, since the pod's own marker files record what is
+ * already done. A refusal the platform itself raised (an expired workspace, an
+ * interrupted turn) is final.
+ */
+async function retryReadoption(params: {
+  session: AgentRunRecord;
+  abortSignal?: AbortSignal;
+  step: () => Promise<void>;
+}): Promise<void> {
+  const deadline = Date.now() + READOPTION_RETRY_BUDGET_MS;
+  let retryDelayMs = READOPTION_RETRY_BASE_DELAY_MS;
+  for (;;) {
+    try {
+      return await params.step();
+    } catch (error) {
+      if (
+        error instanceof ApiError ||
+        !isTransientObservationError(error) ||
+        params.abortSignal?.aborted ||
+        Date.now() + retryDelayMs > deadline
+      )
+        throw error;
+      logger.warn(
+        {
+          error,
+          sessionId: params.session.id,
+          taskId: params.session.taskId,
+          retryDelayMs,
+        },
+        "Could not reach a re-adopted Agent Runtime run; retrying",
+      );
+      await delayMs(retryDelayMs, params.abortSignal);
+      if (params.abortSignal?.aborted) throw error;
+      retryDelayMs = Math.min(retryDelayMs * 2, READOPTION_RETRY_MAX_DELAY_MS);
+    }
+  }
+}
+
+/**
+ * Stop the pod of a run whose turn failed or was stopped, after its
+ * transcript is saved. Nothing runs in it any more, yet until the idle stop
+ * it keeps the run's CPU and memory reserved, and the next run can find no
+ * node with room. The workspace volume stays: continuing the run starts a
+ * pod on it again.
+ */
+async function suspendStoppedRun(params: {
+  backend: AgentRuntimeBackendDriver;
+  session: AgentRunRecord;
+}): Promise<boolean> {
+  try {
+    await params.backend.suspendWorkspace(params.session);
+    return true;
+  } catch (error) {
+    logger.warn(
+      { error, sessionId: params.session.id, taskId: params.session.taskId },
+      "Could not stop the pod of a failed or stopped Agent run; the idle stop will",
+    );
+    return false;
   }
 }
 
@@ -1461,6 +1583,10 @@ export function extractFinalAnswer(transcript: string): string {
 }
 
 const LOG_DRAIN_GRACE_MS = 2_000;
+// Long enough for a node or API server under load to answer again.
+const READOPTION_RETRY_BUDGET_MS = 10 * 60_000;
+const READOPTION_RETRY_BASE_DELAY_MS = 1_000;
+const READOPTION_RETRY_MAX_DELAY_MS = 30_000;
 // A retained PVC may need attachment to a temporary recovery Pod first.
 const OUTPUT_SNAPSHOT_TIMEOUT_MS = 120_000;
 

@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 
+import { ResponseFormatSchema } from "../openai/api";
 import { MessageParamSchema, ToolCallSchema } from "./messages";
 import { ToolChoiceOptionSchema, ToolSchema } from "./tools";
 
@@ -67,6 +68,9 @@ export const ChatCompletionRequestSchema = z
     messages: z.array(MessageParamSchema),
     tools: z.array(ToolSchema).optional(),
     tool_choice: ToolChoiceOptionSchema.optional(),
+    // Structured output (`json_schema` is enforced by vLLM's guided decoding).
+    // Declared for the same reason as `chat_template_kwargs` below.
+    response_format: ResponseFormatSchema.optional(),
     temperature: z.number().nullable().optional(),
     max_tokens: z.number().nullable().optional(),
     stream: z.boolean().nullable().optional(),

@@ -34,6 +34,7 @@ import type {
   TrustedImageRegistries,
 } from "@/types";
 import modelsTable from "./model";
+import modelPoolsTable from "./model-pool";
 
 const organizationsTable = pgTable("organization", {
   id: text("id").primaryKey(),
@@ -110,6 +111,17 @@ const organizationsTable = pgTable("organization", {
     .default(true),
 
   /**
+   * The blob provider new uploaded files are written to; null keeps them in
+   * the database. Files already stored stay where they were written.
+   * FK to blob_providers(id) ON DELETE NO ACTION — enforced by migration only
+   * (Drizzle .references() would be circular: blob_providers → organization).
+   * A selected provider is moved first, never silently dropped; NO ACTION is
+   * checked at the end of the statement, so deleting the organization, which
+   * cascades to its providers, still works.
+   */
+  fileStorageBlobProviderId: uuid("file_storage_blob_provider_id"),
+
+  /**
    * Lets LLM proxy requests run without an Archestra platform credential: a
    * raw provider key alone is accepted, and catch-all provider routes forward
    * anonymous requests. Off by default, so every request must present a
@@ -128,6 +140,15 @@ const organizationsTable = pgTable("organization", {
    * but not its bytes.
    */
   keepMediaInLogs: boolean("keep_media_in_logs").notNull().default(false),
+
+  /**
+   * Whether the LLM proxy refuses requests to a model with no price, the ones
+   * it would otherwise charge at the default estimate. Off by default, so an
+   * unpriced model is still served and charged at that estimate.
+   */
+  blockUnpricedModels: boolean("block_unpriced_models")
+    .notNull()
+    .default(false),
 
   /**
    * @deprecated No longer consulted. Dynamic tool access is now gated solely
@@ -225,6 +246,17 @@ const organizationsTable = pgTable("organization", {
    * FK to auto_routers(id) ON DELETE SET NULL — enforced by migration only (same circular issue).
    */
   defaultAutoRouterId: uuid("default_auto_router_id"),
+
+  /**
+   * The model pool the organization default runs on. `defaultModelId` and
+   * `defaultLlmApiKeyId` then hold one of its members, for everything that
+   * needs a single model; calls on the default fail over across the pool.
+   * Never set together with `defaultAutoRouterId`.
+   */
+  defaultModelPoolId: uuid("default_model_pool_id").references(
+    () => modelPoolsTable.id,
+    { onDelete: "set null" },
+  ),
 
   /** Auto routers route sessions. Off: each runs on its normal tier. */
   autoRoutingEnabled: boolean("auto_routing_enabled").notNull().default(false),
@@ -445,10 +477,9 @@ const organizationsTable = pgTable("organization", {
     .notNull()
     .default(true),
   /**
-   * BETA, read only where ARCHESTRA_CONNECT_APP_ENABLED is "true": the
-   * Connect page offers the `archestra` app (desktop app, tray icon,
-   * `archestra connect`). False keeps the per-agent bash and PowerShell
-   * installers only.
+   * Unused: the Connect page always offers the `archestra` app now. The
+   * column stays until a later migration drops it; the API neither reads nor
+   * writes it.
    */
   connectionAppEnabled: boolean("connection_app_enabled")
     .notNull()
@@ -513,6 +544,23 @@ const organizationsTable = pgTable("organization", {
    * for the default scope.
    */
   defaultEnvironmentNamespace: text("default_environment_namespace"),
+
+  /**
+   * Where Agent Runtime pods run when neither the agent nor its environment
+   * says: a namespace that keeps runs apart from MCP servers, a node pool
+   * (a node placement the deployment declares), and a node pool for
+   * privileged runs, which falls back to the first. NULL keeps the
+   * environment's namespace and the cluster's default scheduling.
+   */
+  agentRuntimeNamespace: text("agent_runtime_namespace"),
+  agentRuntimePlacement: text("agent_runtime_placement"),
+  agentRuntimePrivilegedPlacement: text("agent_runtime_privileged_placement"),
+
+  /**
+   * The node pool self-hosted MCP server pods run on when their environment
+   * names none. NULL keeps the platform pod's scheduling.
+   */
+  mcpServerPlacement: text("mcp_server_placement"),
 
   /**
    * Optional human-readable description of the implicit "default" environment,

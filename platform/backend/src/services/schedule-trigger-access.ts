@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import logger from "@/logging";
 import {
   ProjectAccessModel,
@@ -15,8 +16,26 @@ import { ResourcePermissions } from "./resource-permissions";
 /**
  * The single authorization gate for one schedule trigger, shared by the REST
  * routes and the built-in MCP tools so the two surfaces cannot drift apart.
+ * Editing (update covers pause and resume) or deleting a schedule managed as
+ * code is refused here too; reading and running it are not.
  */
 export async function findAccessibleScheduleTriggerOrThrow(params: {
+  id: string;
+  userId: string;
+  organizationId: string;
+  access: ScheduleTriggerAccess;
+}): Promise<ScheduleTrigger> {
+  const trigger = await authorizeScheduleTrigger(params);
+  if (params.access === "update" || params.access === "delete")
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "schedule",
+      ids: [trigger.id],
+    });
+  return trigger;
+}
+
+async function authorizeScheduleTrigger(params: {
   id: string;
   userId: string;
   organizationId: string;

@@ -35,7 +35,7 @@ get_digest() {
 mapfile -t candidates < <(
   { echo "$SOURCE_VERSION"
     if [ "${SEARCH_DEPTH:-0}" -gt 0 ]; then
-      git rev-list --first-parent --max-count="$SEARCH_DEPTH" HEAD~1 2>/dev/null || true
+      git rev-list --first-parent --max-count="$SEARCH_DEPTH" "$SOURCE_VERSION" 2>/dev/null || true
     fi
   } | awk '!seen[$0]++'
 )
@@ -113,6 +113,13 @@ if ((age_seconds < 0 || age_seconds > MAX_AGE_DAYS * 86400)); then
   exit 0
 fi
 
+# Never carry an unsigned or substituted tag into a new queue revision.
+if ! PREVIOUS_SHA="$source" SOURCE_DIGEST="$source_digest" \
+  python3 "$(dirname "${BASH_SOURCE[0]}")/staging-images.py" verify-reuse; then
+  echo "Cannot verify previous image provenance; building $IMAGE normally."
+  exit 0
+fi
+
 if ! docker buildx imagetools create --tag "$target_image" "${IMAGE}@${source_digest}"; then
   echo "Could not retag source image; building $IMAGE normally."
   exit 0
@@ -125,3 +132,4 @@ fi
 
 echo "Reused $IMAGE digest $source_digest for $VERSION."
 echo "reused=true" >> "$GITHUB_OUTPUT"
+echo "digest=$source_digest" >> "$GITHUB_OUTPUT"

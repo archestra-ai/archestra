@@ -13,6 +13,17 @@ export const BatteryCredentialRequestSchema = z.object({
         benefit: z.string().nullable(),
         setup: z.array(z.string()),
         credentials: z.array(z.string()),
+        // Absent in cards that older chats hold.
+        optionalCredentials: z
+          .array(z.string())
+          .default([])
+          .describe("The credentials that the battery also works without."),
+        principalCredentials: z
+          .array(z.string())
+          .default([])
+          .describe(
+            "What each person supplies by connecting their own account to the server. No key is bound to these.",
+          ),
       }),
     )
     .min(1),

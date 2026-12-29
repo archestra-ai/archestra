@@ -5,6 +5,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import {
@@ -17,6 +18,11 @@ import {
   UserModel,
   VirtualApiKeyModel,
 } from "@/models";
+import {
+  approveDelegation,
+  revokeDelegation,
+  setOnBehalfOf,
+} from "@/services/service-account-delegation";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { encodeXaiSubscriptionCredential } from "@/services/xai-subscription-credentials";
 import { accessGrants, afterEach, describe, expect, test } from "@/test";
@@ -476,6 +482,85 @@ describe("validateVirtualApiKey", () => {
       }),
     ).rejects.toThrow(/per-user/);
   });
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  test("per-user provider: a service account's run key carries a person's own credential only while their approved delegation covers the agent", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const person = await makeUser();
+    await makeMember(person.id, org.id);
+    const admin = await makeUser();
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id, access: "org" });
+    const otherAgent = await makeAgent({
+      organizationId: org.id,
+      access: "org",
+    });
+    const account = await makeServiceAccount(org.id);
+    const secret = await makeSecret({
+      secret: { apiKey: "gho_person" },
+    });
+    const copilot = await makeLlmProviderApiKey(org.id, secret.id, {
+      provider: "github-copilot",
+      userId: person.id,
+    });
+    // As an Agent Runtime run of the service account creates it.
+    const { value } = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "agent-run-delegated",
+      scope: "personal",
+      authorId: serviceAccountUserId(account.id),
+      providerApiKeys: [
+        { provider: "github-copilot", providerApiKeyId: copilot.id },
+      ],
+    });
+    const validate = (agentId: string | undefined) =>
+      validateVirtualApiKey({
+        tokenValue: value,
+        expectedProvider: "github-copilot",
+        expectedOrganizationId: org.id,
+        agentId,
+        agentAccessDecided: true,
+      });
+    const refused = {
+      statusCode: 403,
+      message: expect.stringContaining("per-user"),
+    };
+
+    await setOnBehalfOf({
+      caller: { userId: admin.id, organizationId: org.id },
+      serviceAccountId: account.id,
+      input: { userId: person.id, agentIds: [agent.id] },
+    });
+    // Proposed, not yet approved by the person.
+    await expect(validate(agent.id)).rejects.toMatchObject(refused);
+
+    const caller = { userId: person.id, organizationId: org.id };
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    await expect(validate(agent.id)).resolves.toMatchObject({
+      apiKey: "gho_person",
+    });
+    // Another agent, or a call that names none, is not covered.
+    await expect(validate(otherAgent.id)).rejects.toMatchObject(refused);
+    await expect(validate(undefined)).rejects.toMatchObject(refused);
+
+    await revokeDelegation({ caller, serviceAccountId: account.id });
+    await expect(validate(agent.id)).rejects.toMatchObject(refused);
+  });
+  // SPDX-SnippetEnd
 
   test("returns baseUrl when chat API key has one configured", async ({
     makeOrganization,

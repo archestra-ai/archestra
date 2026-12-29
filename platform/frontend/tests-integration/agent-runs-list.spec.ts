@@ -239,6 +239,7 @@ function makeRun(overrides: Partial<AgentRunListItem>): AgentRunListItem {
     runtimeScope: "test",
     virtualApiKeyId: null,
     gatewayTokenId: null,
+    oauthClientId: null,
     startedAt: "2026-10-29T12:00:00.000Z",
     endedAt: "2026-10-29T12:20:00.000Z",
     hardDeadlineAt: "2026-10-30T12:00:00.000Z",

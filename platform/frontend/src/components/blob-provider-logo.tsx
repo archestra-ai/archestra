@@ -4,6 +4,7 @@ import {
   type BlobProviderType,
   GCS_AUTH_METHOD_LABELS,
   S3_AUTH_METHOD_LABELS,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
 } from "@archestra/shared";
 import Image from "@/components/image";
 import type { BlobProvider } from "@/lib/blob-provider.query";
@@ -44,6 +45,14 @@ export function blobProviderLocation(provider: BlobProvider): {
   endpoint: string | null;
 } {
   const { config } = provider;
+  if (config.type === "filesystem") {
+    const parts = [
+      FILESYSTEM_BLOB_PROVIDER_VOLUME,
+      config.scope === "organization" ? provider.organizationId : "",
+      config.keyPrefix,
+    ];
+    return { uri: `${parts.filter(Boolean).join("/")}/`, endpoint: null };
+  }
   const prefix = config.keyPrefix ? `${config.keyPrefix}/` : "";
   switch (config.type) {
     case "s3":
@@ -61,7 +70,7 @@ export function blobProviderLocation(provider: BlobProvider): {
   }
 }
 
-/** The short name of a provider's auth method. */
+/** The short name of a provider's auth method; a mounted volume has none. */
 export function blobProviderAuthLabel(provider: BlobProvider): string {
   const { config } = provider;
   switch (config.type) {
@@ -71,6 +80,8 @@ export function blobProviderAuthLabel(provider: BlobProvider): string {
       return GCS_AUTH_METHOD_LABELS[config.authMethod];
     case "azure_blob":
       return AZURE_BLOB_AUTH_METHOD_LABELS[config.authMethod];
+    case "filesystem":
+      return "Mounted volume";
   }
 }
 
@@ -78,4 +89,5 @@ const BLOB_PROVIDER_LOGOS: Record<BlobProviderType, string> = {
   s3: "/icons/blob-providers/s3.svg",
   gcs: "/icons/blob-providers/gcs.svg",
   azure_blob: "/icons/blob-providers/azure-blob.svg",
+  filesystem: "/icons/blob-providers/filesystem.svg",
 };

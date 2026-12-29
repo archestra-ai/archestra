@@ -3,10 +3,15 @@ import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
   InvitationModel,
+  KbChunkModel,
+  KbDocumentModel,
+  KbFileModel,
   MemberModel,
   UserModel,
   UserTokenModel,
 } from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { describe, expect, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
 
@@ -203,4 +208,152 @@ describe("removeMemberTarget", () => {
     ).toBeDefined();
     expect(await UserModel.getById(acceptedUser.id)).toBeDefined();
   });
+
+  test("takes the departing member's grants out of this organization's policies only", async ({
+    makeAccount,
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeSkill,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const otherOrganization = await makeOrganization();
+    const actor = await makeUser();
+    const departing = await makeUser();
+    const colleague = await makeUser();
+    await makeMember(actor.id, organization.id, { role: "admin" });
+    await makeMember(actor.id, otherOrganization.id, { role: "admin" });
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id);
+    await makeMember(departing.id, otherOrganization.id);
+    await makeAccount(departing.id);
+    const agent = await makeAgent({
+      organizationId: organization.id,
+      authorId: actor.id,
+      agentType: "agent",
+      access: { users: [departing.id, colleague.id] },
+    });
+    const skill = await makeSkill(organization.id, {
+      authorId: actor.id,
+      access: { users: [departing.id], preset: "edit" },
+    });
+    const otherAgent = await makeAgent({
+      organizationId: otherOrganization.id,
+      authorId: actor.id,
+      agentType: "agent",
+      access: { users: [departing.id] },
+    });
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        actorUserId: actor.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(
+      await grantees({
+        organizationId: organization.id,
+        resource: "agent",
+        scope: agent.id,
+      }),
+    ).toEqual([actor.id, colleague.id].sort());
+    expect(
+      await grantees({
+        organizationId: organization.id,
+        resource: "skill",
+        scope: skill.id,
+      }),
+    ).toEqual([actor.id]);
+    expect(
+      await grantees({
+        organizationId: otherOrganization.id,
+        resource: "agent",
+        scope: otherAgent.id,
+      }),
+    ).toEqual([actor.id, departing.id].sort());
+  });
+
+  test("drops the departing member from the retrieval ACL of knowledge files shared with them", async ({
+    makeAccount,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const actor = await makeUser();
+    const departing = await makeUser();
+    await makeMember(actor.id, organization.id, { role: "admin" });
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    const knowledgeBase = await makeKnowledgeBase(organization.id);
+    const connector = await makeKnowledgeBaseConnector(
+      knowledgeBase.id,
+      organization.id,
+    );
+    const file = await createKnowledgeFile({
+      organizationId: organization.id,
+      uploadedBy: actor.id,
+      filename: "handbook.txt",
+      directoryId: null,
+      mimeType: "text/plain",
+      sizeBytes: 8,
+      contentHash: "handbook",
+      data: Buffer.from("handbook"),
+      initialPermissionGrants: [
+        {
+          subject: { type: "user", id: departing.id },
+          actions: ["read", "use"],
+        },
+      ],
+    });
+    const document = await KbDocumentModel.create({
+      organizationId: organization.id,
+      connectorId: connector.id,
+      title: "Handbook",
+      content: "handbook",
+      contentHash: "handbook",
+      acl: [],
+    });
+    await KbFileModel.linkDocument({
+      kbFileId: file.id,
+      kbDocumentId: document.id,
+    });
+    await KbChunkModel.insertMany([
+      { documentId: document.id, chunkIndex: 0, content: "handbook", acl: [] },
+    ]);
+    await KbFileModel.refreshDocumentAcl({
+      fileId: file.id,
+      organizationId: organization.id,
+    });
+    const chunkAcl = async () =>
+      (await KbChunkModel.findByDocument(document.id)).flatMap(
+        (chunk) => chunk.acl,
+      );
+    expect(await chunkAcl()).toContain(`user_email:${departing.email}`);
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        actorUserId: actor.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(await chunkAcl()).not.toContain(`user_email:${departing.email}`);
+  });
 });
+
+async function grantees(
+  key: Parameters<typeof ResourcePermissionPolicyModel.find>[0],
+): Promise<string[]> {
+  const policy = await ResourcePermissionPolicyModel.find(key);
+  return (policy?.grants ?? [])
+    .filter((grant) => grant.subject.type === "user")
+    .map((grant) => grant.subject.id)
+    .sort();
+}

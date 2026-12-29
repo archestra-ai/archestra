@@ -18,6 +18,8 @@ import {
 import {
   isSubscriptionKey,
   keysByProvider,
+  pickProviderKey,
+  takesSeveralKeys,
   useKeyOwnerLabel,
   useModelIdsByKey,
 } from "@/components/credential-billing/provider-key-data";
@@ -25,6 +27,10 @@ import {
   NoProviderKeys,
   PrimaryBadge,
 } from "@/components/credential-billing/provider-key-list";
+import { Button as KitButton } from "@/components/kit/button";
+import { Chip } from "@/components/kit/chip";
+import { RowList, RowListAdd, RowListItem } from "@/components/kit/row-list";
+import { Tooltip as KitTooltip } from "@/components/kit/tooltip";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
 import { ProviderIcon } from "@/components/provider-icon";
 import type { ProviderApiKeyMappings } from "@/components/provider-key-mappings-field";
@@ -73,56 +79,144 @@ import { cn } from "@/lib/utils/tailwind";
  * Everything a new virtual key can reach: one picker that adds all of the
  * organization's providers, a provider key, a model pool or an auto router,
  * and one list of what's added. A provider row switches between that
- * provider's keys in place; pool and router rows open to show what's behind
- * them. Saves the same fields the separate pickers did.
+ * provider's keys in place, or, for a provider whose keys are separate
+ * endpoints (Azure AI Foundry, vLLM, Ollama, …), picks several of them; pool
+ * and router rows open to show what's behind them. Saves the same fields the
+ * separate pickers did.
  */
 export function VirtualKeyAccessField(props: AccessProps) {
   const model = useAccess(props);
 
+  if (props.variant === "card") {
+    return (
+      <RowList aria-label="Models" add={<AccessPicker model={model} dashed />}>
+        {cardRows(model)}
+      </RowList>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <AccessPicker model={model} />
-      <div className="space-y-0.5">
-        {model.listedRouters.length > 0 && (
-          <section aria-label="Auto routers" className="space-y-0.5">
-            {model.listedRouters.map((router) => (
-              <ExpandableRow
-                key={router.id}
-                icon={<Shuffle className="size-4" aria-hidden />}
-                name={<span className="font-mono">{router.name}</span>}
-                label={router.name}
-                meta={
-                  <RouterPicks tiers={model.tiersByRouter.get(router.id)} />
-                }
-                onRemove={() => model.removeRouter(router.id)}
-              >
-                <RouterDetails model={model} routerId={router.id} />
-              </ExpandableRow>
-            ))}
-          </section>
-        )}
-        {model.listedPools.length > 0 && (
-          <section aria-label="Model pools" className="space-y-0.5">
-            {model.listedPools.map((pool) => (
-              <ExpandableRow
-                key={pool.id}
-                icon={<LayersIcon className="size-4" aria-hidden />}
-                name={<span className="font-mono">{pool.name}</span>}
-                label={pool.name}
-                meta={<PoolMeta pool={pool} />}
-                onRemove={() => model.removePool(pool.id)}
-              >
-                <PoolDetails model={model} pool={pool} />
-              </ExpandableRow>
-            ))}
-          </section>
-        )}
-        <section aria-label="Providers" className="space-y-0.5">
-          <ProvidersBlock model={model} />
-        </section>
-      </div>
+      <ChosenRows model={model} />
     </div>
   );
+}
+
+/** The routers, pools and providers the key reaches, one row each. */
+function ChosenRows({ model }: { model: AccessModel }) {
+  return (
+    <div className="space-y-0.5">
+      {model.listedRouters.length > 0 && (
+        <section aria-label="Auto routers" className="space-y-0.5">
+          {model.listedRouters.map((router) => (
+            <ExpandableRow
+              key={router.id}
+              icon={<Shuffle className="size-4" aria-hidden />}
+              name={<span className="font-mono">{router.name}</span>}
+              label={router.name}
+              meta={<RouterPicks tiers={model.tiersByRouter.get(router.id)} />}
+              onRemove={() => model.removeRouter(router.id)}
+            >
+              <RouterDetails model={model} routerId={router.id} />
+            </ExpandableRow>
+          ))}
+        </section>
+      )}
+      {model.listedPools.length > 0 && (
+        <section aria-label="Model pools" className="space-y-0.5">
+          {model.listedPools.map((pool) => (
+            <ExpandableRow
+              key={pool.id}
+              icon={<LayersIcon className="size-4" aria-hidden />}
+              name={<span className="font-mono">{pool.name}</span>}
+              label={pool.name}
+              meta={<PoolMeta pool={pool} />}
+              onRemove={() => model.removePool(pool.id)}
+            >
+              <PoolDetails model={model} pool={pool} />
+            </ExpandableRow>
+          ))}
+        </section>
+      )}
+      <section aria-label="Providers" className="space-y-0.5">
+        <ProvidersBlock model={model} />
+      </section>
+    </div>
+  );
+}
+
+/**
+ * The chosen routers, pools and providers as kit rows, for the card variant:
+ * the same list as `ChosenRows`, drawn the way "Who can use it" is.
+ */
+function cardRows(model: AccessModel): ReactNode[] {
+  const rows: ReactNode[] = [];
+  for (const router of model.listedRouters)
+    rows.push(
+      <RowListItem
+        key={`router:${router.id}`}
+        icon={<Shuffle aria-hidden />}
+        title={<span className="font-mono">{router.name}</span>}
+        description={<RouterPicks tiers={model.tiersByRouter.get(router.id)} />}
+        details={<RouterDetails model={model} routerId={router.id} />}
+        detailsLabel={router.name}
+        onRemove={() => model.removeRouter(router.id)}
+        removeLabel={`Remove ${router.name}`}
+      />,
+    );
+  for (const pool of model.listedPools)
+    rows.push(
+      <RowListItem
+        key={`pool:${pool.id}`}
+        icon={<LayersIcon aria-hidden />}
+        title={<span className="font-mono">{pool.name}</span>}
+        description={<PoolMeta pool={pool} />}
+        details={<PoolDetails model={model} pool={pool} />}
+        detailsLabel={pool.name}
+        onRemove={() => model.removePool(pool.id)}
+        removeLabel={`Remove ${pool.name}`}
+      />,
+    );
+  if (model.includeFutureProviders)
+    rows.push(
+      <RowListItem
+        key="all-providers"
+        icon={<KeyRound aria-hidden />}
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate">All organization providers</span>
+            <SharedProviderIcons model={model} />
+          </span>
+        }
+        description="Including ones added later. Personal and subscription keys are left out."
+        onRemove={() => model.setAllProviders(false)}
+        removeLabel="Stop using all organization providers"
+      />,
+    );
+  else if (model.noProviderKeys)
+    rows.push(
+      <div key="no-provider-keys" className="px-4 py-3">
+        <NoProviderKeys />
+      </div>,
+    );
+  else
+    for (const row of model.providerRows)
+      rows.push(
+        <RowListItem
+          key={`provider:${row.provider}`}
+          icon={<ProviderIcon provider={row.provider} size={16} />}
+          title={row.label}
+          trailing={
+            <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+              <CompactKeyInfo model={model} row={row} />
+            </span>
+          }
+          onRemove={() => model.removeProvider(row.provider)}
+          removeLabel={`Stop using ${row.label}`}
+        />,
+      );
+  return rows;
 }
 
 /** Remove, at the end of every row. */
@@ -231,7 +325,9 @@ function ProvidersBlock({ model }: { model: AccessModel }) {
 
 /**
  * A provider, the key it uses (a switcher when the provider has several),
- * how many models that key serves, and remove.
+ * how many models that key serves, and remove. A provider that takes several
+ * keys picks any number of them in the switcher, and counts the models they
+ * serve together.
  */
 function ProviderRowView({
   model,
@@ -240,31 +336,12 @@ function ProviderRowView({
   model: AccessModel;
   row: ProviderRow;
 }) {
-  const [only] = row.chosen;
-  const hasChoice = row.options.length > 1;
   return (
     <div className="flex min-h-9 items-center gap-2">
       <ProviderIcon provider={row.provider} size={16} />
       <span className="w-40 shrink-0 truncate text-sm">{row.label}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-        {row.chosen.length > 1 ? (
-          <SeveralKeys row={row} />
-        ) : only ? (
-          <>
-            {hasChoice ? (
-              <KeySwitcher model={model} row={row} chosen={only} />
-            ) : (
-              <span className="min-w-0 truncate text-foreground">
-                {only.name}
-              </span>
-            )}
-            {keyNote(only) && (
-              <span className="min-w-0 truncate">· {keyNote(only)}</span>
-            )}
-            <ModelCount modelIds={only.modelIds} separator />
-            {only.key.isPrimary && <PrimaryBadge />}
-          </>
-        ) : null}
+        <ProviderKeyInfo model={model} row={row} />
       </span>
       <RemoveButton
         label={`Stop using ${row.label}`}
@@ -275,32 +352,135 @@ function ProviderRowView({
 }
 
 /**
+ * The key a provider row uses (a switcher when it has several), its note,
+ * how many models it serves, and whether it is the primary key.
+ */
+function ProviderKeyInfo({
+  model,
+  row,
+}: {
+  model: AccessModel;
+  row: ProviderRow;
+}) {
+  const [only] = row.chosen;
+  const hasChoice = row.options.length > 1;
+  const switcher = hasChoice && (row.several || row.chosen.length === 1);
+  return (
+    <>
+      {switcher ? (
+        <KeySwitcher model={model} row={row} />
+      ) : row.chosen.length > 1 ? (
+        <SeveralKeys row={row} />
+      ) : only ? (
+        <span className="min-w-0 truncate text-foreground">{only.name}</span>
+      ) : null}
+      {row.chosen.length === 1 && only ? (
+        <>
+          {keyNote(only) && (
+            <span className="min-w-0 truncate">· {keyNote(only)}</span>
+          )}
+          <ModelCount modelIds={only.modelIds} separator />
+          {only.key.isPrimary && <PrimaryBadge />}
+        </>
+      ) : (
+        <ModelCount modelIds={servedModelIds(row.chosen)} separator />
+      )}
+    </>
+  );
+}
+
+/**
+ * The card row's key, at a glance: how many models it serves, and a pill
+ * when it is a personal key or a subscription. The key's name, owner and
+ * whether it is the primary key wait in a tooltip on the count. "No models"
+ * shows in the warning colour, because the key can't work.
+ */
+function CompactKeyInfo({
+  model,
+  row,
+}: {
+  model: AccessModel;
+  row: ProviderRow;
+}) {
+  const [only] = row.chosen;
+  const single = row.chosen.length === 1 && only ? only : null;
+  const switcher =
+    row.options.length > 1 && (row.several || row.chosen.length === 1);
+  if (switcher) return <KeySwitcher model={model} row={row} quiet />;
+  if (!single) return <SeveralKeys row={row} />;
+  const personal = single.owner === "Yours";
+  const subscription = isSubscriptionKey(single.key);
+  const pill =
+    personal && subscription
+      ? "Personal subscription"
+      : subscription
+        ? "Subscription"
+        : personal
+          ? "Personal"
+          : null;
+  const detail = [
+    single.name,
+    keyNote(single),
+    single.key.isPrimary ? "primary key" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const count = single.modelIds;
+  return (
+    <>
+      {pill && <Chip>{pill}</Chip>}
+      {count === null || count.length === 0 ? (
+        <ModelCount modelIds={count} />
+      ) : (
+        <KitTooltip content={detail}>
+          <KitButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="cursor-default text-sm font-normal text-muted-foreground tabular-nums"
+          >
+            {plural(count.length, "model", "models")}
+          </KitButton>
+        </KitTooltip>
+      )}
+    </>
+  );
+}
+
+/**
  * Picks which of the provider's keys the virtual key uses. Each option says
- * who owns the key, how it bills and how many models it serves.
+ * who owns the key, how it bills and how many models it serves. For a
+ * provider that takes several keys each pick adds or removes a key and the
+ * list stays open; the last key stays until the provider is removed.
  */
 function KeySwitcher({
   model,
   row,
-  chosen,
+  quiet = false,
 }: {
   model: AccessModel;
   row: ProviderRow;
-  chosen: KeyOption;
+  /** Borderless until hovered, for the card's rows. */
+  quiet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const chosenIds = new Set(row.chosen.map((option) => option.key.id));
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant={quiet ? "ghost" : "outline"}
           size="xs"
           role="combobox"
           aria-expanded={open}
           aria-label={`${row.label} key`}
-          className="min-w-0 max-w-56 font-normal"
+          className={cn(
+            "min-w-0 font-normal",
+            row.chosen.length > 1 ? "max-w-96" : "max-w-56",
+          )}
         >
-          <span className="truncate">{chosen.name}</span>
+          <span className="truncate">{chosenSummary(row.chosen)}</span>
           <ChevronDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -318,6 +498,10 @@ function KeySwitcher({
                   value={`key:${option.key.id}`}
                   keywords={[option.name, option.owner, billingKind(option)]}
                   onSelect={() => {
+                    if (row.several) {
+                      model.toggleKey(row.provider, option.key.id);
+                      return;
+                    }
                     model.swapKey(row.provider, option.key.id);
                     setOpen(false);
                   }}
@@ -334,7 +518,7 @@ function KeySwitcher({
                       <ModelCount modelIds={option.modelIds} separator />
                     </span>
                   </span>
-                  {option.key.id === chosen.key.id && (
+                  {chosenIds.has(option.key.id) && (
                     <Check className="size-4 shrink-0" aria-hidden />
                   )}
                 </CommandItem>
@@ -347,7 +531,9 @@ function KeySwitcher({
   );
 }
 
-/** A starting value can give one provider several keys: name them all. */
+/**
+ * A starting value can give a one-key provider several keys: name them all.
+ */
 function SeveralKeys({ row }: { row: ProviderRow }) {
   const names = row.chosen.map((option) => option.name).join(", ");
   return (
@@ -545,6 +731,11 @@ function RouterDetails({
 // ---------------------------------------------------------------------------
 
 type AccessProps = {
+  /**
+   * `card`: the chosen rows in one white card, with the add row dashed at
+   * its foot (the /next pages). Default: the add row above bare rows.
+   */
+  variant?: "stacked" | "card";
   providerApiKeys: LlmProviderApiKeyResponse[];
   value: ProviderApiKeyMappings;
   onChange: (value: ProviderApiKeyMappings) => void;
@@ -591,8 +782,13 @@ type KeyOption = {
 type ProviderRow = {
   provider: SupportedProvider;
   label: string;
-  /** The keys in the list (one, unless a starting value had several). */
+  /**
+   * The keys in the list: one, unless the provider takes several or a
+   * starting value had several.
+   */
   chosen: KeyOption[];
+  /** Whether the provider takes several keys, each another endpoint. */
+  several: boolean;
   /** Every key of the provider, for the switcher. */
   options: KeyOption[];
 };
@@ -609,8 +805,10 @@ type AccessModel = ReturnType<typeof useAccess>;
 /**
  * What's listed, what the picker can still add, and the actions. The picker
  * adds one key per provider; once a provider is listed its keys leave the
- * picker, and its row switches between them. With all organization providers
- * it adds no provider keys: every shared provider's primary key is already in.
+ * picker, and its row switches between them. A provider that takes several
+ * keys keeps its other keys in the picker, and its row picks several. With all
+ * organization providers it adds no provider keys: every shared provider's
+ * primary key is already in.
  */
 function useAccess(props: AccessProps) {
   const {
@@ -685,16 +883,21 @@ function useAccess(props: AccessProps) {
       provider,
       label: catalog.label(provider),
       chosen: chosenKeys(provider).map(keyOption),
+      several: takesSeveralKeys(provider),
       options: (grouped.get(provider) ?? []).map(keyOption),
     }));
 
   // Every key the picker can still add, by provider. A listed provider is
-  // left out: one key per provider, switched in its row.
+  // left out: one key per provider, switched in its row. A provider that
+  // takes several keys offers the ones not yet listed.
   const pickerProviders: PickerProvider[] = includeFutureProviders
     ? []
     : providers.flatMap((provider) => {
-        if (chosenKeys(provider).length > 0) return [];
-        const keys = (grouped.get(provider) ?? []).map(keyOption);
+        const chosenIds = new Set(chosenKeys(provider).map((key) => key.id));
+        if (chosenIds.size > 0 && !takesSeveralKeys(provider)) return [];
+        const keys = (grouped.get(provider) ?? [])
+          .filter((key) => !chosenIds.has(key.id))
+          .map(keyOption);
         return keys.length
           ? [{ provider, label: catalog.label(provider), keys }]
           : [];
@@ -721,6 +924,11 @@ function useAccess(props: AccessProps) {
           : mapping,
       ),
     );
+  // Adds or removes one of a several-key provider's keys, never its last one.
+  const toggleKey = (provider: SupportedProvider, providerApiKeyId: string) => {
+    const next = pickProviderKey(value, provider, providerApiKeyId);
+    if (next.some((mapping) => mapping.provider === provider)) onChange(next);
+  };
   const removeProvider = (provider: SupportedProvider) =>
     onChange(value.filter((mapping) => mapping.provider !== provider));
   const setAllProviders = (next: boolean) =>
@@ -755,6 +963,7 @@ function useAccess(props: AccessProps) {
     keyNameById,
     addKey,
     swapKey,
+    toggleKey,
     removeProvider,
     setAllProviders,
     addPool,
@@ -772,7 +981,14 @@ function useAccess(props: AccessProps) {
  * Adds all of the organization's providers, one provider key, a model pool or
  * an auto router. Closes after each pick; anything already added is left out.
  */
-function AccessPicker({ model }: { model: AccessModel }) {
+function AccessPicker({
+  model,
+  dashed = false,
+}: {
+  model: AccessModel;
+  /** The add row at the foot of a card: dashed, quiet, full width. */
+  dashed?: boolean;
+}) {
   const label = model.includeFutureProviders
     ? "Add a model pool or auto router"
     : "Add a provider, model pool or auto router";
@@ -797,20 +1013,26 @@ function AccessPicker({ model }: { model: AccessModel }) {
   return (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          aria-label={label}
-          className="w-full justify-start font-normal"
-        >
-          <Plus className="text-muted-foreground" />
-          <span className="flex-1 truncate text-left text-muted-foreground">
+        {dashed ? (
+          <RowListAdd role="combobox" aria-expanded={open} aria-label={label}>
             {label}
-          </span>
-          <ChevronDown className="opacity-50" />
-        </Button>
+          </RowListAdd>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            aria-label={label}
+            className="w-full justify-start font-normal"
+          >
+            <Plus className="text-muted-foreground" />
+            <span className="flex-1 truncate text-left text-muted-foreground">
+              {label}
+            </span>
+            <ChevronDown className="opacity-50" />
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
         className="w-[var(--radix-popover-trigger-width)] min-w-[320px] p-0"
@@ -961,6 +1183,20 @@ function AccessPicker({ model }: { model: AccessModel }) {
 // ---------------------------------------------------------------------------
 // Small shared bits
 // ---------------------------------------------------------------------------
+
+/** "Archestra 1P", or "2 keys: Archestra 1P, Archestra 3P". */
+function chosenSummary(chosen: KeyOption[]): string {
+  const names = chosen.map((option) => option.name).join(", ");
+  return chosen.length > 1
+    ? `${plural(chosen.length, "key", "keys")}: ${names}`
+    : names;
+}
+
+/** The models the keys serve together; null while any of them loads. */
+function servedModelIds(chosen: KeyOption[]): string[] | null {
+  if (chosen.some((option) => option.modelIds === null)) return null;
+  return [...new Set(chosen.flatMap((option) => option.modelIds ?? []))];
+}
 
 function tierModelsOf(tiers: RouterTiers | undefined) {
   return (Object.keys(TIER_LABELS) as (keyof typeof TIER_LABELS)[]).flatMap(

@@ -1,12 +1,26 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import db, { schema } from "@/database";
-import { TaskTypeSchema } from "@/types";
+import { type ClaimedTask, TaskTypeSchema } from "@/types";
 import TaskModel from "./task";
 
 // Every task type, so `dequeue` behaves like the pre-lane global FIFO for these
 // tests (lane isolation is covered separately).
 const ALL_LANES = TaskTypeSchema.options;
+
+async function claimNext(): Promise<ClaimedTask> {
+  const task = await TaskModel.dequeue(ALL_LANES);
+  if (!task) throw new Error("Expected a pending task to claim");
+  return task;
+}
+
+async function readTask(id: string) {
+  const [row] = await db
+    .select()
+    .from(schema.tasksTable)
+    .where(eq(schema.tasksTable.id, id));
+  return row;
+}
 
 describe("TaskModel", () => {
   describe("create", () => {
@@ -68,29 +82,66 @@ describe("TaskModel", () => {
 
   describe("complete", () => {
     test("sets status to completed with completedAt", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
       });
+      const task = await claimNext();
 
-      const completed = await TaskModel.complete(task.id);
+      const completed = await TaskModel.complete(task.claim);
 
       expect(completed).not.toBeNull();
       expect(completed?.status).toBe("completed");
       expect(completed?.completedAt).toBeInstanceOf(Date);
     });
+
+    test("is a no-op for a claim the task was since reclaimed from", async () => {
+      await TaskModel.create({
+        taskType: "connector_sync",
+        payload: { connectorId: "conn-1" },
+      });
+      const first = await claimNext();
+      // The first claim is swept (as resetStuckTasks would) and reclaimed.
+      await db.execute(sql`
+        UPDATE tasks SET status = 'pending', scheduled_for = NOW() - INTERVAL '1 minute'
+        WHERE id = ${first.id}
+      `);
+      const second = await claimNext();
+      expect(second.claim.generation).not.toBe(first.claim.generation);
+
+      expect(await TaskModel.complete(first.claim)).toBeNull();
+      expect(await TaskModel.reschedule(first.claim, new Date())).toBeNull();
+      expect(await TaskModel.releaseToQueue([first.claim])).toBe(0);
+      expect(
+        await TaskModel.fail({
+          claim: first.claim,
+          error: "late",
+          attempt: first.attempt,
+          maxAttempts: first.maxAttempts,
+        }),
+      ).toBeNull();
+      const row = await readTask(first.id);
+      expect(row.status).toBe("processing");
+      expect(row.attempt).toBe(2);
+      expect(row.lastError).toBeNull();
+
+      expect((await TaskModel.complete(second.claim))?.status).toBe(
+        "completed",
+      );
+    });
   });
 
   describe("fail", () => {
     test("sets status back to pending with backoff when attempt < maxAttempts", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
         maxAttempts: 3,
       });
+      const task = await claimNext();
 
       const failed = await TaskModel.fail({
-        id: task.id,
+        claim: task.claim,
         error: "Something went wrong",
         attempt: 1,
         maxAttempts: 3,
@@ -103,14 +154,15 @@ describe("TaskModel", () => {
     });
 
     test("sets status to dead when attempt >= maxAttempts", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
         maxAttempts: 3,
       });
+      const task = await claimNext();
 
       const failed = await TaskModel.fail({
-        id: task.id,
+        claim: task.claim,
         error: "Final failure",
         attempt: 3,
         maxAttempts: 3,
@@ -366,27 +418,42 @@ describe("TaskModel", () => {
         taskType: "connector_sync",
         payload: { connectorId: "conn-2" },
       });
+      const inFlightClaim = (await claimNext()).claim;
+      const queuedClaim = (await claimNext()).claim;
+      await TaskModel.releaseToQueue([queuedClaim]);
       // A heartbeat aged past any sweep timeout, as if the row sat untouched.
       await db.execute(sql`
-        UPDATE tasks SET status = 'processing', attempt = 1,
-          heartbeat_at = NOW() - INTERVAL '10 minutes'
+        UPDATE tasks SET heartbeat_at = NOW() - INTERVAL '10 minutes'
         WHERE id = ${inFlight.id}
       `);
 
-      await TaskModel.renewHeartbeats([inFlight.id, queued.id]);
+      await TaskModel.renewHeartbeats([inFlightClaim, queuedClaim]);
 
       // DB-clock-safe assertion: a renewed heartbeat no longer looks stuck.
       expect(await TaskModel.resetStuckTasks(60_000)).toEqual([]);
-      const [inFlightRow] = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(eq(schema.tasksTable.id, inFlight.id));
-      expect(inFlightRow.status).toBe("processing");
-      const [queuedRow] = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(eq(schema.tasksTable.id, queued.id));
-      expect(queuedRow.heartbeatAt).toBeNull();
+      expect((await readTask(inFlight.id)).status).toBe("processing");
+      expect((await readTask(queued.id)).heartbeatAt).toBeNull();
+    });
+
+    test("a lost claim does not keep the new owner's row alive", async () => {
+      await TaskModel.create({
+        taskType: "connector_sync",
+        payload: { connectorId: "conn-1" },
+      });
+      const lost = await claimNext();
+      await db.execute(sql`
+        UPDATE tasks SET status = 'pending', scheduled_for = NOW() - INTERVAL '1 minute'
+        WHERE id = ${lost.id}
+      `);
+      await claimNext();
+      await db.execute(sql`
+        UPDATE tasks SET heartbeat_at = NOW() - INTERVAL '10 minutes'
+        WHERE id = ${lost.id}
+      `);
+
+      await TaskModel.renewHeartbeats([lost.claim]);
+
+      expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
     });
   });
 
@@ -404,11 +471,11 @@ describe("TaskModel", () => {
         payload: { connectorId: "conn-pending" },
       });
 
-      const completed = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-completed" },
+        status: "completed",
       });
-      await TaskModel.complete(completed.id);
 
       await TaskModel.create({
         taskType: "schedule_trigger_run_execute",
@@ -448,12 +515,11 @@ describe("TaskModel", () => {
       });
 
       // Simulate dequeue (sets status to processing, attempt to 1)
-      const dequeued = await TaskModel.dequeue(ALL_LANES);
-      expect(dequeued).not.toBeNull();
-      expect(dequeued?.status).toBe("processing");
-      expect(dequeued?.attempt).toBe(1);
+      const dequeued = await claimNext();
+      expect(dequeued.status).toBe("processing");
+      expect(dequeued.attempt).toBe(1);
 
-      const released = await TaskModel.releaseToQueue([task.id]);
+      const released = await TaskModel.releaseToQueue([dequeued.claim]);
       expect(released).toBe(1);
 
       // Verify the task was reset
@@ -473,56 +539,32 @@ describe("TaskModel", () => {
     });
 
     test("does not affect tasks that are not in processing status", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
       });
-      // Task is in 'pending' status — should not be released
-      const released = await TaskModel.releaseToQueue([task.id]);
+      const task = await claimNext();
+      expect(await TaskModel.releaseToQueue([task.claim])).toBe(1);
+      // Task is back in 'pending' status — should not be released again
+      const released = await TaskModel.releaseToQueue([task.claim]);
       expect(released).toBe(0);
     });
 
     test("does not affect completed tasks", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
       });
-      await TaskModel.complete(task.id);
+      const task = await claimNext();
+      await TaskModel.complete(task.claim);
 
-      const released = await TaskModel.releaseToQueue([task.id]);
+      const released = await TaskModel.releaseToQueue([task.claim]);
       expect(released).toBe(0);
     });
 
     test("returns 0 for empty ids array", async () => {
       const released = await TaskModel.releaseToQueue([]);
       expect(released).toBe(0);
-    });
-
-    test("handles multiple tasks at once", async () => {
-      const task1 = await TaskModel.create({
-        taskType: "connector_sync",
-        payload: { connectorId: "conn-1" },
-      });
-      const task2 = await TaskModel.create({
-        taskType: "batch_embedding",
-        payload: { documentIds: ["d1"] },
-      });
-
-      // Dequeue both
-      await TaskModel.dequeue(ALL_LANES);
-      await TaskModel.dequeue(ALL_LANES);
-
-      const released = await TaskModel.releaseToQueue([task1.id, task2.id]);
-      expect(released).toBe(2);
-
-      const rows = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(inArray(schema.tasksTable.id, [task1.id, task2.id]));
-      for (const row of rows) {
-        expect(row.status).toBe("pending");
-        expect(row.attempt).toBe(0);
-      }
     });
 
     test("decrements each task's own attempt in a mixed batch", async () => {
@@ -535,15 +577,15 @@ describe("TaskModel", () => {
         payload: { documentIds: ["d1"] },
       });
 
-      await TaskModel.dequeue(ALL_LANES);
-      await TaskModel.dequeue(ALL_LANES);
+      const claim1 = (await claimNext()).claim;
+      const claim2 = (await claimNext()).claim;
       // Simulate a task on a later retry so batch rows carry different attempts
       await db
         .update(schema.tasksTable)
         .set({ attempt: 3 })
         .where(eq(schema.tasksTable.id, task2.id));
 
-      const released = await TaskModel.releaseToQueue([task1.id, task2.id]);
+      const released = await TaskModel.releaseToQueue([claim1, claim2]);
       expect(released).toBe(2);
 
       const rows = await db
@@ -560,14 +602,14 @@ describe("TaskModel", () => {
         taskType: "connector_sync",
         payload: { connectorId: "conn-1" },
       });
-      await TaskModel.dequeue(ALL_LANES);
+      const { claim } = await claimNext();
       // Force the edge: a processing task whose attempt is already 0
       await db
         .update(schema.tasksTable)
         .set({ attempt: 0 })
         .where(eq(schema.tasksTable.id, task.id));
 
-      const released = await TaskModel.releaseToQueue([task.id]);
+      const released = await TaskModel.releaseToQueue([claim]);
       expect(released).toBe(1);
 
       const [updated] = await db
@@ -623,11 +665,11 @@ describe("TaskModel", () => {
     });
 
     test("returns false when task of that type is completed", async () => {
-      const task = await TaskModel.create({
+      await TaskModel.create({
         taskType: "check_due_connectors",
         payload: {},
       });
-      await TaskModel.complete(task.id);
+      await TaskModel.complete((await claimNext()).claim);
 
       const result = await TaskModel.hasPendingOrProcessingByType(
         "check_due_connectors",

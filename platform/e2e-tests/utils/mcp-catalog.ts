@@ -62,32 +62,49 @@ export async function addCustomSelfHostedCatalogItem({
   await createForm
     .getByRole("textbox", { name: "Arguments (one per line)" })
     .fill(`-c\n${singleLineCommand}`);
-  if (envVars) {
-    // Since #4696, env-var add/edit lives in its own <StandardDialog>
-    // (`environment-variable-dialog.tsx`) opened by the "Add Variable"
-    // button. All the env-var-specific inputs scope to that sub-dialog
-    // now — not the parent "Add MCP Server" dialog.
-    await createForm.getByRole("button", { name: "Add Variable" }).click();
+  if (envVars?.isSecret) {
+    // Secrets go through the credential dialog: a one-off value kept with
+    // this server, from the catalog or asked for at installation.
+    await createForm.getByRole("button", { name: "Add credential" }).click();
+    const credentialDialog = page.getByRole("dialog", {
+      name: "Add credential",
+    });
+    await expect(credentialDialog).toBeVisible({ timeout: 15_000 });
+    await credentialDialog
+      .getByRole("combobox", { name: "Credential" })
+      .click();
+    await page
+      .getByRole("option", { name: /^Value for this server only/ })
+      .click();
+    await credentialDialog
+      .getByRole("radio", {
+        name: envVars.promptOnInstallation
+          ? /^Each person's own/
+          : /^One shared value/,
+      })
+      .click();
+    await credentialDialog
+      .getByRole("textbox", { name: "Environment variable" })
+      .fill(envVars.key);
+    await credentialDialog
+      .getByRole("button", { name: "Add credential" })
+      .click();
+    await expect(credentialDialog).not.toBeVisible({ timeout: 15_000 });
+  } else if (envVars) {
+    // Plain settings keep their own <StandardDialog>
+    // (`environment-variable-dialog.tsx`), opened by "Add setting".
+    await createForm.getByRole("button", { name: "Add setting" }).click();
     const envVarDialog = page.getByRole("dialog", {
       name: /Add environment variable/i,
     });
     await expect(envVarDialog).toBeVisible({ timeout: 15_000 });
 
-    // The key input's accessible name is now "Key" (the Label) — the old
-    // "API_KEY" was placeholder text on the same input.
+    // The key input's accessible name is "Key" (the Label).
     await envVarDialog.getByRole("textbox", { name: "Key" }).fill(envVars.key);
-
-    if (envVars.isSecret) {
-      await envVarDialog
-        .getByTestId(E2eTestId.SelectEnvironmentVariableType)
-        .click();
-      await page.getByRole("option", { name: "Secret" }).click();
-    }
 
     // The scope picker defaults to prompting at installation. Select Static
     // when the catalog supplies the value.
-    const wantsStaticScope = !envVars.promptOnInstallation;
-    if (wantsStaticScope) {
+    if (!envVars.promptOnInstallation) {
       await envVarDialog
         .getByTestId(E2eTestId.PromptOnInstallationCheckbox)
         .click();

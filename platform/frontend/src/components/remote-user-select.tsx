@@ -2,8 +2,8 @@
 
 import { getRoleDisplayName } from "@archestra/shared";
 import { Check, ChevronDown } from "lucide-react";
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { type ReactNode, useState } from "react";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import {
   Command,
   CommandGroup,
@@ -48,9 +48,16 @@ export function RemoteUserSelect({
   disabled,
   excludeIds,
   valuePrefix,
+  icon,
+  searchPlaceholder,
+  size,
 }: {
   /** Put before the chosen user's name on the trigger, e.g. "Owned by". */
   valuePrefix?: string;
+  /** A leading icon in the trigger, such as a person for an owner chip. */
+  icon?: ReactNode;
+  /** The picker's search placeholder; defaults to "Search users". */
+  searchPlaceholder?: string;
   value: string;
   onValueChange: (value: string) => void;
   placeholder?: string;
@@ -62,6 +69,8 @@ export function RemoteUserSelect({
   disabled?: boolean;
   /** Users left out of the list, such as someone who cannot be chosen here. */
   excludeIds?: string[];
+  /** For a trigger outside a form, such as a chip in a page header. */
+  size?: ButtonProps["size"];
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -117,11 +126,13 @@ export function RemoteUserSelect({
           type="button"
           variant="outline"
           role="combobox"
+          size={size}
           aria-label={ariaLabel ?? placeholder}
           aria-expanded={open}
           className={cn("justify-between", className)}
           disabled={disabled}
         >
+          {icon}
           <span>
             {valuePrefix && value
               ? `${valuePrefix} ${triggerLabel}`
@@ -136,7 +147,7 @@ export function RemoteUserSelect({
       >
         <Command shouldFilter={false}>
           <CommandInput
-            placeholder="Search users"
+            placeholder={searchPlaceholder ?? "Search users"}
             value={search}
             onValueChange={(next) => {
               setSearch(next);

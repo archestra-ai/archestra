@@ -15,9 +15,10 @@ import type {
   ConnectorDocument,
   ConnectorSyncBatch,
   WebCrawlerConfig,
+  UpstreamListing,
 } from "@/types";
 import { WebCrawlerConfigSchema } from "@/types";
-import { BaseConnector } from "../base-connector";
+import { BaseConnector, extractErrorMessage } from "../base-connector";
 
 const DEFAULT_BATCH_SIZE = 25;
 const DEFAULT_MAX_DEPTH = 3;
@@ -57,6 +58,18 @@ const BLOCKED_HOST_RANGES = new Set([
   "unspecified",
 ]);
 
+/**
+ * HTTP Basic credentials for the crawled site. The header is only ever sent to
+ * `origin` — the start URL's origin — never to other allowed origins, linked
+ * pages elsewhere, or redirect targets on another origin.
+ */
+type BasicAuth = {
+  origin: string;
+  username: string;
+  password: string;
+  header: string;
+};
+
 type ExtractedPage = {
   title: string;
   content: string;
@@ -67,6 +80,9 @@ type CrawlerCheerioSelection = ReturnType<CrawlerCheerioApi>;
 
 export class WebCrawlerConnector extends BaseConnector {
   type = "web_crawler" as const;
+
+  /** Pages read by this instance's sync; see listUpstream. */
+  private readonly crawledPageIds = new Set<string>();
 
   async validateConfig(
     config: Record<string, unknown>,
@@ -113,6 +129,7 @@ export class WebCrawlerConnector extends BaseConnector {
         let failure: string | undefined;
         const crawler = this.createCrawler({
           config: { ...parsed, maxPages: 1, maxDepth: 0 },
+          basicAuth: getBasicAuth(parsed, params.credentials),
           onDocument: () => {
             sawPage = true;
           },
@@ -131,6 +148,57 @@ export class WebCrawlerConnector extends BaseConnector {
         }
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseWebCrawlerConfig(params.config);
+    if (!config) throw new Error("Invalid web crawler configuration");
+    const basicAuth = getBasicAuth(config, params.credentials);
+    const allowedOrigins = getAllowedOrigins(config);
+    yield {
+      metadataFilter: {},
+      sourceIds: [...this.crawledPageIds],
+      // A page can be left out of a crawl by its limits, or by a lost link.
+      confirmDeleted: async (documents) => {
+        const deleted: string[] = [];
+        for (const { sourceId, metadata } of documents) {
+          const url = String(metadata.fetchedUrl);
+          if (!URL.canParse(url) || !allowedOrigins.has(new URL(url).origin)) {
+            continue;
+          }
+          await sleep(config.requestDelayMs ?? 0);
+          try {
+            await assertPublicCrawlUrl({
+              url,
+              allowPrivateNetwork: config.allowPrivateNetwork ?? false,
+            });
+            const response = await this.fetchWithRetry(url, {
+              redirect: "manual",
+              headers: withBasicAuthHeader<Record<string, string>>({
+                headers: {
+                  "User-Agent": config.userAgent ?? getDefaultUserAgent(),
+                },
+                url,
+                basicAuth,
+              }),
+            });
+            void response.body?.cancel();
+            if (response.status === 404 || response.status === 410) {
+              deleted.push(sourceId);
+            }
+          } catch (error) {
+            this.log.debug(
+              { url, error: extractErrorMessage(error) },
+              "Could not check whether a page still exists; keeping it",
+            );
+          }
+        }
+        return deleted;
+      },
+    };
   }
 
   async *sync(params: {
@@ -161,7 +229,11 @@ export class WebCrawlerConnector extends BaseConnector {
     });
     const crawler = this.createCrawler({
       config: parsed,
-      onDocument: (document) => batcher.addDocument(document),
+      basicAuth: getBasicAuth(parsed, params.credentials),
+      onDocument: (document) => {
+        this.crawledPageIds.add(document.id);
+        batcher.addDocument(document);
+      },
       onSkipped: (item) => batcher.addSkipped(item),
     });
 
@@ -182,6 +254,7 @@ export class WebCrawlerConnector extends BaseConnector {
 
   private createCrawler(params: {
     config: WebCrawlerConfig;
+    basicAuth: BasicAuth | null;
     onDocument: (document: ConnectorDocument) => void;
     onSkipped: (
       item: NonNullable<ConnectorSyncBatch["skipped"]>[number],
@@ -212,10 +285,14 @@ export class WebCrawlerConnector extends BaseConnector {
               allowPrivateNetwork: params.config.allowPrivateNetwork ?? false,
             });
 
-            gotOptions.headers = {
-              ...gotOptions.headers,
-              "User-Agent": params.config.userAgent ?? getDefaultUserAgent(),
-            };
+            gotOptions.headers = withBasicAuthHeader({
+              headers: {
+                ...gotOptions.headers,
+                "User-Agent": params.config.userAgent ?? getDefaultUserAgent(),
+              },
+              url: _context.request.url,
+              basicAuth: params.basicAuth,
+            });
 
             // Redirects bypass preNavigationHooks. Enforce the configured
             // origins, paths, and network checks before dialing each target.
@@ -251,6 +328,13 @@ export class WebCrawlerConnector extends BaseConnector {
                     allowPrivateNetwork:
                       params.config.allowPrivateNetwork ?? false,
                   });
+                  // The redirect reuses the original request's headers, so
+                  // re-decide the credentials for the target's origin.
+                  redirectOptions.headers = withBasicAuthHeader({
+                    headers: redirectOptions.headers,
+                    url: target.href,
+                    basicAuth: params.basicAuth,
+                  });
                 },
               ],
             };
@@ -264,6 +348,7 @@ export class WebCrawlerConnector extends BaseConnector {
               const rendered = await renderPage({
                 url: context.request.loadedUrl ?? context.request.url,
                 config: params.config,
+                basicAuth: params.basicAuth,
               });
               $ = load(rendered.html);
               context.request.loadedUrl = rendered.url;
@@ -317,6 +402,49 @@ export class WebCrawlerConnector extends BaseConnector {
       new Configuration({ persistStorage: false }),
     );
   }
+}
+
+/**
+ * Basic auth is on when the connector's credentials carry a username (stored
+ * in the shared `email` credential field, with the password in `apiToken`).
+ */
+function getBasicAuth(
+  config: WebCrawlerConfig,
+  credentials: ConnectorCredentials,
+): BasicAuth | null {
+  const username = credentials.email ?? "";
+  if (!username) return null;
+  const password = credentials.apiToken ?? "";
+  return {
+    origin: new URL(normalizeCrawlUrl(config.startUrl)).origin,
+    username,
+    password,
+    header: `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`,
+  };
+}
+
+/**
+ * Returns `headers` with an Authorization header only when `url` is on the
+ * credentials' origin. Any Authorization header already present is dropped,
+ * so a header carried over from an earlier request never leaks elsewhere.
+ */
+function withBasicAuthHeader<T extends Record<string, unknown>>(params: {
+  headers: T | undefined;
+  url: string;
+  basicAuth: BasicAuth | null;
+}): T {
+  const headers = Object.fromEntries(
+    Object.entries(params.headers ?? {}).filter(
+      ([name]) => name.toLowerCase() !== "authorization",
+    ),
+  ) as T;
+  if (
+    params.basicAuth &&
+    new URL(params.url).origin === params.basicAuth.origin
+  ) {
+    return { ...headers, authorization: params.basicAuth.header };
+  }
+  return headers;
 }
 
 function parseWebCrawlerConfig(
@@ -805,6 +933,7 @@ function getPathPrefixes(config: WebCrawlerConfig, url: string): string[] {
 async function renderPage(params: {
   url: string;
   config: WebCrawlerConfig;
+  basicAuth: BasicAuth | null;
 }): Promise<{ html: string; url: string }> {
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({
@@ -816,6 +945,16 @@ async function renderPage(params: {
       serviceWorkers: "block",
       acceptDownloads: false,
       userAgent: params.config.userAgent ?? getDefaultUserAgent(),
+      // Chromium sends these only to `origin`, for the page and every
+      // subresource on it, and never to another origin.
+      ...(params.basicAuth && {
+        httpCredentials: {
+          username: params.basicAuth.username,
+          password: params.basicAuth.password,
+          origin: params.basicAuth.origin,
+          send: "always" as const,
+        },
+      }),
     });
     await context.routeWebSocket("**/*", (socket) => socket.close());
     const page = await context.newPage();

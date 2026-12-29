@@ -49,13 +49,6 @@ export type ModelDefaultParameters = z.infer<
 >;
 
 /**
- * Thinking-effort levels for Ollama's native `think` parameter.
- * `none` → `think: false`; the rest map to the native string levels.
- */
-export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high"]);
-export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
-
-/**
  * Re-exported from `@archestra/shared` so backend callers keep importing these
  * from the module that owns the schema they bound. The frontend form imports
  * the same constants directly to mirror these rules.
@@ -73,10 +66,10 @@ export type {
  * Ollama's own Modelfile/server default. Precedence at request time is:
  * request body > these configured values > omitted.
  *
- * Only `ollama-native` models accept these — the update route rejects them for
- * every other provider, since nothing else ever sends them and a stray value
- * would still redefine the displayed context window (see
- * `ModelModel.resolveEffectiveContextLength`).
+ * Only `ollama-native` models accept these, except `reasoning_effort` — the
+ * update route rejects the rest for every other provider, since nothing else
+ * ever sends them and a stray value would still redefine the displayed context
+ * window (see `ModelModel.resolveEffectiveContextLength`).
  */
 export const ConfiguredParametersSchema = z.object({
   temperature: z.number().min(0).optional(),
@@ -105,7 +98,14 @@ export const ConfiguredParametersSchema = z.object({
   num_ctx: z.number().int().min(1).max(MAX_CONFIGURABLE_NUM_CTX).optional(),
   /** `-1` = generate until the context fills, `-2` = fill the context. */
   num_predict: z.number().int().min(-2).optional(),
-  reasoning_effort: ReasoningEffortSchema.optional(),
+  /**
+   * The model's default reasoning effort: the LLM proxy sends it on every
+   * generation request that sets no reasoning of its own, on every provider
+   * (see `withDefaultReasoningEffort`). Limited to the levels the model takes
+   * (`ModelModel.defaultReasoningEffortLevels`). On `ollama-native` it is
+   * Ollama's on/off `think`: `none` turns thinking off, any other level on.
+   */
+  reasoning_effort: ReasoningEffortLevelSchema.optional(),
 });
 export type ConfiguredParameters = z.infer<typeof ConfiguredParametersSchema>;
 
@@ -354,7 +354,9 @@ export const PatchModelBodySchema = createUpdateSchema(
       .nullable()
       .optional(),
     outputModalities: z.array(ModelOutputModalitySchema).nullable().optional(),
-    // Per-model generation parameters sent on every native Ollama chat turn.
+    // Per-model generation parameters sent on every native Ollama chat turn,
+    // and the default reasoning effort, which any model that takes one accepts.
+    // Replaces the stored object; null clears it.
     configuredParameters: ConfiguredParametersSchema.nullable().optional(),
     // Key/value labels. Omitted leaves existing labels untouched; `[]` clears
     // them. Deployment-wide like the row itself — see `labels` on the read
@@ -514,6 +516,12 @@ export const ModelWithApiKeysSchema = SelectModelSchema.extend({
    * modality, and the update route rejects what the dialog disables.
    */
   embeddingClientImageCapable: z.boolean().nullable(),
+  /**
+   * The levels `configuredParameters.reasoning_effort` (the model's default
+   * reasoning effort) may be set to; empty when the model takes none. See
+   * `ModelModel.defaultReasoningEffortLevels`.
+   */
+  defaultReasoningEffortLevels: z.array(ReasoningEffortLevelSchema),
 });
 export type ModelWithApiKeys = z.infer<typeof ModelWithApiKeysSchema>;
 

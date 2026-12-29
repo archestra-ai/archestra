@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ConnectorCredentials } from "@/types";
 import { WebCrawlerConnector } from "./web-crawler-connector";
 
 // Chromium is an external subprocess. Exercise the real crawler and HTML
 // extraction while controlling the browser's rendered response at that boundary.
 const browser = vi.hoisted(() => ({
   close: vi.fn(),
+  newContext: vi.fn(),
   goto: vi.fn(),
   content: vi.fn(),
   url: vi.fn(),
@@ -14,15 +16,18 @@ vi.mock("playwright-core", () => ({
   chromium: {
     launch: async () => ({
       close: browser.close,
-      newContext: async () => ({
-        routeWebSocket: async () => {},
-        route: async () => {},
-        newPage: async () => ({
-          goto: browser.goto,
-          content: browser.content,
-          url: browser.url,
-        }),
-      }),
+      newContext: async (options: unknown) => {
+        browser.newContext(options);
+        return {
+          routeWebSocket: async () => {},
+          route: async () => {},
+          newPage: async () => ({
+            goto: browser.goto,
+            content: browser.content,
+            url: browser.url,
+          }),
+        };
+      },
     }),
   },
 }));
@@ -48,12 +53,16 @@ beforeEach(async () => {
     "<html><title>Rendered report</title><main>Content produced by JavaScript</main></html>",
   );
   browser.close.mockResolvedValue(undefined);
+  browser.newContext.mockClear();
 });
 afterEach(async () => {
   await closeServer();
 });
 
-async function crawl(renderJavaScript: boolean) {
+async function crawl(
+  renderJavaScript: boolean,
+  credentials: ConnectorCredentials = { apiToken: "" },
+) {
   const batches = [];
   for await (const batch of new WebCrawlerConnector().sync({
     config: {
@@ -63,7 +72,7 @@ async function crawl(renderJavaScript: boolean) {
       allowPrivateNetwork: true,
       maxDepth: 0,
     },
-    credentials: { apiToken: "" },
+    credentials,
     checkpoint: null,
   }))
     batches.push(batch);
@@ -96,4 +105,24 @@ test("closes the browser when navigation fails", async () => {
   const batches = await crawl(true);
   expect(batches.flatMap((batch) => batch.documents)).toHaveLength(0);
   expect(browser.close).toHaveBeenCalled();
+});
+test("limits rendered basic auth credentials to the start URL's origin", async () => {
+  await crawl(true, { email: "crawler", apiToken: "secret" });
+  expect(browser.newContext).toHaveBeenCalledWith(
+    expect.objectContaining({
+      httpCredentials: {
+        username: "crawler",
+        password: "secret",
+        origin: new URL(startUrl).origin,
+        send: "always",
+      },
+    }),
+  );
+});
+test("renders without credentials when no username is configured", async () => {
+  await crawl(true);
+  expect(browser.newContext).toHaveBeenCalledTimes(1);
+  expect(browser.newContext.mock.calls[0]?.[0]).not.toHaveProperty(
+    "httpCredentials",
+  );
 });

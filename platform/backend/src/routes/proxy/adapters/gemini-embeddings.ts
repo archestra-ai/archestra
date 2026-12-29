@@ -90,6 +90,9 @@ export const geminiEmbeddingsAdapterFactory: LLMProvider<
       "[GeminiEmbeddingProxy]",
       options.baseUrl,
       options.model ? getGeminiEmbeddingModelId(options.model) : undefined,
+      undefined,
+      undefined,
+      options.vertexAiSettings,
     );
     const embedContent = client.models.embedContent.bind(client.models);
     client.models.embedContent = (params) =>

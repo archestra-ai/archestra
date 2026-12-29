@@ -18,6 +18,7 @@ import type {
   PermissionSyncParams,
   PermissionSyncState,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { DropboxConfigSchema } from "@/types";
 import {
@@ -33,6 +34,7 @@ import {
   traverseFolders,
 } from "../folder-traversal";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
+import { MetadataRules } from "../metadata-rules";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -94,6 +96,9 @@ export class DropboxConnector extends BaseConnector {
 
   supportsPermissionSync = true;
 
+  /** Rules of the pass in progress. */
+  private metadataRules = MetadataRules.NONE;
+
   // ----- Per-pass permission-sync state (armed by initPermissionPass) -----
   /** Shared folder id → resolved audience (failures are re-attempted, never cached). */
   private folderAudienceCache = new Map<string, ResolvedAudience>();
@@ -125,6 +130,36 @@ export class DropboxConnector extends BaseConnector {
         await this.resolveActingIdentity(params.credentials);
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseDropboxConfig(params.config);
+    if (!config) throw new Error("Invalid Dropbox configuration");
+    const dbx = await this.getNamespacedClient(params.credentials);
+    const sourceIds: string[] = [];
+    let cursor: string | undefined;
+    do {
+      await this.rateLimit();
+      const { result } = cursor
+        ? await dbx.filesListFolderContinue({ cursor })
+        : await dbx.filesListFolder({
+            path: normalizeRootPath(config.rootPath),
+            recursive: true,
+            limit: 2000,
+          });
+      for (const entry of result.entries) {
+        if (entry[".tag"] !== "file") continue;
+        const file = entry as DropboxFileMetadata;
+        if (!MetadataRules.isRulesFile(relativePath(file))) {
+          sourceIds.push(file.id);
+        }
+      }
+      cursor = result.has_more ? result.cursor : undefined;
+    } while (cursor);
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {
@@ -163,6 +198,69 @@ export class DropboxConnector extends BaseConnector {
       "Starting Dropbox sync",
     );
 
+    const rules = await this.loadMetadataRules({
+      source: "Dropbox",
+      findFile: () => findRulesFile(dbx),
+      fetchText: async (file) =>
+        (await this.downloadFile(dbx, file.entry)).toString("utf-8"),
+      reservedKeys: RESERVED_METADATA_KEYS,
+    });
+    if (!rules) {
+      yield {
+        documents: [],
+        failures: this.flushFailures(),
+        checkpoint,
+        hasMore: false,
+      };
+      return;
+    }
+    this.metadataRules = rules;
+
+    const metadataRules = rules.fingerprint
+      ? { [RULES_SOURCE]: rules.fingerprint }
+      : undefined;
+    const unchanged =
+      rules.fingerprint === checkpoint.metadataRules?.[RULES_SOURCE];
+    for await (const batch of this.syncFiles({
+      dbx,
+      checkpoint: unchanged ? checkpoint : { type: "dropbox" },
+      rootPath,
+      batchSize,
+      fileTypes,
+      recursive,
+      maxDepth,
+      imageMimeTypes,
+    })) {
+      yield {
+        ...batch,
+        checkpoint: {
+          ...batch.checkpoint,
+          ...(metadataRules ? { metadataRules } : {}),
+        } as DropboxCheckpoint,
+      };
+    }
+  }
+
+  private async *syncFiles(params: {
+    dbx: Dropbox;
+    checkpoint: DropboxCheckpoint;
+    rootPath: string;
+    batchSize: number;
+    fileTypes: string[];
+    recursive: boolean;
+    maxDepth: number;
+    imageMimeTypes: ReadonlySet<string>;
+  }): AsyncGenerator<ConnectorSyncBatch> {
+    const {
+      dbx,
+      checkpoint,
+      rootPath,
+      batchSize,
+      fileTypes,
+      recursive,
+      maxDepth,
+      imageMimeTypes,
+    } = params;
     if (checkpoint.cursor) {
       try {
         yield* this.syncFromCursor(
@@ -867,6 +965,7 @@ export class DropboxConnector extends BaseConnector {
     for (const entry of entries) {
       if (entry[".tag"] !== "file") continue;
       const file = entry as DropboxFileMetadata;
+      if (MetadataRules.isRulesFile(relativePath(file))) continue;
       const ext = getExtension(file.name);
       if (fileTypes.length > 0 && !fileTypes.includes(ext)) continue;
 
@@ -941,7 +1040,11 @@ export class DropboxConnector extends BaseConnector {
             });
             return null;
           }
-          return fileToDocument({ file, ...extracted });
+          return fileToDocument({
+            file,
+            rules: this.metadataRules,
+            ...extracted,
+          });
         },
         fallback: null,
         itemId: file.id,
@@ -1621,13 +1724,68 @@ function laterOf(a: string, b: string): string {
   return a >= b ? a : b;
 }
 
+/** Metadata keys this connector writes, which a rules file may not set. */
+const RESERVED_METADATA_KEYS = [
+  "filePath",
+  "dropboxFileId",
+  "pathDisplay",
+  "serverModified",
+  "clientModified",
+  "size",
+];
+/** Key of the account's single rules file in the checkpoint. */
+const RULES_SOURCE = "account";
+
+function relativePath(file: { path_display?: string; name: string }): string {
+  return (file.path_display ?? file.name).replace(/^\/+/, "");
+}
+
+/** The rules file at the root of the account, whichever folder is synced. */
+async function findRulesFile(
+  dbx: Dropbox,
+): Promise<
+  { path: string; size: number; entry: DropboxFileMetadata } | undefined
+> {
+  try {
+    const { result } = await dbx.filesListFolder({ path: "/.archestra" });
+    return MetadataRules.findRulesFile(
+      result.entries
+        .filter((entry) => entry[".tag"] === "file")
+        .map((entry) => {
+          const file = entry as DropboxFileMetadata;
+          return { path: relativePath(file), size: file.size, entry: file };
+        }),
+    );
+  } catch (error) {
+    const { status, error: body } = (error ?? {}) as {
+      status?: number;
+      error?: { error_summary?: string };
+    };
+    if (
+      status === 409 &&
+      /^path\/not_(found|folder)/.test(body?.error_summary ?? "")
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 function fileToDocument(params: {
   file: DropboxFileMetadata;
   text: string;
   mediaContent?: { mimeType: string; data: string };
   contentTruncation?: ConnectorContentTruncation;
+  rules: MetadataRules;
 }): ConnectorDocument {
-  const { file, text: content, mediaContent, contentTruncation } = params;
+  const {
+    file,
+    text: content,
+    mediaContent,
+    contentTruncation,
+    rules,
+  } = params;
+  const filePath = relativePath(file);
   return {
     id: file.id,
     title: file.name,
@@ -1637,6 +1795,8 @@ function fileToDocument(params: {
     content: content || (mediaContent ? `# ${file.name}` : ""),
     sourceUrl: `https://www.dropbox.com/home${file.path_display ?? ""}`,
     metadata: {
+      ...rules.resolve({ path: filePath, content }),
+      filePath,
       dropboxFileId: file.id,
       pathDisplay: file.path_display,
       serverModified: file.server_modified,

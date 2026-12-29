@@ -770,6 +770,107 @@ describe("ModelModel", () => {
     });
   });
 
+  describe("synced prices", () => {
+    const priced = {
+      externalId: "openai/price-kept",
+      provider: "openai" as const,
+      modelId: "price-kept",
+      inputModalities: ["text" as const],
+      outputModalities: ["text" as const],
+      promptPricePerToken: "0.000001",
+      completionPricePerToken: "0.000002",
+      cacheReadPricePerToken: "0.0000001",
+      cacheWritePricePerToken: "0.0000025",
+      syncedLongContextPricing: {
+        threshold: 200000,
+        pricePerMillionInput: "2",
+        pricePerMillionOutput: "4",
+        pricePerMillionCacheRead: null,
+        pricePerMillionCacheWrite: null,
+      },
+      lastSyncedAt: new Date(),
+    };
+    const unpriced = {
+      ...priced,
+      promptPricePerToken: null,
+      completionPricePerToken: null,
+      cacheReadPricePerToken: null,
+      cacheWritePricePerToken: null,
+      syncedLongContextPricing: null,
+    };
+
+    test.for([
+      ["sync", (rows: CreateModel[]) => ModelModel.bulkUpsert(rows)],
+      [
+        "full refresh",
+        (rows: CreateModel[]) => ModelModel.bulkUpsertFull(rows),
+      ],
+    ] as const)(
+      "a %s with no price keeps the last synced prices",
+      async ([, upsert]) => {
+        await ModelModel.bulkUpsert([priced]);
+        await upsert([unpriced]);
+
+        const stored = await ModelModel.findByProviderAndModelId(
+          "openai",
+          "price-kept",
+        );
+        expect(stored).toMatchObject({
+          promptPricePerToken: "0.000001000000",
+          completionPricePerToken: "0.000002000000",
+          cacheReadPricePerToken: "0.000000100000",
+          cacheWritePricePerToken: "0.000002500000",
+          syncedLongContextPricing: priced.syncedLongContextPricing,
+        });
+        expect(ModelModel.getEffectivePricing(stored).source).not.toBe(
+          "default",
+        );
+      },
+    );
+
+    test("a sync with prices replaces every synced price", async () => {
+      await ModelModel.bulkUpsert([priced]);
+      await ModelModel.bulkUpsert([
+        {
+          ...unpriced,
+          promptPricePerToken: "0.000003",
+          completionPricePerToken: "0.000006",
+        },
+      ]);
+
+      const stored = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "price-kept",
+      );
+      expect(stored).toMatchObject({
+        promptPricePerToken: "0.000003000000",
+        completionPricePerToken: "0.000006000000",
+        cacheReadPricePerToken: null,
+        cacheWritePricePerToken: null,
+        syncedLongContextPricing: null,
+      });
+    });
+
+    test("a sync with only a cache price replaces every synced price", async () => {
+      await ModelModel.bulkUpsert([priced]);
+      await ModelModel.bulkUpsert([
+        { ...unpriced, cacheReadPricePerToken: "0.000002" },
+      ]);
+
+      const stored = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "price-kept",
+      );
+      expect(stored).toMatchObject({
+        promptPricePerToken: null,
+        completionPricePerToken: null,
+        cacheReadPricePerToken: "0.000002000000",
+        cacheWritePricePerToken: null,
+        syncedLongContextPricing: null,
+      });
+    });
+  });
+
   describe("bulkUpsertFull", () => {
     test("overwrites an existing outputLength with the provider value", async () => {
       const model = {
@@ -1496,6 +1597,24 @@ describe("ModelModel", () => {
       ],
       [
         { provider: "bedrock", modelId: "us.amazon.nova-2-lite-v1:0" },
+        ["low", "medium", "high"],
+        true,
+      ],
+      [
+        { provider: "bedrock", modelId: "us.anthropic.claude-sonnet-4-6" },
+        ["low", "medium", "high", "max"],
+        true,
+      ],
+      [
+        {
+          provider: "bedrock",
+          modelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        },
+        ["low", "medium", "high"],
+        true,
+      ],
+      [
+        { provider: "bedrock", modelId: "openai.gpt-oss-120b-1:0" },
         ["low", "medium", "high"],
         true,
       ],

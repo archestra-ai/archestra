@@ -1,0 +1,25 @@
+[package]
+name = "nocturne_rs"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nocturne_core = { path = "../nocturne-core" }
+napi = "3"
+napi-derive = "3"
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+# `wire.d.ts`: the TypeScript declarations of the binding's JSON and the curator agent's IPC.
+nocturne_core = { path = "../nocturne-core", features = ["ts"] }
+nocturne-curator-agent = { path = "../nocturne-curator-agent", features = ["ts"] }
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+
+[build-dependencies]
+napi-build = "2"

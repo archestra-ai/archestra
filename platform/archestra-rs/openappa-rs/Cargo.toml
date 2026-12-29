@@ -104,14 +104,45 @@ crate-type = ["cdylib"]
 # A recipient check reads both sides and an unconfigured audience argument is
 # unroutable (#1127); the replacement menu judges a declaration where the
 # decision lands (#1126).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece" }
+# Rules for the workload identity provider and federated credential tools
+# (#1137), with refusal feedback that names missing SafeBash declarations
+# (#1135), declared loopback and private hosts reached through the sandbox
+# proxy (#1129), and the call and its approval reason shown first (#1130).
+# The Google Workspace multi-user target and host-approved principal header, and
+# its reads and writes checked against who can open the file (#1153).
+# v0.51.0: validations that run a battery's own programs, and a person asked last,
+# also after a program refused a call or gave no answer (#1152). A review names the
+# arguments that its approval releases (#1156). Rules for the webhook trigger
+# tools (#1151). A battery's scripts act with each person's own key, and shared
+# keys that a battery works without (#1161).
+# The Google Workspace battery covers the Docs, Sheets and Slides servers, and
+# reads from Google keep the session's trust (#1166).
+# Its rules carry a tag of their Google server (#1168), and a service account key
+# checks everyone's files where it is set (#1169).
+# The `appa-battery` skill makes the data rules of a custom battery final, and
+# finds content that makes a service open an address (#1172). No runtime change.
+# `appa battery check --tools` checks MCP schema coverage and argument names per
+# target, adds validation-coverage warnings, and refreshes `appa-battery` refs (#1170).
+# A yell is sent to a Sentry project as one event with the report attached, and
+# an embedding host names its destination as a DSN.
+# The `google-workspace` battery reads what a write holds, marks text that an
+# outsider can have written, keeps new files private, and lets a person decide a
+# share, an access request and a trashing (#1182). The `llm` client keeps loopback
+# requests off the proxy and follows no redirect (#1176), and the file tracker labels
+# writes through dangling links and into oversized directories (#1175).
+# The README of the `google-workspace` battery says that, in a table, a formula
+# that loads an address counts as content that reads the file (#1183). No runtime
+# change.
+# The checks of the `google-workspace` battery read no commands from an annotator's
+# `hint` (#1196).
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "3222aa441f8470ec56749fde503f2f05540d5ece" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "43ca8302966c98a63f2dfd0b0fceb1b1462fa7b8" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -120,6 +151,9 @@ napi-derive = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+# aws-lc-rs as the TLS provider, preferring ML-KEM key exchange; installed over
+# OpenAPPA's ring default in `src/tls.rs`.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 tempfile = "3"
 toml = "1.1"
 # The runtime's own editor speaks this document type; reading a root's declarations

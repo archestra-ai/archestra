@@ -30,6 +30,7 @@ export async function initializeObservabilityMetrics(params?: {
   metrics.scheduleTrigger.initializeScheduleTriggerMetrics();
   metrics.taskQueue.initializeTaskQueueMetrics();
   metrics.toolSearchText.initializeToolSearchTextMetrics();
+  metrics.webhookTrigger.initializeWebhookTriggerMetrics();
   metrics.audit.initializeAuditMetrics({
     readExportBacklog: () => AuditLogModel.getExportBacklog(),
   });

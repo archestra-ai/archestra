@@ -25,7 +25,20 @@ export function AgentRuntimeUnavailableNotice({
   const diagnostics = capabilities?.agentSandbox?.message;
 
   return (
-    <InlineNotice variant="info" mobileLayout="stacked" className={className}>
+    <InlineNotice
+      variant="info"
+      className={className}
+      action={
+        canInspectCluster && (
+          <ExternalDocsLink
+            href={setupDocsUrl}
+            className="underline underline-offset-2"
+          >
+            Set up Agent Runtime
+          </ExternalDocsLink>
+        )
+      }
+    >
       <Info />
       <InlineNoticeText>
         <span className="font-medium">Some agent options are unavailable.</span>{" "}
@@ -35,16 +48,7 @@ export function AgentRuntimeUnavailableNotice({
             : "Ask an administrator to set up Agent Runtime."}
         </span>
       </InlineNoticeText>
-      {canInspectCluster && (
-        <span className="ml-auto" data-slot="inline-notice-action">
-          <ExternalDocsLink
-            href={setupDocsUrl}
-            className="underline underline-offset-2"
-          >
-            Set up Agent Runtime
-          </ExternalDocsLink>
-        </span>
-      )}
+
       {canInspectCluster && diagnostics && (
         <InlineNoticeDetails expandOnMobile>{diagnostics}</InlineNoticeDetails>
       )}

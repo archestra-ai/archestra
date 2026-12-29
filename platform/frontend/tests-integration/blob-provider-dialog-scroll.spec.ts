@@ -58,6 +58,8 @@ const providers: BlobProvider[] = [
     costExports: [],
     logArchive: false,
     archivedLogs: { interactions: 0, mcpToolCalls: 0 },
+    fileStorage: false,
+    storedFiles: 0,
   },
 })) as BlobProvider[];
 
@@ -149,7 +151,9 @@ for (const provider of providers) {
           .getByRole("combobox", { name: "Provider", exact: true })
           .click();
         await page
-          .getByRole("option", { name: new RegExp(labels[provider.type]) })
+          .getByRole("option", {
+            name: new RegExp(labels[provider.type as keyof typeof labels]),
+          })
           .click();
       }
       const header = dialog.locator('[data-slot="dialog-header"]');

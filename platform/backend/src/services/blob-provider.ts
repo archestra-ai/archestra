@@ -1,10 +1,17 @@
 import type { BlobProvider } from "@/blob-providers/blob-provider";
 import { blobProviderDefinition } from "@/blob-providers/registry";
+import {
+  forgetBlobProvider,
+  readBlobProviderCredentials,
+  resolveBlobProvider,
+} from "@/blob-providers/resolve";
 import logger from "@/logging";
 import BlobProviderModel from "@/models/blob-provider";
 import CostExportModel from "@/models/cost-export";
+import FileModel from "@/models/file";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed; the log archive is enterprise, and without it these tables stay empty
 import LogArchiveModel from "@/models/log-archive.ee";
+import OrganizationModel from "@/models/organization";
 import { secretManager } from "@/secrets-manager";
 import {
   ApiError,
@@ -45,7 +52,11 @@ class BlobProviderService {
     await this.requireUniqueName({ organizationId, name: data.name });
     const credentials = this.credentialsFor(data.config, data.credentials);
     if (!data.skipConnectionTest) {
-      await this.requireWorking(data.config, credentials);
+      await this.requireWorking({
+        organizationId,
+        config: data.config,
+        credentials,
+      });
     }
     const secretId = credentials
       ? (await secretManager().createSecret(credentials, secretName(data.name)))
@@ -70,15 +81,29 @@ class BlobProviderService {
     if (data.name && data.name !== existing.name) {
       await this.requireUniqueName({ organizationId, name: data.name });
     }
-    const config = data.config ?? existing.config;
+    const config = data.config
+      ? keepFilesystemScope(data.config, existing.config)
+      : existing.config;
     if (config.type !== existing.type) {
       throw new ApiError(400, "A blob provider's type cannot be changed");
+    }
+    if (
+      data.config &&
+      destinationKey(config) !== destinationKey(existing.config)
+    ) {
+      const files =
+        (await FileModel.countByBlobProvider(organizationId)).get(id) ?? 0;
+      if (files > 0) {
+        throw new ApiError(
+          409,
+          `This blob provider holds ${files} stored file(s) (uploaded, knowledge base, or room files), which are found by its current destination. Create another blob provider for the new destination instead.`,
+        );
+      }
     }
     const definition = blobProviderDefinition(config);
     const usage = definition.credentials(config);
     const authChanged =
-      data.config !== undefined &&
-      authKey(data.config) !== authKey(existing.config);
+      data.config !== undefined && authKey(config) !== authKey(existing.config);
 
     // The credentials the saved configuration will use: new ones when sent,
     // else the stored ones, unless they were cleared, are not used, or belong
@@ -92,13 +117,13 @@ class BlobProviderService {
       !authChanged &&
       existing.secretId
     ) {
-      credentials = await readCredentials(existing.secretId);
+      credentials = await readBlobProviderCredentials(existing.secretId);
     }
     if (usage === "required" && !credentials) {
       throw new ApiError(400, "This auth method needs credentials");
     }
     if (!data.skipConnectionTest && (data.config || data.credentials)) {
-      await this.requireWorking(config, credentials);
+      await this.requireWorking({ organizationId, config, credentials });
     }
 
     let secretId: string | null = null;
@@ -120,7 +145,7 @@ class BlobProviderService {
 
     const updated = await BlobProviderModel.update(
       { id, organizationId },
-      { name: data.name, config: data.config, secretId },
+      { name: data.name, config: data.config && config, secretId },
     );
     if (!updated) throw new ApiError(404, "Blob provider not found");
     if (existing.secretId && existing.secretId !== secretId) {
@@ -130,10 +155,12 @@ class BlobProviderService {
   }
 
   /**
-   * Delete a provider. What writes to it (cost exports, the log archive)
-   * moves to `moveTo` first; without one, a provider in use is refused.
-   * Content the log archive already wrote there stays in the bucket but can
-   * no longer be opened from Logs, which the delete dialog says up front.
+   * Delete a provider. What writes to it (cost exports, the log archive,
+   * file storage) moves to `moveTo` first; without one, a provider in use is
+   * refused. Content the log archive already wrote there stays in the bucket
+   * but can no longer be opened from Logs, which the delete dialog says up
+   * front. A provider that holds stored files is always refused: the files
+   * would still be listed but could no longer be opened.
    */
   async delete(params: {
     id: string;
@@ -142,16 +169,26 @@ class BlobProviderService {
   }): Promise<void> {
     const { id, organizationId, moveTo } = params;
     const existing = await this.require({ id, organizationId });
-    const [exports, archive] = await Promise.all([
+    const [exports, archive, files, fileStorageId] = await Promise.all([
       CostExportModel.countByBlobProvider(existing.id),
       LogArchiveModel.findByOrganization(organizationId),
+      FileModel.countByBlobProvider(organizationId),
+      OrganizationModel.getFileStorageBlobProviderId(organizationId),
     ]);
+    const storedFiles = files.get(existing.id) ?? 0;
+    if (storedFiles > 0) {
+      throw new ApiError(
+        409,
+        `This blob provider holds ${storedFiles} stored file(s) (uploaded, knowledge base, or room files). They could no longer be opened once it is deleted. Delete those files first.`,
+      );
+    }
     const archiveUses = archive?.blobProviderId === existing.id;
-    if (exports > 0 || archiveUses) {
+    const fileStorageUses = fileStorageId === existing.id;
+    if (exports > 0 || archiveUses || fileStorageUses) {
       if (!moveTo) {
         throw new ApiError(
           409,
-          `This blob provider is used by ${describeUsers(exports, archiveUses)}. Move them to another blob provider first.`,
+          `This blob provider is used by ${describeUsers({ exports, archive: archiveUses, fileStorage: fileStorageUses })}. Move them to another blob provider first.`,
         );
       }
       if (moveTo === existing.id) {
@@ -171,8 +208,14 @@ class BlobProviderService {
         from: existing.id,
         to: moveTo,
       });
+      if (fileStorageUses) {
+        await OrganizationModel.patch(organizationId, {
+          fileStorageBlobProviderId: moveTo,
+        });
+      }
     }
     await BlobProviderModel.delete({ id, organizationId });
+    forgetBlobProvider(id);
     if (existing.secretId) await removeSecret(existing.secretId);
   }
 
@@ -184,27 +227,24 @@ class BlobProviderService {
     // An unknown provider is a 404, not a failed test.
     const row = await this.require(params);
     const credentials = row.secretId
-      ? await readCredentials(row.secretId)
+      ? await readBlobProviderCredentials(row.secretId)
       : null;
-    const failure = await connectionFailure(row.config, credentials);
+    const failure = await connectionFailure({
+      organizationId: row.organizationId,
+      config: row.config,
+      credentials,
+    });
     return failure
       ? { success: false, message: failure }
       : { success: true, message: "Wrote and deleted a test object." };
   }
 
-  /** A ready-to-use provider for a feature that writes files. */
+  /** A ready-to-use provider for a feature that stores files. */
   async resolve(params: {
     id: string;
     organizationId: string;
   }): Promise<BlobProvider> {
-    const row = await this.require(params);
-    const credentials = row.secretId
-      ? await readCredentials(row.secretId)
-      : null;
-    return blobProviderDefinition(row.config).create({
-      config: row.config,
-      credentials,
-    });
+    return resolveBlobProvider(params);
   }
 
   // === internal ===
@@ -249,11 +289,12 @@ class BlobProviderService {
   }
 
   /** Reject a configuration that can't write and delete a test object. */
-  private async requireWorking(
-    config: BlobProviderConfig,
-    credentials: BlobProviderCredentials | null,
-  ): Promise<void> {
-    const failure = await connectionFailure(config, credentials);
+  private async requireWorking(params: {
+    organizationId: string;
+    config: BlobProviderConfig;
+    credentials: BlobProviderCredentials | null;
+  }): Promise<void> {
+    const failure = await connectionFailure(params);
     if (failure) {
       throw new ApiError(400, failure, BLOB_PROVIDER_CONNECTION_FAILED_CODE);
     }
@@ -268,19 +309,26 @@ type ProviderUsage = {
   exportNames: Map<string, string[]>;
   archiveProviderId: string | null;
   archived: Map<string, { interactions: number; mcpToolCalls: number }>;
+  fileStorageProviderId: string | null;
+  storedFiles: Map<string, number>;
 };
 
-/** What uses each of an organization's providers, in three queries. */
+/** What uses each of an organization's providers, in five queries. */
 async function usageIn(organizationId: string): Promise<ProviderUsage> {
-  const [exportNames, archive, archived] = await Promise.all([
-    CostExportModel.namesByBlobProvider(organizationId),
-    LogArchiveModel.findByOrganization(organizationId),
-    LogArchiveModel.archivedByProvider(organizationId),
-  ]);
+  const [exportNames, archive, archived, fileStorageProviderId, storedFiles] =
+    await Promise.all([
+      CostExportModel.namesByBlobProvider(organizationId),
+      LogArchiveModel.findByOrganization(organizationId),
+      LogArchiveModel.archivedByProvider(organizationId),
+      OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      FileModel.countByBlobProvider(organizationId),
+    ]);
   return {
     exportNames,
     archiveProviderId: archive?.blobProviderId ?? null,
     archived,
+    fileStorageProviderId,
+    storedFiles,
   };
 }
 
@@ -299,40 +347,80 @@ function toPublic(
         interactions: 0,
         mcpToolCalls: 0,
       },
+      fileStorage: usage.fileStorageProviderId === row.id,
+      storedFiles: usage.storedFiles.get(row.id) ?? 0,
     },
   };
 }
 
-function describeUsers(exports: number, archive: boolean): string {
-  const users = [
-    ...(exports > 0 ? [`${exports} cost export(s)`] : []),
-    ...(archive ? ["the log archive"] : []),
-  ];
-  return users.join(" and ");
+function describeUsers(users: {
+  exports: number;
+  archive: boolean;
+  fileStorage: boolean;
+}): string {
+  return [
+    ...(users.exports > 0 ? [`${users.exports} cost export(s)`] : []),
+    ...(users.archive ? ["the log archive"] : []),
+    ...(users.fileStorage ? ["file storage"] : []),
+  ].join(" and ");
+}
+
+/**
+ * The fields that decide where a configuration's objects are. Uploaded files
+ * keep keys relative to the key prefix, so the prefix is part of it.
+ */
+function destinationKey(config: BlobProviderConfig): string {
+  switch (config.type) {
+    case "s3":
+      return JSON.stringify([
+        config.bucket,
+        config.region,
+        config.endpoint,
+        config.keyPrefix,
+      ]);
+    case "gcs":
+      return JSON.stringify([config.bucket, config.keyPrefix]);
+    case "azure_blob":
+      return JSON.stringify([
+        config.accountName,
+        config.container,
+        config.endpoint,
+        config.keyPrefix,
+      ]);
+    case "filesystem":
+      return JSON.stringify([config.scope, config.keyPrefix]);
+  }
+}
+
+/**
+ * An edit's configuration, with a filesystem provider's scope kept: the API
+ * can't set it, so a provider created from the deprecated variables stays at
+ * the top of the volume where its files are.
+ */
+function keepFilesystemScope(
+  config: BlobProviderConfig,
+  existing: BlobProviderConfig,
+): BlobProviderConfig {
+  if (config.type !== "filesystem" || existing.type !== "filesystem") {
+    return config;
+  }
+  return { ...config, scope: existing.scope };
 }
 
 function secretName(providerName: string): string {
   return `blob-provider-${providerName}`;
 }
 
-async function readCredentials(
-  secretId: string,
-): Promise<BlobProviderCredentials | null> {
-  const secret = await secretManager().getSecret(secretId);
-  const value = secret?.secret;
-  return value && typeof value === "object"
-    ? (value as BlobProviderCredentials)
-    : null;
-}
-
 /** Why a configuration can't write and delete a test object, or null. */
-async function connectionFailure(
-  config: BlobProviderConfig,
-  credentials: BlobProviderCredentials | null,
-): Promise<string | null> {
+async function connectionFailure(params: {
+  organizationId: string;
+  config: BlobProviderConfig;
+  credentials: BlobProviderCredentials | null;
+}): Promise<string | null> {
+  const { config } = params;
   let provider: BlobProvider;
   try {
-    provider = blobProviderDefinition(config).create({ config, credentials });
+    provider = blobProviderDefinition(config).create(params);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -350,7 +438,10 @@ async function connectionFailure(
 
 /** The fields that decide which identity a configuration authenticates as. */
 function authKey(config: BlobProviderConfig): string {
-  return JSON.stringify([config.type, config.authMethod]);
+  return JSON.stringify([
+    config.type,
+    config.type === "filesystem" ? null : config.authMethod,
+  ]);
 }
 
 /** `internal_code` of a create or update rejected by its connection test. */

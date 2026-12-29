@@ -143,7 +143,10 @@ impl Approver {
     }
 }
 
-fn table_entry<'a>(table: &'a mut toml::Table, key: &str) -> Result<&'a mut toml::Table, String> {
+pub(crate) fn table_entry<'a>(
+    table: &'a mut toml::Table,
+    key: &str,
+) -> Result<&'a mut toml::Table, String> {
     table
         .entry(key)
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))

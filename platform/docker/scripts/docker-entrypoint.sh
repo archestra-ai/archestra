@@ -161,6 +161,33 @@ create_cluster() {
     quickstart_fail
 }
 
+# Removes the CPU and memory limits KIND_NODE_IMAGE puts on kindnet, the
+# cluster's network agent. The memory limit is smaller than the agent's own
+# program, so once it is reached (after hours, or as soon as a resumed node has
+# to read the program from disk) the agent rereads it over and over, uses up its
+# CPU allowance and leaves pods without network for seconds at a time. See
+# https://github.com/kubernetes-sigs/kind/issues/4215; node images built for
+# kind v0.33.0 have no limits.
+# $1 is the kubeconfig to use. Runs on every start, but restarts the agent only
+# when there are limits to remove. A failure only warns: the cluster works with
+# the limits too. `timeout` ends each command when the API stops answering;
+# kubectl's own timeouts do not cover all of its requests.
+remove_kindnet_limits() {
+    if ! limits=$(timeout 15 kubectl --kubeconfig "$1" -n kube-system get daemonset kindnet \
+        -o jsonpath='{.spec.template.spec.containers[0].resources.limits}' 2>/dev/null) || [ -n "$limits" ]; then
+        if ! timeout 15 kubectl --kubeconfig "$1" -n kube-system patch daemonset kindnet --type=json \
+            -p='[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits"}]' >/dev/null 2>&1; then
+            echo "WARNING: Could not remove the resource limits of the KinD network agent; pods may lose network for a few seconds at a time"
+        fi
+    fi
+    # Network policies are not enforced while the agent restarts, so let it
+    # come back before the backend starts pods. Always wait: an earlier start
+    # may have been stopped during the restart, and a patch that reports a
+    # failure may still have been applied.
+    timeout 65 kubectl --kubeconfig "$1" -n kube-system rollout status daemonset kindnet --timeout=60s >/dev/null 2>&1 \
+        || echo "WARNING: The KinD network agent is still restarting"
+}
+
 # Writes the kubeconfig for the running cluster, joins this container to the
 # KinD network and waits up to $1 seconds for the API server. Returns 1 when
 # the API does not answer in time.
@@ -218,6 +245,7 @@ connect_cluster() {
         waited=$((waited + 1))
         sleep 1
     done
+    remove_kindnet_limits "${staged}"
     mv "${staged}" "${KUBECONFIG_PATH}"
 }
 

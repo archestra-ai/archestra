@@ -1,0 +1,148 @@
+{
+  "format": 1,
+  "clientId": "codex",
+  "setupId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "baseUrl": "https://archestra.example.com",
+  "deploymentId": "deployment-1",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "codex.marketplace",
+      "say": "Registering the \"acme-skills\" marketplace",
+      "part": "skills",
+      "type": "codexMarketplace",
+      "name": "acme-skills",
+      "cloneUrl": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git"
+    },
+    {
+      "id": "codex.plugin.acme-tools",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "codex",
+        "plugin",
+        "add",
+        "acme-tools@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'codex plugin add acme-tools@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "codex",
+          "plugin",
+          "remove",
+          "acme-tools@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "codexHome",
+              "rel": "config.toml"
+            },
+            "at": [
+              "plugins",
+              "acme-tools@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "codexHome",
+          "rel": "config.toml"
+        },
+        "at": [
+          "plugins",
+          "acme-tools@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "codex.plugin.acme-review",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "codex",
+        "plugin",
+        "add",
+        "Acme Review@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'codex plugin add Acme Review@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "codex",
+          "plugin",
+          "remove",
+          "Acme Review@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "codexHome",
+              "rel": "config.toml"
+            },
+            "at": [
+              "plugins",
+              "Acme Review@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "codexHome",
+          "rel": "config.toml"
+        },
+        "at": [
+          "plugins",
+          "Acme Review@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "codex.startup.descriptor",
+      "part": "launch",
+      "type": "fileWrite",
+      "path": {
+        "base": "archestraDir",
+        "rel": "connect/startup/codex.json"
+      },
+      "content": "{\n  \"format\": 1,\n  \"clientId\": \"codex\",\n  \"label\": \"Codex\",\n  \"command\": \"codex\",\n  \"promptName\": \"Codex\",\n  \"appName\": \"Archestra\",\n  \"origin\": \"https://archestra.example.com\",\n  \"toolPrefix\": null,\n  \"utilitySubcommands\": [\n    \"mcp\",\n    \"plugin\",\n    \"plugins\",\n    \"install\",\n    \"uninstall\",\n    \"update\",\n    \"upgrade\",\n    \"doctor\",\n    \"completion\",\n    \"completions\",\n    \"config\",\n    \"login\",\n    \"logout\",\n    \"features\",\n    \"help\"\n  ],\n  \"nonInteractiveArgs\": [\n    \"exec\"\n  ],\n  \"resources\": [\n    {\n      \"part\": \"skills\",\n      \"label\": \"Skills + plugins marketplace (acme-skills)\",\n      \"failName\": \"Skills + plugins marketplace (acme-skills)\",\n      \"query\": null,\n      \"ref\": null\n    }\n  ],\n  \"prompt\": null,\n  \"instructions\": null,\n  \"refresh\": {\n    \"marketplace\": \"acme-skills\",\n    \"plugins\": [\n      \"acme-tools\",\n      \"Acme Review\"\n    ],\n    \"commands\": [\n      [\n        \"plugin\",\n        \"marketplace\",\n        \"upgrade\",\n        \"acme-skills\"\n      ],\n      [\n        \"plugin\",\n        \"remove\",\n        \"acme-tools@acme-skills\"\n      ],\n      [\n        \"plugin\",\n        \"add\",\n        \"acme-tools@acme-skills\"\n      ],\n      [\n        \"plugin\",\n        \"remove\",\n        \"Acme Review@acme-skills\"\n      ],\n      [\n        \"plugin\",\n        \"add\",\n        \"Acme Review@acme-skills\"\n      ]\n    ]\n  },\n  \"permissions\": null,\n  \"directTools\": false,\n  \"quiet\": true\n}\n",
+      "mode": "private"
+    },
+    {
+      "id": "codex.startup.wrapper",
+      "part": "launch",
+      "type": "profileBlock",
+      "block": "codex-startup-check",
+      "shells": {
+        "bash": "# Starts Codex with the archestra startup check. archestra connect wrote this block,\n# and archestra disconnect codex removes it. Only bash runs it.\nif [ -n \"${BASH_VERSION:-}\" ]; then\neval '\ncodex() {\n  case \"${1:-}\" in\n    mcp|plugin|plugins|install|uninstall|update|upgrade|doctor|completion|completions|config|login|logout|features|help|--help|-h|--version|-V) command codex \"$@\"; return ;;\n  esac\n  local archestra_bin=\"$HOME/.archestra/bin/archestra\" archestra_rec archestra_run=0 archestra_status archestra_tty=\n  local -a archestra_pre archestra_post\n  archestra_pre=()\n  archestra_post=()\n  if [ -x \"$archestra_bin\" ]; then\n    if [ -t 0 ] && [ -t 1 ]; then archestra_tty=--tty; fi\n    while IFS= read -r -d \"\" archestra_rec; do\n      case \"$archestra_rec\" in\n        P*) archestra_pre+=(\"${archestra_rec#P}\") ;;\n        S*) archestra_post+=(\"${archestra_rec#S}\") ;;\n        W*) printf \"%s\\n\" \"${archestra_rec#W}\" >&2 ;;\n        R) archestra_run=1 ;;\n      esac\n    done < <(\"$archestra_bin\" startup-check run codex --shell sh --protocol 1 ${archestra_tty:+\"$archestra_tty\"} -- \"$@\" 2>/dev/null)\n  fi\n  if [ \"$archestra_run\" = 1 ]; then\n    command codex ${archestra_pre[@]+\"${archestra_pre[@]}\"} \"$@\" ${archestra_post[@]+\"${archestra_post[@]}\"}\n  else\n    command codex \"$@\"\n  fi\n  archestra_status=$?\n  if [ -x \"$archestra_bin\" ]; then\n    \"$archestra_bin\" startup-check after-exit codex --shell sh --protocol 1 -- \"$@\" </dev/null >/dev/null 2>&1\n  fi\n  return \"$archestra_status\"\n}\n'\nfi\n",
+        "zsh": "# Starts Codex with the archestra startup check. archestra connect wrote this block,\n# and archestra disconnect codex removes it. Only zsh runs it.\nif [ -n \"${ZSH_VERSION:-}\" ]; then\neval '\ncodex() {\n  case \"${1:-}\" in\n    mcp|plugin|plugins|install|uninstall|update|upgrade|doctor|completion|completions|config|login|logout|features|help|--help|-h|--version|-V) command codex \"$@\"; return ;;\n  esac\n  local archestra_bin=\"$HOME/.archestra/bin/archestra\" archestra_rec archestra_run=0 archestra_status archestra_tty=\n  local -a archestra_pre archestra_post\n  archestra_pre=()\n  archestra_post=()\n  if [ -x \"$archestra_bin\" ]; then\n    if [ -t 0 ] && [ -t 1 ]; then archestra_tty=--tty; fi\n    \"$archestra_bin\" startup-check run codex --shell sh --protocol 1 ${archestra_tty:+\"$archestra_tty\"} -- \"$@\" 2>/dev/null |\n      while IFS= read -r -d \"\" archestra_rec; do\n        case \"$archestra_rec\" in\n          P*) archestra_pre+=(\"${archestra_rec#P}\") ;;\n          S*) archestra_post+=(\"${archestra_rec#S}\") ;;\n          W*) printf \"%s\\n\" \"${archestra_rec#W}\" >&2 ;;\n          R) archestra_run=1 ;;\n        esac\n      done\n  fi\n  if [ \"$archestra_run\" = 1 ]; then\n    command codex ${archestra_pre[@]+\"${archestra_pre[@]}\"} \"$@\" ${archestra_post[@]+\"${archestra_post[@]}\"}\n  else\n    command codex \"$@\"\n  fi\n  archestra_status=$?\n  if [ -x \"$archestra_bin\" ]; then\n    \"$archestra_bin\" startup-check after-exit codex --shell sh --protocol 1 -- \"$@\" </dev/null >/dev/null 2>&1\n  fi\n  return \"$archestra_status\"\n}\n# Terminal integrations may replace CLI functions at the first prompt, after .zshrc has\n# loaded. Put the function back before the first command; it still finds codex on PATH.\nfunctions[archestra_connect_codex]=\"$functions[codex]\"\narchestra_connect_restore_codex() {\n  functions[codex]=\"$functions[archestra_connect_codex]\"\n  add-zsh-hook -d preexec archestra_connect_restore_codex\n}\nautoload -Uz add-zsh-hook\nadd-zsh-hook preexec archestra_connect_restore_codex\n'\nfi\n"
+      }
+    }
+  ],
+  "ending": {
+    "parts": [
+      {
+        "name": "Skills, plugins",
+        "detail": "Installed from \"acme-skills\""
+      }
+    ],
+    "signIn": null,
+    "launch": [
+      "codex",
+      "What did Archestra set up for you?"
+    ],
+    "notes": [
+      "In Codex, run /plugins and choose \"Install Plugin\" to add the shared skills.",
+      "In Codex, run /hooks and approve each new hook before it runs."
+    ]
+  },
+  "revokeToken": "archestra_cst_fixture_revoke_token"
+}

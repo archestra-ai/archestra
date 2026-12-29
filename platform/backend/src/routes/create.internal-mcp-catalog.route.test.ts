@@ -94,6 +94,46 @@ describe("POST /api/internal_mcp_catalog validation", () => {
         awsIamConfig: { ...AWS_IAM_CONFIG, roleArn: "archestra-agents" },
       },
     ],
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    [
+      "Workload Authorization Grant sign-in on a local server",
+      {
+        serverType: "local",
+        localConfig: { command: "node" },
+        workloadGrantConfig: {},
+      },
+    ],
+    [
+      "Workload Authorization Grant sign-in alongside AWS IAM",
+      {
+        serverType: "remote",
+        serverUrl: "https://gateway.example.com/mcp",
+        workloadGrantConfig: {},
+        awsIamConfig: AWS_IAM_CONFIG,
+      },
+    ],
+    [
+      "a Workload Authorization Grant scope with a space in it",
+      {
+        serverType: "remote",
+        serverUrl: "https://gateway.example.com/mcp",
+        workloadGrantConfig: { scopes: ["tickets read"] },
+      },
+    ],
+    [
+      "Workload Authorization Grant access token scopes the grant does not assert",
+      {
+        serverType: "remote",
+        serverUrl: "https://gateway.example.com/mcp",
+        workloadGrantConfig: {
+          scopes: ["tickets:read"],
+          accessTokenScopes: ["tickets:write"],
+        },
+      },
+    ],
+    // SPDX-SnippetEnd
   ] as const)("rejects %s", async ([, payload], { makeMember }) => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
 
@@ -123,6 +163,46 @@ describe("POST /api/internal_mcp_catalog validation", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().awsIamConfig).toEqual(AWS_IAM_CONFIG);
   });
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  test("stores Workload Authorization Grant sign-in, and refuses an update that would leave it beside OAuth", async ({
+    makeMember,
+  }) => {
+    await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+    const workloadGrantConfig = {
+      scopes: ["tickets:read", "tickets:write"],
+      accessTokenScopes: ["tickets:read"],
+      authorizationServer: "https://auth.partner.example",
+      audience: "https://auth.partner.example/token",
+      workloadIdentityProvider: {
+        tokenEndpoint: "https://wip.example.com/token",
+        subjectTokenAudience: "https://wip.example.com",
+      },
+    };
+
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog",
+      payload: {
+        name: "partner-tickets",
+        serverType: "remote",
+        serverUrl: "https://mcp.partner.example/mcp",
+        workloadGrantConfig,
+      },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().workloadGrantConfig).toEqual(workloadGrantConfig);
+
+    const withOauth = await ctx.app.inject({
+      method: "PUT",
+      url: `/api/internal_mcp_catalog/${created.json().id}`,
+      payload: { oauthConfig: OAUTH_CONFIG },
+    });
+    expect(withOauth.statusCode).toBe(400);
+  });
+  // SPDX-SnippetEnd
 
   test("refuses an update that would leave AWS IAM sign-in beside OAuth", async ({
     makeMember,

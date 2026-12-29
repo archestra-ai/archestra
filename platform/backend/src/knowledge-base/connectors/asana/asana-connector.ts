@@ -24,6 +24,7 @@ import type {
   PermissionSnapshotYield,
   PermissionSyncParams,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { AsanaConfigSchema } from "@/types";
 import { BaseConnector, extractErrorMessage } from "../base-connector";
@@ -144,6 +145,37 @@ export class AsanaConnector extends BaseConnector {
       this.log.error({ error: message }, "Connection test failed");
       return { success: false, error: `Connection failed: ${message}` };
     }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseAsanaConfig(params.config);
+    if (!config) throw new Error("Invalid Asana configuration");
+    const client = createAsanaClient(params.credentials);
+    const tasksApi = new TasksApi(client);
+    const sourceIds: string[] = [];
+    for (const project of await this.getProjects(client, config)) {
+      let offset: string | undefined;
+      do {
+        await this.rateLimit();
+        const result = await this.callWithRetry(() =>
+          tasksApi.getTasksForProject(project.gid, {
+            limit: 100,
+            ...(offset ? { offset } : {}),
+            opt_fields: "gid",
+          }),
+        );
+        sourceIds.push(
+          ...extractCollectionData<AsanaTask>(result).map((task) =>
+            taskSourceId(task.gid),
+          ),
+        );
+        offset = extractNextOffset(result) ?? undefined;
+      } while (offset);
+    }
+    yield { metadataFilter: {}, sourceIds };
   }
 
   async *sync(params: {
@@ -1220,6 +1252,10 @@ function shouldSkipByTags(taskTags: string[], tagsToSkip?: string[]): boolean {
   return taskTags.some((tag) => tagsToSkip.includes(tag));
 }
 
+function taskSourceId(gid: string): string {
+  return `task-${gid}`;
+}
+
 function extractCollectionData<T>(result: unknown): T[] {
   if (isRecord(result) && Array.isArray(result.data)) {
     return result.data as T[];
@@ -1368,7 +1404,7 @@ function taskToDocument(
   // multi-homed in several projects, so a task-scoped id prevents duplicate
   // indexing when the same task appears under different selected projects.
   return {
-    id: `task-${task.gid}`,
+    id: taskSourceId(task.gid),
     title: task.name,
     content: contentParts.join("\n"),
     sourceUrl: task.permalink_url,

@@ -1564,6 +1564,7 @@ export const geminiAdapterFactory: LLMProvider<
       options.model,
       options.googleUserProject,
       options.defaultHeaders,
+      options.vertexAiSettings,
     );
 
     const observed = options.agent

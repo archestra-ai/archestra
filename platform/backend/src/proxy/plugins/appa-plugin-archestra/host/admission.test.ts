@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import {
   A2AContextModel,
@@ -9,6 +10,10 @@ import {
   AgentWorkspaceModel,
 } from "@/models";
 import { scopedSessionId } from "@/openappa/actor";
+import {
+  signRuntimeToolProof,
+  verifyRuntimeToolProof,
+} from "@/openappa/runtime-tool-claims";
 import { isUnenforcedSession } from "@/openappa/unenforced";
 import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import * as runtimeIdentity from "@/services/agent-runtime/runtime-identity";
@@ -26,6 +31,7 @@ const NO_PRINCIPAL: Principal = {
   virtualKeyId: undefined,
   passthroughVirtualKeyId: undefined,
   userId: undefined,
+  serviceAccountId: undefined,
 };
 
 async function admission(params: {
@@ -426,6 +432,62 @@ test("admits and observes Grok Agent Runtime sessions under the bound workspace 
       }),
     );
     expect(unboundObserved.kind).toBe("ungoverned");
+  } finally {
+    config.openappa.offerSigningSecret = priorSecret;
+  }
+});
+
+test("an in-process run as a service account signs runtime calls the gateway admits as that account", async ({
+  makeAgent,
+}) => {
+  const agent = await makeAgent();
+  const serviceAccountId = randomUUID();
+  const sessionId = `a2a-${randomUUID()}`;
+  const priorSecret = config.openappa.offerSigningSecret;
+  config.openappa.offerSigningSecret = "service-account-admission-secret-0123";
+  try {
+    const admitted = await admitOpenappaRequest(
+      await admission({
+        agent,
+        principal: { serviceAccountId },
+        headers: { "x-appa-session-id": sessionId },
+        overrides: { inProcessRequest: true },
+      }),
+    );
+    const caller = `user:${serviceAccountUserId(serviceAccountId)}`;
+    expect(admitted).toMatchObject({
+      kind: "governed",
+      callerId: caller,
+      session: {
+        organization_id: agent.organizationId,
+        caller_id: caller,
+        // The platform named its own session: it stays unscoped.
+        session_id: sessionId,
+      },
+    });
+    if (admitted.kind !== "governed") throw new Error("not governed");
+
+    // The gateway runs the tool under the account's synthetic user id.
+    const action = "agent__writer";
+    const proof = signRuntimeToolProof({
+      session: admitted.session,
+      toolCallId: "toolu_1",
+      action,
+      arguments: { message: "hi" },
+      spawn: true,
+      secret: config.openappa.offerSigningSecret,
+    });
+    expect(
+      verifyRuntimeToolProof({
+        proof,
+        organizationId: agent.organizationId,
+        callerId: runtimeIdentity.authenticatedRuntimeSpender({
+          userId: serviceAccountUserId(serviceAccountId),
+        }),
+        action,
+        secret: config.openappa.offerSigningSecret,
+      }),
+    ).not.toBeNull();
   } finally {
     config.openappa.offerSigningSecret = priorSecret;
   }

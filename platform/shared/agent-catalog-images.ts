@@ -80,6 +80,26 @@ export function followAgentCatalogImage(params: {
 }
 
 /**
+ * Why an Agent may not save `image`, or null when it launches as written.
+ *
+ * Every tag of a maintained image launches as this deployment's catalog image
+ * (`followAgentCatalogImage`), so a tag someone types, such as an older
+ * release candidate, would be saved and shown while another image runs.
+ * Saving such a tag is refused instead, naming the image that would run. The
+ * catalog's own tag is accepted with or without its digest, and a digest pin
+ * launches as written.
+ */
+export function maintainedImageTagConflict(params: {
+  image: string;
+  catalogImages: Record<AgentCatalogId, string>;
+}): string | null {
+  const launched = followAgentCatalogImage(params);
+  if (imageTag(launched) === imageTag(params.image)) return null;
+  const repository = imageRepository(params.image);
+  return `Every tag of ${repository} runs as this deployment's release, ${launched.split("@")[0]}. To run a different build, pin it by digest: ${repository}@sha256:<digest>.`;
+}
+
+/**
  * Whether a retained workspace saved on `saved` may continue its run on
  * `next`, the image its Agent launches now. A maintained image follows the
  * deployment's catalog (see `followAgentCatalogImage`). Any image also moves
@@ -323,6 +343,12 @@ const CATALOG_RUNTIME_PROFILES: Record<
 function imageRepository(image: string): string {
   const name = image.split("@")[0];
   return hasTag(name) ? name.slice(0, name.lastIndexOf(":")) : name;
+}
+
+/** The tag a reference names, without its digest; null when it names none. */
+function imageTag(image: string): string | null {
+  const name = image.split("@")[0];
+  return hasTag(name) ? name.slice(name.lastIndexOf(":") + 1) : null;
 }
 
 /** Whether a reference (without digest) names a tag. A registry port is not one. */

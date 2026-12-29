@@ -54,6 +54,7 @@ PROJECTS = {
             "ghcr.io/archestra-ai/mcp-server-base",
             "ghcr.io/archestra-ai/sandbox-base",
             "ghcr.io/archestra-ai/p4-shim",
+            "ghcr.io/archestra-ai/runtime-egress",
             "ghcr.io/archestra-ai/agent-claude-code",
             "ghcr.io/archestra-ai/agent-codex",
             "ghcr.io/archestra-ai/agent-copilot",

@@ -314,6 +314,20 @@ describe("skill tool execution", () => {
       expect(listedNames(textOf(result))).toEqual([]);
     });
 
+    test("finds a skill by a non-ASCII word of its description", async () => {
+      await seedSkill();
+      await seedSkill({
+        skill: {
+          name: "document-gaps",
+          description: "Find missing documents. Поиск пробелов в документации",
+        },
+      });
+      for (const query of ["missing", "пробелов", "find ПРОБЕЛОВ"]) {
+        const result = await listSkills({ query });
+        expect(listedNames(textOf(result)), query).toEqual(["document-gaps"]);
+      }
+    });
+
     test("never returns a skill the agent's policy hides", async () => {
       await seedSkill();
       await AgentModel.setActivationSkillPolicyState({

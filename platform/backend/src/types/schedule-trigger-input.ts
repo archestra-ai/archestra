@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UuidIdSchema } from "./api";
+import { LabelWithDetailsSchema } from "./label";
 import {
   ScheduleTriggerConfigurationSchema,
   ScheduleTriggerConfigurationSchemaBase,
@@ -15,12 +16,22 @@ const ScheduleTriggerBodyFieldsSchema = z.object({
   // project.
   projectId: UuidIdSchema.optional(),
   enabled: z.boolean().optional(),
+  labels: z
+    .array(LabelWithDetailsSchema)
+    .optional()
+    .describe("Key/value labels. Given, they replace the schedule's labels."),
   ...ScheduleTriggerConfigurationSchemaBase.shape,
 });
 
 // On create the server names a schedule left unnamed: "Scheduled <agent> run",
 // numbered when the project already holds one.
 const CreateScheduleTriggerNameSchema = z.string().optional();
+
+// The actor is set at creation and never moves, so only create takes it.
+const CreateScheduleTriggerServiceAccountSchema =
+  UuidIdSchema.optional().describe(
+    "Run as this service account instead of the caller. Takes what issuing the account a credential takes.",
+  );
 
 // A scheduled task is scoped to a project, so create requires projectId — the
 // contract clients see, not just a runtime check.
@@ -29,6 +40,7 @@ export const CreateScheduleTriggerBodySchema =
     name: CreateScheduleTriggerNameSchema,
     projectId: UuidIdSchema,
     enabled: z.boolean().optional().default(true),
+    serviceAccountId: CreateScheduleTriggerServiceAccountSchema,
   }).superRefine(refineScheduleConfiguration);
 
 /**
@@ -43,6 +55,7 @@ export const CreateScheduleTriggerRequestSchema =
       "Project that holds the schedule. Omit to create a private project named after the schedule; agentId and name are then required.",
     ),
     enabled: z.boolean().optional().default(true),
+    serviceAccountId: CreateScheduleTriggerServiceAccountSchema,
   })
     .superRefine(refineScheduleConfiguration)
     .superRefine((data, ctx) => {

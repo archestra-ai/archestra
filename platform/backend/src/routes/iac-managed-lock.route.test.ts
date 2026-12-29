@@ -6,14 +6,23 @@ import { authPlugin } from "@/auth/fastify-plugin";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { AgentModel } from "@/models";
+import {
+  AgentModel,
+  ChatOpsConfigModel,
+  CredentialDefinitionLabelModel,
+  ScheduleTriggerLabelModel,
+  SlackAgentBotLabelModel,
+} from "@/models";
 import ServiceAccountModel from "@/models/service-account";
+import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import a2aRemoteAgentRoutes from "./a2a-remote-agent/a2a-remote-agent.routes";
 import agentRoutes from "./agent";
 import agentToolRoutes from "./agent-tool";
 import organizationRoutes from "./organization";
 import resourcePermissionRoutes from "./resource-permission/resource-permission.routes";
+import runtimeCredentialRoutes from "./runtime-credential/runtime-credential.routes";
+import scheduleTriggerRoutes from "./schedule-trigger";
 
 vi.mock("@/observability");
 
@@ -107,6 +116,8 @@ describe("IaC-managed label lock", () => {
       await app.register(agentToolRoutes);
       await app.register(a2aRemoteAgentRoutes);
       await app.register(resourcePermissionRoutes);
+      await app.register(runtimeCredentialRoutes);
+      await app.register(scheduleTriggerRoutes);
     },
   );
 
@@ -289,6 +300,144 @@ describe("IaC-managed label lock", () => {
       `/api/agents/${agent.id}/permanent`,
     );
     expect(purged.statusCode, purged.body).toBe(200);
+  });
+
+  test("deleting an agent is refused while a schedule or Slack bot managed as code goes with it, the trash included", async ({
+    makeScheduleTrigger,
+  }) => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const created = await asSession("POST", "/api/agents", {
+      name: "Hand made",
+      agentType: "agent",
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const agentId: string = created.json().id;
+    const schedule = await makeScheduleTrigger({
+      organizationId,
+      agentId,
+      actorUserId: adminUserId,
+    });
+    await ScheduleTriggerLabelModel.syncLabels(schedule.id, [LOCK]);
+    await ChatOpsConfigModel.saveSlackAgentBot({
+      agentId,
+      enabled: false,
+      botToken: "",
+      signingSecret: "s",
+      appId: "A_CODE",
+    });
+    await SlackAgentBotLabelModel.syncLabels(agentId, [LOCK]);
+
+    const refusedFor = async (child: RegExp) => {
+      const response = await asSession("DELETE", `/api/agents/${agentId}`);
+      expectLocked(response);
+      expect(response.json().error.message).toMatch(child);
+    };
+    await refusedFor(/schedule managed as code/);
+    await ScheduleTriggerLabelModel.syncLabels(schedule.id, []);
+    await refusedFor(/Slack bot is managed as code/);
+
+    // The code deletes the agent; a person's permanent delete would still
+    // take the managed bot with it.
+    expect(
+      (await asServiceAccount("DELETE", `/api/agents/${agentId}`)).statusCode,
+    ).toBe(200);
+    expectLocked(await asSession("DELETE", `/api/agents/${agentId}/permanent`));
+    await SlackAgentBotLabelModel.syncLabels(agentId, []);
+    const purged = await asSession(
+      "DELETE",
+      `/api/agents/${agentId}/permanent`,
+    );
+    expect(purged.statusCode, purged.body).toBe(200);
+  });
+
+  test("the code creates, changes and deletes a managed credential and schedule", async ({
+    makeScheduleTrigger,
+  }) => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const created = await asServiceAccount("POST", "/api/credentials", {
+      key: "deploy-token",
+      kind: "secret",
+      name: "Deploy token",
+      allowPersonal: false,
+      allowOrganization: true,
+      labels: [LOCK],
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().labels).toEqual([expect.objectContaining(LOCK)]);
+    const renamed = await asServiceAccount(
+      "PATCH",
+      "/api/credentials/deploy-token",
+      { name: "Renamed" },
+    );
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    const removed = await asServiceAccount(
+      "DELETE",
+      "/api/credentials/deploy-token",
+    );
+    expect(removed.statusCode, removed.body).toBe(200);
+
+    const agent = await createManagedAgent();
+    const schedule = await makeScheduleTrigger({
+      organizationId,
+      agentId: agent.id,
+      actorUserId: adminUserId,
+    });
+    const labelled = await asServiceAccount(
+      "PUT",
+      `/api/schedule-triggers/${schedule.id}`,
+      { name: "Nightly", labels: [LOCK] },
+    );
+    expect(labelled.statusCode, labelled.body).toBe(200);
+    expect(labelled.json().labels).toEqual([expect.objectContaining(LOCK)]);
+    const paused = await asServiceAccount(
+      "POST",
+      `/api/schedule-triggers/${schedule.id}/disable`,
+    );
+    expect(paused.statusCode, paused.body).toBe(200);
+    const deleted = await asServiceAccount(
+      "DELETE",
+      `/api/schedule-triggers/${schedule.id}`,
+    );
+    expect(deleted.statusCode, deleted.body).toBe(200);
+  });
+
+  test("a Slack label left behind without its bot locks nothing", async () => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const created = await asSession("POST", "/api/agents", {
+      name: "Bot removed halfway",
+      agentType: "agent",
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const agentId: string = created.json().id;
+    await SlackAgentBotLabelModel.syncLabels(agentId, [LOCK]);
+    const deleted = await asSession("DELETE", `/api/agents/${agentId}`);
+    expect(deleted.statusCode, deleted.body).toBe(200);
+  });
+
+  test("who can reach a managed credential is locked with it", async () => {
+    expect((await setLock(LOCK)).statusCode).toBe(200);
+    const credential = await createRuntimeCredentialDefinition({
+      organizationId,
+      userId: adminUserId,
+      definition: {
+        key: "deploy-token",
+        name: "Deploy token",
+        description: "",
+        icon: null,
+        allowPersonal: false,
+        allowOrganization: true,
+      },
+    });
+    await CredentialDefinitionLabelModel.syncLabels(credential.id, [LOCK]);
+    const policyUrl = `/api/resource-permissions/credential/${credential.id}`;
+    const policy = await asSession("GET", policyUrl);
+    expect(policy.statusCode, policy.body).toBe(200);
+    expectLocked(
+      await asSession("PUT", policyUrl, {
+        revision: policy.json().revision,
+        grants: [],
+      }),
+    );
   });
 
   test("a built-in agent takes the label, which locks its prompt, model and key", async ({

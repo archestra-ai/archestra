@@ -3,13 +3,22 @@ import {
   ResourcePermissionGrantSchema,
 } from "@archestra/shared";
 import { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import {
+  CredentialDefinitionLabelModel,
   RuntimeCredentialConnectionModel,
   RuntimeCredentialDefinitionModel,
 } from "@/models";
 import type { ResourceAccessFilter } from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import {
+  InvalidSshKeyError,
+  parseSshPrivateKey,
+} from "@/services/agent-runtime/ssh-key";
 import { CredentialAccess } from "@/services/credential-access";
 import { githubUserConnectionManager } from "@/services/github-user-connection";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -36,6 +45,9 @@ export async function listRuntimeCredentialDefinitions(params: {
     ...params,
     items: all,
   });
+  const labels = await CredentialDefinitionLabelModel.getLabelsForMany(
+    custom.map(({ id }) => id),
+  );
   const personal = new Set(
     configured
       .filter(({ scope }) => scope === "personal")
@@ -52,6 +64,7 @@ export async function listRuntimeCredentialDefinitions(params: {
       kind: definition.kind,
       githubUrl: definition.githubUrl,
       gitlabUrl: definition.gitlabUrl,
+      allowedHosts: definition.allowedHosts,
       appId: definition.appId,
       installationId: definition.installationId,
       githubClientId: definition.githubClientId,
@@ -63,6 +76,7 @@ export async function listRuntimeCredentialDefinitions(params: {
       builtIn: false,
       allowPersonal: definition.allowPersonal,
       allowOrganization: definition.allowOrganization,
+      labels: labels.get(definition.id) ?? [],
     })),
   ]
     .map((definition) => ({
@@ -84,22 +98,29 @@ export async function createRuntimeCredentialDefinition(params: {
   /** Who else may reach it from the start; its creator always may. */
   initialGrants?: ResourcePermissionGrant[];
 }) {
-  if (params.definition.key === "claude-code") {
+  const { labels, ...definition } = params.definition;
+  if (definition.key === "claude-code") {
     throw new ApiError(
       400,
       "Claude Code accounts connect through native sign-in on the Agent.",
     );
   }
-  assertProviderConfiguration(params.definition);
-  await assertGitHubAppReference(params.organizationId, params.definition);
+  assertProviderConfiguration(definition);
+  await assertGitHubAppReference(params.organizationId, definition);
   assertExactlyOneScopeAllowed({
-    allowPersonal: params.definition.allowPersonal ?? true,
-    allowOrganization: params.definition.allowOrganization ?? false,
+    allowPersonal: definition.allowPersonal ?? true,
+    allowOrganization: definition.allowOrganization ?? false,
+  });
+  await assertLabelsWritable({
+    organizationId: params.organizationId,
+    kind: "credential",
+    currentIds: [],
+    nextLabels: labels,
   });
   if (
     await findRuntimeCredentialDefinition({
       organizationId: params.organizationId,
-      key: params.definition.key,
+      key: definition.key,
     })
   ) {
     throw new ApiError(409, "A credential with this name already exists");
@@ -112,21 +133,30 @@ export async function createRuntimeCredentialDefinition(params: {
       grants: params.initialGrants,
       target: {
         id: crypto.randomUUID(),
-        name: params.definition.name,
+        name: definition.name,
         authorId: params.userId,
       },
     });
-  return RuntimeCredentialDefinitionModel.create({
+  const created = await RuntimeCredentialDefinitionModel.create({
     organizationId: params.organizationId,
     createdBy: params.userId,
-    definition: params.definition,
+    definition,
     initialPermissionGrants:
       params.initialGrants ??
       (await ResourcePermissions.defaultCredentialGrants({
         ...params,
-        allowOrganization: params.definition.allowOrganization ?? false,
+        allowOrganization: definition.allowOrganization ?? false,
       })),
+    // With the row, so it never exists without its IaC lock label.
+    onCreated: async (row, tx) => {
+      if (labels?.length)
+        await CredentialDefinitionLabelModel.syncLabels(row.id, labels, tx);
+    },
   });
+  return {
+    ...created,
+    labels: await CredentialDefinitionLabelModel.getLabelsFor(created.id),
+  };
 }
 
 export async function getRuntimeCredentialUsage(params: {
@@ -151,15 +181,33 @@ export async function updateRuntimeCredentialDefinition(params: {
   key: string;
   definition: UpdateRuntimeCredentialDefinition;
 }) {
+  const { labels, ...fields } = params.definition;
   const current = await RuntimeCredentialDefinitionModel.find(params);
   if (!current) throw new ApiError(404, "Credential not found");
-  assertProviderConfiguration({ ...current, ...params.definition });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "credential",
+    ids: [current.id],
+  });
+  await assertLabelsWritable({
+    organizationId: params.organizationId,
+    kind: "credential",
+    currentIds: [current.id],
+    nextLabels: labels,
+  });
+  assertProviderConfiguration({ ...current, ...fields });
   await assertGitHubAppReference(params.organizationId, {
     ...current,
-    ...params.definition,
+    ...fields,
   });
-  const updated = await RuntimeCredentialDefinitionModel.update(params);
+  const updated = await RuntimeCredentialDefinitionModel.update({
+    organizationId: params.organizationId,
+    key: params.key,
+    definition: fields,
+  });
   if (!updated) throw new ApiError(404, "Credential not found");
+  if (labels !== undefined)
+    await CredentialDefinitionLabelModel.syncLabels(updated.id, labels);
   // Which GitHub a definition answers for decides who the member roster knows.
   if (
     updated.githubUrl !== current.githubUrl ||
@@ -168,13 +216,23 @@ export async function updateRuntimeCredentialDefinition(params: {
     await openappaBatteriesService.recompileOrganizations([
       params.organizationId,
     ]);
-  return updated;
+  return {
+    ...updated,
+    labels: await CredentialDefinitionLabelModel.getLabelsFor(updated.id),
+  };
 }
 
 export async function deleteRuntimeCredentialDefinition(params: {
   organizationId: string;
   key: string;
 }) {
+  const current = await RuntimeCredentialDefinitionModel.find(params);
+  if (current)
+    await assertNotManaged({
+      organizationId: params.organizationId,
+      kind: "credential",
+      ids: [current.id],
+    });
   if (
     (await RuntimeCredentialDefinitionModel.hasGitHubUserDefinitions(params)) ||
     (await RuntimeCredentialDefinitionModel.isUsedByAgent(params)) ||
@@ -211,6 +269,7 @@ export async function setRuntimeCredentialConnection(params: {
   assertScopeAllowed({ definition, scope: params.scope });
   if (definition.kind === "github_app_user")
     throw new ApiError(400, "Use Connect GitHub to authorize your account");
+  if (definition.kind === "ssh_key") assertSshPrivateKey(params.value);
   const connection = await RuntimeCredentialConnectionModel.upsert({
     organizationId: params.organizationId,
     userId: params.scope === "personal" ? params.userId : null,
@@ -266,6 +325,17 @@ export async function getRuntimeCredentialConnectionAuditSnapshot(params: {
     ...params,
     userId: params.userId ?? null,
   });
+}
+
+/** Refuse a value an SSH key credential cannot use, saying why. */
+export function assertSshPrivateKey(value: string): void {
+  try {
+    parseSshPrivateKey(value);
+  } catch (error) {
+    if (error instanceof InvalidSshKeyError)
+      throw new ApiError(400, error.message);
+    throw error;
+  }
 }
 
 async function requireRuntimeCredentialDefinition(params: {
@@ -342,7 +412,16 @@ function assertProviderConfiguration(definition: {
   appId?: string | null;
   installationId?: string | null;
   githubAppCredentialKey?: string | null;
+  allowedHosts?: string[];
 }): void {
+  if (definition.kind === "ssh_key") {
+    if (definition.allowedHosts?.length)
+      throw new ApiError(
+        400,
+        "SSH keys take no allowed hosts: they only sign in to SSH servers, and never leave the sidecar",
+      );
+    return;
+  }
   if (definition.kind === "github_app_user") {
     if (
       !definition.allowPersonal ||

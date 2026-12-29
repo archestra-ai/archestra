@@ -6,7 +6,6 @@ import {
 } from "@archestra/shared";
 import { ChannelIcon } from "@/components/channel-icon";
 import Link from "@/components/link";
-import { SectionSubnavLink } from "@/components/section-nav";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
 import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
@@ -40,32 +39,6 @@ export function useMessagingProviders() {
               ? statuses.jira
               : statuses.email,
   }));
-}
-
-/** The providers listed under Messaging Channels in the settings sidebar. */
-export function MessagingProvidersSubnav() {
-  const pathname = usePathname();
-  const providers = useMessagingProviders();
-  return (
-    <div className="flex flex-col gap-0.5 pb-1">
-      {providers.map((provider) => (
-        <SectionSubnavLink
-          key={provider.id}
-          href={provider.href}
-          active={pathname === provider.href}
-          icon={<ChannelIcon channel={provider.id} className="size-4" />}
-          label={provider.label}
-          status={
-            provider.active === null
-              ? undefined
-              : provider.active
-                ? { label: "Active", ok: true }
-                : { label: "Not set up", ok: false }
-          }
-        />
-      ))}
-    </div>
-  );
 }
 
 /**

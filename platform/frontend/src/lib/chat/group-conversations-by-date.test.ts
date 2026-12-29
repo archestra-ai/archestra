@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getAgeBucketLabel,
   getDateBucketLabel,
-  groupConversationsByDay,
+  groupConversationsByAge,
 } from "@/lib/chat/group-conversations-by-date";
 
 // date-fns buckets by LOCAL calendar days, so fixtures use local-time Date
@@ -48,35 +49,52 @@ describe("getDateBucketLabel", () => {
   });
 });
 
-describe("groupConversationsByDay", () => {
+describe("getAgeBucketLabel", () => {
+  it("puts today, the last week and the last month in their own buckets", () => {
+    expect(getAgeBucketLabel(at(16, 8))).toBe("Today");
+    expect(getAgeBucketLabel(at(15, 23))).toBe("Previous 7 days");
+    expect(getAgeBucketLabel(at(9, 0))).toBe("Previous 7 days");
+    expect(getAgeBucketLabel(at(8, 23))).toBe("Previous 30 days");
+    expect(getAgeBucketLabel(new Date(2026, 5, 16, 12))).toBe(
+      "Previous 30 days",
+    );
+    expect(getAgeBucketLabel(new Date(2026, 5, 15, 12))).toBe("Older");
+  });
+
+  it("labels future dates (clock skew) as Today and invalid ones as Older", () => {
+    expect(getAgeBucketLabel(at(17, 0))).toBe("Today");
+    expect(getAgeBucketLabel("not-a-date")).toBe("Older");
+  });
+});
+
+describe("groupConversationsByAge", () => {
   const conv = (id: string, lastMessageAt: Date) => ({ id, lastMessageAt });
 
-  it("returns ordered per-day groups following input order", () => {
-    const result = groupConversationsByDay(
+  it("returns at most four ordered groups, never one per day", () => {
+    const result = groupConversationsByAge(
       [
         conv("t1", at(16, 10)),
         conv("t2", at(16, 8)),
         conv("y1", at(15, 12)),
         conv("d14", at(14, 12)),
         conv("d12", at(12, 12)),
-        conv("o1", at(1, 12)),
-        conv("o2", new Date(2026, 0, 1)),
+        conv("d1", at(1, 12)),
+        conv("o1", new Date(2026, 0, 1)),
       ],
       (c) => c.lastMessageAt,
     );
 
     expect(result.map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
       ["Today", ["t1", "t2"]],
-      ["Yesterday", ["y1"]],
-      ["Jul 14", ["d14"]],
-      ["Jul 12", ["d12"]],
-      ["Older", ["o1", "o2"]],
+      ["Previous 7 days", ["y1", "d14", "d12"]],
+      ["Previous 30 days", ["d1"]],
+      ["Older", ["o1"]],
     ]);
   });
 
   it("omits empty buckets", () => {
-    const result = groupConversationsByDay(
-      [conv("t1", at(16, 10)), conv("o1", at(1, 12))],
+    const result = groupConversationsByAge(
+      [conv("t1", at(16, 10)), conv("o1", new Date(2026, 0, 1))],
       (c) => c.lastMessageAt,
     );
 
@@ -84,6 +102,6 @@ describe("groupConversationsByDay", () => {
   });
 
   it("returns an empty array for an empty list", () => {
-    expect(groupConversationsByDay([], () => new Date())).toEqual([]);
+    expect(groupConversationsByAge([], () => new Date())).toEqual([]);
   });
 });

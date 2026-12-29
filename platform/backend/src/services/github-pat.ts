@@ -1,3 +1,4 @@
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import GithubPatModel from "@/models/github-pat";
 import PluginModel from "@/models/plugin";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
@@ -50,6 +51,14 @@ export async function updateGithubPat(params: {
 }): Promise<PublicGithubPat> {
   const { id, organizationId, data } = params;
   const existing = await requireGithubPat({ id, organizationId });
+  // A new secret alone is a value deposit, which the lock allows; renaming or
+  // repointing it changes the credential the code declares.
+  if (data.name !== undefined)
+    await assertNotManaged({
+      organizationId,
+      kind: "credential",
+      ids: [existing.id],
+    });
 
   let secretId = existing.secretId;
   if (data.token) {

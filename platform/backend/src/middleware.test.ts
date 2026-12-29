@@ -368,6 +368,23 @@ describe("isEnterpriseOnlyRoute", () => {
     expect(isEnterpriseOnlyRoute("/api/oauth-clients/c-1")).toBe(false);
   });
 
+  it("gates workload identity providers and the agents of federated credentials", () => {
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers")).toBe(
+      true,
+    );
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers/p-1")).toBe(
+      true,
+    );
+    expect(
+      isEnterpriseOnlyRoute(
+        "/api/oauth-clients/c-1/federated-credentials/cred-1/agents/a-1",
+      ),
+    ).toBe(true);
+    expect(
+      isEnterpriseOnlyRoute("/api/workload-identity-providers-other"),
+    ).toBe(false);
+  });
+
   it("should return false for regular team routes", () => {
     expect(isEnterpriseOnlyRoute("/api/teams")).toBe(false);
     expect(isEnterpriseOnlyRoute("/api/teams/team-123")).toBe(false);

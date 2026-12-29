@@ -12,8 +12,10 @@
  * parses the stream exactly as it does in production.
  */
 
-import { CHAT_API_KEY_ID_HEADER } from "@archestra/shared";
+import { createOpenAI } from "@ai-sdk/openai";
+import { CHAT_API_KEY_ID_HEADER, ChatErrorCode } from "@archestra/shared";
 import { logs } from "@opentelemetry/api-logs";
+import { streamText } from "ai";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import OpenAI from "openai";
@@ -21,6 +23,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import db from "@/database";
 import { createFastifyInstance } from "@/fastify-instance";
 import { ModelModel } from "@/models";
+import { mapProviderError } from "@/routes/chat/errors";
 import { describe, expect, test } from "@/test";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
 import { openAiResponsesAdapterFactory } from "./adapters/openai-responses";
@@ -247,6 +250,52 @@ describe("Responses upstream failures", () => {
     expect(events.find((event) => event.type === "error")?.error).toMatchObject(
       MISALIGNMENT_ERROR,
     );
+  });
+
+  test("chat names an account that runs out of credit mid-stream as a balance problem", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    upstreamEvents = [
+      ...STREAM_START,
+      {
+        type: "error",
+        sequence_number: 3,
+        error: {
+          type: "insufficient_quota",
+          code: "credit_balance_exhausted",
+          message: "You have no credits remaining.",
+        },
+      },
+    ];
+    const events = await streamTurn({ makeAgent, makeMember, makeUser });
+
+    // Chat and scheduled runs read the proxy's stream through the AI SDK.
+    const errors: unknown[] = [];
+    const result = streamText({
+      model: createOpenAI({
+        apiKey: "test-key",
+        fetch: async () =>
+          new Response(
+            events
+              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+              .join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+      }).responses("gpt-5.6"),
+      prompt: "add the check",
+      onError: ({ error }) => {
+        errors.push(error);
+      },
+    });
+    await result.consumeStream();
+
+    expect(errors.length).toBeGreaterThan(0);
+    expect(mapProviderError(errors[0], "openai")).toMatchObject({
+      code: ChatErrorCode.ProviderInsufficientBalance,
+      isRetryable: false,
+    });
   });
 
   test("the upstream's own failure terminal reaches the client with its review details", async ({

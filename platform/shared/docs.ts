@@ -39,6 +39,8 @@ export const DocsPage = {
   PlatformAddingLlmProviders: "contributing/extending-archestra",
   PlatformAgentTriggersEmail: "agents/triggers-and-channels/email",
   PlatformAgentTriggersWebhookA2a: "agents/triggers-and-channels/webhook-a2a",
+  PlatformAgentTriggersWebhookTriggers:
+    "agents/triggers-and-channels/webhook-triggers",
   PlatformAgentHooks: "agents/hooks",
   PlatformAgentRuntime: "agents/runtime",
   PlatformAgentRuntimeSetup: "agents/runtime/setup",

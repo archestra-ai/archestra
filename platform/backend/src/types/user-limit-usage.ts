@@ -26,6 +26,7 @@ export const UserLimitUsageFilterSchema = z.enum([
   "at",
   "near",
   "custom",
+  "default",
   "none",
 ]);
 export type UserLimitUsageFilter = z.infer<typeof UserLimitUsageFilterSchema>;
@@ -45,7 +46,7 @@ export const UserLimitUsageQuerySchema = PaginationQuerySchema.extend({
       "Only users who spent in this environment, with the limit that applies to their requests there.",
     ),
   status: UserLimitUsageFilterSchema.optional().describe(
-    "Only users at or near their limit, on a custom limit, or with no limit.",
+    "Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit.",
   ),
 });
 export type UserLimitUsageQuery = z.infer<typeof UserLimitUsageQuerySchema>;
@@ -97,6 +98,9 @@ export const UserLimitUsageSummarySchema = z.object({
   custom: z.number().int(),
   none: z.number().int(),
   organizationDefault: z.number().int(),
+  /** Users on the organization default who are at or near it. */
+  organizationDefaultAt: z.number().int(),
+  organizationDefaultNear: z.number().int(),
   environmentDefault: z.number().int(),
   /** Users at or near a custom limit (a subset of `at` + `near`). */
   flaggedCustom: z.number().int(),

@@ -106,9 +106,12 @@ colour, border, radius, or padding classes.
   cannot reach a repository, a read-only panel, a validation failure. The
   variants are `warning` (the default), `error`, `info`, and `neutral`.
   Compose it in this order: the icon, a `<span className="font-medium">`
-  title, an `<InlineNoticeText>` explanation, then an optional action with
-  `className="ml-auto"`. Add the `floating` prop when the notice sits over
-  content that scrolls under it.
+  title, then an `<InlineNoticeText>` explanation. Pass buttons and links
+  through the `action` prop, never as children: the notice centres them
+  beside the text and moves them under it when the strip is narrow. The
+  `archestra/inline-notice-action-prop` lint rule rejects a loose action.
+  Add the `floating` prop when the notice sits over content that scrolls
+  under it.
 - `Alert` (`components/ui/alert.tsx`) is a page-level banner. It is the
   content of its own row. Its body can hold several sentences, lists, or
   links. Its padding is too large inside a form or a dialog. Use

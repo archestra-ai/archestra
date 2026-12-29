@@ -11,6 +11,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { agentRuntimeManager } from "@/k8s/agent-runtime";
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
+import logger from "@/logging";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import {
   A2AContextModel,
@@ -1949,6 +1950,7 @@ describe("Agent Runtime routes", () => {
     });
     await AgentRunModel.close({ id: run.id });
     await createWorkspace({ run, state: "suspended" });
+    const warn = vi.spyOn(logger, "warn");
 
     const failed = await app.inject({
       method: "DELETE",
@@ -1957,6 +1959,13 @@ describe("Agent Runtime routes", () => {
     expect(failed.statusCode).toBe(500);
     expect(failed.json().error.message).toBe(
       "Couldn't finish deleting this run's saved files. Try deleting it again.",
+    );
+    // The failure behind the 500 is logged, not discarded.
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: expect.objectContaining({ message: "volume API unavailable" }),
+      }),
+      "Workspace deletion incomplete; reconciliation will retry cleanup",
     );
     expect(await A2ATaskModel.findById(run.taskId)).not.toBeNull();
     expect(
@@ -2273,12 +2282,17 @@ describe("Agent Runtime routes", () => {
     });
   });
 
-  test("refuses a personal value for a credential the caller may not use", async ({
-    makeMember,
-    makeUser,
+  // Keep the saved credential behind PERSONAL_TOKEN from members: no grant
+  // on it reaches them. A member may still connect their own value through
+  // an Agent they may use, which asks each person for it.
+  const memberWithoutCredentialGrant = async (params: {
+    makeUser: () => Promise<User>;
+    makeMember: (
+      userId: string,
+      organizationId: string,
+      options: { role: string },
+    ) => Promise<unknown>;
   }) => {
-    // Keep the saved credential behind PERSONAL_TOKEN from members: no
-    // grant on it reaches them, so neither does storing a value of it.
     const definition = await RuntimeCredentialDefinitionModel.find({
       organizationId,
       key: "github",
@@ -2295,8 +2309,50 @@ describe("Agent Runtime routes", () => {
       revision: policy?.revision ?? 0,
       grants: [],
     });
-    const member = await makeUser();
-    await makeMember(member.id, organizationId, { role: "member" });
+    const member = await params.makeUser();
+    await params.makeMember(member.id, organizationId, { role: "member" });
+    return member;
+  };
+
+  const personalRows = (userId: string) =>
+    db
+      .select({ userId: schema.runtimeCredentialConnectionsTable.userId })
+      .from(schema.runtimeCredentialConnectionsTable)
+      .where(eq(schema.runtimeCredentialConnectionsTable.userId, userId));
+
+  test("lets a member who may use the Agent connect their own value without a grant on the credential", async ({
+    makeMember,
+    makeUser,
+  }) => {
+    const member = await memberWithoutCredentialGrant({ makeUser, makeMember });
+    user = member;
+
+    const connected = await app.inject({
+      method: "PUT",
+      url: `/api/agents/${agent.id}/runtime/credentials/PERSONAL_TOKEN`,
+      payload: { value: "personal-value" },
+    });
+
+    expect(connected.statusCode, connected.body).toBe(200);
+    expect(await personalRows(member.id)).toEqual([{ userId: member.id }]);
+  });
+
+  test("refuses a personal value to a member who may only view the Agent", async ({
+    makeMember,
+    makeUser,
+  }) => {
+    const member = await memberWithoutCredentialGrant({ makeUser, makeMember });
+    const agentScope = {
+      organizationId,
+      resource: "agent" as const,
+      scope: agent.id,
+    };
+    const agentPolicy = await ResourcePermissionPolicyModel.find(agentScope);
+    await ResourcePermissionPolicyModel.replace({
+      ...agentScope,
+      revision: agentPolicy?.revision ?? 0,
+      grants: [{ subject: { type: "user", id: member.id }, actions: ["read"] }],
+    });
     user = member;
 
     const refused = await app.inject({
@@ -2309,11 +2365,7 @@ describe("Agent Runtime routes", () => {
     expect(refused.json().error.message).toBe(
       'You don\'t have access to the "Personal token" credential. Ask an admin to share it with you.',
     );
-    const rows = await db
-      .select({ userId: schema.runtimeCredentialConnectionsTable.userId })
-      .from(schema.runtimeCredentialConnectionsTable)
-      .where(eq(schema.runtimeCredentialConnectionsTable.userId, member.id));
-    expect(rows).toEqual([]);
+    expect(await personalRows(member.id)).toEqual([]);
   });
 
   test("reuses a typed personal connection across Agents without copying its value", async ({

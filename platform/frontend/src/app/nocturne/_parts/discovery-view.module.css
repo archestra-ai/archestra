@@ -1,0 +1,60 @@
+/* The first run's page: a faint dot grid behind it, one stack of cards the
+   newest of which rises in slowly while the ones before it sink back, and a
+   sheen sweeping across the progress meter. */
+
+.grid {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--muted-foreground) 22%, transparent) 1px,
+    transparent 1.2px
+  );
+  background-size: 24px 24px;
+}
+
+.fill {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.6s linear;
+}
+
+.fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.55),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: discovery-sheen 3.2s ease-in-out infinite;
+}
+
+.stacked {
+  transform-origin: top center;
+  transition:
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.enter {
+  animation: discovery-enter 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes discovery-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@keyframes discovery-enter {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill,
+  .stacked { transition: none; }
+  .fill::after { display: none; }
+  .enter { animation: none; }
+}

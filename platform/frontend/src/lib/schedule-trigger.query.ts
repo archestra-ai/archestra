@@ -58,6 +58,7 @@ export type ScheduleTrigger = {
     agentType: string | null;
     usesRuntime?: boolean;
   } | null;
+  labels?: archestraApiTypes.GetScheduleTriggerResponses["200"]["labels"];
 };
 
 export type ScheduleTriggerRun = {
@@ -93,6 +94,8 @@ type ScheduleTriggerRequestBody = {
   timezone: string;
   messageTemplate: string;
   enabled?: boolean;
+  // Create only: run as this service account instead of the caller.
+  serviceAccountId?: string;
 };
 
 export const scheduleTriggerKeys = {

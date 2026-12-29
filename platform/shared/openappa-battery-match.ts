@@ -77,9 +77,15 @@ const BATTERY_MATCH_RULES: BatteryMatchRule[] = [
   },
   {
     battery: "google-workspace",
-    hosts: [],
+    // Other servers for Google files have other tools, so neither a name nor an image counts.
+    hosts: [
+      "drivemcp.googleapis.com",
+      "docsmcp.googleapis.com",
+      "sheetsmcp.googleapis.com",
+      "slidesmcp.googleapis.com",
+    ],
     images: [],
-    names: ["google workspace", "gmail", "google drive", "google calendar"],
+    names: [],
   },
   { battery: "grain", hosts: ["grain.com"], images: [], names: ["grain"] },
   {

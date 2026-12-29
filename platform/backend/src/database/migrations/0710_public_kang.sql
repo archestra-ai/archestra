@@ -1,0 +1,3 @@
+ALTER TABLE "dreamer_settings" ADD COLUMN "grouper_llm_api_key_id" uuid;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_grouper_llm_api_key_id_chat_api_keys_id_fk" FOREIGN KEY ("grouper_llm_api_key_id") REFERENCES "public"."chat_api_keys"("id") ON DELETE set null ON UPDATE no action NOT VALID;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" VALIDATE CONSTRAINT "dreamer_settings_grouper_llm_api_key_id_chat_api_keys_id_fk";

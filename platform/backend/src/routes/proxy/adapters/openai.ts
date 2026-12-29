@@ -57,6 +57,7 @@ import {
 } from "../utils/mcp-image";
 import { stripBrowserToolsResults } from "../utils/summarize-tool-results";
 import { withOpenAiChatToolCallIds } from "../utils/tool-call-ids";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import { createOpenAiCodexClient } from "./openai-codex-client";
 import { toOpenAiStreamUsageWithCache } from "./openai-sse-chunk";
@@ -1810,6 +1811,7 @@ export const openaiAdapterFactory: LLMProvider<
         innerFetch: baseFetch,
       });
     }
+    assertProviderApiKey(apiKey, "openai");
 
     // Wrap fetch to normalize non-OpenAI error responses (e.g. LiteLLM/vLLM)
     // into OpenAI-compatible format so the SDK surfaces the real error message

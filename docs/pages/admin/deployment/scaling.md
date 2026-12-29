@@ -14,13 +14,13 @@ Start from the row closest to your organization, then adjust from what you measu
 
 | Size | Typical Use | Web Pods | Worker Pods | PostgreSQL | Connection Budget | Max Connections |
 | --- | --- | ---: | ---: | --- | ---: | ---: |
-| Small | One team or a pilot, up to about 100 people | 2–5 | 2 | 2 vCPU, 8 GiB, 100 GiB | 550 | 700 |
-| Medium | Several teams, up to about 1,000 people | 3–8 | 2 | 4 vCPU, 16 GiB, 250 GiB | 750 | 950 |
-| Large | Organization-wide | 4–16 | 4 | 8 vCPU, 32–64 GiB, 500 GiB | 1,500 | 1,900 |
+| Small | One team or a pilot, up to about 100 people | 2–5 | 2 | 2 vCPU, 8 GiB, 100 GiB | 650 | 800 |
+| Medium | Several teams, up to about 1,000 people | 3–8 | 2 | 4 vCPU, 16 GiB, 250 GiB | 1,050 | 1,300 |
+| Large | Organization-wide | 4–16 | 4 | 8 vCPU, 32–64 GiB, 500 GiB | 2,000 | 2,500 |
 
 - **Web Pods** is the horizontal pod autoscaler's range, from `minReplicas` to `maxReplicas`.
 - **PostgreSQL** is vCPU, memory, and storage.
-- **Connection Budget** is the chart's `archestra.database.connectionBudget`. Each budget leaves every pod about 20 query connections at the peak of a rollout.
+- **Connection Budget** is the chart's `archestra.database.connectionBudget`. Each budget leaves every pod about 20 query connections at the peak of a rollout. Small leaves 14, so that its Max Connections stays within what an 8 GiB managed server allows.
 - **Max Connections** is PostgreSQL's `max_connections`.
 
 Keep the chart's pod resources: 2 vCPU and 2 GiB requested per web pod, 2 vCPU and 1 GiB per worker pod. At the Small minimum, that is 8 vCPU and 6 GiB before PostgreSQL, MCP servers, and agent runtimes; leave room for rollout overlap and a lost node. [Cloud Recommendations](/docs/admin/deployment/database#cloud-recommendations) turns each PostgreSQL size into an instance class on AWS, Google Cloud, and Azure.
@@ -38,7 +38,7 @@ archestra:
   worker:
     replicaCount: 2
   database:
-    connectionBudget: 550
+    connectionBudget: 650
   podDisruptionBudget:
     enabled: true
     maxUnavailable: 1
@@ -66,7 +66,7 @@ Run at least two of everything that serves traffic, spread across zones, and put
 Nothing needs a leader. Pods coordinate through PostgreSQL locks, so you can add or remove web and worker pods at any time, and migrations run once however many pods start together. No Redis or other shared store is needed.
 
 - The PodDisruptionBudget covers web pods only. Node drains can evict workers at any time; their jobs resume on another worker.
-- Uploaded files live in PostgreSQL by default. With [`ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER), every web and worker pod needs the same ReadWriteMany volume; use `s3` instead to keep pods free of shared disks.
+- Uploaded files live in PostgreSQL by default. With a [filesystem blob provider](/docs/admin/blob-providers#set-up-a-mounted-volume), every web and worker pod needs the same ReadWriteMany volume; pick a bucket instead to keep pods free of shared disks.
 - Each self-hosted MCP server runs as one pod. Kubernetes restarts it on another node if its node fails, and tool calls to it fail until it is back.
 
 ### Database Failover

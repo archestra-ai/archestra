@@ -37,6 +37,7 @@ import ResourcePermissionSubjectModel, {
   type GrantPrincipal,
   type ResourceAccessSelection,
 } from "@/models/resource-permission-subject";
+import { assertProjectHoldsNothingManaged } from "@/services/iac-managed-children";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { validateProjectName } from "@/skills-sandbox/project-name";
@@ -617,6 +618,10 @@ class ProjectService {
       kind: "project",
       ids: [project.id],
     });
+    await assertProjectHoldsNothingManaged({
+      organizationId: params.organizationId,
+      projectId: project.id,
+    });
     await ProjectModel.delete(params.id);
   }
 
@@ -749,6 +754,18 @@ class ProjectService {
     if (!(await isGlobalAdmin(params.userId, params.organizationId))) {
       throw new ApiError(404, "Project not found");
     }
+    // The project is out of the code's hands, but its schedules may not be.
+    // Only a trashed project is asked: a live one is a 404 below.
+    if (
+      await ProjectModel.findDeletedByIdForOrganization({
+        id: params.id,
+        organizationId: params.organizationId,
+      })
+    )
+      await assertProjectHoldsNothingManaged({
+        organizationId: params.organizationId,
+        projectId: params.id,
+      });
 
     const purged = await withDbTransaction(async (tx) => {
       // `sql.raw`, not an interpolated value: SET is a utility command and
@@ -1240,24 +1257,18 @@ class ProjectService {
     return audienceForPin(await ProjectAccessModel.findAudience(project));
   }
 
-  /** Project the caller may read, by id; "no access" reads as 404. */
+  /**
+   * Project the caller may read, by id: the owner, or someone it is shared
+   * with; "no access" reads as 404. Ownership counts without a grant: an object
+   * a service account created and then shared, as Terraform does, keeps no
+   * grant for the account.
+   */
   private async requireReadable(params: {
     id: string;
     organizationId: string;
     userId: string;
   }): Promise<Project> {
-    const project = await ProjectModel.findById(params.id);
-    if (
-      !project ||
-      !(await ProjectAccessModel.userCanAccessProject({
-        project,
-        userId: params.userId,
-        organizationId: params.organizationId,
-      }))
-    ) {
-      throw new ApiError(404, "Project not found");
-    }
-    return project;
+    return (await this.requireViewable(params)).project;
   }
 
   /**

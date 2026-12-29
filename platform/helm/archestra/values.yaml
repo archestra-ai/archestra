@@ -9,7 +9,7 @@ archestra:
   # We use the "generic" updater with inline annotation to preserve YAML comments throughout the file.
   # See: https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
   # See: https://github.com/googleapis/release-please/issues/2195
-  imageTag: "1.6.0-rc.2" # x-release-please-version
+  imageTag: "1.6.0-rc.10" # x-release-please-version
 
   # Which build of the image the chart runs, as a suffix on imageTag.
   # `slim` (the default) is the Kubernetes image: no bundled PostgreSQL and no
@@ -54,13 +54,16 @@ archestra:
     # 1 query, 10 cache, 2 listeners, and 12 Guardrails. To budget a different
     # limit, set archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS.
     # When the limit can come from a runtime reference, Helm reserves 64.
-    # Explicitly undersized budgets fail Helm rendering.
+    # Budgets that leave no query connection fail Helm rendering. Budgets that
+    # leave a pod fewer than 5 query connections render, and Helm prints a
+    # warning after install or upgrade.
     # Keep the budget below PostgreSQL max_connections, reserving capacity for
     # migrations, monitoring, administration, and other database clients.
     # For the bundled database, 200 leaves 50 of its 250 connections in reserve.
     connectionBudget: null
-    # Optional fixed per-pod override. Prefer connectionBudget so scaling the
-    # chart automatically reduces each pod's pool allocation.
+    # Optional fixed per-pod query pool size, used instead of the budget split.
+    # Prefer connectionBudget so scaling the chart automatically reduces each
+    # pod's pool allocation.
     poolMax: null
     # With unprefixed envFrom, null preserves inherited pool configuration on
     # upgrade (or the backend default if the source supplies no pool limit).
@@ -501,9 +504,14 @@ archestra:
     # Set to a positive integer such as 1 to enable during targeted investigations.
     heapSnapshotsNearHeapLimit: 0
 
-  # Persistent "My Files" file storage. provider "db" (default) keeps bytes in
-  # Postgres; "filesystem" stores them on a PVC. When filesystem, the chart
-  # creates a PVC unless `existingClaim` names a pre-provisioned one.
+  # A volume for uploaded files. provider "db" (default) mounts nothing;
+  # "filesystem" mounts a PVC into the web and worker pods, for filesystem
+  # blob providers. The chart creates the PVC unless `existingClaim` names a
+  # pre-provisioned one. Which store uploaded files go to is an organization
+  # setting (Settings > Agents > File Storage); on the first start with
+  # "filesystem", a blob provider for the volume is created and selected there.
+  # Keep mountPath at /data/archestra_results: from 1.7.0 filesystem blob
+  # providers only use that path.
   fileStorage:
     provider: db
     filesystem:
@@ -736,7 +744,8 @@ archestra:
       failureThreshold: 3
 
   # Digests of the images released with this chart's version (the platform,
-  # MCP server base, p4 shim, Agent catalog images), filled in by the release
+  # MCP server base, p4 shim, Agent Runtime egress sidecar, Agent catalog
+  # images), filled in by the release
   # pipeline. The chart pins the platform image and the platform pins its
   # default images to them, so an install runs exactly the images released and
   # attested with it. Leave it as is: a mirror or an
@@ -782,7 +791,7 @@ archestra:
     enabled: true
 
     # Base image for MCP server containers
-    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.2" # x-release-please-version
+    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.10" # x-release-please-version
     # (released charts pin it to its digest; see releaseImageDigests)
     baseImage: ""
 
@@ -877,12 +886,11 @@ archestra:
       # MCP-manager permissions there.
       namespace: ""
 
-      # Namespace for Agent Runtime pods (ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE),
-      # so runs live apart from MCP servers. An Agent's Environment namespace
-      # still wins. Empty keeps runs in the organization's default Environment
-      # namespace, or else the namespace above. Create this namespace before
-      # installing; the chart grants its platform ServiceAccount the same
-      # permissions there.
+      # Deprecated, removed in 1.7.0. Where agent runs go is now chosen in the
+      # app (Settings > Environments > Kubernetes defaults) from
+      # rbac.environmentNamespaces below. The value set here is copied into
+      # that setting at the first start on 1.6 and ignored afterwards; move
+      # the namespace to rbac.environmentNamespaces, then clear this.
       agentRuntimeNamespace: ""
 
       # Namespace for code sandbox pods and their snapshot stores
@@ -891,6 +899,35 @@ archestra:
       # Create this namespace before installing; the chart grants its platform
       # ServiceAccount the same permissions there.
       codeRuntimeNamespace: ""
+
+      # Named node placements ("node pools" in the app). An administrator
+      # chooses among them for one Agent's runs, for an Environment's runs and
+      # MCP servers, and as the organization's defaults (Settings >
+      # Environments > Kubernetes defaults). Pods nothing chose a pool for are
+      # scheduled like any other pod (MCP servers: with the platform pod's
+      # nodeSelector and tolerations). Each entry:
+      #   name:             shown in the environment editor; unique
+      #   nodeSelector:     node labels the pods require. Each pair also
+      #                     becomes a NoSchedule toleration, so taint the pool
+      #                     with the same key=value to keep other pods off it
+      #   runtimeClassName: optional RuntimeClass for the pods, such as gvisor
+      #   allowPrivileged:  whether privileged Agent Runtime runs may land
+      #                     there (default false: they are refused at launch)
+      # The node pool and RuntimeClass must already exist; the platform cannot
+      # read nodes to check. Surfaced to the app as
+      # ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS.
+      #
+      # Example:
+      #   nodePlacements:
+      #     - name: untrusted
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted
+      #       runtimeClassName: gvisor
+      #     - name: untrusted-docker
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted-docker
+      #       allowPrivileged: true
+      nodePlacements: []
 
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local
@@ -1009,6 +1046,21 @@ archestra:
         #     - archestra-mcp-old
         retiredNamespaces: []
 
+      # Deny `kubectl exec`, `kubectl attach` and debug containers into the
+      # runtime-egress sidecar of Agent Runtime and MCP server pods. The sidecar
+      # holds credential values that the pod's workload only sees as
+      # placeholders; only the platform's ServiceAccount may exec into it.
+      # Creates a cluster-scoped ValidatingAdmissionPolicy and binding, so the
+      # installer needs permission to create them. Skipped on clusters without
+      # the admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy API.
+      # It does not stop anyone who can read Secrets in these namespaces: grant
+      # people exec and Secret access separately.
+      egressSidecarAccessPolicy:
+        enabled: true
+        # Users and groups also allowed in, such as a break-glass group.
+        exemptUsers: []
+        exemptGroups: []
+
       # RBAC configuration for MCP server pods that need Kubernetes API access
       # Creates a dedicated service account with namespace-scoped permissions for K8s resources
       # Permissions: manage pods, services, deployments, jobs (read-only for secrets removed)
@@ -1106,8 +1158,10 @@ archestra:
         maxSurge: "25%"
 
   # Optional dedicated listener that aliases the publicly-exposable endpoints
-  # — currently the MS Teams incoming webhook (/api/webhooks/chatops/ms-teams)
-  # — on their own port, so a firewall / load balancer can expose only these
+  # — the MS Teams incoming webhook and the image links in its messages
+  # (/api/webhooks/chatops/ms-teams), incoming email
+  # (/api/webhooks/incoming-email), and webhook triggers
+  # (/api/webhooks/triggers/) — on their own port, so a firewall / load balancer can expose only these
   # endpoints without exposing the whole API.
   # The main port (3000) keeps serving them either way.
   # Setting the port injects ARCHESTRA_PUBLIC_ENDPOINTS_PORT into the backend

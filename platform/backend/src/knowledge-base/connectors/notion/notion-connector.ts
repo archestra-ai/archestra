@@ -2,7 +2,6 @@ import { NOTION_WORKSPACE_MEMBERS_GROUP_ID_PREFIX } from "@archestra/shared";
 import type {
   BlockObjectResponse,
   ListBlockChildrenResponse,
-  PartialBlockObjectResponse,
 } from "@notionhq/client/build/src/api-endpoints/blocks";
 import type {
   PageObjectResponse,
@@ -21,6 +20,7 @@ import type {
   NotionConfig,
   PermissionSnapshotYield,
   PermissionSyncParams,
+  UpstreamListing,
 } from "@/types";
 import { NotionConfigSchema } from "@/types";
 import {
@@ -29,11 +29,21 @@ import {
   extractErrorMessage,
 } from "../base-connector";
 import { type GroupedPassBatch, runGroupedPass } from "../grouped-pass";
+import {
+  CONTAINER_BLOCK_TYPES,
+  INDENTED_CHILDREN_BLOCK_TYPES,
+  indent,
+  renderBlock,
+  renderPageProperties,
+  renderTableRows,
+} from "./notion-content";
 
 const NOTION_API_BASE = "https://api.notion.com/v1";
 const NOTION_API_VERSION = "2022-06-28";
 const DEFAULT_BATCH_SIZE = 50;
-const MAX_BLOCK_DEPTH = 3;
+// Nesting levels of page content to index. Layout containers (columns,
+// synced blocks) do not use up a level; see CONTAINER_BLOCK_TYPES.
+const MAX_BLOCK_DEPTH = 10;
 // The single top-level permission container: Notion's public API cannot say
 // who can see an individual page, so the whole synced corpus shares one
 // workspace-wide audience (see syncPermissionSnapshot). The key needs no
@@ -91,6 +101,53 @@ export class NotionConnector extends BaseConnector {
         }
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseNotionConfig(params.config);
+    if (!config) throw new Error("Invalid Notion configuration");
+    const { credentials } = params;
+    const sourceIds: string[] = [];
+
+    // Configured pages are few, and each is looked up below.
+    if (!config.pageIds?.length) {
+      let cursor: string | undefined;
+      do {
+        await this.rateLimit();
+        const response = await this.fetchWithRetry(
+          `${NOTION_API_BASE}/search`,
+          {
+            method: "POST",
+            headers: buildHeaders(credentials),
+            body: JSON.stringify(buildSearchBody({ cursor, pageSize: 100 })),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Notion search failed with HTTP ${response.status}`);
+        }
+        const page = (await response.json()) as SearchResponse;
+        sourceIds.push(...page.results.map((item) => item.id));
+        cursor = page.has_more ? (page.next_cursor ?? undefined) : undefined;
+      } while (cursor);
+    }
+
+    yield {
+      metadataFilter: {},
+      sourceIds,
+      // Notion does not promise that search returns every page.
+      confirmDeleted: async (documents) => {
+        const deleted: string[] = [];
+        for (const { sourceId } of documents) {
+          await this.rateLimit();
+          const page = await this.fetchPage(sourceId, credentials);
+          if (!page || page.in_trash || page.archived) deleted.push(sourceId);
+        }
+        return deleted;
+      },
+    };
   }
 
   async *sync(params: {
@@ -333,8 +390,7 @@ export class NotionConnector extends BaseConnector {
             updatedAfter && page.last_edited_time <= updatedAfter;
           if (isUnchanged) return null;
 
-          const content = await this.fetchPageContent(pageId, credentials);
-          return pageToDocument(page, content);
+          return this.buildDocument(page, credentials);
         },
         fallback: null,
         itemId: pageId,
@@ -405,10 +461,7 @@ export class NotionConnector extends BaseConnector {
 
           const pageId = item.id;
           const doc = await this.safeItemFetch({
-            fetch: async () => {
-              const content = await this.fetchPageContent(pageId, credentials);
-              return pageToDocument(item, content);
-            },
+            fetch: () => this.buildDocument(item, credentials),
             fallback: null,
             itemId: pageId,
             resource: "page",
@@ -512,10 +565,7 @@ export class NotionConnector extends BaseConnector {
 
           const pageId = item.id;
           const doc = await this.safeItemFetch({
-            fetch: async () => {
-              const content = await this.fetchPageContent(pageId, credentials);
-              return pageToDocument(item, content);
-            },
+            fetch: () => this.buildDocument(item, credentials),
             fallback: null,
             itemId: pageId,
             resource: "page",
@@ -586,14 +636,104 @@ export class NotionConnector extends BaseConnector {
     return (await response.json()) as PageObjectResponse;
   }
 
+  /**
+   * The page as a document: its properties and its block content. Blocks the
+   * connector cannot convert are named on the sync run's log, so a page that
+   * indexes with less than Notion shows is visible there.
+   */
+  private async buildDocument(
+    page: PageObjectResponse,
+    credentials: ConnectorCredentials,
+  ): Promise<ConnectorDocument> {
+    const unconverted: UnconvertedBlocks = {};
+    const content = await this.fetchPageContent(page.id, credentials, {
+      depth: 0,
+      unconverted,
+    });
+    const document = pageToDocument(page, content.replace(/^\n+|\n+$/g, ""));
+    if (Object.keys(unconverted).length > 0) {
+      this.log.warn(
+        { pageId: page.id, title: document.title, unconverted },
+        "Notion page has blocks the connector could not convert; their content is not indexed",
+      );
+    }
+    return document;
+  }
+
   private async fetchPageContent(
     blockId: string,
     credentials: ConnectorCredentials,
-    depth = 0,
+    context: { depth: number; unconverted: UnconvertedBlocks },
   ): Promise<string> {
-    if (depth >= MAX_BLOCK_DEPTH) return "";
-
     const parts: string[] = [];
+    let listNumber = 0;
+
+    for (const block of await this.fetchBlockChildren(blockId, credentials)) {
+      // Consecutive numbered items form one list; any other block ends it.
+      listNumber = block.type === "numbered_list_item" ? listNumber + 1 : 0;
+
+      if (block.type === "table") {
+        // Blank lines around it, so a table after a paragraph still parses.
+        const table = await this.renderTable(block, credentials);
+        if (table) parts.push(`\n${table}\n`);
+        continue;
+      }
+
+      const text = renderBlock(block, { listNumber });
+      if (text === null) {
+        countUnconverted(context.unconverted, block.type);
+      } else if (text) {
+        parts.push(text);
+      }
+
+      if (!block.has_children) continue;
+      const childDepth = CONTAINER_BLOCK_TYPES.has(block.type)
+        ? context.depth
+        : context.depth + 1;
+      if (childDepth >= MAX_BLOCK_DEPTH) {
+        countUnconverted(
+          context.unconverted,
+          `nested deeper than ${MAX_BLOCK_DEPTH} levels`,
+        );
+        continue;
+      }
+      const childContent = await this.fetchPageContent(block.id, credentials, {
+        depth: childDepth,
+        unconverted: context.unconverted,
+      });
+      if (childContent) {
+        parts.push(
+          INDENTED_CHILDREN_BLOCK_TYPES.has(block.type)
+            ? indent(childContent)
+            : childContent,
+        );
+      }
+    }
+
+    return parts.join("\n");
+  }
+
+  /** A table's rows are its children; it is rendered whatever its depth. */
+  private async renderTable(
+    table: Extract<BlockObjectResponse, { type: "table" }>,
+    credentials: ConnectorCredentials,
+  ): Promise<string> {
+    if (!table.has_children) return "";
+    const rows = await this.fetchBlockChildren(table.id, credentials);
+    return renderTableRows(
+      rows.flatMap((row) =>
+        row.type === "table_row" ? [row.table_row.cells] : [],
+      ),
+      table.table.table_width,
+    );
+  }
+
+  /** Every child block of a page or block, across all result pages. */
+  private async fetchBlockChildren(
+    blockId: string,
+    credentials: ConnectorCredentials,
+  ): Promise<BlockObjectResponse[]> {
+    const blocks: BlockObjectResponse[] = [];
     let cursor: string | undefined;
     let hasMore = true;
 
@@ -616,31 +756,15 @@ export class NotionConnector extends BaseConnector {
       }
 
       const result = (await response.json()) as ListBlockChildrenResponse;
-
       for (const block of result.results) {
-        const text = extractBlockText(block);
-        if (text) parts.push(text);
-
-        if (
-          block.object === "block" &&
-          "has_children" in block &&
-          block.has_children &&
-          depth < MAX_BLOCK_DEPTH - 1
-        ) {
-          const childContent = await this.fetchPageContent(
-            block.id,
-            credentials,
-            depth + 1,
-          );
-          if (childContent) parts.push(childContent);
-        }
+        if ("type" in block) blocks.push(block);
       }
 
       cursor = result.next_cursor ?? undefined;
       hasMore = result.has_more === true && !!cursor;
     }
 
-    return parts.join("\n");
+    return blocks;
   }
 
   /**
@@ -691,6 +815,13 @@ export class NotionConnector extends BaseConnector {
  * which case a new group id (and fail-close of the old audience) is exactly
  * right.
  */
+/** Count of blocks left out of a page's document, by block type or reason. */
+type UnconvertedBlocks = Record<string, number>;
+
+function countUnconverted(unconverted: UnconvertedBlocks, key: string): void {
+  unconverted[key] = (unconverted[key] ?? 0) + 1;
+}
+
 function workspaceMembersGroupId(workspaceId: string): string {
   return `${NOTION_WORKSPACE_MEMBERS_GROUP_ID_PREFIX}${workspaceId}`;
 }
@@ -798,40 +929,6 @@ function extractPageTitle(page: PageObjectResponse): string {
   return "Untitled";
 }
 
-function extractBlockText(
-  block: BlockObjectResponse | PartialBlockObjectResponse,
-): string {
-  if (!("type" in block)) return "";
-
-  const type = block.type;
-  // Access the block-type-specific content by its discriminant key
-  type BlockContent = { rich_text?: Array<RichTextItemResponse> };
-  const blockData = (block as unknown as Record<string, BlockContent>)[type];
-  if (!blockData?.rich_text) return "";
-
-  const text = blockData.rich_text.map((rt) => rt.plain_text).join("");
-  if (!text.trim()) return "";
-
-  switch (type) {
-    case "heading_1":
-      return `# ${text}`;
-    case "heading_2":
-      return `## ${text}`;
-    case "heading_3":
-      return `### ${text}`;
-    case "bulleted_list_item":
-      return `- ${text}`;
-    case "numbered_list_item":
-      return `1. ${text}`;
-    case "quote":
-      return `> ${text}`;
-    case "code":
-      return `\`\`\`\n${text}\n\`\`\``;
-    default:
-      return text;
-  }
-}
-
 function pageToDocument(
   page: PageObjectResponse,
   content: string,
@@ -839,7 +936,12 @@ function pageToDocument(
   const id = page.id;
   const title = extractPageTitle(page);
 
-  const fullContent = content ? `# ${title}\n\n${content}` : `# ${title}`;
+  // Database rows keep most of their facts in properties; a standalone page
+  // has only its title, so this adds nothing for one.
+  const properties = renderPageProperties(page.properties);
+  const fullContent = [`# ${title}`, properties, content]
+    .filter(Boolean)
+    .join("\n\n");
 
   return {
     id,

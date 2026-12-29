@@ -10,6 +10,7 @@ import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
 import { RemoteUserSelect } from "@/components/remote-user-select";
+import { ServiceAccountSelect } from "@/components/service-account-select";
 import { Button } from "@/components/ui/button";
 import {
   DialogBody,
@@ -19,7 +20,6 @@ import {
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SecretInput } from "@/components/ui/secret-input";
 import {
   Select,
@@ -424,28 +424,23 @@ function JiraFallbackSettings({
                 name="serviceAccountId"
                 control={form.control}
                 render={({ field }) => (
-                  <SearchableSelect
+                  <ServiceAccountSelect
                     id="jira-fallback-account"
                     ariaLabel="Fallback service account"
                     className="w-full"
-                    value={field.value || "none"}
+                    value={field.value || null}
                     onValueChange={(value) => {
-                      field.onChange(value === "none" ? "" : value);
-                      if (value === "none")
+                      field.onChange(value ?? "");
+                      if (value === null)
                         form.setValue("reviewerUserId", "", {
                           shouldDirty: true,
                         });
                     }}
                     disabled={accounts.isLoading}
-                    items={(accounts.data ?? [])
-                      .filter((account) => !account.disabled)
-                      .map((account) => ({
-                        value: account.id,
-                        label: account.name,
-                      }))}
-                    pinnedItems={[
-                      { value: "none", label: "Fallback disabled" },
-                    ]}
+                    accounts={(accounts.data ?? []).filter(
+                      (account) => !account.disabled,
+                    )}
+                    noneOption={{ label: "Fallback disabled" }}
                   />
                 )}
               />

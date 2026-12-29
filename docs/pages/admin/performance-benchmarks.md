@@ -20,18 +20,18 @@ wording there, not here.
 ## LLM Proxy Results
 
 <!-- llm-proxy-comparison-results:start -->
-Archestra added a median of 1.96 ms to a streamed response’s first token versus LiteLLM’s 358.31 ms on the same machine.
+Archestra added a median of 3.19 ms to a streamed response’s first token versus LiteLLM’s 362.93 ms on the same machine.
 
 | Proxy | Median Added Time to First Token | P99 Added Time to First Token | Median Added Latency | P95 Added Latency | P99 Added Latency |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Archestra | 1.96 ms | 29.51 ms | 5.57 ms | 66.77 ms | 83.11 ms |
-| LiteLLM | 358.31 ms | 1243.97 ms | 435.46 ms | 1212.20 ms | 1270.07 ms |
+| Archestra | 3.19 ms | 36.70 ms | 12.07 ms | 74.23 ms | 88.48 ms |
+| LiteLLM | 362.93 ms | 1263.49 ms | 442.76 ms | 1302.87 ms | 1332.55 ms |
 
 - Each proxy: four logical CPUs of an AMD EPYC 9B45, 8 GiB RAM, one worker; 50 concurrent requests with authentication and usage accounting.
 - Per proxy: 2,000 streaming requests over two repeats after warmup, zero errors.
 - Added time is what the client measured minus that request’s mock-provider time: to the first content chunk, and to the end of the stream.
 
-Measured 2026-12-14 on Archestra `main` at [`b08bd7d`](https://github.com/archestra-ai/archestra/commit/b08bd7d80f434ca462d573e0372981102ef42c1a) against LiteLLM 1.106.4.
+Measured 2026-12-21 on Archestra `main` at [`f892cc6`](https://github.com/archestra-ai/archestra/commit/f892cc652fddb5bdc56d8571d24425fc6ed3b36e) against LiteLLM 1.106.4.
 <!-- llm-proxy-comparison-results:end -->
 
 [Methodology and evidence](https://github.com/archestra-ai/archestra/tree/main/platform/benchmarks/cross-proxy)
@@ -43,9 +43,9 @@ Tool calls include authentication, access checks and call logging.
 <!-- mcp-gateway-benchmark-results:start -->
 | Gateway | Requests per Second | Median Added Latency | P95 Added Latency | P99 Added Latency |
 | --- | ---: | ---: | ---: | ---: |
-| Archestra | 511.8 | 97.66 ms | 103.72 ms | 125.40 ms |
+| Archestra | 483.7 | 101.97 ms | 112.67 ms | 136.39 ms |
 
-Archestra main at b08bd7d on 4 logical CPUs, 8 GiB RAM; one worker, 50 concurrent calls, 600 measured calls and zero errors.
+Archestra main at f892cc6 on 4 logical CPUs, 8 GiB RAM; one worker, 50 concurrent calls, 600 measured calls and zero errors.
 <!-- mcp-gateway-benchmark-results:end -->
 
 Added latency uses the gateway’s internal timer minus the mock MCP server’s duration. It differs from the LLM comparison’s client timer.

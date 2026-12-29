@@ -14,7 +14,7 @@ import {
 import { X } from "lucide-react";
 import { type KeyboardEvent, useId, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
-import { SettingsLink } from "@/components/settings-link";
+import { SettingsLink } from "@/components/kit/settings-link";
 import { SettingsSection } from "@/components/settings-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

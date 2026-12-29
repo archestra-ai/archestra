@@ -1,8 +1,13 @@
 import { GoogleAuth } from "google-auth-library";
-import { createGoogleGenAIClient } from "@/clients/gemini-client";
+import {
+  createGoogleGenAIClient,
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexConfiguredLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
-import config from "@/config";
 import logger from "@/logging";
+import type { VertexAiSettings } from "@/types";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import {
   base64DecodedBytes,
@@ -58,18 +63,41 @@ export class GeminiPartialEmbeddingError extends PartialEmbeddingError {
  * Gemini's native embedding API does not report token usage, so `prompt_tokens`
  * and `total_tokens` are always 0.
  */
+/**
+ * How many texts one wave of requests carries for `model`: Vertex AI's
+ * publisher models and gemini-embedding-2 on Vertex take one text per
+ * request, `VERTEX_EMBEDDING_MAX_PARALLEL` at a time. Null for no per-text
+ * fan-out.
+ */
+export function geminiTextsPerWave(model: string): number | null {
+  const perText =
+    findVertexMultimodalEmbeddingModel(model) !== undefined ||
+    (isVertexAiEnabled() &&
+      getGeminiEmbeddingModelId(model).split("/").at(-1) ===
+        "gemini-embedding-2");
+  return perText ? VERTEX_EMBEDDING_MAX_PARALLEL : null;
+}
+
 export async function callGeminiEmbedding(params: {
   inputs: EmbeddingInput[];
   model: string;
   apiKey: string;
   baseUrl?: string | null;
   dimensions?: number;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): Promise<EmbeddingApiResponse> {
-  const { inputs, model, apiKey, baseUrl, dimensions } = params;
+  const { inputs, model, apiKey, baseUrl, dimensions, vertexAiSettings } =
+    params;
 
   const vertexEntry = findVertexMultimodalEmbeddingModel(model);
   if (vertexEntry) {
-    return embedViaVertexPredict({ inputs, model, dimensions });
+    return embedViaVertexPredict({
+      inputs,
+      model,
+      dimensions,
+      vertexAiSettings,
+    });
   }
 
   const modelId = getGeminiEmbeddingModelId(model);
@@ -79,6 +107,9 @@ export async function callGeminiEmbedding(params: {
     "[GeminiEmbedding]",
     baseUrl,
     modelId,
+    undefined,
+    undefined,
+    vertexAiSettings,
   );
 
   // Map EmbeddingInput[] to ContentListUnion (PartUnion[]).
@@ -186,8 +217,9 @@ async function embedViaVertexPredict(params: {
   inputs: EmbeddingInput[];
   model: string;
   dimensions?: number;
+  vertexAiSettings?: VertexAiSettings | null;
 }): Promise<EmbeddingApiResponse> {
-  const { inputs, model, dimensions } = params;
+  const { inputs, model, dimensions, vertexAiSettings } = params;
   const entry = findVertexMultimodalEmbeddingModel(model);
   if (!entry) {
     throw new GeminiEmbeddingError(
@@ -202,10 +234,9 @@ async function embedViaVertexPredict(params: {
     );
   }
 
-  const { location, project } = config.llm.gemini.vertexAi;
   const endpoint = buildVertexPredictUrl({
-    project,
-    location,
+    project: getVertexProject(vertexAiSettings) ?? "",
+    location: resolveVertexConfiguredLocation(vertexAiSettings),
     modelId: entry.modelId,
   });
   const dimension =
@@ -236,7 +267,7 @@ async function embedViaVertexPredict(params: {
     );
   }
 
-  const auth = VertexAiAuthClient.getInstance();
+  const auth = VertexAiAuthClient.forSettings(vertexAiSettings);
   const settled = await mapWithConcurrency(
     preparedInputs,
     VERTEX_EMBEDDING_MAX_PARALLEL,
@@ -291,30 +322,37 @@ function vertexFanOutResponse(
 }
 
 /**
- * Lazily-created process-wide Google auth client for Vertex predict calls.
- * google-auth-library caches and refreshes access tokens internally, so one
- * instance serves every embed call; the credential source (service-account
- * key file or ADC) mirrors `createGoogleGenAIClient`.
+ * Lazily-created Google auth clients for Vertex predict calls, one per
+ * project and identity. google-auth-library caches and refreshes access
+ * tokens internally, so one instance serves every embed call for them; the
+ * credential source (the connection's workload identity, else the
+ * deployment's service-account key file or ADC) mirrors
+ * `createGoogleGenAIClient`.
  */
 class VertexAiAuthClient {
-  private static instance: VertexAiAuthClient | null = null;
+  private static readonly instances = new Map<string, VertexAiAuthClient>();
   private readonly auth: GoogleAuth;
 
-  static getInstance(): VertexAiAuthClient {
-    if (!VertexAiAuthClient.instance) {
-      VertexAiAuthClient.instance = new VertexAiAuthClient();
+  static forSettings(
+    vertexAiSettings?: VertexAiSettings | null,
+  ): VertexAiAuthClient {
+    const key = JSON.stringify([
+      getVertexProject(vertexAiSettings) ?? null,
+      vertexAiSettings?.workloadIdentityProvider ?? null,
+      vertexAiSettings?.serviceAccount ?? null,
+    ]);
+    let instance = VertexAiAuthClient.instances.get(key);
+    if (!instance) {
+      instance = new VertexAiAuthClient(vertexAiSettings);
+      VertexAiAuthClient.instances.set(key, instance);
     }
-    return VertexAiAuthClient.instance;
+    return instance;
   }
 
-  private constructor() {
-    const { vertexAi } = config.llm.gemini;
+  private constructor(vertexAiSettings?: VertexAiSettings | null) {
     this.auth = new GoogleAuth({
       scopes: ["https://www.googleapis.com/auth/cloud-platform"],
-      projectId: vertexAi.project || undefined,
-      ...(vertexAi.credentialsFile && {
-        keyFilename: vertexAi.credentialsFile,
-      }),
+      ...getVertexGoogleAuthOptions(vertexAiSettings),
     });
   }
 

@@ -1,8 +1,8 @@
 "use client";
 
 import type { archestraApiTypes } from "@archestra/shared";
+import { SettingsLink } from "@/components/kit/settings-link";
 import Link from "@/components/link";
-import { SettingsLink } from "@/components/settings-link";
 import { useOauthClients } from "@/lib/oauth-clients.query";
 import { useOrganization } from "@/lib/organization.query";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";

@@ -1,0 +1,43 @@
+import type { Plugin } from "vite";
+
+/**
+ * In every build, tags every HTML element written in a file that is
+ * not part of the design kit with `data-old-ui`, so the "Not kit" marker
+ * (`src/app/_parts/not-kit-marker.tsx`) can outline old components that are
+ * plain markup, not only the shadcn ones. Kit files, `/next` page files and
+ * the app shell stay untagged. Unit tests never run it.
+ */
+export function notKitTags(): Plugin {
+  return {
+    name: "archestra-not-kit-tags",
+    enforce: "post",
+    transform(code, id) {
+      if (process.env.VITEST) return null;
+      const file = id.split("?")[0];
+      if (!file.endsWith(".tsx") || !file.includes("/src/")) return null;
+      if (KIT_FILES.some((pattern) => pattern.test(file))) return null;
+      if (!/jsx(?:s|DEV)?\(/.test(code)) return null;
+      // `jsx("div", {`, `jsxs(...)` or `jsxDEV(...)`: an HTML element with
+      // inline props.
+      const tagged = code.replace(
+        /(\b_?jsx(?:s|DEV)?\("[a-z][a-z0-9-]*",\s*\{)/g,
+        '$1 "data-old-ui": "",',
+      );
+      // The tags go in on the lines they belong to, so the source map stays
+      // right line for line (`map: null` keeps the previous one).
+      return tagged === code ? null : { code: tagged, map: null };
+    },
+  };
+}
+
+/** Files whose markup counts as the kit's. */
+const KIT_FILES = [
+  /\/src\/components\/kit\//,
+  /\/src\/app\/next\//,
+  // The app shell: sidebar, layout, the marker itself.
+  /\/src\/app\/_parts\//,
+  /\/src\/app\/app-root\.tsx$/,
+  // Used by kit components.
+  /\/src\/components\/link\.tsx$/,
+  /\/src\/components\/site-announcement-slot\.tsx$/,
+];

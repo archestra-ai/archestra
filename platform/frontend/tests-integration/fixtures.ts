@@ -36,6 +36,32 @@ type AutoFixtures = {
 };
 
 export const test = base.extend<Fixtures & AutoFixtures>({
+  // Keep the old pages open where a redesigned one exists under /next: an
+  // old URL otherwise redirects there (`src/lib/next-pages.ts`), and the
+  // specs are written against the old pages, as the e2e suite's are.
+  context: async ({ context }, use) => {
+    await context.addInitScript(() => {
+      try {
+        window.localStorage.setItem("archestra-old-pages", "1");
+      } catch {
+        // Storage can be unavailable (opaque origins); the page then
+        // redirects to /next and the spec fails where it looks for the old
+        // page.
+      }
+      // The dev server draws the "Not kit" marker in the bottom-right
+      // corner, over the footer buttons of full-page forms. No spec is about
+      // it, so it is hidden for all of them.
+      const hide = () => {
+        const style = document.createElement("style");
+        style.textContent =
+          '[data-testid="not-kit-marker"] { display: none !important; }';
+        document.head.append(style);
+      };
+      if (document.head) hide();
+      else document.addEventListener("DOMContentLoaded", hide);
+    });
+    await use(context);
+  },
   agentsPage: async ({ page }, use) => {
     await use(new AgentsPage(page));
   },

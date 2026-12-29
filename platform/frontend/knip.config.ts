@@ -1,7 +1,13 @@
 import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
-  entry: ["src/main.tsx", "src/app/**/{page,layout}.tsx", "src/mocks/**/*.ts"],
+  entry: [
+    "src/main.tsx",
+    "src/app/**/{page,layout}.tsx",
+    "src/mocks/**/*.ts",
+    // Bundled by the local build (`vite.local.config.ts`) only, as an alias.
+    "src/local/no-error-reporting.ts",
+  ],
   project: ["src/**/*.{ts,tsx}", "tests-integration/**/*.{ts,tsx}"],
   ignore: [],
   ignoreDependencies: [

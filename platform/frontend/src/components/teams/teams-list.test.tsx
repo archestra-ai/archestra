@@ -37,7 +37,7 @@ vi.mock("@/components/delete-confirm-dialog", () => ({
 }));
 
 // The organization-wide Permissions button has its own tests.
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 

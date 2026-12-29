@@ -1,5 +1,10 @@
 import { expect, type Page } from "@playwright/test";
-import { LOG_SESSION } from "./dataset";
+import {
+  GOOGLE_WORKSPACE_KEY,
+  GOOGLE_WORKSPACE_SERVERS,
+  LAUNCH_PLAN_SESSION,
+  LOG_SESSION,
+} from "./dataset";
 import { FIXTURE_TIME, USAGE_TIMEFRAME } from "./determinism";
 import type { Shot } from "./shot";
 
@@ -66,11 +71,6 @@ export const SHOTS: Shot[] = [
     },
   },
   {
-    asset: "automated_screenshots/mcp-servers-desktop_device",
-    route: () => "/account/devices",
-    viewport: { width: 1440, height: 520 },
-  },
-  {
     asset: "automated_screenshots/mcp-servers-desktop_add",
     route: () => "/mcp/registry/new",
     viewport: { width: 1440, height: 1000 },
@@ -90,7 +90,8 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/mcp-servers-installing_install",
-    route: () => "/mcp/registry",
+    // The registry shows ten servers a page; search so Stripe is on the first.
+    route: () => "/mcp/registry?search=Stripe",
     prepare: async (page) => {
       await page.getByRole("button", { name: "Install Stripe" }).click();
     },
@@ -121,8 +122,37 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/platform-connection_connect-with-ai",
-    route: () => "/connection?clientId=codex",
+    route: () => "/connection",
+    viewport: { width: 1440, height: 620 },
+    // The page as a deployment that serves the app shows it, whatever the
+    // captured instance serves.
+    beforeNavigate: async (page) => {
+      await page.route("**/api/archestra-cli/connect-manifest*", (route) =>
+        route.fulfill({ json: CONNECT_APP_MANIFEST }),
+      );
+    },
+    prepare: async (page) => {
+      await page.getByRole("link", { name: /^Get the .+ app$/ }).waitFor();
+    },
   },
+  // Screenshots of the old Connect page and the Device tab of Personal
+  // Settings. The docs pages still show them until their rewrite (#12503),
+  // which needs a docs review, drops them: until then each capture is the
+  // Connect page, so the queue's manifest check holds. Remove these four with
+  // the image lines that show them.
+  ...[
+    "automated_screenshots/agents-guardrails-clients_supported-clients",
+    "automated_screenshots/mcp-servers-desktop_device",
+    "automated_screenshots/platform-agent-skills-sharing_connection-setup",
+    "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
+  ].map((asset) => ({
+    asset,
+    route: () => "/connection",
+    viewport: { width: 1440, height: 620 },
+    prepare: async (page: Page) => {
+      await page.getByRole("heading", { level: 1 }).first().waitFor();
+    },
+  })),
   {
     asset: "automated_screenshots/chat_composer",
     route: (seed) => `/chat?agentId=${seed.agents["Support Triage"]}`,
@@ -405,28 +435,6 @@ export const SHOTS: Shot[] = [
   },
   {
     asset:
-      "automated_screenshots/platform-agent-skills-sharing_connection-setup",
-    route: () => "/connection?clientId=claude-code",
-    prepare: async (page) => {
-      // The card's skills column, e.g. "+3 skills".
-      await page
-        .getByText(/^\+\d+ skills?$/)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    asset:
-      "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
-    // Any Client opens on its prompt; the marketplace step is in Manual setup.
-    route: () => "/connection?clientId=generic&mode=manual",
-    prepare: async (page) => {
-      await page.getByTestId("skills-marketplace-credential-toggle").click();
-    },
-    target: (page) => page.getByTestId("skills-marketplace-static"),
-  },
-  {
-    asset:
       "automated_screenshots/platform-identity-providers_sso-providers-overview",
     route: () => "/settings/identity-providers",
   },
@@ -513,7 +521,7 @@ export const SHOTS: Shot[] = [
     route: () => "/agents/new",
     // Tall enough for the third row of runtime cards, which the default 900px
     // frame cuts off.
-    viewport: { width: 1440, height: 1040 },
+    viewport: { width: 1440, height: 900 },
   },
   {
     asset: "automated_screenshots/agents-runtime_runtime-picker",
@@ -709,30 +717,128 @@ export const SHOTS: Shot[] = [
     prepare: showGuardrailsEnforced,
   },
   {
-    asset: "automated_screenshots/agents-guardrails-clients_supported-clients",
-    route: () => "/connection",
-    viewport: { width: 1440, height: 670 },
+    asset: "automated_screenshots/platform-openappa_batteries",
+    route: () => "/openappa/batteries",
     prepare: async (page) => {
-      const response = await page.request.put("/api/guardrails-deployment", {
-        data: { enabled: true },
-        headers: { Origin: new URL(page.url()).origin },
-      });
-      expect(response.ok()).toBe(true);
-      expect(await response.json()).toMatchObject({
-        enabled: true,
-        active: true,
-      });
-      await page.reload();
-      await expect(
-        page.getByRole("heading", { name: "Pick your agent", exact: true }),
-      ).toBeVisible();
-      await expect(page.getByText("Enforced", { exact: true })).toBeVisible();
-      await page.waitForLoadState("networkidle");
+      const dismissRc = page
+        .getByRole("button", { name: /dismiss|close/i })
+        .first();
+      if (await page.getByText(/Release candidate/).isVisible()) {
+        await dismissRc.click();
+      }
     },
   },
   {
-    asset: "automated_screenshots/platform-openappa_batteries",
-    route: () => "/openappa/batteries",
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_add-credential",
+    route: () => "/next/settings/credentials",
+    viewport: { width: 1440, height: 1000 },
+    prepare: async (page) => {
+      await page
+        .getByRole("button", { name: "Add credential" })
+        .first()
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Choose icon" }).click();
+      await page.getByLabel("Search logos").fill("Google Drive");
+      await page
+        .getByRole("button", { name: /Google Drive/i })
+        .first()
+        .click();
+      await dialog.getByLabel("Name").fill(GOOGLE_WORKSPACE_KEY.name);
+      await dialog
+        .getByLabel("Description")
+        .fill(GOOGLE_WORKSPACE_KEY.description);
+      await dialog.getByRole("combobox", { name: "Provided by" }).click();
+      await page.getByRole("option", { name: "Organization" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+    flat: true,
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_configure",
+    route: () => "/openappa/batteries?battery=google-workspace",
+    viewport: { width: 1440, height: 1100 },
+    prepare: async (page) => {
+      const dialog = page.getByRole("dialog");
+      const key = dialog.getByRole("combobox", {
+        name: "Google service account key",
+      });
+      await key.waitFor();
+      let changed = false;
+      for (const { name, prefix } of GOOGLE_WORKSPACE_SERVERS) {
+        const attached = dialog.getByText(`${prefix}__*`);
+        if (await attached.isVisible()) continue;
+        await dialog.getByRole("combobox", { name: "MCP server" }).click();
+        await page.getByRole("option", { name }).click();
+        await dialog.getByRole("button", { name: "Attach" }).click();
+        await attached.waitFor();
+        changed = true;
+      }
+      if (!(await key.textContent())?.includes(GOOGLE_WORKSPACE_KEY.name)) {
+        await key.click();
+        await page
+          .getByRole("option", { name: GOOGLE_WORKSPACE_KEY.name })
+          .click();
+        changed = true;
+      }
+      if (changed) {
+        // Right after a change, the dialog shows a one-time notice.
+        await page.waitForLoadState("networkidle");
+        await page.reload();
+      }
+      await dialog.getByText("google_slides__*").waitFor();
+      await expect(key).toContainText(GOOGLE_WORKSPACE_KEY.name);
+      // The dialog opens with the focus, and its ring, on the first Detach.
+      await page.evaluate(() =>
+        (document.activeElement as HTMLElement)?.blur(),
+      );
+    },
+    target: (page) => page.getByRole("dialog"),
+    flat: true,
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_install-server",
+    route: () => "/mcp/registry",
+    prepare: async (page) => {
+      await page.getByRole("button", { name: "Install Google Drive" }).click();
+    },
+    target: (page) => page.getByRole("dialog"),
+    flat: true,
+  },
+  {
+    asset:
+      "automated_screenshots/agents-guardrails-batteries-google-workspace_logs",
+    route: () => `/llm/logs/${LAUNCH_PLAN_SESSION.id}`,
+    fixedTime: true,
+    // Below the wide layout the list is not cut to a fixed height.
+    viewport: { width: 860, height: 1500 },
+    prepare: async (page) => {
+      const { turns, tools, checks } = LAUNCH_PLAN_SESSION;
+      await expect(
+        page
+          .getByRole("list", { name: "Requests", exact: true })
+          .getByRole("listitem"),
+      ).toHaveCount(turns.length + tools.length + checks.length);
+      // The list alone: the details of the selected request fill a second page.
+      await requestsCard(page)
+        .locator("> div")
+        .first()
+        .evaluate((list) => {
+          for (const other of list.parentElement?.children ?? []) {
+            if (other !== list) (other as HTMLElement).style.display = "none";
+          }
+        });
+      // The marker of an audience change lies on the card's left edge, where
+      // the shot is cut. A little room on that side keeps it whole.
+      await requestsCard(page).evaluate((card) => {
+        (card as HTMLElement).style.paddingLeft = "10px";
+      });
+    },
+    target: requestsCard,
+    flat: true,
   },
   {
     asset: "automated_screenshots/platform-openappa_policy",
@@ -970,6 +1076,42 @@ async function overrideFeatures(
     await route.fulfill({ response, json });
   });
 }
+
+/**
+ * What a deployment that serves the `archestra` app tells the Connect page:
+ * the program it serves and the agents the app connects.
+ */
+const CONNECT_APP_MANIFEST = {
+  format: 1,
+  deploymentId: null,
+  appName: "Archestra",
+  programVersion: "0.4.0",
+  programSha256: null,
+  appTargets: ["darwin-arm64", "darwin-x86_64"],
+  minProgramVersion: "0.2.0",
+  mcpToolPrefix: "archestra__",
+  resultFields: ["parts", "signIn"],
+  startFields: ["exclude"],
+  setupRefresh: true,
+  cliGrant: true,
+  platformVersion: "1.6.0",
+  icon: null,
+  apps: [
+    ["claude-code", "Claude Code"],
+    ["codex", "Codex"],
+  ].map(([id, label]) => ({
+    id,
+    label,
+    enabled: true,
+    hasPlan: true,
+    revision: 1,
+    minProgramVersion: null,
+    command: id,
+    detect: [],
+    footprint: [],
+    quitsApp: false,
+  })),
+};
 
 /**
  * Page script: patches the boot data as the document's own script assigns
@@ -1323,3 +1465,8 @@ const INCIDENT_COMMAND_CENTER_HTML = `<!DOCTYPE html>
   </div>
 </body>
 </html>`;
+
+/** The card of a logged session with its requests and the selected one's details. */
+function requestsCard(page: Page) {
+  return page.getByRole("region", { name: "Requests and request details" });
+}

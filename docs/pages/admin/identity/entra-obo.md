@@ -32,7 +32,7 @@ Register one app for Archestra. It signs people in and runs the exchange.
 
 Connect the app to Archestra, so people can sign in with their Microsoft accounts.
 
-1. Go to **Settings → Identity Providers** and click **Configure** on **Microsoft Entra ID**.
+1. Go to **Settings → Identity Providers → Single Sign-On** and click **Configure** on **Microsoft Entra ID**.
 2. Replace `{tenant-id}` in the pre-filled URLs with your Directory (tenant) ID.
 3. Paste the **Client ID** and **Client Secret**.
 4. Keep `openid`, `profile`, and `email` in **Scopes**. Add `offline_access` so sign-in can refresh in the background.
@@ -67,7 +67,7 @@ On-Behalf-Of trades the token a person signed in with for a token to a downstrea
 
 Tell Archestra where to run the exchange, and ask for the app's own scope at sign-in.
 
-1. In **Settings → Identity Providers**, click **Edit** on **Microsoft Entra ID**.
+1. In **Settings → Identity Providers → Single Sign-On**, click **Edit** on **Microsoft Entra ID**.
 2. Under **OIDC Settings**, add `api://<client-id>/access_as_user` to **Scopes**.
 3. Open **Tool Access** and set:
    - **Exchange Token Endpoint:** `https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token`

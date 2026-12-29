@@ -1,4 +1,5 @@
 import {
+  anthropicSupportsThinkingEffort,
   bedrockOpenAiReasoningEfforts,
   CACHE_PRICE_MULTIPLIERS,
   geminiAcceptedReasoningEfforts,
@@ -23,12 +24,13 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { sanitizeOutputLimit } from "@/clients/models-dev-client";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
-import { resolveBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
+import { listBedrockAwsPrices } from "@/services/bedrock-aws-pricing";
 import { mediaPricingFor } from "@/services/media-pricing";
 import { resolveVendorPublishedPriceSchedule } from "@/services/vendor-published-pricing";
 import type {
@@ -699,11 +701,7 @@ class ModelModel {
               // last known value.
               supportedEndpoints: sql`COALESCE(excluded.supported_endpoints, ${schema.modelsTable.supportedEndpoints})`,
               supportedReasoningEfforts: sql`COALESCE(excluded.supported_reasoning_efforts, ${schema.modelsTable.supportedReasoningEfforts})`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
-              syncedLongContextPricing: sql`excluded.synced_long_context_pricing`,
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`COALESCE(${schema.modelsTable.embeddingDimensions}, excluded.embedding_dimensions)`,
               // Display-only provider metadata (not user-editable): prefer the
               // fresh synced value so changed Ollama defaults show up, keeping
@@ -798,11 +796,9 @@ class ModelModel {
               supportsReasoningEffort: sql`excluded.supports_reasoning_effort`,
               supportedEndpoints: sql`excluded.supported_endpoints`,
               supportedReasoningEfforts: sql`excluded.supported_reasoning_efforts`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
-              syncedLongContextPricing: sql`excluded.synced_long_context_pricing`,
+              // A full refresh resets what the administrator set, not what a
+              // provider once published: see keepLastSyncedPrices.
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`excluded.embedding_dimensions`,
               defaultParameters: sql`excluded.default_parameters`,
               customPricePerMillionInput: sql`NULL`,
@@ -1517,34 +1513,31 @@ class ModelModel {
 
     // Tier 2: registry-synced price (convert per-token to per-million). The
     // stored columns do not record which registry supplied them, so the source
-    // is re-derived by re-running the AWS snapshot lookup. AWS only fills what
-    // models.dev omits, so matching the stored value is what identifies it as
-    // the source; a mismatch means the registry won. When both agree the
-    // attribution is ambiguous and either label describes the same number.
+    // is re-derived by re-running the AWS snapshot lookup. AWS prices the
+    // calling region and otherwise fills what models.dev omits, so matching the
+    // stored value is what identifies it as the source; a mismatch means the
+    // registry won. When both agree the attribution is ambiguous and either
+    // label describes the same number.
     if (
       model?.promptPricePerToken != null &&
       model?.completionPricePerToken != null
     ) {
-      const awsPrices = resolveBedrockAwsPrices({
-        provider: model.provider,
-        modelId: model.modelId,
-      });
+      const { promptPricePerToken, completionPricePerToken } = model;
       // Compared as numbers: both sides are decimal strings, but the stored one
       // has been through Postgres numeric and carries its scale's trailing
       // zeros, so "0.0000033" and "0.00000330" are the same price.
-      const samePrice = (a: string | null, b: string) =>
-        a != null && Number.parseFloat(a) === Number.parseFloat(b);
-      const syncedSource: PriceSource =
-        samePrice(
-          awsPrices?.promptPricePerToken ?? null,
-          model.promptPricePerToken,
-        ) &&
-        samePrice(
-          awsPrices?.completionPricePerToken ?? null,
-          model.completionPricePerToken,
-        )
-          ? "aws"
-          : "models_dev";
+      const samePrice = (a: string, b: string) =>
+        Number.parseFloat(a) === Number.parseFloat(b);
+      const syncedSource: PriceSource = listBedrockAwsPrices({
+        provider: model.provider,
+        modelId: model.modelId,
+      }).some(
+        (aws) =>
+          samePrice(aws.promptPricePerToken, promptPricePerToken) &&
+          samePrice(aws.completionPricePerToken, completionPricePerToken),
+      )
+        ? "aws"
+        : "models_dev";
       return {
         pricePerMillionInput: formatPerMillionPrice(
           Number.parseFloat(model.promptPricePerToken) * 1_000_000,
@@ -1860,6 +1853,37 @@ class ModelModel {
     };
   }
 
+  /**
+   * The levels a model's default reasoning effort
+   * (`configuredParameters.reasoning_effort`) may be set to, and that the LLM
+   * proxy will send. Empty when the model takes none.
+   *
+   * The model catalogue's own list decides for most providers. Two answer
+   * differently:
+   * - `anthropic`: the catalogue answers `[]` because the Unified Model API's
+   *   translation sends no reasoning setting, but the Messages API takes
+   *   `output_config.effort` on the models the chat composer offers depths for.
+   * - `ollama-native`: Ollama's `think` is on/off, so any level is accepted and
+   *   `none` turns it off; the Models page offers only On and Off.
+   *
+   * Azure deployments answer `[]` here: their levels come from the backing
+   * model on a key's deployment link, which a model row does not carry.
+   */
+  static defaultReasoningEffortLevels(
+    model: ProviderPricedModel,
+  ): ReasoningEffortLevel[] {
+    switch (model.provider) {
+      case "ollama-native":
+        return ["none", ...THINKING_EFFORTS];
+      case "anthropic":
+        return anthropicSupportsThinkingEffort(model.modelId)
+          ? [...THINKING_EFFORTS]
+          : [];
+      default:
+        return ModelModel.toCapabilities(model).supportedReasoningEfforts ?? [];
+    }
+  }
+
   static supportsTextChat(
     model: Model & { azureCapabilities?: AzureModelEvidence | null },
   ): boolean {
@@ -2170,4 +2194,46 @@ function resolveSupportedReasoningEfforts(
 
 function jsonbOrNull(value: unknown[] | null | undefined): string | null {
   return value == null ? null : JSON.stringify(value);
+}
+
+/**
+ * The synced-price columns of a catalog upsert: a sync that has no input or
+ * output price for a model keeps the prices the row already has.
+ *
+ * A registry lookup can miss on one sync and hit on the next (a provider
+ * catalog renames an id, models.dev drops an entry, an upstream is briefly
+ * unreachable). Writing that miss as null would put the model back on the
+ * default estimate and overcharge every request until the next sync found the
+ * price again. A sync that does have prices replaces all of them, so the
+ * input, output, cache and long-context prices always come from one source.
+ */
+function keepLastSyncedPrices() {
+  const t = schema.modelsTable;
+  // Only a row with no price at all is a sync gap; any price it carries is
+  // the provider's current pricing and replaces the stored set.
+  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL AND excluded.cache_read_price_per_token IS NULL AND excluded.cache_write_price_per_token IS NULL AND excluded.synced_long_context_pricing IS NULL`;
+  const synced = (column: AnyPgColumn, excluded: string) =>
+    sql`CASE WHEN ${unpriced} THEN ${column} ELSE ${sql.raw(`excluded.${excluded}`)} END`;
+  return {
+    promptPricePerToken: synced(
+      t.promptPricePerToken,
+      "prompt_price_per_token",
+    ),
+    completionPricePerToken: synced(
+      t.completionPricePerToken,
+      "completion_price_per_token",
+    ),
+    cacheReadPricePerToken: synced(
+      t.cacheReadPricePerToken,
+      "cache_read_price_per_token",
+    ),
+    cacheWritePricePerToken: synced(
+      t.cacheWritePricePerToken,
+      "cache_write_price_per_token",
+    ),
+    syncedLongContextPricing: synced(
+      t.syncedLongContextPricing,
+      "synced_long_context_pricing",
+    ),
+  };
 }

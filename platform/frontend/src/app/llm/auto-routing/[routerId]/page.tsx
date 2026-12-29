@@ -5,11 +5,7 @@ import { useState } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Progress } from "@/components/ui/progress";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
@@ -111,17 +107,16 @@ function StateNotice({
       variant="info"
       data-testid="auto-routing-evaluating"
       data-state={state}
+      action={
+        canUpdate &&
+        settings.readsPastSessions && <ScoreOfferAction onScore={onScore} />
+      }
     >
       <Hourglass />
-      <InlineNoticeBody>
-        <span className="font-medium">{COLD_START_TITLES[state]}</span>
-        <InlineNoticeText className="space-y-1.5">
-          <ColdStartText settings={settings} state={state} />
-        </InlineNoticeText>
-      </InlineNoticeBody>
-      {canUpdate && settings.readsPastSessions && (
-        <ScoreOfferAction onScore={onScore} />
-      )}
+      <span className="font-medium">{COLD_START_TITLES[state]}</span>
+      <InlineNoticeText className="space-y-1.5">
+        <ColdStartText settings={settings} state={state} />
+      </InlineNoticeText>
     </InlineNotice>
   );
 }
@@ -223,11 +218,9 @@ function ScoreOfferAction({ onScore }: { onScore: () => void }) {
     return null;
   }
   return (
-    <span className="ml-auto">
-      <Button size="xs" onClick={onScore}>
-        Score past sessions
-      </Button>
-    </span>
+    <Button size="xs" onClick={onScore}>
+      Score past sessions
+    </Button>
   );
 }
 

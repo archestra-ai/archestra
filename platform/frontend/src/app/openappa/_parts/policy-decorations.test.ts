@@ -41,6 +41,10 @@ function battery(
     servers: [],
     credentials: [],
     helpers: [],
+    principalCredentials: [],
+    principalFallbacks: {},
+    missingSharedKey: null,
+    credentialNotes: [],
     served: {
       status: overrides.status ?? "active",
       composed: overrides.composed ?? true,

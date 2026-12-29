@@ -304,13 +304,22 @@ function TimeCell({ date }: { date: Date | string }) {
  * ("macOS · Mac"). OS versions are left out: browsers freeze them (every Mac
  * reports 10.15.7), so they would be wrong more often than right.
  */
-function describeUserAgent(userAgent: string | null | undefined): {
+export function describeUserAgent(userAgent: string | null | undefined): {
   deviceType: DeviceType;
   client: string;
   platform: string | null;
+  /** The parts of `platform`: the OS ("macOS") and the device ("Mac"). */
+  os: string | null;
+  model: string | null;
 } {
   if (!userAgent) {
-    return { deviceType: "desktop", client: "Unknown device", platform: null };
+    return {
+      deviceType: "desktop",
+      client: "Unknown device",
+      platform: null,
+      os: null,
+      model: null,
+    };
   }
 
   const parsed = UAParser(userAgent);
@@ -324,6 +333,8 @@ function describeUserAgent(userAgent: string | null | undefined): {
       deviceType: "cli",
       client: userAgent.split(" ")[0].replace("/", " "),
       platform: null,
+      os: null,
+      model: null,
     };
   }
 
@@ -344,5 +355,7 @@ function describeUserAgent(userAgent: string | null | undefined): {
           : "desktop",
     client: browser || os || userAgent,
     platform: platform || null,
+    os: os || null,
+    model: model || null,
   };
 }

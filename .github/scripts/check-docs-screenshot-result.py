@@ -1,4 +1,4 @@
-"""Required screenshot gate: PR entry is deferred; queue capture must succeed."""
+"""Required screenshot gate: validate release, explicitly labeled and manual runs."""
 
 import os
 import sys
@@ -16,7 +16,7 @@ def main():
         if result != "skipped":
             print("Unexpected capture on an intentionally skipped E2E run.", file=sys.stderr)
             return 1
-        message = "No E2E inputs changed; screenshot capture intentionally skipped."
+        message = "Outside a platform release, screenshot validation is intentionally skipped."
     elif required:
         if result != "success":
             print(f"Screenshot capture must succeed; got {result!r}.", file=sys.stderr)
@@ -27,7 +27,7 @@ def main():
             print(f"Unexpected capture result for deferred validation: {result!r}", file=sys.stderr)
             return 1
         message = (
-            "Screenshot execution deferred to merge queue; this PR-entry check does not validate screenshots."
+            "Screenshot execution deferred to the release queue; this PR-entry check does not validate screenshots."
             if event == "pull_request"
             else "Screenshot publication requested separately; merge-queue validation is deferred."
         )

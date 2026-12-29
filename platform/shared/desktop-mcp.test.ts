@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   DESKTOP_MCP_ARGUMENTS_MIN_PROGRAM_VERSION,
+  isProgramUpdate,
   MCP_BRIDGE_AUTO_UPDATE_MIN_PROGRAM_VERSION,
   programAppliesDesktopMcpArguments,
   programUpdatesByItself,
@@ -97,5 +98,65 @@ describe("programUpdatesByItself", () => {
         ).toBe(false);
       }
     }
+  });
+});
+
+describe("isProgramUpdate", () => {
+  const served = (version: string | null, sha256 = "b") => ({
+    version,
+    sha256,
+  });
+  const device = (version: string | null | undefined, sha256 = "a") => ({
+    version,
+    sha256,
+  });
+
+  test("another file of a newer version, or of the same one, is an update", () => {
+    expect(
+      isProgramUpdate({ served: served("0.5.4"), device: device("0.5.3") }),
+    ).toBe(true);
+    expect(
+      isProgramUpdate({ served: served("0.5.4"), device: device("0.5.4") }),
+    ).toBe(true);
+  });
+
+  test("an older program is no update: the device runs a newer one", () => {
+    expect(
+      isProgramUpdate({ served: served("0.5.4"), device: device("0.5.5") }),
+    ).toBe(false);
+    // A local build names its version with a suffix: only the numbers count.
+    expect(
+      isProgramUpdate({ served: served("0.5.4"), device: device("0.5.5-dev") }),
+    ).toBe(false);
+    expect(
+      isProgramUpdate({ served: served("0.5.10"), device: device("0.5.9") }),
+    ).toBe(true);
+  });
+
+  test("the file the device runs is no update, whatever the case of its SHA-256", () => {
+    expect(
+      isProgramUpdate({
+        served: served("0.6.0", "ABCD"),
+        device: device("0.5.0", "abcd"),
+      }),
+    ).toBe(false);
+  });
+
+  test("a served program whose version is unknown is no update, as the device would not install it", () => {
+    expect(
+      isProgramUpdate({ served: served(null), device: device("0.5.0") }),
+    ).toBe(false);
+    expect(
+      isProgramUpdate({ served: served("latest"), device: device("0.5.0") }),
+    ).toBe(false);
+  });
+
+  test("a device that reported no version runs a program from before the versions: any version is newer", () => {
+    expect(
+      isProgramUpdate({ served: served("0.1.0"), device: device(null) }),
+    ).toBe(true);
+    expect(
+      isProgramUpdate({ served: served("0.1.0"), device: device(undefined) }),
+    ).toBe(true);
   });
 });

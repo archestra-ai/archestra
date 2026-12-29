@@ -82,6 +82,7 @@ import {
   syncAgentNetworkRuntimes,
 } from "@/services/agent-network-policy";
 import { transferAgentOwnership } from "@/services/agent-ownership";
+import { assertCanWriteAgentRuntimePlacement } from "@/services/agent-runtime-placement";
 import {
   agentPairToCheck,
   assertAgentConnectionModels,
@@ -112,6 +113,7 @@ import {
   resolveDefaultEnvironmentForNewResource,
 } from "@/services/environments/environment";
 import { assertGitHubActionsAccessChange } from "@/services/github-actions-access";
+import { assertAgentHoldsNothingManaged } from "@/services/iac-managed-children";
 import { replaceAgentIdentityBindings } from "@/services/identity-providers/enterprise-managed/agent-identity";
 import { estimateMcpToolTokens } from "@/services/mcp-tool-token-estimate";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -949,6 +951,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         before: null,
         after: body.networkPolicy,
+      });
+      await assertCanWriteAgentRuntimePlacement({
+        userId: user.id,
+        organizationId,
+        before: null,
+        after: body,
       });
       if (body.activationSkillPolicy) {
         await agentActivationSkillPolicyService.validatePolicyForDraft({
@@ -2434,6 +2442,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         before: existingAgent.networkPolicy,
         after: updateData.networkPolicy,
       });
+      await assertCanWriteAgentRuntimePlacement({
+        userId: user.id,
+        organizationId,
+        before: existingAgent,
+        after: updateData,
+      });
 
       const agent = await AgentModel.update(id, updateData);
 
@@ -2650,8 +2664,11 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
-      // Not locked: a deleted agent is out of the code's hands
-      // (`terraform destroy` leaves it in the trash).
+      // Not locked itself: a deleted agent is out of the code's hands
+      // (`terraform destroy` leaves it in the trash). What it takes with it
+      // may not be. Only a trashed agent is asked: a live one is a 404 below.
+      if (deletedAgent)
+        await assertAgentHoldsNothingManaged({ organizationId, agentId: id });
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");

@@ -62,20 +62,6 @@ describe("config routes", () => {
     expect(on.json().features.devFeedbackEnabled).toBe(true);
   });
 
-  test("advertises the beta Connect app only when its flag is set", async () => {
-    const saved = config.archestraCli.connectAppEnabled;
-    onTestFinished(() => {
-      config.archestraCli.connectAppEnabled = saved;
-    });
-    config.archestraCli.connectAppEnabled = true;
-    const on = await app.inject({ method: "GET", url: "/api/config" });
-    config.archestraCli.connectAppEnabled = false;
-    const off = await app.inject({ method: "GET", url: "/api/config" });
-
-    expect(off.json().features.connectAppEnabled).toBe(false);
-    expect(on.json().features.connectAppEnabled).toBe(true);
-  });
-
   test.for([1, 2])(
     "returns public config without authentication for isolated database %s",
     async () => {

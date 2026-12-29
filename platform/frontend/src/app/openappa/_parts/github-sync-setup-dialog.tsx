@@ -54,11 +54,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { FieldDescription } from "@/components/ui/field-description";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -1032,7 +1028,7 @@ export function GithubSyncSetupDialog({
           </div>
         ) : (
           <InlineNotice variant="info">
-            <InlineNoticeText className="flex-1">
+            <InlineNoticeText>
               Ask an administrator who can create credentials to set up the
               GitHub App.
             </InlineNoticeText>
@@ -1154,7 +1150,7 @@ export function GithubSyncSetupDialog({
                 <InlineNotice variant="error" className="sm:col-span-2">
                   <AlertTriangle aria-hidden />
                   <span className="font-medium">Couldn't load groups</span>
-                  <InlineNoticeText className="flex-1">
+                  <InlineNoticeText>
                     {namespaces.error.message}
                   </InlineNoticeText>
                 </InlineNotice>
@@ -1271,6 +1267,18 @@ export function GithubSyncSetupDialog({
               ) : (
                 <InlineNotice
                   variant={repositories.isError ? "error" : "warning"}
+                  action={
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="xs"
+                      className="h-auto px-0 text-xs text-inherit"
+                      disabled={repositories.isFetching}
+                      onClick={() => repositories.refetch()}
+                    >
+                      <span>Try again</span>
+                    </Button>
+                  }
                 >
                   <AlertTriangle aria-hidden />
                   <span className="font-medium">
@@ -1278,7 +1286,7 @@ export function GithubSyncSetupDialog({
                       ? "Couldn't load repositories"
                       : "No repositories yet"}
                   </span>
-                  <InlineNoticeText className="flex-1">
+                  <InlineNoticeText>
                     {repositories.isError ? (
                       <span>{repositories.error.message}</span>
                     ) : gitlab ? (
@@ -1292,17 +1300,6 @@ export function GithubSyncSetupDialog({
                       </span>
                     )}
                   </InlineNoticeText>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="xs"
-                    className="ml-auto h-auto px-0 text-xs text-inherit"
-                    data-slot="inline-notice-action"
-                    disabled={repositories.isFetching}
-                    onClick={() => repositories.refetch()}
-                  >
-                    <span>Try again</span>
-                  </Button>
                 </InlineNotice>
               )}
             </div>
@@ -1435,7 +1432,7 @@ export function GithubSyncSetupDialog({
                   ? "Couldn't save"
                   : `Couldn't connect ${creatingProject ? projectName.trim() : repo}`}
               </span>
-              <InlineNoticeText className="basis-full pl-5">
+              <InlineNoticeText>
                 {(keepsSource ? configure.error : create.error)?.message}
               </InlineNoticeText>
             </InlineNotice>
@@ -1529,52 +1526,58 @@ function RepositoryNotice({
     );
   if (status === "missing")
     return (
-      <InlineNotice variant="error" aria-live="polite">
+      <InlineNotice
+        variant="error"
+        aria-live="polite"
+        action={
+          manageUrl ? (
+            <NoticeLink href={manageUrl}>Change access</NoticeLink>
+          ) : null
+        }
+      >
         <AlertTriangle aria-hidden />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            {gitlab ? "Project not found" : "Repository not found"}
-          </span>
-          <InlineNoticeText>
-            {gitlab
-              ? `${repo} may have been deleted or renamed, or the token lost access. Pick another project.`
-              : `${repo} may have been deleted or renamed, or the App lost access. Pick another repository.`}
-          </InlineNoticeText>
-        </InlineNoticeBody>
-        {manageUrl ? (
-          <NoticeLink href={manageUrl}>Change access</NoticeLink>
-        ) : null}
+        <span className="font-medium">
+          {gitlab ? "Project not found" : "Repository not found"}
+        </span>
+        <InlineNoticeText>
+          {gitlab
+            ? `${repo} may have been deleted or renamed, or the token lost access. Pick another project.`
+            : `${repo} may have been deleted or renamed, or the App lost access. Pick another repository.`}
+        </InlineNoticeText>
       </InlineNotice>
     );
   if (status === "unreachable" || status === "app_error" || status === "failed")
     return (
-      <InlineNotice variant="error" aria-live="polite">
+      <InlineNotice
+        variant="error"
+        aria-live="polite"
+        action={
+          status === "unreachable" && manageUrl ? (
+            <NoticeLink href={manageUrl}>Change access</NoticeLink>
+          ) : null
+        }
+      >
         <AlertTriangle aria-hidden />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            {status === "app_error"
+        <span className="font-medium">
+          {status === "app_error"
+            ? gitlab
+              ? "The token can't sign in"
+              : "The App can't sign in"
+            : status === "unreachable"
+              ? "No access"
+              : "Couldn't check it"}
+        </span>
+        <InlineNoticeText>
+          {status === "app_error"
+            ? gitlab
+              ? "It may be revoked or expired. Change it above."
+              : "It may be uninstalled on GitHub. Change it above."
+            : status === "unreachable"
               ? gitlab
-                ? "The token can't sign in"
-                : "The App can't sign in"
-              : status === "unreachable"
-                ? "No access"
-                : "Couldn't check it"}
-          </span>
-          <InlineNoticeText>
-            {status === "app_error"
-              ? gitlab
-                ? "It may be revoked or expired. Change it above."
-                : "It may be uninstalled on GitHub. Change it above."
-              : status === "unreachable"
-                ? gitlab
-                  ? "The token can't read this project."
-                  : "The selected App can't read this repository."
-                : (error ?? "Try again in a moment.")}
-          </InlineNoticeText>
-        </InlineNoticeBody>
-        {status === "unreachable" && manageUrl ? (
-          <NoticeLink href={manageUrl}>Change access</NoticeLink>
-        ) : null}
+                ? "The token can't read this project."
+                : "The selected App can't read this repository."
+              : (error ?? "Try again in a moment.")}
+        </InlineNoticeText>
       </InlineNotice>
     );
   const usable = USABLE.has(status);
@@ -1595,7 +1598,7 @@ function RepositoryNotice({
                   ? `Found ${path}`
                   : `No ${path}`}
           </span>
-          <InlineNoticeText className="flex-1">
+          <InlineNoticeText>
             {status === "template"
               ? "Setup copies your current policy and the files it reads into it."
               : status === "empty"
@@ -1608,13 +1611,19 @@ function RepositoryNotice({
       )}
       {(status === "policy" || status === "current") &&
       validations === false ? (
-        <InlineNotice variant="warning">
+        <InlineNotice
+          variant="warning"
+          action={
+            <NoticeLink href={VALIDATION_GUIDE_URL}>
+              About validations
+            </NoticeLink>
+          }
+        >
           <AlertTriangle aria-hidden />
           <span className="font-medium">No {folder}/ folder</span>
-          <InlineNoticeText className="flex-1">
+          <InlineNoticeText>
             Validations run once you add .appa files to it.
           </InlineNoticeText>
-          <NoticeLink href={VALIDATION_GUIDE_URL}>About validations</NoticeLink>
         </InlineNotice>
       ) : null}
     </div>
@@ -1702,8 +1711,7 @@ function NoticeLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      data-slot="inline-notice-action"
-      className="ml-auto inline-flex shrink-0 items-center gap-0.5 font-medium underline-offset-4 hover:underline"
+      className="inline-flex items-center gap-0.5 font-medium underline-offset-4 hover:underline"
     >
       <span>{children}</span>
       <ExternalLink className="size-3" aria-hidden />

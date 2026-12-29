@@ -77,7 +77,7 @@ const ChoiceSchema = z
 
 // Declare the envelope so Fastify preserves and validates output constraints.
 // JSON Schema itself is provider-validated; keep its keywords and nested values.
-const ResponseFormatSchema = z.discriminatedUnion("type", [
+export const ResponseFormatSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text") }),
   z.object({ type: z.literal("json_object") }),
   z.object({

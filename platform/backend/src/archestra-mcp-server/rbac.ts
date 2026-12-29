@@ -220,6 +220,7 @@ export const TOOL_PERMISSIONS: Record<
     action: "update",
   },
   update_default_environment: { resource: "environment", action: "update" },
+  update_workload_placement: { resource: "environment", action: "update" },
   // Identity providers (read only; secrets removed)
   list_identity_providers: { resource: "identityProvider", action: "read" },
   get_identity_provider: { resource: "identityProvider", action: "read" },
@@ -229,6 +230,30 @@ export const TOOL_PERMISSIONS: Record<
   get_oauth_client: null,
   update_oauth_client: null,
   delete_oauth_client: null,
+  // Workload identity providers of an OAuth client: the service checks read
+  // or update on the client, as the routes do.
+  list_workload_identity_providers: {
+    resource: "identityProvider",
+    action: "read",
+  },
+  create_workload_identity_provider: {
+    resource: "identityProvider",
+    action: "create",
+  },
+  update_workload_identity_provider: {
+    resource: "identityProvider",
+    action: "update",
+  },
+  delete_workload_identity_provider: {
+    resource: "identityProvider",
+    action: "delete",
+  },
+  list_federated_credentials: null,
+  create_federated_credential: null,
+  update_federated_credential: null,
+  delete_federated_credential: null,
+  list_workload_agents: null,
+  remove_workload_agent: null,
   // Members
   list_members: { resource: "member", action: "read" },
   get_member: { resource: "member", action: "read" },
@@ -383,6 +408,18 @@ export const TOOL_PERMISSIONS: Record<
   disable_schedule_trigger: { resource: "project", action: "update" },
   // Starting a run creates a run row, matching RunScheduleTriggerNow.
   run_schedule_trigger_now: { resource: "project", action: "create" },
+
+  // Webhook triggers — mirror the /api/webhook-triggers routes, which are
+  // `{}`: every handler requires read or update access to the trigger's
+  // agent (services/webhook-trigger-management.ts).
+  list_webhook_triggers: null,
+  get_webhook_trigger: null,
+  create_webhook_trigger: null,
+  update_webhook_trigger: null,
+  delete_webhook_trigger: null,
+  enable_webhook_trigger: null,
+  disable_webhook_trigger: null,
+  list_webhook_trigger_deliveries: null,
 
   // Meta — permission is enforced on the target tool, not on run_tool itself
   search_tools: null,

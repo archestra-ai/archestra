@@ -160,117 +160,45 @@ export function useUpdateDesktopMcpArguments() {
   });
 }
 
-export function useDeleteDesktopDevice() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await archestraApiSdk.deleteDesktopDevice({
-        path: { id },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      toast.success("Device unlinked");
-      return queryClient.invalidateQueries({
-        queryKey: desktopDevicesQueryKey,
-      });
-    },
-  });
-}
-
-/** A pending device sign-in, for the approval page. */
-export function useDesktopDeviceSignIn(id: string) {
-  return useQuery({
-    queryKey: ["desktop-device-sign-in", id] as const,
-    enabled: Boolean(id),
-    retry: false,
-    refetchOnWindowFocus: false,
-    queryFn: async () => {
-      const { data, error } = await archestraApiSdk.getDesktopDeviceSignIn({
-        path: { id },
-      });
-      throwOnApiError(error, { toastOnError: false });
-      return data;
-    },
-  });
-}
-
 /**
- * A setup code for the MCP bridge setup dialog while it is open. A new one
- * comes before it expires; a dialog opened again gets a new one.
+ * A setup code for a command copied from Archestra: the MCP bridge setup
+ * dialog's and the Connect page's login command. Copying the command is the
+ * approval: the program signs in with the code, once, with no browser page.
+ * A new one comes before it expires; a place opened again gets a new one.
+ * Each command has a code of its own (`command`), so running one leaves the
+ * other's working, and only its newest code works: a new one ends the one
+ * before. A code lives 10 minutes. The login command also gets a new one when the reader
+ * comes back to the page, since the one they copied may have been used; the
+ * bridge dialog follows the device list instead, until its device is there.
  */
-export function useDesktopDeviceSetupCode(options: { enabled: boolean }) {
+export function useDesktopDeviceSetupCode(options: {
+  enabled: boolean;
+  command: "login" | "bridge";
+}) {
+  const renewOnFocus = options.command === "login";
   return useQuery({
-    queryKey: ["desktop-device-setup-code"] as const,
+    queryKey: ["desktop-device-setup-code", options.command] as const,
     enabled: options.enabled,
     staleTime: SETUP_CODE_REFRESH_MS,
     refetchInterval: SETUP_CODE_REFRESH_MS,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: renewOnFocus ? "always" : false,
     gcTime: 0,
     queryFn: async () => {
       const { data, error } =
-        await archestraApiSdk.createDesktopDeviceSetupCode();
+        await archestraApiSdk.createDesktopDeviceSetupCode({
+          body: { purpose: options.command },
+        });
       throwOnApiError(error, { toastOnError: false });
       return data?.setupCode ?? null;
     },
   });
 }
 
-/**
- * The sign-in that the command of the setup dialog started, read every 2
- * seconds while the dialog waits for it; null while there is none.
- */
-export function useDesktopDeviceSetupSignIn(params: {
-  setupCode: string | null | undefined;
-  enabled: boolean;
-}) {
-  const { setupCode, enabled } = params;
-  return useQuery({
-    queryKey: ["desktop-device-setup-sign-in", setupCode] as const,
-    enabled: enabled && Boolean(setupCode),
-    refetchInterval: DESKTOP_MCP_STATUS_POLL_MS,
-    queryFn: async () => {
-      const { data, error } = await archestraApiSdk.getDesktopDeviceSetupSignIn(
-        {
-          path: { setupCode: setupCode ?? "" },
-        },
-      );
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? null;
-    },
-  });
-}
-
-export function useDecideDesktopDeviceSignIn(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (
-      body: archestraApiTypes.DecideDesktopDeviceSignInData["body"],
-    ) => {
-      const { data, error } = await archestraApiSdk.decideDesktopDeviceSignIn({
-        path: { id },
-        body,
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: desktopDevicesQueryKey }),
-  });
-}
-
 // ===
 
 const DESKTOP_DEVICES_POLL_MS = 5_000;
-/** Half the life of a setup code on the server (30 minutes). */
-const SETUP_CODE_REFRESH_MS = 15 * 60_000;
+/** A code lives 10 minutes: the page gets a new one well before. */
+const SETUP_CODE_REFRESH_MS = 4 * 60_000;
 const DESKTOP_MCP_STATUS_POLL_MS = 2_000;
 
 function desktopMcpInstallationStatusKey(serverId: string | null) {

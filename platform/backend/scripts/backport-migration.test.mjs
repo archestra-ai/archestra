@@ -84,6 +84,12 @@ export const widgetsTable = pgTable("widgets", {
 });\n`,
   );
   drizzleKit("generate", "--name=initial_widgets");
+  // The real snapshots are over 1 MiB, more than child_process buffers by default.
+  const snapshot = path.join(migrationsDir, "meta", "0000_snapshot.json");
+  writeFileSync(
+    snapshot,
+    readFileSync(snapshot, "utf8") + " ".repeat(2 * 1024 * 1024),
+  );
   git("add", ".");
   git("commit", "-qm", "chore: initial schema");
 

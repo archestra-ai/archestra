@@ -538,9 +538,9 @@ const ChatPromptInputTools = memo(function ChatPromptInputTools({
               <span>
                 File uploads are disabled.{" "}
                 <a
-                  href="/settings/agents"
+                  href="/settings/files"
                   className="underline hover:no-underline"
-                  aria-label="Enable file uploads in Chat settings"
+                  aria-label="Enable file uploads in File settings"
                 >
                   Enable in settings
                 </a>

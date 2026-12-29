@@ -59,6 +59,12 @@ import {
 } from "./agent-run-logs";
 
 vi.mock("sonner");
+const copied = vi.hoisted(() => [] as string[]);
+vi.mock("@/lib/clipboard", () => ({
+  copyToClipboard: async (text: string) => {
+    copied.push(text);
+  },
+}));
 
 describe("AgentRunLogs", () => {
   beforeEach(() => {
@@ -136,6 +142,49 @@ describe("AgentRunLogs", () => {
       "text/plain",
       "application/json",
     ]);
+  });
+
+  it("puts a complete recording's copy button in a compact playback bar", async () => {
+    vi.mocked(toast.success).mockClear();
+    render(<AgentRunLogs run={completedRun} compact />);
+    emit({
+      type: "agent_run_logs",
+      payload: { runId: "task-1", logs: "done\n" },
+    });
+    emit({
+      type: "agent_run_logs_ended",
+      payload: { runId: "task-1", source: "full", truncated: false },
+    });
+
+    expect(screen.queryByText("Complete terminal recording")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Recording start" }),
+    ).toBeNull();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Copy output" }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Output copied"),
+    );
+    expect(copied).toContain("done\n");
+  });
+
+  it("keeps the status bar of a compact recording that is only partly loaded", () => {
+    render(<AgentRunLogs run={completedRun} compact />);
+    emit({
+      type: "agent_run_logs",
+      payload: { runId: "task-1", logs: "tail\n" },
+    });
+    emit({
+      type: "agent_run_logs_ended",
+      payload: { runId: "task-1", source: "full", omittedBytes: 4096 },
+    });
+
+    expect(
+      screen.getByRole("button", { name: /Load full recording/ }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy output" })).toBeNull();
   });
 
   it("loads omitted output before downloading logs", async () => {

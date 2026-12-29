@@ -12,6 +12,7 @@ import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ConnectionSetupModel from "@/models/connection-setup";
 import PluginModel from "@/models/plugin";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { type LoopbackProgram, loopbackProgram } from "@/test/loopback-program";
 import type { User } from "@/types";
 import routes from "./client-connection.routes";
 
@@ -39,6 +40,7 @@ describe("browser-approved client connection", () => {
   });
 
   async function start(exclude?: string[], deviceName?: string) {
+    const program = loopbackProgram();
     const response = await app.inject({
       method: "POST",
       url: "/api/client-connections",
@@ -47,15 +49,45 @@ describe("browser-approved client connection", () => {
         platform: "linux",
         exclude,
         deviceName,
+        ...program.startFields,
       },
     });
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
-    return response.json<{
-      id: string;
-      deviceCode: string;
-      verificationPath: string;
-    }>();
+    return {
+      ...response.json<{
+        id: string;
+        exchangeKey: string;
+        verificationPath: string;
+      }>(),
+      program,
+    };
+  }
+  /** The browser's redirect to the program, and the program's exchange. */
+  async function exchange(
+    pending: { exchangeKey: string; program: LoopbackProgram },
+    decision: { json(): { redirectTo: string } },
+  ) {
+    return app.inject({
+      method: "POST",
+      url: "/api/client-connections/token",
+      payload: pending.program.tokenBody(
+        decision.json().redirectTo,
+        pending.exchangeKey,
+      ),
+    });
+  }
+  /** Approves with `setupId`, and answers the request's secret. */
+  async function approve(
+    pending: { id: string; exchangeKey: string; program: LoopbackProgram },
+    setupId: string,
+  ): Promise<string> {
+    const decision = await decide(pending.id, setupId);
+    expect(decision.statusCode).toBe(200);
+    const exchanged = await exchange(pending, decision);
+    expect(exchanged.statusCode).toBe(200);
+    expect(exchanged.json()).toMatchObject({ status: "approved" });
+    return exchanged.json<{ deviceCode: string }>().deviceCode;
   }
   async function setup(
     overrides: {
@@ -75,15 +107,6 @@ describe("browser-approved client connection", () => {
       ...overrides,
     });
   }
-  async function poll(deviceCode: string) {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/client-connections/poll",
-      payload: { deviceCode },
-    });
-    expect(response.statusCode).toBe(200);
-    return response.json().status;
-  }
   async function decide(id: string, setupId?: string) {
     return app.inject({
       method: "POST",
@@ -97,9 +120,6 @@ describe("browser-approved client connection", () => {
   test("only approval binds an owned render ticket; it is single-use and audited without secrets", async () => {
     const pending = await start();
     const original = await setup();
-    const installerToken = `archestra_con_${pending.deviceCode}`;
-    expect(await poll(pending.deviceCode)).toBe("pending");
-    expect(await ConnectionSetupModel.findByToken(installerToken)).toBeNull();
     const details = await app.inject({
       url: `/api/client-connections/${pending.id}`,
     });
@@ -107,11 +127,17 @@ describe("browser-approved client connection", () => {
       clientId: "claude-code",
       platform: "linux",
     });
-    expect(details.body).not.toContain(pending.deviceCode);
-    expect(pending.verificationPath).not.toContain(pending.deviceCode);
+    expect(details.json()).not.toHaveProperty("userCode");
+    expect(details.body).not.toContain(pending.exchangeKey);
+    expect(pending.verificationPath).not.toContain(pending.exchangeKey);
     const approved = await decide(pending.id, original.setup.id);
     expect(approved.statusCode).toBe(200);
-    expect(await poll(pending.deviceCode)).toBe("approved");
+    const { code } = pending.program.callback(approved.json().redirectTo);
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const exchanged = await exchange(pending, approved);
+    expect(exchanged.statusCode).toBe(200);
+    const { deviceCode } = exchanged.json<{ deviceCode: string }>();
+    const installerToken = `archestra_con_${deviceCode}`;
     expect(
       await ConnectionSetupModel.findByToken(original.rawToken),
     ).toBeNull();
@@ -143,7 +169,10 @@ describe("browser-approved client connection", () => {
           platform: "linux",
         },
       });
-      expect(JSON.stringify(rows)).not.toContain(pending.deviceCode);
+      for (const secret of [deviceCode, pending.exchangeKey, code ?? ""]) {
+        expect(JSON.stringify(rows)).not.toContain(secret);
+      }
+      expect(JSON.stringify(rows)).not.toContain("redirectTo");
     });
   });
 
@@ -154,9 +183,9 @@ describe("browser-approved client connection", () => {
     });
     expect(details.json()).toMatchObject({ deviceName: "work-laptop" });
     const ticket = await setup();
-    expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(200);
+    const deviceCode = await approve(pending, ticket.setup.id);
     const claimed = await ConnectionSetupModel.claimByToken({
-      rawToken: `archestra_con_${pending.deviceCode}`,
+      rawToken: `archestra_con_${deviceCode}`,
     });
     expect(claimed?.deviceName).toBe("work-laptop");
 
@@ -176,6 +205,7 @@ describe("browser-approved client connection", () => {
         platform: "linux",
         gateway: "coding-gateway",
         plugins: ["openappa-1a2b3c4d"],
+        ...loopbackProgram().startFields,
       },
     });
     expect(started.statusCode).toBe(200);
@@ -237,12 +267,9 @@ describe("browser-approved client connection", () => {
       includeSkills: true,
       pluginIds: [plugin.id],
     });
-    expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(200);
-    expect(await poll(pending.deviceCode)).toBe("approved");
+    const deviceCode = await approve(pending, ticket.setup.id);
     expect(
-      await ConnectionSetupModel.findByToken(
-        `archestra_con_${pending.deviceCode}`,
-      ),
+      await ConnectionSetupModel.findByToken(`archestra_con_${deviceCode}`),
     ).toMatchObject({
       mcpGatewayId: gateway.id,
       llmProxyId: proxy.id,
@@ -250,25 +277,29 @@ describe("browser-approved client connection", () => {
     });
   });
 
-  test("denial prevents binding and subsequent approval", async () => {
+  test("denial takes no code to the program and prevents binding and subsequent approval", async () => {
     const pending = await start();
-    expect((await decide(pending.id)).statusCode).toBe(200);
-    expect(await poll(pending.deviceCode)).toBe("denied");
+    const denied = await decide(pending.id);
+    expect(denied.statusCode).toBe(200);
+    expect(denied.json().status).toBe("denied");
+    expect(pending.program.callback(denied.json().redirectTo)).toEqual({
+      code: undefined,
+      error: "access_denied",
+    });
+    const ticket = await setup();
+    expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(410);
     expect(
-      (await decide(pending.id, (await setup()).setup.id)).statusCode,
-    ).toBe(410);
-    expect(
-      await ConnectionSetupModel.findByToken(
-        `archestra_con_${pending.deviceCode}`,
-      ),
-    ).toBeNull();
+      await ConnectionSetupModel.findByToken(ticket.rawToken),
+    ).not.toBeNull();
   });
 
   test("a different user's setup cannot be approved", async ({ makeUser }) => {
     const pending = await start();
     const other = await setup({ userId: (await makeUser()).id });
-    expect((await decide(pending.id, other.setup.id)).statusCode).toBe(400);
-    expect(await poll(pending.deviceCode)).toBe("denied");
+    const refused = await decide(pending.id, other.setup.id);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).not.toContain("redirectTo");
+    expect((await decide(pending.id)).statusCode).toBe(410);
     expect(
       await ConnectionSetupModel.findByToken(other.rawToken),
     ).not.toBeNull();
@@ -279,10 +310,11 @@ describe("browser-approved client connection", () => {
     { platform: "windows" as const },
   ])("rejects a mismatched setup %j", async (overrides) => {
     const pending = await start();
+    const ticket = await setup(overrides);
+    expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(400);
     expect(
-      (await decide(pending.id, (await setup(overrides)).setup.id)).statusCode,
-    ).toBe(400);
-    expect(await poll(pending.deviceCode)).toBe("denied");
+      await ConnectionSetupModel.findByToken(ticket.rawToken),
+    ).not.toBeNull();
   });
 
   test("a consumed setup cannot be transferred to an installer", async () => {
@@ -290,7 +322,7 @@ describe("browser-approved client connection", () => {
     const ticket = await setup();
     await ConnectionSetupModel.claimByToken({ rawToken: ticket.rawToken });
     expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(400);
-    expect(await poll(pending.deviceCode)).toBe("denied");
+    expect((await decide(pending.id)).statusCode).toBe(410);
   });
 
   test("an owned setup in another organization cannot be approved", async ({
@@ -307,17 +339,9 @@ describe("browser-approved client connection", () => {
       expiresAt: new Date(Date.now() + 900_000),
     });
     expect((await decide(pending.id, ticket.setup.id)).statusCode).toBe(400);
-    expect(await poll(pending.deviceCode)).toBe("denied");
     expect(
       await ConnectionSetupModel.findByToken(ticket.rawToken),
     ).not.toBeNull();
-  });
-
-  test("unknown polling secrets cannot observe approval", async () => {
-    const pending = await start();
-    await decide(pending.id, (await setup()).setup.id);
-    expect(await poll("A".repeat(43))).toBe("expired");
-    expect(await poll(pending.deviceCode)).toBe("approved");
   });
 
   test("absolute expiry works even when cache cleanup has not run", async () => {
@@ -325,8 +349,20 @@ describe("browser-approved client connection", () => {
     const now = Date.now();
     const spy = vi.spyOn(Date, "now").mockReturnValue(now + 600_001);
     try {
-      expect(await poll(pending.deviceCode)).toBe("expired");
       expect((await decide(pending.id)).statusCode).toBe(410);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("an authorization code expires before its request is gone", async () => {
+    const pending = await start();
+    const approved = await decide(pending.id, (await setup()).setup.id);
+    expect(approved.statusCode).toBe(200);
+    const now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(now + 300_001);
+    try {
+      expect((await exchange(pending, approved)).statusCode).toBe(400);
     } finally {
       spy.mockRestore();
     }
@@ -347,7 +383,11 @@ describe("browser-approved client connection", () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/client-connections",
-      payload: { clientId: "cursor", platform: "macos" },
+      payload: {
+        clientId: "cursor",
+        platform: "macos",
+        ...loopbackProgram().startFields,
+      },
     });
     expect(response.statusCode).toBe(429);
   });
@@ -356,10 +396,6 @@ describe("browser-approved client connection", () => {
     const pending = await start();
     const ticket = await setup();
     const other = await setup();
-    const installerToken = `archestra_con_${pending.deviceCode}`;
-    const pollKey =
-      `${CacheKey.ClientConnection}-poll-${createHash("sha256").update(pending.deviceCode).digest("hex")}` as const;
-    const before = await cacheManager.get<{ expiresAt: number }>(pollKey);
     const originalSet = cacheManager.set.bind(cacheManager);
     const publication = vi
       .spyOn(cacheManager, "set")
@@ -389,17 +425,17 @@ describe("browser-approved client connection", () => {
       clientId: "claude-code",
       platform: "linux",
     });
-    expect(approved.body).not.toContain(pending.deviceCode);
+    expect(approved.body).not.toContain(pending.exchangeKey);
     expect(approved.body).not.toContain("client-connection");
     expect(approved.body).not.toContain(pending.id);
-    expect(await poll(pending.deviceCode)).toBe("approved");
-    const after = await cacheManager.get<{
-      status: string;
-      expiresAt: number;
-    }>(pollKey);
-    expect(after?.expiresAt).toBe(before?.expiresAt);
-    expect(after?.status).toBe("pending");
     publication.mockRestore();
+    // The exchange finds the approval through the bound setup.
+    const exchanged = await exchange(pending, approved);
+    expect(exchanged.statusCode).toBe(200);
+    const { deviceCode } = exchanged.json<{ deviceCode: string }>();
+    const installerToken = `archestra_con_${deviceCode}`;
+    const pollKey =
+      `${CacheKey.ClientConnection}-poll-${createHash("sha256").update(deviceCode).digest("hex")}` as const;
     expect((await decide(pending.id, other.setup.id)).statusCode).toBe(410);
     expect((await ConnectionSetupModel.findByToken(other.rawToken))?.id).toBe(
       other.setup.id,
@@ -411,8 +447,9 @@ describe("browser-approved client connection", () => {
     expect(
       await ConnectionSetupModel.claimByToken({ rawToken: installerToken }),
     ).toBeNull();
-    await cacheManager.delete(pollKey);
-    expect(await poll(pending.deviceCode)).toBe("expired");
+    expect((await cacheManager.get<{ status: string }>(pollKey))?.status).toBe(
+      "approved",
+    );
   });
 
   test("a denied publication fault does not invent approval", async () => {
@@ -434,17 +471,14 @@ describe("browser-approved client connection", () => {
     const denied = await decide(pending.id);
     publication.mockRestore();
     expect(denied.statusCode).toBe(503);
-    expect(denied.body).not.toContain(pending.deviceCode);
+    expect(denied.body).not.toContain(pending.exchangeKey);
     expect(denied.body).not.toContain(pending.id);
     expect(denied.json().error.message).not.toMatch(/expired|approved/i);
-    expect(await poll(pending.deviceCode)).toBe("pending");
-    expect(
-      await ConnectionSetupModel.findByToken(
-        `archestra_con_${pending.deviceCode}`,
-      ),
-    ).toBeNull();
-    expect((await decide(pending.id)).statusCode).toBe(200);
-    expect(await poll(pending.deviceCode)).toBe("denied");
+    const again = await decide(pending.id);
+    expect(again.statusCode).toBe(200);
+    expect(pending.program.callback(again.json().redirectTo).error).toBe(
+      "access_denied",
+    );
   });
 
   test("a decision cache fault is unavailable and does not consume the request", async () => {
@@ -461,26 +495,73 @@ describe("browser-approved client connection", () => {
     expect(response.statusCode).toBe(503);
     expect(response.body).not.toContain(pending.id);
     expect(response.body).not.toContain("client-connection");
-    expect(response.body).not.toContain(pending.deviceCode);
+    expect(response.body).not.toContain(pending.exchangeKey);
     expect(response.json().error.message).not.toMatch(
       /expired|Start the installer again/i,
     );
     fault.mockRestore();
-    const approved = await decide(pending.id, ticket.setup.id);
-    expect(approved.statusCode).toBe(200);
-    expect(await poll(pending.deviceCode)).toBe("approved");
+    const deviceCode = await approve(pending, ticket.setup.id);
     expect(
       (
         await ConnectionSetupModel.claimByToken({
-          rawToken: `archestra_con_${pending.deviceCode}`,
+          rawToken: `archestra_con_${deviceCode}`,
         })
       )?.id,
     ).toBe(ticket.setup.id);
     expect(
       await ConnectionSetupModel.claimByToken({
-        rawToken: `archestra_con_${pending.deviceCode}`,
+        rawToken: `archestra_con_${deviceCode}`,
       }),
     ).toBeNull();
+  });
+
+  test("an approval whose code cannot be kept binds nothing, and the person can approve again", async () => {
+    const pending = await start();
+    const ticket = await setup();
+    const before = await ConnectionSetupModel.findById(ticket.setup.id);
+    const set = cacheManager.set.bind(cacheManager);
+    const fault = vi
+      .spyOn(cacheManager, "set")
+      .mockImplementation((key, value, ttl) =>
+        String(key).includes("-code-")
+          ? Promise.reject(new Error("cache write failed"))
+          : set(key, value, ttl),
+      );
+    const response = await decide(pending.id, ticket.setup.id);
+    expect(response.statusCode).toBe(503);
+    fault.mockRestore();
+    // Nothing was bound, and the request is still there to approve.
+    expect(
+      (await ConnectionSetupModel.findById(ticket.setup.id))?.tokenHash,
+    ).toBe(before?.tokenHash);
+    const deviceCode = await approve(pending, ticket.setup.id);
+    expect(
+      (
+        await ConnectionSetupModel.claimByToken({
+          rawToken: `archestra_con_${deviceCode}`,
+        })
+      )?.id,
+    ).toBe(ticket.setup.id);
+  });
+
+  test("the review says when the program started the request from another address", async () => {
+    const program = loopbackProgram();
+    const started = await app.inject({
+      method: "POST",
+      url: "/api/client-connections",
+      remoteAddress: "203.0.113.7",
+      payload: {
+        clientId: "claude-code",
+        platform: "linux",
+        ...program.startFields,
+      },
+    });
+    expect(started.statusCode).toBe(200);
+    const { id } = started.json<{ id: string }>();
+    const review = (remoteAddress: string) =>
+      app.inject({ url: `/api/client-connections/${id}`, remoteAddress });
+    expect((await review("203.0.113.7")).json().startedElsewhere).toBe(false);
+    expect((await review("198.51.100.9")).json().startedElsewhere).toBe(true);
   });
 
   test("losing pending cache state fails closed", async () => {
@@ -502,14 +583,9 @@ describe("browser-approved client connection", () => {
     expect(response.json().error.message).toBe(
       "Connection request could not be restored. Stop the installer and start again.",
     );
-    expect(response.body).not.toContain(pending.deviceCode);
+    expect(response.body).not.toContain(pending.exchangeKey);
     expect(response.body).not.toContain(pending.id);
     expect((await decide(pending.id)).statusCode).toBe(410);
-    expect(
-      await ConnectionSetupModel.findByToken(
-        `archestra_con_${pending.deviceCode}`,
-      ),
-    ).toBeNull();
   });
 });
 
@@ -519,26 +595,32 @@ describe("client connection authentication boundary", () => {
     app.addHook("preHandler", new Authnz().handle);
     await app.register(routes);
     try {
-      expect(
-        (await app.inject({ url: "/api/client-connections/installer" }))
-          .statusCode,
-      ).toBe(200);
+      const program = loopbackProgram();
       const response = await app.inject({
         method: "POST",
         url: "/api/client-connections",
-        payload: { clientId: "cursor", platform: "macos" },
+        payload: {
+          clientId: "cursor",
+          platform: "macos",
+          ...program.startFields,
+        },
       });
       expect(response.statusCode).toBe(200);
-      const { id, deviceCode } = response.json();
+      const { id, exchangeKey } = response.json();
+      // The exchange is public: an unknown code is refused, not unauthenticated.
       expect(
         (
           await app.inject({
             method: "POST",
-            url: "/api/client-connections/poll",
-            payload: { deviceCode },
+            url: "/api/client-connections/token",
+            payload: {
+              code: "A".repeat(43),
+              codeVerifier: program.codeVerifier,
+              exchangeKey,
+            },
           })
         ).statusCode,
-      ).toBe(200);
+      ).toBe(400);
       expect(
         (await app.inject({ url: `/api/client-connections/${id}` })).statusCode,
       ).toBe(401);

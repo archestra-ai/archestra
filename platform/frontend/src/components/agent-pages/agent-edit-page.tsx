@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentForm, type AgentFormSection } from "@/components/agent-form";
 import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -372,8 +372,6 @@ function AgentEditor({ agent }: { agent: Agent }) {
           // on Configuration, where who can use the agent belongs.
           <div className={cn("-mt-6", step !== "configuration" && "hidden")}>
             <ResourcePermissions
-              embedded
-              standalone
               resource={permissionResource}
               scope={agent.id}
               onDirtyChange={setPermissionsDirty}

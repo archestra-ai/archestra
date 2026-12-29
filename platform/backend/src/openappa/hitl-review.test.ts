@@ -1173,7 +1173,7 @@ test("an approval wins when it races a closure", async () => {
     review: { offerId: "race", text: "Review this exact call." },
   });
   await Promise.all([
-    recordHitlRuling({ ...lookup, ruling: "approve" }),
+    recordHitlRuling({ ...lookup, ruling: "approve", answeredBy: "person" }),
     sealHitlClosure({ ...lookup, closure: "cancelled" }),
   ]);
   expect(await consumeHitlRuling(lookup)).toBe("approve");

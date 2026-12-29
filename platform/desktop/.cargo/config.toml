@@ -1,0 +1,7 @@
+# What the processes that cargo runs (`cargo test`, `cargo run`) get. The
+# programs that `cargo build` makes do not get it.
+[env]
+# The tests, and a program run from a checkout, keep their secrets in their
+# own files of mode 0600: none of them reads or writes the credential store
+# of the computer it runs on (`src/grant/secrets.rs`).
+ARCHESTRA_CLI_CREDENTIAL_STORE = "file"

@@ -14,12 +14,17 @@ const battery = (fields: Partial<PolicyBattery> = {}): PolicyBattery => ({
   servers: [{ target: "grain", catalogId: "catalog-grain" }],
   credentials: [],
   helpers: [],
+  principalCredentials: [],
+  principalFallbacks: {},
+  missingSharedKey: null,
+  credentialNotes: [],
   served: null,
   ...fields,
 });
 const credential = (key: string | null) => ({
   variable: "GRAIN_API_KEY",
   key,
+  optional: false,
   source: key === null ? null : ("binding" as const),
   readers: ["grain"],
 });
@@ -50,6 +55,66 @@ test("each backend status maps to one table status", () => {
   );
 });
 
+test("a battery that uses personal connections works with several servers", () => {
+  const servers = ["one", "two"].map((name) => ({
+    target: name,
+    catalogId: `catalog-${name}`,
+  }));
+  expect(
+    batteryTableStatus(
+      battery({ servers, principalCredentials: ["GRAIN_API_KEY"] }),
+    ),
+  ).toBe("configured");
+});
+
+test("a battery on several servers waits for the shared key it lacks", () => {
+  const shared = "APPA_PROVIDER_GRAIN_DIRECTORY";
+  const unbound = { missingSharedKey: { variable: shared, key: null } };
+  // Its own status stays: checks that name a tool still work.
+  expect(batteryTableStatus(battery({ status: "active", ...unbound }))).toBe(
+    "credential",
+  );
+  expect(hint(unbound)).toBe(
+    `With more than one MCP server attached, this battery needs the shared key ${shared}. Until it is set, changes to data that other people can see are stopped. Open the battery and choose a credential for it under Credentials.`,
+  );
+  // The dialog shows the key under the name the battery gives it.
+  expect(
+    hint({
+      ...unbound,
+      credentialNotes: [
+        { variable: shared, label: "Directory key", description: null },
+      ],
+    }),
+  ).toContain(`needs the shared key Directory key (${shared}).`);
+  expect(
+    hint({ missingSharedKey: { variable: shared, key: "grain-directory" } }),
+  ).toBe(
+    `With more than one MCP server attached, this battery needs the shared key ${shared}. The credential grain-directory has no value for the organization, so changes to data that other people can see are stopped. Add the value in Settings › Credentials.`,
+  );
+});
+
+test("a battery that names no shared key says that no credential helps", () => {
+  const none = { missingSharedKey: { variable: null, key: null } };
+  // Nothing can be chosen for it, so the table does not ask for a credential.
+  expect(batteryTableStatus(battery(none))).toBe("configured");
+  expect(hint(none)).toMatch(
+    /has no shared key\. With more than one MCP server attached, .+ No credential fixes this\. Keep the battery on one server, or add a shared key to its package\.$/,
+  );
+});
+
+test("a credential of its own that is missing comes before the shared key", () => {
+  expect(
+    hint({
+      status: "missing_credentials",
+      credentials: [credential(null)],
+      missingSharedKey: {
+        variable: "APPA_PROVIDER_GRAIN_DIRECTORY",
+        key: null,
+      },
+    }),
+  ).toMatch(/^Choose a credential for this battery\./);
+});
+
 test("a configured or absent battery has no hint", () => {
   expect(hint({ status: "active" })).toBeNull();
   expect(
@@ -70,6 +135,18 @@ test("a missing credential says whether to choose one or to add its value", () =
     }),
   ).toBe(
     "The credential grain-key has no value for the organization. Add the value in Settings › Credentials.",
+  );
+  // An unset optional credential is not what makes the battery wait.
+  expect(
+    hint({
+      status: "missing_credentials",
+      credentials: [
+        { ...credential(null), optional: true },
+        credential("grain-key"),
+      ],
+    }),
+  ).toBe(
+    "A credential of this battery has no value for the organization. Add the value in Settings › Credentials.",
   );
 });
 

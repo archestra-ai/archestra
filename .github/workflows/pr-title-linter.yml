@@ -26,4 +26,9 @@ jobs:
     permissions: {}
     steps:
       - name: Lint PR title
-        uses: archestra-ai/.github/actions/lint-pr-title@v1.48.0
+        uses: archestra-ai/.github/actions/lint-pr-title@v2.3.0
+        with:
+          # Release Please bumps the major version for a breaking marker, and
+          # main's major version is set by hand. Release lines always bump the
+          # patch version.
+          reject-breaking-markers: ${{ github.base_ref == 'main' }}

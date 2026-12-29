@@ -91,7 +91,7 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "connectedClient.disconnected": "Connected client disconnected",
   "desktopDeviceSignIn.updated": "Device sign-in reviewed",
   "desktopDevice.updated": "Device MCP server updated",
-  "desktopDevice.deleted": "Device unlinked",
+  "desktopDevice.deleted": "Device revoked",
   "connector.created": "Connector created",
   "connector.updated": "Connector updated",
   "connector.deleted": "Connector deleted",
@@ -112,6 +112,9 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "identityProvider.created": "Identity provider created",
   "identityProvider.updated": "Identity provider updated",
   "identityProvider.deleted": "Identity provider deleted",
+  "workloadIdentityProvider.created": "Workload identity provider created",
+  "workloadIdentityProvider.updated": "Workload identity provider updated",
+  "workloadIdentityProvider.deleted": "Workload identity provider deleted",
   // MCP registry entry
   "internalMcpCatalog.created": "MCP registry entry created",
   "internalMcpCatalog.updated": "MCP registry entry updated",
@@ -158,6 +161,7 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "oauthClientFederatedCredential.created": "Federated credential created",
   "oauthClientFederatedCredential.updated": "Federated credential updated",
   "oauthClientFederatedCredential.deleted": "Federated credential deleted",
+  "oauthClientFederatedCredential.agent_removed": "Workload agent removed",
   "oauthClient.bulk_deleted": "OAuth clients bulk deleted",
   // LLM OAuth client
   // Provider API key
@@ -190,6 +194,26 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   // written before its removal still render with a readable label.
   // Organization
   "organization.updated": "Organization updated",
+  // One event per settings group, so the log says which settings changed.
+  "organization.agent_settings_updated": "Agent settings updated",
+  "organization.agent_runtime_settings_updated":
+    "Agent Runtime settings updated",
+  "organization.site_notification_updated": "Site notification updated",
+  "organization.appearance_settings_updated": "Appearance settings updated",
+  "organization.auth_settings_updated": "Authentication settings updated",
+  "organization.connection_settings_updated": "Connection settings updated",
+  "organization.environment_settings_updated": "Environment settings updated",
+  "organization.guardrails_settings_updated": "Guardrails settings updated",
+  "organization.guardrails_git_sync_updated": "Guardrails Git sync updated",
+  "organization.guardrails_git_sync_stopped": "Guardrails Git sync stopped",
+  "organization.integration_settings_updated": "Integration settings updated",
+  "organization.knowledge_settings_updated": "Knowledge settings updated",
+  "organization.log_archive_settings_updated": "Log archive settings updated",
+  "organization.mcp_settings_updated": "MCP settings updated",
+  "organization.nocturne_settings_updated": "Nocturne settings updated",
+  "organization.onboarding_completed": "Onboarding completed",
+  "organization.security_settings_updated": "Security settings updated",
+  "organization.skills_settings_updated": "Skills settings updated",
   // Project
   "project.created": "Project created",
   "project.updated": "Project updated",
@@ -206,11 +230,18 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "scheduleTrigger.updated": "Schedule updated",
   "scheduleTrigger.deleted": "Schedule deleted",
   "scheduleTrigger.triggered": "Schedule run manually",
+  // Webhook trigger
+  "webhookTrigger.created": "Webhook trigger created",
+  "webhookTrigger.updated": "Webhook trigger updated",
+  "webhookTrigger.deleted": "Webhook trigger deleted",
+  "webhookTrigger.delivered": "Webhook trigger delivered",
   // Service account
   "serviceAccount.created": "Service account created",
   "serviceAccount.updated": "Service account updated",
   "serviceAccount.deleted": "Service account deleted",
   "serviceAccount.token_exchanged": "Service account token exchanged",
+  "serviceAccount.delegation_approved": "On-behalf-of approved",
+  "serviceAccount.delegation_revoked": "On-behalf-of revoked",
   "serviceAccountFederatedCredential.created": "Federated credential created",
   "serviceAccountFederatedCredential.updated": "Federated credential updated",
   "serviceAccountFederatedCredential.deleted": "Federated credential deleted",
@@ -380,6 +411,7 @@ const RESOURCE_LABEL_OVERRIDES: Record<string, string> = {
   desktopDeviceSignIn: "Device sign-in",
   guardrailsPolicy: "Guardrails policy",
   identityProvider: "Identity provider",
+  workloadIdentityProvider: "Workload identity provider",
   internalMcpCatalog: "MCP registry entry",
   knowledgeBase: "Knowledge base",
   knowledgeDirectory: "Knowledge directory",

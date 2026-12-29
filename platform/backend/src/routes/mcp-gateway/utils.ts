@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
   AGENT_TOOL_PREFIX,
+  CONNECT_OAUTH_SCOPE,
   ARCHESTRA_MCP_CATALOG_ID,
   ARCHESTRA_TOOL_GROUPS,
   extractMcpExecutedAs,
@@ -75,6 +76,7 @@ import {
   structuredToolErrorResult,
 } from "@/archestra-mcp-server/helpers";
 import { isOpenappaTool } from "@/archestra-mcp-server/openappa";
+import { resolveRunToolTarget } from "@/archestra-mcp-server/run-tool-target";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { callerOf, canUseAgent } from "@/auth/permission-gated";
 import type { RequestLookups } from "@/auth/request-lookups";
@@ -88,6 +90,7 @@ import mcpClient, {
   McpServerStoppedError,
   type TokenAuthContext,
 } from "@/clients/mcp-client";
+import type { McpElicitationHandler } from "@/clients/mcp-elicitation";
 import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
 import {
   holdsFileShapedUpload,
@@ -121,6 +124,7 @@ import {
   startActiveMcpSpan,
 } from "@/observability/tracing";
 import { isOpenappaFailure } from "@/openappa/failure";
+import { checkedWithPersonalKey } from "@/openappa/personal-connection";
 import { openappaEnabled, openappaYellEnabled } from "@/openappa/service";
 import { sanitizeGeminiToolSchema } from "@/routes/proxy/adapters/gemini-schema";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
@@ -1343,6 +1347,18 @@ export async function createAgentServer(params: {
                     },
                     files: builtInFiles,
                     inspectableReviewForm: params.cursorForms === true,
+                    // run_tool's upstream call relays the server's questions
+                    // to this client, as a direct call does.
+                    upstreamElicitation: {
+                      createHandler: ({ toolName }) =>
+                        createGatewayUpstreamElicitationHandler({
+                          extra,
+                          mrtr: builtInMrtr,
+                          mrtrEnabled,
+                          agentId,
+                          toolName,
+                        }),
+                    },
                     elicitation: {
                       elicit: createGatewayUserElicit({
                         extra,
@@ -1517,50 +1533,13 @@ export async function createAgentServer(params: {
                   // A call that may detach is bounded by the task TTL, not the
                   // synchronous patience window (see mcp-client).
                   ...(taskEligible ? { upstreamTimeoutMs: TASK_TTL_MS } : {}),
-                  elicitationHandler: async (request) => {
-                    // MRTR: a retry already carries the answer, so consume it
-                    // instead of asking again.
-                    const supplied =
-                      mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
-                    if (supplied !== undefined) {
-                      return ElicitResultSchema.parse(supplied);
-                    }
-
-                    // Under 2026-07-28 a server may not open a request mid-call,
-                    // so unwind and let the handler answer with an
-                    // InputRequiredResult carrying this request.
-                    if (mrtrEnabled) {
-                      throw new InputRequiredSignal({
-                        key: GATEWAY_INPUT_REQUEST_KEY,
-                        request: {
-                          method: "elicitation/create",
-                          params: request.params as Record<string, unknown>,
-                        },
-                      });
-                    }
-
-                    try {
-                      return await extra.sendRequest(
-                        request,
-                        ElicitResultSchema,
-                        { timeout: ELICITATION_ANSWER_TIMEOUT_MS },
-                      );
-                    } catch (error) {
-                      logger.warn(
-                        {
-                          agentId,
-                          toolName: name,
-                          mode: request.params.mode ?? "form",
-                          error:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                        },
-                        "MCP elicitation request was not completed by caller",
-                      );
-                      throw error;
-                    }
-                  },
+                  elicitationHandler: createGatewayUpstreamElicitationHandler({
+                    extra,
+                    mrtr,
+                    mrtrEnabled,
+                    agentId,
+                    toolName: name,
+                  }),
                 },
               );
             const r = await recoverExpiredAuthWithUrlElicitation({
@@ -1760,6 +1739,19 @@ export async function createAgentServer(params: {
         organizationId: tokenAuth?.organizationId,
       }),
       toolName: name,
+      // A server that acts for one person can ask them a question during the
+      // call, and Guardrails reads the result with the call, not in a later
+      // notice. Such a call answers its caller however long it takes.
+      mayDetach: async () => {
+        const organizationId = tokenAuth?.organizationId;
+        const target = resolveRunToolTarget({ toolName: name, args }).toolName;
+        const catalogId =
+          organizationId && (await ToolModel.findByName(target))?.catalogId;
+        return (
+          !catalogId ||
+          !(await checkedWithPersonalKey({ organizationId, catalogId }))
+        );
+      },
       // All results must include `resultType`.
       // Clients using protocol 2026-07-28 reject results without this property.
       // `InputRequiredResult` includes its own `resultType`.
@@ -2095,6 +2087,10 @@ async function authenticateOAuthTokenByHash(
       return { result: null, reason: "invalid_token" };
     }
 
+    if (accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)) {
+      return { result: null, reason: "invalid_token" };
+    }
+
     if (
       accessToken.referenceId?.startsWith(MCP_RESOURCE_REFERENCE_PREFIX) &&
       accessToken.referenceId !==
@@ -2279,6 +2275,8 @@ async function validateMcpClientAccessToken(params: {
     id: string;
     clientId: string | null;
     referenceId: string | null;
+    boundGatewayId: string | null;
+    workloadAgentId: string | null;
     scopes: string[] | null;
   };
   profileId: string;
@@ -2286,6 +2284,27 @@ async function validateMcpClientAccessToken(params: {
   requiredScope: "mcp" | "a2a";
 }): Promise<GatewayAuthOutcome> {
   const { accessToken, profileId, organizationId, requiredScope } = params;
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // A token issued for one gateway (a Workload Authorization Grant names it
+  // as its resource) is no token at any other, whatever the client allows.
+  if (accessToken.boundGatewayId && accessToken.boundGatewayId !== profileId) {
+    return { result: null, reason: "no_gateway_access" };
+  }
+  // A token issued to an agent a federated credential admitted is valid only
+  // while that agent is still known: forgetting the agent, or deleting or
+  // narrowing its credential or provider, revokes it at once.
+  if (
+    accessToken.workloadAgentId &&
+    !(await OauthClientFederatedCredentialModel.agentExists(
+      accessToken.workloadAgentId,
+    ))
+  ) {
+    return { result: null, reason: "invalid_token" };
+  }
+  // SPDX-SnippetEnd
 
   // Require the mcp scope (parallels the llm:proxy scope check on the LLM path).
   const legacyA2a =
@@ -3056,6 +3075,66 @@ function getImplicitAskUserTools(archestraTools: ArchestraMcpTool[]) {
   );
 }
 
+/**
+ * Relays an upstream server's questions during a tool call to the gateway's
+ * own client: as an InputRequiredResult under 2026-07-28, in-band otherwise.
+ */
+function createGatewayUpstreamElicitationHandler(params: {
+  extra: {
+    sendRequest: (
+      request: ElicitRequest,
+      resultSchema: typeof ElicitResultSchema,
+      options?: { timeout?: number },
+    ) => Promise<unknown>;
+  };
+  mrtr?: { inputResponses?: InputResponses };
+  mrtrEnabled: boolean;
+  agentId: string;
+  toolName: string;
+}): McpElicitationHandler {
+  const { extra, mrtr, mrtrEnabled, agentId, toolName } = params;
+  return async (request) => {
+    // MRTR: a retry already carries the answer, so consume it instead of
+    // asking again.
+    const supplied = mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
+    if (supplied !== undefined) {
+      return ElicitResultSchema.parse(supplied);
+    }
+
+    // Under 2026-07-28 a server may not open a request mid-call, so unwind
+    // and let the handler answer with an InputRequiredResult carrying this
+    // request.
+    if (mrtrEnabled) {
+      throw new InputRequiredSignal({
+        key: GATEWAY_INPUT_REQUEST_KEY,
+        request: {
+          method: "elicitation/create",
+          params: request.params as Record<string, unknown>,
+        },
+      });
+    }
+
+    try {
+      return ElicitResultSchema.parse(
+        await extra.sendRequest(request, ElicitResultSchema, {
+          timeout: ELICITATION_ANSWER_TIMEOUT_MS,
+        }),
+      );
+    } catch (error) {
+      logger.warn(
+        {
+          agentId,
+          toolName,
+          mode: request.params.mode ?? "form",
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "MCP elicitation request was not completed by caller",
+      );
+      throw error;
+    }
+  };
+}
+
 function createGatewayUserElicit(params: {
   extra: {
     sendRequest: (
@@ -3633,6 +3712,7 @@ import {
   OAUTH_CLIENT_REFERENCE_PREFIX,
 } from "@archestra/shared/oauth";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 
 /**
  * The SDK builds a schema validator for every server, and the gateway builds a

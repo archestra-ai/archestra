@@ -8,38 +8,20 @@
  * its own Modelfile/server default). Only fields that resolve to a value are
  * sent, so an unset parameter inherits Ollama's default rather than forcing one.
  *
- * Note on thinking: ollama-ai-provider-v2 emits `think: ollamaOptions?.think ??
- * false`, collapsing "caller said nothing" into an explicit `false` on the wire.
- * That is not the same as omitting the field — `think: false` actively disables
- * thinking, and a qwen3-class model then emits its whole chain of thought as
- * message `content` (terminated by a bare `</think>` with no opening tag), which
- * renders as the assistant's answer. Omitting `think` is what the OpenAI-compatible
- * `/v1` provider does, and why thinking behaves correctly there.
- *
- * The package gives no way to omit the field, so {@link OLLAMA_THINK_EXPLICIT_HEADER}
- * is returned as a request header to mark the intent as deliberate. The fetch
- * wrapper in `clients/llm-client.ts` reads it, strips it, and drops `think` when
- * it is absent. The marker never leaves this process.
- *
- * It has to be a header: the package parses `providerOptions.ollama` through a
- * closed Zod object, so anything smuggled inside the `options` bag is stripped
- * before the request body is built and the wrapper would never see it.
+ * Thinking is not sent from here. ollama-ai-provider-v2 always emits a `think`
+ * field, which the fetch wrapper in `clients/llm-client.ts` drops; the model's
+ * default reasoning effort is then added as `think` by the LLM proxy, as on
+ * every other provider (see `withDefaultReasoningEffort`).
  */
-import { OLLAMA_THINK_EXPLICIT_HEADER } from "@/clients/llm-client";
 import type { ConfiguredParameters } from "@/types/model";
 
 type OllamaProviderOptions = {
   options?: Record<string, number | number[] | string[] | boolean>;
-  think?: boolean;
 };
 
-/**
- * The `providerOptions` and `headers` to merge into this turn's `streamText`
- * config. `headers` is empty unless the thinking choice was set explicitly.
- */
+/** The `providerOptions` to merge into this turn's `streamText` config. */
 export type OllamaNativeTurnConfig = {
   providerOptions: { ollama: OllamaProviderOptions };
-  headers?: Record<string, string>;
 };
 
 export function buildOllamaNativeProviderOptions(params: {
@@ -107,28 +89,8 @@ export function buildOllamaNativeProviderOptions(params: {
   const temperature = requestTemperature ?? configured?.temperature;
   if (temperature !== undefined) options.temperature = temperature;
 
-  const ollama: OllamaProviderOptions = {};
-
-  // ollama-ai-provider-v2 (AI SDK v6 line) accepts `think` as a boolean only, so
-  // the stored enum maps to on/off here: `none` → false, anything else → true.
-  // The UI offers only Inherit/On/Off for that reason; older rows may still hold
-  // "low"/"high", which all mean on.
-  //
-  // Set only when a value was explicitly chosen. Left unset, the package emits
-  // `think: false`, which the fetch wrapper strips so Ollama applies the model's
-  // own default — see the note at the top of this file.
-  let headers: Record<string, string> | undefined;
-  if (configured?.reasoning_effort !== undefined) {
-    ollama.think = configured.reasoning_effort !== "none";
-    headers = { [OLLAMA_THINK_EXPLICIT_HEADER]: "1" };
-  }
-
-  if (Object.keys(options).length > 0) ollama.options = options;
-
-  if (ollama.options === undefined && ollama.think === undefined) {
-    return undefined;
-  }
-  return { providerOptions: { ollama }, headers };
+  if (Object.keys(options).length === 0) return undefined;
+  return { providerOptions: { ollama: { options } } };
 }
 
 // =============================================================================

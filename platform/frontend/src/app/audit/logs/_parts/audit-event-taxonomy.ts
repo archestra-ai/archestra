@@ -73,7 +73,7 @@ const AREAS: (AuditEventArea & { entries: EntrySpec[] })[] = [
       "resourcePermissions",
       ["serviceAccount", "serviceAccountFederatedCredential"],
       ["oauthClient", "oauthClientFederatedCredential"],
-      "identityProvider",
+      ["identityProvider", "workloadIdentityProvider"],
       "apiKey",
       "userToken",
     ],
@@ -91,6 +91,7 @@ const AREAS: (AuditEventArea & { entries: EntrySpec[] })[] = [
     entries: [
       ["agent", "agentTool"],
       "agentRun",
+      "webhookTrigger",
       "hook",
       ["skill", "skillShareLink"],
       "plugin",
@@ -296,6 +297,7 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
   guardrailsPolicy: ShieldCheck,
   hook: Webhook,
   identityProvider: Fingerprint,
+  workloadIdentityProvider: Fingerprint,
   internalMcpCatalog: Server,
   invitation: Users,
   knowledgeBase: Database,
@@ -328,4 +330,5 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
   userLimitUsage: Gauge,
   userToken: KeyRound,
   virtualApiKey: KeyRound,
+  webhookTrigger: Webhook,
 };

@@ -31,7 +31,26 @@ function unwrapApiError(error: ApiSdkError): unknown {
  * replaced with readable copy instead of surfacing raw in a toast.
  */
 export function getApiErrorMessage(error: unknown): string {
+  if (isStartupPlaceholder(error)) return SERVER_STARTING_MESSAGE;
   return getUserFacingApiErrorMessage(error, "API request failed");
+}
+
+const SERVER_STARTING_MESSAGE =
+  "The server is starting. Try again in a moment.";
+
+/**
+ * The backend's answer while it is still starting: until the API is ready,
+ * a placeholder server holds the port and answers every route with 503
+ * `{ status: "starting" }` (backend `startup-health.ts`). A page open during a
+ * restart or upgrade gets it from every query on screen.
+ */
+function isStartupPlaceholder(error: unknown): boolean {
+  const body = unwrapApiError(error);
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as { status?: unknown }).status === "starting"
+  );
 }
 
 /**
@@ -126,15 +145,18 @@ const NON_REPORTABLE_API_ERROR_TYPES = new Set([
 ]);
 
 /**
- * Refusals the backend leaves out of its own exception reporting, so they are
- * not filed from this side either:
+ * Refusals the backend has already dealt with in its own exception reporting,
+ * so they are not filed again from this side:
  * - a replica that is shutting down refuses new requests on purpose; the next
  *   request reaches another replica;
- * - a full database disk is the operator's capacity to fix, not a defect.
+ * - a full database disk is the operator's capacity to fix, not a defect;
+ * - a database out of connections is one incident, which the backend reports
+ *   once. From here, every query on screen filed a report of its own.
  */
 const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set([
   "server_draining",
   "database_storage_full",
+  "database_connection_limit",
 ]);
 
 /**
@@ -192,6 +214,7 @@ export function handleApiError(
   const internalCode = getApiErrorInternalCode(error);
   const isExpected =
     isForeignErrorBody(error) ||
+    isStartupPlaceholder(error) ||
     (errorType !== undefined &&
       NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
     (internalCode !== undefined &&
@@ -272,4 +295,16 @@ export function isReportedApiError(error: unknown): boolean {
   // By name rather than `instanceof`, so a module boundary (or a test double)
   // cannot un-mark an error that was reported.
   return error instanceof Error && error.name === "ReportedApiError";
+}
+
+/**
+ * The server's own message for an error it answered, if any; undefined when
+ * the request got no answer (offline, timed out). Lets a load error blame the
+ * connection only when the connection is the problem.
+ */
+export function getServerExplanation(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (getApiErrorType(error) !== undefined) return getApiErrorMessage(error);
+  if (getApiErrorType(cause) !== undefined) return getApiErrorMessage(cause);
+  return undefined;
 }

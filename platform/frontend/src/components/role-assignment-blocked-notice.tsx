@@ -7,8 +7,8 @@ import type {
 } from "@archestra/shared";
 import { ShieldX } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
+import { resourcePluralNames } from "@/components/kit/access/resource-permissions";
 import Link from "@/components/link";
-import { resourcePluralNames } from "@/components/resource-permissions";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
   Tooltip,

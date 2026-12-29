@@ -1,0 +1,1 @@
+ALTER TABLE "organization" ADD COLUMN "block_unpriced_models" boolean DEFAULT false NOT NULL;

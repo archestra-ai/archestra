@@ -1,5 +1,6 @@
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { projectService } from "@/services/project";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { shareForTest } from "@/test/sharing";
@@ -47,6 +48,25 @@ describe("GET/PUT/DELETE /api/projects/:id/apps", () => {
     expect(response.statusCode).toBe(200);
     return (response.json() as Array<{ id: string }>).map((a) => a.id);
   };
+
+  test("the owner lists its apps with no grant of its own", async () => {
+    // Terraform shares a project it creates with only the recipients it
+    // declares, so its own service account is left without a grant.
+    const project = await seedProject();
+    const key = {
+      organizationId,
+      resource: "project" as const,
+      scope: project.id,
+    };
+    const policy = await ResourcePermissionPolicyModel.find(key);
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: policy?.revision ?? 0,
+      grants: [{ subject: { type: "role", id: "admin" }, actions: ["read"] }],
+    });
+
+    expect(await listApps(project.id)).toEqual([]);
+  });
 
   test("links, lists, and unlinks an app", async ({ makeApp }) => {
     const project = await seedProject();

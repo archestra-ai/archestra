@@ -1,0 +1,359 @@
+{
+  "format": 1,
+  "clientId": "claude-code",
+  "setupId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "baseUrl": "https://archestra.example.com",
+  "deploymentId": "deployment-1",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "claude-code.mcp.local.0",
+      "part": "tools",
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeConfigHome",
+        "rel": ".claude.json"
+      },
+      "at": [
+        "projects",
+        {
+          "anyKey": true
+        },
+        "mcpServers",
+        "prod_gateway"
+      ],
+      "owned": true
+    },
+    {
+      "id": "claude-code.mcp",
+      "say": "Adding Archestra tools as \"prod_gateway\"",
+      "part": "tools",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeConfigHome",
+        "rel": ".claude.json"
+      },
+      "at": [
+        "mcpServers",
+        "prod_gateway"
+      ],
+      "value": {
+        "type": "http",
+        "url": "https://archestra.example.com/v1/mcp/prod-gateway"
+      }
+    },
+    {
+      "id": "claude-code.permissions",
+      "say": "Allowing gateway tools and the guardrail (APPA) helpers in Claude Code",
+      "part": "tools",
+      "type": "jsonListAdd",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "permissions",
+        "allow"
+      ],
+      "values": [
+        "mcp__prod_gateway__archestra__run_tool",
+        "mcp__prod_gateway__archestra__get_remedy_plans",
+        "mcp__prod_gateway__archestra__execute_remedy_plan",
+        "mcp__prod_gateway__archestra__list_peer_messages",
+        "mcp__prod_gateway__archestra__read_peer_message",
+        "mcp__prod_gateway__archestra__yell",
+        "mcp__prod_gateway__archestra__ask_user"
+      ]
+    },
+    {
+      "id": "claude-code.permissions.notice",
+      "part": "tools",
+      "type": "note",
+      "level": "ok",
+      "text": "Claude Code can call gateway tools and the guardrail helpers without asking each time. Gateway sign-in, access rules, and required human reviews still apply."
+    },
+    {
+      "id": "claude-code.proxy.stale-api-key",
+      "say": "Routing Claude Code through the Anthropic proxy",
+      "part": "proxy",
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "env",
+        "ANTHROPIC_API_KEY"
+      ],
+      "when": {
+        "stringStartsWith": [
+          "arch_",
+          "archestra_"
+        ]
+      },
+      "owned": true
+    },
+    {
+      "id": "claude-code.proxy.base-url",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "env",
+        "ANTHROPIC_BASE_URL"
+      ],
+      "value": "https://archestra.example.com/v1/anthropic/profile-123"
+    },
+    {
+      "id": "claude-code.proxy.hint",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "env",
+        "CLAUDE_CODE_GATEWAY_HINT_HEADERS"
+      ],
+      "value": "1"
+    },
+    {
+      "id": "claude-code.proxy.auth-token",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "env",
+        "ANTHROPIC_AUTH_TOKEN"
+      ],
+      "value": "arch_virtual_key_value"
+    },
+    {
+      "id": "claude-code.proxy.headers",
+      "part": "proxy",
+      "type": "jsonStringLines",
+      "file": {
+        "base": "claudeConfigDir",
+        "rel": "settings.json"
+      },
+      "at": [
+        "env",
+        "ANTHROPIC_CUSTOM_HEADERS"
+      ],
+      "dropNames": [
+        "x-archestra-agent-id",
+        "x-archestra-virtual-key"
+      ],
+      "lines": [
+        "X-Archestra-Agent-Id: anthropic_claude_code"
+      ]
+    },
+    {
+      "id": "claude-code.marketplace",
+      "say": "Installing the \"acme-skills\" marketplace",
+      "part": "skills",
+      "type": "claudeCodeMarketplace",
+      "name": "acme-skills",
+      "cloneUrl": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git",
+      "autoUpdate": true
+    },
+    {
+      "id": "claude-code.skills",
+      "part": "skills",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "acme-skills@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install the skills automatically — run 'claude plugin install acme-skills@acme-skills' or open /plugin inside Claude Code."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "acme-skills@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "acme-skills@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "acme-skills@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.plugin.acme-tools",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "acme-tools@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'claude plugin install acme-tools@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "acme-tools@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "acme-tools@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "acme-tools@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.plugin.acme-review",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "Acme Review@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'claude plugin install Acme Review@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "Acme Review@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "Acme Review@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "Acme Review@acme-skills"
+        ]
+      }
+    }
+  ],
+  "ending": {
+    "parts": [
+      {
+        "name": "Tools",
+        "detail": "Added as \"prod_gateway\""
+      },
+      {
+        "name": "LLM proxy",
+        "detail": "Claude Code now uses the Archestra LLM proxy with a virtual key made for you"
+      },
+      {
+        "name": "Skills, plugins",
+        "detail": "Installed from \"acme-skills\""
+      }
+    ],
+    "signIn": {
+      "argv": [
+        "claude",
+        "mcp",
+        "login",
+        "prod_gateway"
+      ],
+      "howTo": "Start claude, run /mcp, pick \"prod_gateway\" and sign in.",
+      "check": {
+        "argv": [
+          "claude",
+          "mcp",
+          "get",
+          "prod_gateway"
+        ],
+        "prefix": "Status:",
+        "signedIn": [
+          "Connected"
+        ],
+        "signedOut": [
+          "Needs authentication"
+        ]
+      },
+      "terminal": true,
+      "signOut": [
+        "claude",
+        "mcp",
+        "logout",
+        "prod_gateway"
+      ]
+    },
+    "launch": [
+      "claude",
+      "What can you do with my Archestra tools from the prod_gateway MCP server? Do not call, test, reconnect or sign in to my other MCP servers. Leave them out of your answer."
+    ],
+    "notes": [
+      "2 plugins are installed and load on their own."
+    ]
+  },
+  "revokeToken": "archestra_cst_fixture_revoke_token"
+}

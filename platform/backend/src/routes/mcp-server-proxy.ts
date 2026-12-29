@@ -55,9 +55,14 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           userId: userId,
           organizationId: organizationId,
         });
+        // An app in an environment the server is shared with runs against the
+        // install's copy there (see resolveUiAppInstallIdForCaller). That copy
+        // is reached on the install's terms: its access, Registry entry and
+        // tools.
+        const [target] = await McpServerModel.findByIdsBasic([mcpServerId]);
         server =
           (await McpServerModel.findById(
-            mcpServerId,
+            target?.replicaOfId ?? mcpServerId,
             userId,
             isMcpServerAdmin,
           )) ?? undefined;
@@ -105,6 +110,7 @@ const mcpServerProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       try {
         ({ server: mcp } = createServerScopedServer({
           mcpServerId,
+          installId: server.id,
           catalogId,
           caller: { kind: "caller", userId, organizationId },
         }));

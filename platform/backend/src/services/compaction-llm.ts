@@ -86,6 +86,7 @@ export async function resolveCompactionLlm(params: {
       runId: params.runId,
       source: params.source,
       chatApiKeyId: llm.chatApiKeyId,
+      modelPoolId: llm.modelPoolId,
     }),
     provider: llm.provider,
     modelName: llm.modelName,

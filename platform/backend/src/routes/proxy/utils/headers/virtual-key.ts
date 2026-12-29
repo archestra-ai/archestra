@@ -12,5 +12,6 @@ import { getHeaderValue } from "./meta-header";
 export function getPassthroughVirtualKeyToken(
   headers: Record<string, string | string[] | undefined>,
 ): string | undefined {
-  return getHeaderValue(headers, VIRTUAL_KEY_HEADER) || undefined;
+  const value = getHeaderValue(headers, VIRTUAL_KEY_HEADER) || undefined;
+  return value?.match(/^Bearer\s+(.+)$/i)?.[1] ?? value;
 }

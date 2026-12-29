@@ -47,7 +47,9 @@ const BatterySchema = z
       .string()
       .regex(/^[a-z0-9][a-z0-9_-]*$/)
       .max(100)
-      .describe("The bundled battery's name, such as microsoft-learn."),
+      .describe(
+        "The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery.",
+      ),
     change: z
       .enum(["attach", "detach"])
       .describe("Attach the battery to this server, or detach it."),
@@ -68,7 +70,7 @@ const BatterySchema = z
       ),
   })
   .describe(
-    "Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused.",
+    "Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused.",
   );
 
 /** The rules file, or a battery change: exactly one. */

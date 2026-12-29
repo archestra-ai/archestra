@@ -27,6 +27,7 @@ import {
 } from "@opentelemetry/api";
 import {
   APICallError,
+  DownloadError,
   NoOutputGeneratedError,
   NoSuchToolError,
   RetryError,
@@ -925,7 +926,8 @@ function mapBedrockErrorToCode(
  * - 403 -> permission_denied_error (no access to resource)
  * - 404 -> not_found_error (resource doesn't exist)
  * - 422 -> unprocessable_entity_error (valid request, can't process)
- * - 429 -> rate_limit_exceeded (quota exceeded)
+ * - 429 -> rate_limit_exceeded (too many requests), or insufficient_quota (the
+ *   account has no credit left)
  * - 500 -> server_error (internal error)
  * - 503 -> service_unavailable (temporarily down)
  */
@@ -960,8 +962,8 @@ function mapOpenAIErrorToCode(
         return ChatErrorCode.Authentication;
       case OpenAIErrorTypes.RATE_LIMIT:
         return ChatErrorCode.RateLimit;
-      case OpenAIErrorTypes.PERMISSION_DENIED:
-        return ChatErrorCode.PermissionDenied;
+      case OpenAIErrorTypes.INSUFFICIENT_QUOTA:
+        return ChatErrorCode.ProviderInsufficientBalance;
       case OpenAIErrorTypes.NOT_FOUND:
         return ChatErrorCode.NotFound;
       case OpenAIErrorTypes.SERVER_ERROR:
@@ -1778,6 +1780,19 @@ export function mapProviderError(
     };
   }
 
+  // A file attached by URL that the AI SDK would not or could not download
+  // before calling the model: a URL naming a loopback or private address,
+  // which it refuses so a message cannot reach internal services, or one that
+  // answered an error. The message's own input, not a provider failure, so
+  // the user is told why and nothing is reported.
+  if (DownloadError.isInstance(error)) {
+    return {
+      code: ChatErrorCode.InvalidRequest,
+      message: `A file attached to the message could not be downloaded: ${error.message}`,
+      isRetryable: false,
+    };
+  }
+
   // Prompt assembled larger than the model's context window, caught pre-flight
   // by the token-budget gate → an actionable "too long" message naming the
   // estimate and the limit, instead of the provider's generic rejection.
@@ -2145,9 +2160,11 @@ export function mapProviderError(
   // rejections and transient retryable provider-side conditions (server
   // errors, rate limits, empty turns, network blips) are expected operational
   // noise: they're already surfaced to the user, logged below, and don't
-  // indicate a bug.
+  // indicate a bug. So is an account out of credit, which is a 4xx except in
+  // the middle of a stream, where no status is left to carry it.
   const isExpectedProviderError =
     (statusCode !== undefined && statusCode >= 400 && statusCode < 500) ||
+    errorCode === ChatErrorCode.ProviderInsufficientBalance ||
     RetryableErrorCodes.has(errorCode);
 
   if (!isTerminatedStream && !isExpectedProviderError) {

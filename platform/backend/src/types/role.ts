@@ -2,6 +2,7 @@ import { PermissionsSchema } from "@archestra/shared";
 import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
+import { LabelWithDetailsSchema } from "./label";
 
 export const SelectOrganizationRoleSchema = z.object({
   /**
@@ -41,7 +42,16 @@ export const UpdateOrganizationRoleSchema = createUpdateSchema(
   role: true, // Role identifier is immutable, cannot be updated
 });
 
+/** A role as the API returns it. Built-in roles never carry labels. */
+export const OrganizationRoleWithLabelsSchema =
+  SelectOrganizationRoleSchema.extend({
+    labels: z.array(LabelWithDetailsSchema),
+  });
+
 export type OrganizationRole = z.infer<typeof SelectOrganizationRoleSchema>;
+export type OrganizationRoleWithLabels = z.infer<
+  typeof OrganizationRoleWithLabelsSchema
+>;
 export type InsertOrganizationRole = z.infer<
   typeof InsertOrganizationRoleSchema
 >;

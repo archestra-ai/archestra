@@ -91,7 +91,11 @@ export function PermissionsRows() {
  * The list, with a line under each row saying which role grants it, and
  * through which team when a team passes the role on.
  */
-function PermissionsPanel({ permissions }: { permissions: Permissions }) {
+export function PermissionsPanel({
+  permissions,
+}: {
+  permissions: Permissions;
+}) {
   const { data: sources } = usePermissionSources();
   const provenance = useMemo(() => {
     if (!sources || sources.length === 0) return undefined;

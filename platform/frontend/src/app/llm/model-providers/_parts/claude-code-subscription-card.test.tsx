@@ -104,8 +104,8 @@ describe("ClaudeCodeSubscriptionCard", () => {
     const notice = runtimeNote.closest('[data-slot="inline-notice"]');
     expect(notice).toHaveClass(
       "text-sm",
-      "[&>svg]:text-[#A25E07]",
-      "dark:[&>svg]:text-amber-400",
+      "**:data-[slot=inline-notice-icon]:text-[#A25E07]",
+      "dark:**:data-[slot=inline-notice-icon]:text-amber-400",
       "text-muted-foreground",
     );
     expect(notice).not.toHaveClass("border");

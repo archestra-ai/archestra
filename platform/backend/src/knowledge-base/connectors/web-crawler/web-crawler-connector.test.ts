@@ -5,7 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { afterEach, describe, expect, test } from "vitest";
-import type { ConnectorSyncBatch } from "@/types";
+import type { ConnectorCredentials, ConnectorSyncBatch } from "@/types";
 import { WebCrawlerConnector } from "./web-crawler-connector";
 
 type RouteHandler = (
@@ -337,6 +337,157 @@ describe("WebCrawlerConnector", () => {
         reason: expect.stringContaining("cross-origin redirect"),
       }),
     ]);
+  });
+
+  describe("basic authentication", () => {
+    const credentials = { email: "crawler", apiToken: "s3cret:pass" };
+    const expectedHeader = `Basic ${Buffer.from("crawler:s3cret:pass").toString("base64")}`;
+
+    test("sends the Authorization header to every page on the start URL's origin", async () => {
+      const seen: Array<string | undefined> = [];
+      const site = await createTestSite({
+        "/docs/": (req, res) => {
+          seen.push(req.headers.authorization);
+          sendHtml(res, '<main>Index<a href="/docs/child/">Child</a></main>');
+        },
+        "/docs/child/": (req, res) => {
+          seen.push(req.headers.authorization);
+          sendHtml(res, "<main>Child page</main>");
+        },
+      });
+
+      const batches = await collectBatches(
+        { startUrl: `${site.url}/docs/` },
+        credentials,
+      );
+
+      expect(batches.flatMap((batch) => batch.documents)).toHaveLength(2);
+      expect(seen).toEqual([expectedHeader, expectedHeader]);
+    });
+
+    test("does not send the Authorization header to another allowed origin", async () => {
+      const otherHeaders: Array<string | undefined> = [];
+      const other = await createTestSite({
+        "/": (req, res) => {
+          otherHeaders.push(req.headers.authorization);
+          sendHtml(res, "<main>Other origin</main>");
+        },
+      });
+      const primaryHeaders: Array<string | undefined> = [];
+      const primary = await createTestSite({
+        "/": (req, res) => {
+          primaryHeaders.push(req.headers.authorization);
+          sendHtml(
+            res,
+            `<main>Primary<a href="${other.url}/">Other</a></main>`,
+          );
+        },
+      });
+
+      const batches = await collectBatches(
+        { startUrl: `${primary.url}/`, allowedOrigins: [other.url] },
+        credentials,
+      );
+
+      expect(batches.flatMap((batch) => batch.documents)).toHaveLength(2);
+      expect(primaryHeaders).toEqual([expectedHeader]);
+      expect(otherHeaders).toEqual([undefined]);
+    });
+
+    test("drops the Authorization header when a redirect leaves the start URL's origin", async () => {
+      const otherHeaders: Array<string | undefined> = [];
+      const other = await createTestSite({
+        "/": (req, res) => {
+          otherHeaders.push(req.headers.authorization);
+          sendHtml(res, "<main>Redirect target</main>");
+        },
+      });
+      const primary = await createTestSite({
+        "/": (_req, res) => {
+          res.writeHead(302, { location: `${other.url}/` });
+          res.end();
+        },
+      });
+
+      const batches = await collectBatches(
+        { startUrl: `${primary.url}/`, allowedOrigins: [other.url] },
+        credentials,
+      );
+
+      expect(batches.flatMap((batch) => batch.documents)).toHaveLength(1);
+      expect(otherHeaders).toEqual([undefined]);
+    });
+
+    test("sends the Authorization header when another allowed origin redirects to the start URL's origin", async () => {
+      const primaryHeaders: Array<string | undefined> = [];
+      const primary = await createTestSite({
+        "/": html("<main>Primary</main>"),
+        "/landing/": (req, res) => {
+          primaryHeaders.push(req.headers.authorization);
+          sendHtml(res, "<main>Landing</main>");
+        },
+      });
+      const other = await createTestSite({
+        "/": (_req, res) => {
+          res.writeHead(302, { location: `${primary.url}/landing/` });
+          res.end();
+        },
+      });
+
+      await collectBatches(
+        {
+          startUrl: `${primary.url}/`,
+          additionalStartUrls: [`${other.url}/`],
+          maxDepth: 0,
+        },
+        credentials,
+      );
+
+      expect(primaryHeaders).toEqual([expectedHeader]);
+    });
+
+    test("sends no Authorization header when no username is configured", async () => {
+      const seen: Array<string | undefined> = [];
+      const site = await createTestSite({
+        "/": (req, res) => {
+          seen.push(req.headers.authorization);
+          sendHtml(res, "<main>Public page</main>");
+        },
+      });
+
+      await collectBatches({ startUrl: `${site.url}/` });
+      await collectBatches(
+        { startUrl: `${site.url}/` },
+        { email: "", apiToken: "ignored-without-a-username" },
+      );
+
+      expect(seen).toEqual([undefined, undefined]);
+    });
+
+    test("testConnection authenticates to the start URL", async () => {
+      const site = await createTestSite({
+        "/": (req, res) => {
+          if (req.headers.authorization !== expectedHeader) {
+            res.writeHead(401, { "www-authenticate": 'Basic realm="docs"' });
+            res.end();
+            return;
+          }
+          sendHtml(res, "<main>Protected page</main>");
+        },
+      });
+      const connector = new WebCrawlerConnector();
+      const config = { startUrl: `${site.url}/`, allowPrivateNetwork: true };
+
+      expect(
+        await connector.testConnection({ config, credentials }),
+      ).toMatchObject({ success: true });
+      expect(
+        await connector.testConnection({
+          config,
+          credentials: { apiToken: "" },
+        }),
+      ).toMatchObject({ success: false });
+    });
   });
 
   test("follows a same-host redirect and indexes the destination", async () => {
@@ -791,6 +942,7 @@ function firstSync(
 
 async function collectBatches(
   config: Record<string, unknown>,
+  credentials: ConnectorCredentials = { apiToken: "" },
 ): Promise<ConnectorSyncBatch[]> {
   const connector = new WebCrawlerConnector();
   const batches: ConnectorSyncBatch[] = [];
@@ -798,7 +950,7 @@ async function collectBatches(
   for await (const batch of connector.sync({
     // Tests crawl a loopback test server, so opt into private-network access.
     config: { allowPrivateNetwork: true, ...config },
-    credentials: { apiToken: "" },
+    credentials,
     checkpoint: null,
   })) {
     batches.push(batch);

@@ -3465,18 +3465,22 @@ export function ChatPageContent({
         {selectedAgentSummary &&
           (selectedAgentQuery.isError ||
             (selectedAgentQuery.isSuccess && !selectedAgentQuery.data)) && (
-            <InlineNotice variant="error">
+            <InlineNotice
+              variant="error"
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void selectedAgentQuery.refetch()}
+                >
+                  Retry
+                </Button>
+              }
+            >
               <AlertTriangle />
               <InlineNoticeText>
                 Could not load the selected agent’s settings.
               </InlineNoticeText>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void selectedAgentQuery.refetch()}
-              >
-                Retry
-              </Button>
             </InlineNotice>
           )}
         <div className="flex flex-1 min-h-0">

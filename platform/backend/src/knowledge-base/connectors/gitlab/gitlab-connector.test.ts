@@ -1078,6 +1078,110 @@ describe("GitlabConnector", () => {
       expect(mdDocs[1].content).toBe("# Guide\nSome guide content");
     });
 
+    test("hands over the file listing for cleanup", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: "README.md" },
+          { type: "blob", path: "src/index.ts" },
+        ]),
+        fileHandler({ contents: { "README.md": "# README" } }),
+      );
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual([
+        {
+          metadataFilter: {
+            project: "my-group/my-project",
+            kind: "markdown_file",
+          },
+          seenSourceIds: ["my-group/my-project#file:README.md"],
+          listedUpstream: true,
+        },
+      ]);
+    });
+
+    test("labels files from the project's metadata rules", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: ".archestra/knowledge.yaml" },
+          { type: "blob", path: "docs/guide.md" },
+        ]),
+        fileHandler({
+          contents: {
+            ".archestra/knowledge.yaml":
+              'rules: [{ paths: ["docs/"], metadata: { team: docs } }]',
+            "docs/guide.md": "# Guide",
+          },
+        }),
+      );
+
+      const documents = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        documents.push(...batch.documents);
+      }
+
+      expect(documents.map((document) => document.metadata)).toEqual([
+        {
+          team: "docs",
+          project: "my-group/my-project",
+          filePath: "docs/guide.md",
+          kind: "markdown_file",
+        },
+      ]);
+    });
+
+    test("keeps the indexed copies when the metadata rules are invalid", async () => {
+      server.use(
+        issuesHandler([[]]),
+        mergeRequestsHandler([[]]),
+        treeHandler([
+          { type: "blob", path: ".archestra/knowledge.yaml" },
+          { type: "blob", path: "docs/guide.md" },
+        ]),
+        fileHandler({
+          contents: {
+            ".archestra/knowledge.yaml":
+              "rules: [{ paths: [docs/], metadata: { project: x } }]",
+            "docs/guide.md": "# Guide",
+          },
+        }),
+      );
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeMarkdownFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      expect(batches.flatMap((batch) => batch.documents)).toEqual([]);
+      expect(batches.flatMap((batch) => batch.failures ?? [])).toEqual([
+        expect.objectContaining({
+          itemId: "my-group/my-project/.archestra/knowledge.yaml",
+          itemUnavailable: true,
+          error: expect.stringContaining("Rule 1, metadata.project"),
+        }),
+      ]);
+    });
+
     test("does not fetch markdown files when includeMarkdownFiles is not set", async () => {
       server.use(issuesHandler([[]]), mergeRequestsHandler([[]]));
 

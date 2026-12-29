@@ -1,0 +1,1 @@
+ALTER TABLE "dreamer_proposals" ADD COLUMN "withdrawn" jsonb;

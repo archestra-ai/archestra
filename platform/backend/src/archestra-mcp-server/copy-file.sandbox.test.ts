@@ -8,6 +8,7 @@ import {
   TOOL_SEARCH_FILES_SHORT_NAME,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
+import { GeneratedImageSink } from "@/agents/generated-images";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -16,6 +17,10 @@ import {
   ProjectModel,
 } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { executeArchestraTool } from "./index";
 import type { ArchestraContext } from "./types";
 
@@ -95,6 +100,53 @@ describe("copy_file", () => {
       .from(schema.filesTable)
       .where(eq(schema.filesTable.filename, filename));
   }
+
+  test("hands every file the run saves to its sink, once, but not a copy into the app", async () => {
+    const sink = new GeneratedImageSink();
+    // A ChatOps run: no chat conversation, the sink shared with the reply.
+    const headless: ArchestraContext = {
+      agent: context.agent,
+      organizationId,
+      userId,
+      generatedImages: sink,
+    };
+    const saved = await executeArchestraTool(
+      SAVE_FILE,
+      { filename: "report.html", content: "<h1>Report</h1>" },
+      headless,
+    );
+    expect(saved.isError, JSON.stringify(saved.content)).toBe(false);
+    const fileId = (saved.structuredContent as { fileId: string }).fileId;
+    // An overwrite is the same file, posted once.
+    const overwritten = await executeArchestraTool(
+      SAVE_FILE,
+      {
+        filename: "report.html",
+        content: "<h1>Report v2</h1>",
+        overwrite: true,
+      },
+      headless,
+    );
+    expect(overwritten.isError, JSON.stringify(overwritten.content)).toBe(
+      false,
+    );
+
+    // A copy into the open app belongs to the app, not to the reply.
+    const chatSink = new GeneratedImageSink();
+    await saveInto({ ...context, generatedImages: chatSink }, "in.stl", "x");
+    const copied = await executeArchestraTool(
+      COPY_FILE,
+      {
+        from: { type: "chat_file", filename: "in.stl" },
+        to: { scope: "app" },
+      },
+      { ...context, generatedImages: chatSink },
+    );
+    expect(copied.isError, JSON.stringify(copied.content)).toBe(false);
+
+    expect(sink.listSavedFiles()).toEqual([{ fileId, organizationId, userId }]);
+    expect(chatSink.listSavedFiles()).toHaveLength(1);
+  });
 
   test("copies a chat file into the open app's per-viewer store, without moving the source", async () => {
     await saveInto(context, "input.stl", "solid gear");
@@ -272,11 +324,9 @@ describe("copy_file", () => {
 
   test("to.overwrite into a project replaces a hand-placed file in place", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "copy-file-overlay-"));
-    const savedProvider = config.fileStorage.provider;
-    const savedRoot = config.fileStorage.filesystemRoot;
-    config.fileStorage.provider = "filesystem";
-    config.fileStorage.filesystemRoot = root;
+    const restoreVolume = useFilesystemVolume(root);
     try {
+      await storeFilesOnFilesystem({ organizationId });
       const project = await ProjectModel.create({
         organizationId,
         userId,
@@ -295,7 +345,12 @@ describe("copy_file", () => {
         conversationId: projectConversation.id,
       };
       // dropped into the project folder by hand: no files row
-      const onDisk = path.join(root, project.slug, "report.csv");
+      const onDisk = path.join(
+        root,
+        organizationId,
+        project.slug,
+        "report.csv",
+      );
       await fs.mkdir(path.dirname(onDisk), { recursive: true });
       await fs.writeFile(onDisk, "old");
       await saveInto(appRuntimeCtx(), "report.csv", "a,b\n1,2");
@@ -319,8 +374,7 @@ describe("copy_file", () => {
       const rows = await fileRows("report.csv");
       expect(rows.map((row) => row.projectId)).toEqual([null]);
     } finally {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

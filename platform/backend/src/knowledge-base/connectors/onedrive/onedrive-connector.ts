@@ -24,16 +24,23 @@ import type {
 import { OneDriveConfigSchema } from "@/types";
 import {
   BaseConnector,
-  buildCheckpoint,
   extractErrorMessage,
   resolveIngestibleImageMimeTypes,
   truncateConnectorContent,
 } from "../base-connector";
 import { extractTextFromDocx } from "../docx-text-extractor";
 import {
+  DriveListing,
   type FolderTraversalAdapter,
   traverseFolders,
 } from "../folder-traversal";
+import {
+  findGraphRulesFile,
+  GraphSyncProgress,
+  graphFilePath,
+  readGraphRulesFile,
+} from "../graph-metadata-rules";
+import { MetadataRules } from "../metadata-rules";
 import {
   describePdfEmptyText,
   describePdfExtractionWarning,
@@ -42,6 +49,18 @@ import { extractTextFromPptx } from "../pptx-text-extractor";
 import { extractTextFromXlsx } from "../xlsx-text-extractor";
 
 const GRAPH_API_BASE = "https://graph.microsoft.com/v1.0";
+/** Metadata keys this connector writes, which a rules file may not set. */
+const RESERVED_METADATA_KEYS = [
+  "filePath",
+  "userId",
+  "driveItemId",
+  "fileName",
+  "mimeType",
+  "size",
+  "lastModifiedDateTime",
+  "createdDateTime",
+  "parentPath",
+];
 const DEFAULT_BATCH_SIZE = 50;
 const MAX_CONTENT_LENGTH = 500_000; // 500 KB text limit per document
 const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB image size limit
@@ -228,10 +247,10 @@ export class OneDriveConnector extends BaseConnector {
     // modified before it began has been read. Commit that time, not the
     // newest modification seen: a file edited mid-run after its folder was
     // read would fall behind a later file's newer time and never re-sync.
-    const progress = {
-      passStartedAt: new Date().toISOString(),
-      lastSyncedAt: checkpoint.lastSyncedAt as string | undefined,
-    };
+    const progress = new GraphSyncProgress(
+      checkpoint.lastSyncedAt,
+      checkpoint.metadataRules,
+    );
 
     this.log.debug(
       {
@@ -578,10 +597,7 @@ export class OneDriveConnector extends BaseConnector {
     client: Client;
     userId: string;
     config: OneDriveConfig;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
     batchSize: number;
     imageMimeTypes: ReadonlySet<string>;
@@ -606,15 +622,37 @@ export class OneDriveConnector extends BaseConnector {
 
     this.log.debug({ userId }, "Syncing OneDrive for user");
 
+    const driveUrl = `/users/${userId}/drive`;
+    const rules = await this.loadMetadataRules({
+      source: userId,
+      findFile: () => findGraphRulesFile(client, driveUrl),
+      fetchText: (file) => readGraphRulesFile(client, driveUrl, file.id),
+      reservedKeys: RESERVED_METADATA_KEYS,
+    });
+    if (!rules) {
+      progress.pause(userId);
+      yield {
+        documents: [],
+        failures: this.flushFailures(),
+        checkpoint: { type: "onedrive", ...progress.checkpoint(hasMoreUsers) },
+        hasMore: hasMoreUsers,
+      };
+      return;
+    }
+    const readFrom = progress.rulesChanged(userId, rules)
+      ? undefined
+      : syncFrom;
+
     const rootItemId = config.folderId ?? "root";
 
+    const listing = new DriveListing({ userId });
     const adapter: FolderTraversalAdapter = {
       listDirectSubfolders: (folderId) =>
         this.listDirectSubfolders({ client, userId, folderId }),
     };
 
     const folderGen = traverseFolders(
-      adapter,
+      listing.watch(adapter),
       { rootFolderId: rootItemId, recursive, maxDepth },
       this.log,
     );
@@ -630,10 +668,13 @@ export class OneDriveConnector extends BaseConnector {
         userId,
         folderId,
         progress,
-        syncFrom,
+        syncFrom: readFrom,
+        rules,
         batchSize,
         imageMimeTypes,
         fileTypes,
+        listing,
+        isLastFolder: !hasMoreFolders,
         hasMoreFolders: hasMoreFolders || hasMoreUsers,
       });
     }
@@ -643,14 +684,14 @@ export class OneDriveConnector extends BaseConnector {
     client: Client;
     userId: string;
     folderId: string;
-    progress: {
-      passStartedAt: string;
-      lastSyncedAt: string | undefined;
-    };
+    progress: GraphSyncProgress;
     syncFrom: string | undefined;
+    rules: MetadataRules;
     batchSize: number;
     imageMimeTypes: ReadonlySet<string>;
     fileTypes: string[] | undefined;
+    listing: DriveListing;
+    isLastFolder: boolean;
     hasMoreFolders: boolean;
   }): AsyncGenerator<ConnectorSyncBatch> {
     const {
@@ -659,9 +700,12 @@ export class OneDriveConnector extends BaseConnector {
       folderId,
       progress,
       syncFrom,
+      rules,
       batchSize,
       imageMimeTypes,
       fileTypes,
+      listing,
+      isLastFolder,
       hasMoreFolders,
     } = params;
 
@@ -681,11 +725,23 @@ export class OneDriveConnector extends BaseConnector {
         );
       }
 
+      for (const item of result.value) {
+        if (
+          item.file &&
+          !item.folder &&
+          isSupportedFile(item.name, imageMimeTypes, fileTypes) &&
+          !MetadataRules.isRulesFile(graphFilePath(item))
+        ) {
+          listing.add(item.id);
+        }
+      }
+
       const files = result.value.filter(
         (item) =>
           item.file &&
           !item.folder &&
           isSupportedFile(item.name, imageMimeTypes, fileTypes) &&
+          !MetadataRules.isRulesFile(graphFilePath(item)) &&
           isModifiedSince(item.lastModifiedDateTime, syncFrom),
       );
 
@@ -721,7 +777,7 @@ export class OneDriveConnector extends BaseConnector {
               });
               return null;
             }
-            return driveItemToDocument({ item, userId, ...result });
+            return driveItemToDocument({ item, userId, rules, ...result });
           },
           fallback: null,
           itemId: item.id,
@@ -750,20 +806,15 @@ export class OneDriveConnector extends BaseConnector {
         "OneDrive batch done",
       );
 
-      const checkpointAt = hasMore
-        ? progress.lastSyncedAt
-        : progress.passStartedAt;
-
       yield {
         documents,
         failures: this.flushFailures(),
         skipped: this.flushSkipped(),
-        checkpoint: buildCheckpoint({
-          type: "onedrive",
-          itemUpdatedAt: checkpointAt ? new Date(checkpointAt) : undefined,
-          previousLastSyncedAt: checkpointAt,
-        }),
+        checkpoint: { type: "onedrive", ...progress.checkpoint(hasMore) },
         hasMore,
+        ...(isLastFolder && !hasMorePages
+          ? { reconcileScopes: listing.reconcileScopes() }
+          : {}),
       };
     }
   }
@@ -1958,6 +2009,7 @@ async function extractTextFromBinary(params: {
 
 function driveItemToDocument(params: {
   item: DriveItem;
+  rules: MetadataRules;
   userId: string;
   text: string;
   mediaContent?: { mimeType: string; data: string };
@@ -1965,12 +2017,14 @@ function driveItemToDocument(params: {
 }): ConnectorDocument {
   const {
     item,
+    rules,
     userId,
     text: content,
     mediaContent,
     contentTruncation,
   } = params;
   const title = item.name;
+  const filePath = graphFilePath(item);
   const fullContent = content ? `# ${title}\n\n${content}` : `# ${title}`;
 
   return {
@@ -1979,6 +2033,8 @@ function driveItemToDocument(params: {
     content: mediaContent && !content.trim() ? `# ${title}` : fullContent,
     sourceUrl: item.webUrl,
     metadata: {
+      ...rules.resolve({ path: filePath, content }),
+      filePath,
       userId,
       driveItemId: item.id,
       fileName: item.name,

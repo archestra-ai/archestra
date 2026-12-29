@@ -37,11 +37,11 @@ import {
   FilterBar,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { PageLayout } from "@/components/page-layout";
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,

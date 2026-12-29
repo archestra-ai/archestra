@@ -1,6 +1,7 @@
 "use client";
 
 import { AutoRoutingSection } from "@/app/settings/llm/_parts/auto-routing-section";
+import { BlockUnpricedModelsSection } from "@/app/settings/llm/_parts/block-unpriced-models-section";
 import { MediaInLogsSection } from "@/app/settings/llm/_parts/media-in-logs-section";
 import { ModelProvidersSection } from "@/app/settings/llm/_parts/model-providers-section";
 import { UnauthenticatedLlmProxySection } from "@/app/settings/llm/_parts/unauthenticated-llm-proxy-section";
@@ -21,6 +22,7 @@ export default function LlmSettingsPage() {
   return (
     <SettingsSectionStack>
       <UnauthenticatedLlmProxySection />
+      <BlockUnpricedModelsSection />
       <MediaInLogsSection />
       <DisabledEnterpriseSection disabled={!enterpriseCoreActive}>
         <LogArchiveSection />

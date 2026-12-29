@@ -405,7 +405,7 @@ describe("cost exports", () => {
 async function runQueued() {
   for (const task of await pendingRuns()) {
     await costExportService.runQueued(task.payload);
-    await TaskModel.complete(task.id);
+    await TaskModel.complete(task.claim);
   }
 }
 

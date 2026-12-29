@@ -252,6 +252,10 @@ export const CoverageBatteryFitSchema = z.object({
   namespaces: z.array(z.string()),
   /** Credential variables that need a runtime credential key bound before calls it routes run. */
   credentials: z.array(z.string()),
+  /** The `credentials` the battery works without. */
+  optionalCredentials: z.array(z.string()),
+  /** The variables it reads from each person's own connection, which nobody binds. */
+  principalCredentials: z.array(z.string()),
   /** One line on what the battery's helpers ask the provider and what that buys. */
   benefit: z.string().nullable(),
   /** The steps that set up the battery's credentials, one line each. */

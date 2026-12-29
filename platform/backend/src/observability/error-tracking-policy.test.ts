@@ -1,7 +1,9 @@
 import { ArchestraInternalErrorCode } from "@archestra/shared";
+import { type SQL, sql } from "drizzle-orm";
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, test } from "vitest";
 import config from "@/config";
+import db from "@/database";
 import { openappaFailure } from "@/openappa/failure";
 import {
   ApiError,
@@ -24,6 +26,18 @@ function statusError(statusCode: number): Error & { statusCode: number } {
 }
 
 describe("classifyErrorForTracking", () => {
+  test("drops a route's deliberate 501 refusal, preserving other 5xx", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(501, "Uploading battery packages is not supported"),
+      ),
+    ).toEqual({ report: false });
+    expect(
+      classifyErrorForTracking(new ApiError(500, "Internal server error"))
+        .report,
+    ).toBe(true);
+  });
+
   test("drops only the intentional shutdown refusal, preserving unrelated 503s", () => {
     expect(classifyErrorForTracking(new ServerDrainingError())).toEqual({
       report: false,
@@ -129,6 +143,20 @@ describe("classifyErrorForTracking", () => {
     expect(classifyErrorForTracking(error).report).toBe(false);
   });
 
+  test("drops a pool refusal for exhausted provider accounts, preserving its other 503s", () => {
+    const exhausted = new ApiError(
+      503,
+      "All compatible model pool members are cooling down",
+      ArchestraInternalErrorCode.ProviderInsufficientBalance,
+    );
+    expect(classifyErrorForTracking(exhausted).report).toBe(false);
+    expect(
+      classifyErrorForTracking(
+        new ApiError(503, "No healthy model pool members are available"),
+      ).report,
+    ).toBe(true);
+  });
+
   test("drops a generic error carrying a 4xx client status", () => {
     for (const statusCode of [400, 404, 429]) {
       expect(classifyErrorForTracking(statusError(statusCode)).report).toBe(
@@ -209,6 +237,21 @@ describe("classifyErrorForTracking", () => {
       statusCode: 500,
     });
     expect(classifyErrorForTracking(internal).report).toBe(true);
+  });
+
+  test("drops text the database cannot store, not other failed queries", async () => {
+    // The real failure: PostgreSQL refusing the character, in the ORM's wrapper.
+    const failedQuery = async (query: SQL) =>
+      db.execute(query).then(
+        () => expect.unreachable("the query must fail"),
+        (error: unknown) => error,
+      );
+
+    const unstorable = await failedQuery(sql`select ${"a\u0000b"}::text`);
+    expect(classifyErrorForTracking(unstorable)).toEqual({ report: false });
+
+    const broken = await failedQuery(sql`select * from no_such_table`);
+    expect(classifyErrorForTracking(broken).report).toBe(true);
   });
 
   test("keeps and groups the chat MCP-gateway-unavailable condition", () => {

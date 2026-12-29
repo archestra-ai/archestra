@@ -13,6 +13,7 @@ import {
 } from "@/types";
 import { AzureBlobProvider } from "./azure-blob-provider";
 import type { BlobProvider } from "./blob-provider";
+import { FilesystemBlobProvider } from "./filesystem-blob-provider";
 import { GcsBlobProvider } from "./gcs-blob-provider";
 import { S3BlobProvider } from "./s3-blob-provider";
 
@@ -35,7 +36,11 @@ export function blobProviderDefinition(
  * handling, and callers stay the same.
  */
 type BlobProviderDefinition<C extends BlobProviderConfig, K> = {
-  create: (params: { config: C; credentials: K | null }) => BlobProvider;
+  create: (params: {
+    organizationId: string;
+    config: C;
+    credentials: K | null;
+  }) => BlobProvider;
   /** Whether this configuration authenticates with stored credentials. */
   credentials: (config: C) => "required" | "optional" | "unused";
   /**
@@ -87,6 +92,14 @@ const blobProviderRegistry: BlobProviderRegistry = {
       }
       // Keep only the secret the auth method uses.
       return field ? { [field.key]: credentials[field.key] } : {};
+    },
+  },
+  filesystem: {
+    create: ({ organizationId, config }) =>
+      new FilesystemBlobProvider({ organizationId, config }),
+    credentials: () => "unused",
+    parseCredentials: () => {
+      throw new ApiError(400, "A filesystem blob provider has no credentials");
     },
   },
 };

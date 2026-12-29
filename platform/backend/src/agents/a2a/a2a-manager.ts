@@ -114,6 +114,7 @@ import {
   buildStatusReasonMessage,
   settleFailedA2ATask,
 } from "./a2a-task-settlement";
+import { requireOAuthApplicationRuntimeAccess } from "./oauth-runtime-access";
 
 /** Wire name of the single text artifact carrying a tasked run's answer. */
 const RESPONSE_ARTIFACT_NAME = "agent-response";
@@ -395,10 +396,7 @@ export class A2AManager {
         resolveAgentRuntime(agent) &&
         (params.taskRun?.createTask || request.message.taskId)
       ) {
-        throw new A2AError(
-          A2AErrorKind.UnsupportedOperation,
-          "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-        );
+        await requireOAuthApplicationRuntimeAccess({ actor, agentId });
       }
 
       const contextAccessOptions = {
@@ -2407,6 +2405,7 @@ function agentRunTrigger(
   // Interactive is reserved for a person opening the terminal in Chat.
   if (source === "chat" || runtimeMode === "interactive") return "chat";
   if (source === "schedule-trigger") return "schedule";
+  if (source === "webhook-trigger") return "webhook";
   if (source?.startsWith("chatops:") || routeCategory === RouteCategory.CHATOPS)
     return "chatops";
   if (source === "email" || routeCategory === RouteCategory.EMAIL)

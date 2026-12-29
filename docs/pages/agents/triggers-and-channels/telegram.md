@@ -66,7 +66,7 @@ Then the agent joins the talk. It always answers mentions and replies to its own
 
 ## What to Know
 
-- **Memory:** Telegram bots cannot read chat history, so Archestra keeps it. A group shares one history. See [Conversation History](/docs/agents/triggers-and-channels#conversation-history).
+- **Memory:** Telegram bots cannot read chat history, so Archestra keeps it, and summarizes it when it gets long. A new conversation starts after 8 hours without messages, or when you send `/reset`. A group shares one history, but each message runs with its sender's own permissions.
 - **Gaps:** the history holds only messages the bot received. Group messages sent while privacy was on are not in it.
 - **New messages win:** a message sent while the bot types cancels that answer. The bot then answers your latest message.
 - **Files:** photos and documents reach the agent, up to 10 MB each.

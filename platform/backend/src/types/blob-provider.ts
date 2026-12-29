@@ -1,6 +1,7 @@
 import {
   AzureBlobAuthMethodSchema,
   BlobProviderTypeSchema,
+  filesystemFolderError,
   GcsAuthMethodSchema,
   S3AuthMethodSchema,
 } from "@archestra/shared";
@@ -211,12 +212,51 @@ export const AzureBlobProviderCredentialsSchema = z.object({
     .optional(),
 });
 
+// ----- Filesystem ------------------------------------------------------------
+
+/**
+ * Where on the volume a filesystem blob provider writes:
+ * - `organization`: `<volume>/<organization id>/<keyPrefix>`. Every provider
+ *   an admin adds, so organizations never share files.
+ * - `volume`: `<volume>/<keyPrefix>`. Only the provider created on startup
+ *   from the deprecated ARCHESTRA_FILE_STORAGE_* variables, whose files 1.5
+ *   wrote at the top of the volume for every organization. The API can't
+ *   set it, and an edit keeps it.
+ */
+const FilesystemBlobProviderScopeSchema = z.enum(["organization", "volume"]);
+
+/**
+ * A folder on the volume mounted into the Archestra pods at
+ * `/data/archestra_results`, as stored. The volume's path is fixed; only the
+ * folder inside it is chosen.
+ */
+export const FilesystemBlobProviderConfigSchema = z.object({
+  type: z.literal("filesystem"),
+  keyPrefix: z.string(),
+  scope: FilesystemBlobProviderScopeSchema,
+});
+
+const FilesystemBlobProviderConfigInputSchema = z
+  .object({
+    type: z.literal("filesystem"),
+    keyPrefix: keyPrefixInput().superRefine((prefix, ctx) => {
+      const error = filesystemFolderError(prefix);
+      if (error) ctx.addIssue({ code: "custom", message: error });
+    }),
+  })
+  .transform((config): z.infer<typeof FilesystemBlobProviderConfigSchema> => ({
+    ...config,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix),
+    scope: "organization",
+  }));
+
 // ----- Unions ----------------------------------------------------------------
 
 export const BlobProviderConfigSchema = z.discriminatedUnion("type", [
   S3BlobProviderConfigSchema,
   GcsBlobProviderConfigSchema,
   AzureBlobProviderConfigSchema,
+  FilesystemBlobProviderConfigSchema,
 ]);
 
 /** Request-side config: each member refines and normalizes its own type. */
@@ -224,6 +264,7 @@ const BlobProviderConfigInputSchema = z.union([
   S3BlobProviderConfigInputSchema,
   GcsBlobProviderConfigInputSchema,
   AzureBlobProviderConfigInputSchema,
+  FilesystemBlobProviderConfigInputSchema,
 ]);
 
 /**
@@ -267,6 +308,15 @@ export const PublicBlobProviderSchema = SelectBlobProviderSchema.omit({
         })
         .describe(
           "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted.",
+        ),
+      fileStorage: z
+        .boolean()
+        .describe("Whether new uploaded files are written here."),
+      storedFiles: z
+        .number()
+        .int()
+        .describe(
+          "Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.",
         ),
     })
     .describe(
@@ -323,6 +373,9 @@ export type AzureBlobProviderConfig = z.infer<
 >;
 export type AzureBlobProviderCredentials = z.infer<
   typeof AzureBlobProviderCredentialsSchema
+>;
+export type FilesystemBlobProviderConfig = z.infer<
+  typeof FilesystemBlobProviderConfigSchema
 >;
 /** Decrypted credentials of any provider type, as stored in the secret. */
 export type BlobProviderCredentials =

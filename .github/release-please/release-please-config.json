@@ -65,6 +65,9 @@
   "packages": {
     "platform": {
       "component": "platform",
+      "exclude-paths": [
+        "platform/desktop"
+      ],
       "release-type": "node",
       "versioning": "prerelease",
       "prerelease-type": "rc",
@@ -99,7 +102,8 @@
           "type": "generic",
           "path": "/docs/pages/admin/deployment/helm.md"
         }
-      ]
+      ],
+      "release-as": "1.6.0-rc.11"
     }
   },
   "plugins": [],

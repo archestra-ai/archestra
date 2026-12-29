@@ -6,19 +6,14 @@ import {
 } from "@/agents/a2a-executor";
 import { A2AProtocolTaskState } from "@/agents/a2a/a2a-protocol";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { hasAnyAgentTypeAdminPermission } from "@/auth";
 import { personUserId } from "@/auth/service-account-user-id";
-import { actorFromUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
   A2ATaskModel,
   ActiveChatRunModel,
   AgentModel,
-  AgentTeamModel,
   ScheduleTriggerModel,
   ScheduleTriggerRunModel,
-  ServiceAccountModel,
-  UserModel,
 } from "@/models";
 import { metrics } from "@/observability";
 import { productAnalytics } from "@/observability/product-analytics";
@@ -26,7 +21,6 @@ import { ProviderError } from "@/routes/chat/errors";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
-import { SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME } from "@/services/schedule-trigger-management";
 import {
   createAndLinkRunConversation,
   persistRunConversationMessages,
@@ -34,6 +28,7 @@ import {
   recordRunConversationError,
 } from "@/services/scheduled-run-conversation";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import { assertActorMayRun } from "@/task-queue/trigger-actor-check";
 import type { Conversation, TaskHandlerContext } from "@/types";
 import { hasUnavailableScheduleReview } from "./schedule-review-outcome";
 
@@ -120,48 +115,13 @@ export async function handleScheduleTriggerRunExecution(
   try {
     // The actor is a person or a service account; `actor.id` is its principal
     // id either way, which the permission checks below take.
-    const principal = actorFromUserId(trigger.actorUserId);
-    if (principal.kind === "serviceAccount") {
-      const serviceAccount = await ServiceAccountModel.findById(
-        principal.id,
-        trigger.organizationId,
-      );
-      if (!serviceAccount) {
-        throw new Error("Scheduled trigger actor no longer exists");
-      }
-      if (serviceAccount.disabled) {
-        throw new Error(
-          "Scheduled trigger actor is a disabled service account",
-        );
-      }
-    } else {
-      const user = await UserModel.getById(principal.id);
-      if (!user) {
-        throw new Error("Scheduled trigger actor no longer exists");
-      }
-      if (user.softDeleted) {
-        throw new Error(
-          "Scheduled trigger actor was deactivated in the identity provider",
-        );
-      }
-    }
-    const actor = { id: trigger.actorUserId };
-    const userIsAgentAdmin = await hasAnyAgentTypeAdminPermission({
-      userId: actor.id,
+    const principal = await assertActorMayRun({
+      actorUserId: trigger.actorUserId,
       organizationId: trigger.organizationId,
-    });
-
-    const hasAgentAccess = await AgentTeamModel.userHasAgentAccess({
-      userId: actor.id,
       agentId: trigger.agentId,
-      isAgentAdmin: userIsAgentAdmin,
-      action: "use",
+      label: "Scheduled trigger",
     });
-    if (!hasAgentAccess) {
-      throw new Error(
-        "Scheduled trigger actor no longer has access to the target agent",
-      );
-    }
+    const actor = { id: trigger.actorUserId };
 
     if (!triggerAgent) {
       throw new Error("Scheduled trigger target agent no longer exists");
@@ -220,17 +180,14 @@ export async function handleScheduleTriggerRunExecution(
       return;
     }
 
-    // A chat conversation belongs to a person, so a service account's
-    // schedule runs only in an Agent Runtime, which records its own run.
-    if (principal.kind === "serviceAccount") {
-      throw new Error(SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME);
-    }
-
-    // For a project-scoped trigger, materialize the run's chat conversation up
-    // front and execute against it, so the file tools resolve the project scope
-    // (results land in the project). Unscoped triggers keep the headless path.
+    // For a person's project-scoped trigger, materialize the run's chat
+    // conversation up front and execute against it, so the file tools resolve
+    // the project scope (results land in the project). A conversation belongs
+    // to a person, so a service account's run, like an unscoped trigger's,
+    // takes the headless path: its file tools name the project (`project_id`),
+    // and whoever opens the run later gets the transcript as their own chat.
     let conversationId: string | undefined;
-    if (trigger.projectId) {
+    if (trigger.projectId && principal.kind === "user") {
       const conversation = await createAndLinkRunConversation({
         run,
         trigger,

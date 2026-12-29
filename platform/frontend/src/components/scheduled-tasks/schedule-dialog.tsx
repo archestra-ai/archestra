@@ -1,6 +1,9 @@
 "use client";
 
 import { type ReactNode, useRef, useState } from "react";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
+import { AdvancedSection } from "@/components/advanced-section";
+import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { AgentSelector } from "@/components/agent-selector";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
@@ -15,6 +18,11 @@ import {
   useCreateScheduleTrigger,
   useUpdateScheduleTrigger,
 } from "@/lib/schedule-trigger.query";
+import {
+  RunAsField,
+  RunAsSummary,
+  scheduleServiceAccountId,
+} from "./run-as-field";
 import { ScheduleTriggerPicker } from "./schedule-trigger-picker";
 import {
   DEFAULT_FORM_STATE,
@@ -52,7 +60,7 @@ export function ScheduleDialog({
   submitLabel?: string;
   initialValues?: ScheduleDialogDefaults;
   fixedAgent?: { id: string; name: string };
-  /** Caller-owned project selection; omitted in an existing project. */
+  /** Caller-owned project selection, shown under Advanced; omitted in an existing project. */
   projectField?: ReactNode;
   /** Resolves or creates the destination only when the form is submitted. */
   resolveProjectId?: () => Promise<string>;
@@ -67,6 +75,11 @@ export function ScheduleDialog({
   const updateSchedule = useUpdateScheduleTrigger();
   // New schedules start active; only an edit can pause or resume one.
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
+  // Who a new schedule runs as; an existing one keeps its actor.
+  const [serviceAccountId, setServiceAccountId] = useState<string | null>(null);
+  const actingServiceAccountId = schedule
+    ? scheduleServiceAccountId(schedule.actorUserId)
+    : null;
   const [form, setForm] = useState<ScheduleTriggerFormState>(() =>
     schedule
       ? {
@@ -83,6 +96,11 @@ export function ScheduleDialog({
             fixedAgent?.id ?? defaultAgentId ?? initialValues?.agentId ?? "",
         },
   );
+
+  const [labels, setLabels] = useState<ProfileLabel[]>(
+    () => schedule?.labels?.map(({ key, value }) => ({ key, value })) ?? [],
+  );
+  const labelsRef = useRef<ProfileLabelsRef>(null);
 
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +137,7 @@ export function ScheduleDialog({
         messageTemplate: form.messageTemplate.trim(),
         cronExpression: form.cronExpression.trim(),
         timezone: form.timezone.trim(),
+        labels: labelsRef.current?.saveUnsavedLabel() ?? labels,
         ...agentFields,
       };
       let result: ScheduleTrigger | null;
@@ -136,6 +155,7 @@ export function ScheduleDialog({
         result = await createSchedule.mutateAsync({
           ...fields,
           projectId: targetProjectId,
+          ...(serviceAccountId ? { serviceAccountId } : {}),
         });
       }
       if (!result)
@@ -228,6 +248,18 @@ export function ScheduleDialog({
         </div>
       )}
 
+      {actingServiceAccountId ? (
+        <RunAsSummary serviceAccountId={actingServiceAccountId} />
+      ) : (
+        !isEditing && (
+          <RunAsField
+            value={serviceAccountId}
+            onValueChange={setServiceAccountId}
+            open={open}
+          />
+        )
+      )}
+
       <div className="space-y-2">
         <Label htmlFor="schedule-prompt">
           Task prompt <RequiredMark />
@@ -278,7 +310,17 @@ export function ScheduleDialog({
           />
         </div>
       )}
-      {projectField}
+      {/* One Advanced holds the caller's project choice and the labels. */}
+      <AdvancedSection keepMounted defaultOpen={labels.length > 0}>
+        <div className="space-y-4">
+          {projectField}
+          <AdvancedLabelsSection
+            ref={labelsRef}
+            labels={labels}
+            onLabelsChange={setLabels}
+          />
+        </div>
+      </AdvancedSection>
     </StandardFormDialog>
   );
 }

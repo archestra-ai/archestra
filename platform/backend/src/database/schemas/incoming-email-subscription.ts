@@ -13,7 +13,7 @@ const incomingEmailSubscriptionsTable = pgTable("incoming_email_subscription", {
   webhookUrl: varchar("webhook_url", { length: 1024 }).notNull(),
   /** Cryptographically secure client state for webhook validation */
   clientState: varchar("client_state", { length: 256 }).notNull(),
-  /** When the subscription expires (Graph subscriptions max 3 days) */
+  /** When the subscription expires (just under a day, then renewed) */
   expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
   createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "date" })

@@ -18,7 +18,11 @@ test("keeps the session title, status, and actions readable in narrow panels", a
     startedAt: new Date().toISOString(),
     endedAt: null,
     hardDeadlineAt: "2099-01-01T00:00:00Z",
-    agent: { id: "demo-agent", name: "Coding agent", icon: null },
+    agent: {
+      id: "demo-agent",
+      name: "Coding agent with an exceptionally long descriptive name that identifies its owning runtime",
+      icon: null,
+    },
     workspace: null,
   };
   const config = await (
@@ -46,17 +50,26 @@ test("keeps the session title, status, and actions readable in narrow panels", a
   const heading = page.getByRole("heading", { name: title });
   const running = page.getByText("Running", { exact: true });
   const attention = page.getByText("Waiting for input", { exact: true });
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const stopButton = page.getByRole("button", { name: "Stop", exact: true });
   const more = page.getByRole("button", { name: "More run actions" });
   for (const width of [320, 390, 768, 1280]) {
+    const mobile = width < 768;
     await page.setViewportSize({ width, height: 844 });
     await expect(heading).toBeVisible();
-    await expect(stop).toBeVisible();
+    await expect(more).toBeVisible();
+    if (mobile) {
+      await expect(stopButton).toHaveCount(0);
+    } else {
+      await expect(stopButton).toBeVisible();
+    }
     // Real browser geometry catches shrinking the title to a letter or
     // allowing the non-shrinking status to paint over adjacent controls.
     await expect(async () => {
       const boxes = [];
-      for (const element of [heading, running, attention, more, stop]) {
+      const elements = mobile
+        ? [heading, more]
+        : [heading, running, attention, more, stopButton];
+      for (const element of elements) {
         await expect(element).toBeVisible();
         const box = await element.boundingBox();
         if (!box) throw new Error("Session header element is not rendered");
@@ -81,8 +94,24 @@ test("keeps the session title, status, and actions readable in narrow panels", a
     await expect(
       page.getByRole("menuitem", { name: "Run history" }),
     ).toBeVisible();
-    await page.keyboard.press("Escape");
-    await stop.click();
+    const menuBox = await page.getByRole("menu").boundingBox();
+    if (!menuBox) throw new Error("Run actions menu is not rendered");
+    expect(menuBox.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(width);
+    if (mobile) {
+      await expect(running).toBeVisible();
+      await expect(
+        page
+          .getByRole("menu")
+          .getByText("The run is waiting for your response.", {
+            exact: true,
+          }),
+      ).toBeVisible();
+      await page.getByRole("menuitem", { name: "Stop", exact: true }).click();
+    } else {
+      await page.keyboard.press("Escape");
+      await stopButton.click();
+    }
     await expect(page.getByRole("dialog", { name: "Stop run?" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
@@ -122,24 +151,30 @@ test("keeps the session title, status, and actions readable in narrow panels", a
     },
   ]);
   await page.reload();
+  await expect(more).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await more.click();
   const resumed = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
       request.url().endsWith(`/api/agent-runs/${taskId}/continue`),
   );
-  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
   expect((await resumed).postDataJSON()).toEqual({});
-  await expect(page.getByRole("button", { name: "Resuming…" })).toBeDisabled();
+  await more.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Resuming…" }),
+  ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("heading", { name: "Live terminal" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByText("Opening the terminal")).toBeVisible();
 });
 
-test("keeps mobile liveness notices on one compact row without hiding deadlines", async ({
+test("keeps mobile liveness details and deadlines in the run actions menu", async ({
   page,
   mswControl,
   request,
@@ -195,17 +230,18 @@ test("keeps mobile liveness notices on one compact row without hiding deadlines"
       body: { ...run, ...overrides },
     });
     await page.goto(`/chat/runs/${taskId}`);
-    const notice = page.getByRole("status").filter({
-      hasText: /Hard stop|Deadline passed|Hard deadline unavailable/,
-    });
-    await expect(notice).toBeVisible();
-    const box = await notice.boundingBox();
-    if (!box) throw new Error("Liveness notice is not rendered");
-    expect(box.height).toBeLessThanOrEqual(36);
+    await page.getByRole("button", { name: "More run actions" }).click();
+    const menu = page.getByRole("menu");
+    const deadline = menu.getByText(
+      /Hard stop|Deadline passed|Hard deadline unavailable/,
+    );
+    await expect(deadline).toBeVisible();
+    const box = await deadline.boundingBox();
+    if (!box) throw new Error("Liveness deadline is not rendered");
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
     expect(
-      await notice.evaluate(
+      await deadline.evaluate(
         (element) => element.scrollWidth <= element.clientWidth,
       ),
     ).toBe(true);

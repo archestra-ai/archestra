@@ -19,7 +19,9 @@ import {
   hitlRulingFromLabels,
   peekHitlDecision,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
   resolveHitlInspectableAnswer,
+  runtimeWorkspaceOfReview,
   reviewSessionFromTrajectory,
   sealHitlClosure,
 } from "@/openappa/hitl-review";
@@ -29,6 +31,11 @@ import {
   authenticatedRuntimeSpender,
   parseWorkloadPrincipal,
 } from "@/services/agent-runtime/runtime-identity";
+import {
+  AskUserSchema,
+  hasDistinctLabels,
+  OrdinaryAskUserSchema,
+} from "./ask-user-schema";
 import { archestraMcpBranding } from "./branding";
 import {
   catchError,
@@ -62,32 +69,6 @@ const TodoWriteOutputSchema = z.object({
     .describe("How many todo items were written."),
 });
 
-const AskUserOptionSchema = z
-  .object({
-    label: z.string().min(1).max(200).describe("The option shown to the user."),
-    description: z
-      .string()
-      .max(500)
-      .optional()
-      .describe("Optional extra detail shown next to the option."),
-  })
-  .strict();
-
-// A plain string is the label alone; models often write options that way.
-const AskUserOptionsSchema = z
-  .array(
-    z.union([
-      AskUserOptionSchema,
-      z
-        .string()
-        .min(1)
-        .max(200)
-        .transform((label) => ({ label })),
-    ]),
-  )
-  .min(2)
-  .max(12);
-
 const AskUserOutputSchema = z.object({
   action: z
     .enum(["accept", "decline", "cancel"])
@@ -103,45 +84,6 @@ const AskUserOutputSchema = z.object({
     .boolean()
     .optional()
     .describe("True when the question expired without an answer."),
-});
-
-const AskUserSchema = z.object({
-  question: z
-    .string()
-    .min(1)
-    .max(2000)
-    .describe(
-      "The question shown above the options, as plain text. Put links and commands in your reply text.",
-    ),
-  header: z
-    .string()
-    .trim()
-    .min(1)
-    .max(30)
-    .optional()
-    .describe(
-      "A very short label shown as the question's tab, e.g. 'Visibility'.",
-    ),
-  options: AskUserOptionsSchema.optional().describe(
-    "The options the user can pick, each a label string or an object with a label and description. Labels must be unique. Required for an ordinary question. With remedy_offer_ids, the platform shows its own fixed choices and ignores these.",
-  ),
-  allowMultiple: z
-    .boolean()
-    .optional()
-    .describe(
-      "When true, the user may select more than one option. Defaults to false (exactly one).",
-    ),
-  remedy_offer_ids: z
-    .array(z.string().min(1).max(128))
-    .max(12)
-    .optional()
-    .describe(
-      "Exact offer IDs from the blocked ruling that this question asks the user to decide: a review execute_remedy_plan requires, or a plan that would prevent what the user asked for. Say in the question what it would prevent. Omit for ordinary questions.",
-    ),
-});
-
-const OrdinaryAskUserSchema = AskUserSchema.extend({
-  options: AskUserOptionsSchema,
 });
 
 const AskUserExecutionSchema = AskUserSchema.extend({
@@ -219,6 +161,8 @@ const registry = defineArchestraTools([
       const review = remedyReviewScope(args, context);
       const liveOffers = review?.ids ?? [];
       const session = review?.session;
+      if (session && (await runtimeWorkspaceOfReview(session)))
+        return errorResult(RUNTIME_REVIEW_PENDING_MESSAGE);
       const hitlArgs = session
         ? await getHitlAskUserArguments({
             session,
@@ -262,7 +206,7 @@ const registry = defineArchestraTools([
       // route the offer to ask_user, but it cannot soften or replace the review.
       const effectiveArgs = inspectable?.card ?? promptArgs;
       const labels = effectiveArgs.options.map((option) => option.label);
-      if (new Set(labels).size !== labels.length) {
+      if (!hasDistinctLabels(effectiveArgs.options)) {
         return errorResult("Give each option a different label.");
       }
       // A guardrail review is a decision, so only ordinary questions take text.

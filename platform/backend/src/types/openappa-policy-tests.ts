@@ -1,3 +1,4 @@
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { openappaPolicyTestRunsTable } from "@/database/schemas/openappa-policy-tests";
@@ -27,7 +28,10 @@ export const PolicyTestFileSchema = z.strictObject({
 });
 export const PolicyTestFilesSchema = z
   .array(PolicyTestFileSchema)
-  .max(32)
+  .max(
+    OPENAPPA_VALIDATIONS_MAX,
+    `Save at most ${OPENAPPA_VALIDATIONS_MAX} validation files`,
+  )
   .refine(
     (files) => new Set(files.map((file) => file.path)).size === files.length,
     "Validation file paths must be unique",

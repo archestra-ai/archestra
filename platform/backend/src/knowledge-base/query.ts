@@ -456,6 +456,7 @@ export class QueryService {
             apiKey: embeddingConfig.apiKey,
             baseUrl: embeddingConfig.baseUrl,
             azureIdentity: embeddingConfig.azureIdentity,
+            vertexAiSettings: embeddingConfig.vertexAiSettings,
             dimensions: embeddingConfig.dimensions,
             provider: embeddingConfig.provider,
             purpose: "search_query",

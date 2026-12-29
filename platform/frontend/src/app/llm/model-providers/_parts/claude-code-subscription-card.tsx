@@ -95,7 +95,7 @@ export function ClaudeCodeSubscriptionCard({
         notice={
           account.isError || expired ? undefined : (
             <InlineNotice variant="warning" size="sm" plain role="note">
-              <Info className="mt-0.5" aria-hidden="true" />
+              <Info aria-hidden="true" />
               <InlineNoticeText>
                 This subscription works only with Claude Code agent runtimes.
               </InlineNoticeText>

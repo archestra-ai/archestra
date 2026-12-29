@@ -16,6 +16,68 @@ import { describe, expect, test } from "@/test";
 import { ResourcePermissions } from "./resource-permissions";
 
 describe("resource permissions", () => {
+  test("a service account manages the sharing of a project it owns, granted or not, until disabled", async ({
+    makeOrganization,
+    makeServiceAccount,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const owner = await makeServiceAccount(org.id);
+    const other = await makeServiceAccount(org.id);
+    const reader = await makeUser();
+    await makeMember(reader.id, org.id, { role: "member" });
+    const [project] = await db
+      .insert(schema.projectsTable)
+      .values({
+        organizationId: org.id,
+        ownerServiceAccountId: owner.id,
+        name: "made-by-terraform",
+        slug: "made-by-terraform",
+      })
+      .returning();
+    const key = {
+      organizationId: org.id,
+      resource: "project" as const,
+      scope: project.id,
+    };
+    // Terraform declares the sharing, which replaces the creator's grant.
+    await ResourcePermissionPolicyModel.replace({
+      ...key,
+      revision: 0,
+      grants: [{ subject: { type: "role", id: "admin" }, actions: ["read"] }],
+    });
+    const asOwner = { ...key, userId: `service-account:${owner.id}` };
+
+    const policy = await ResourcePermissions.getPolicy(asOwner);
+    await ResourcePermissions.updatePolicy({
+      ...asOwner,
+      revision: policy.revision,
+      grants: [
+        { subject: { type: "role", id: "admin" }, actions: ["read"] },
+        { subject: { type: "user", id: reader.id }, actions: ["read"] },
+      ],
+    });
+    expect(
+      (await ResourcePermissionPolicyModel.find(key))?.grants,
+    ).toHaveLength(2);
+
+    await expect(
+      ResourcePermissions.getPolicy({
+        ...key,
+        userId: `service-account:${other.id}`,
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    await db
+      .update(schema.serviceAccountsTable)
+      .set({ disabled: true })
+      .where(eq(schema.serviceAccountsTable.id, owner.id));
+    await expect(ResourcePermissions.getPolicy(asOwner)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
+
   test("a request's shared lookups read only the resources asked for, each set once", async ({
     makeOrganization,
     makeUser,
@@ -634,7 +696,7 @@ describe("resource permissions", () => {
     }
   });
 
-  test("OAuth clients can be granted access on knowledge bases, connectors, and files, and are rejected elsewhere or when disabled", async ({
+  test("OAuth clients can be granted access on agents, knowledge bases, connectors, and files, and are rejected elsewhere or when disabled", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -653,6 +715,7 @@ describe("resource permissions", () => {
     const subject = { type: "oauthClient" as const, id: oauthClient.id };
 
     for (const resource of [
+      "agent",
       "knowledgeBase",
       "knowledgeConnector",
       "knowledgeFile",
@@ -679,21 +742,21 @@ describe("resource permissions", () => {
     await expect(
       ResourcePermissions.validateRecipients({
         organizationId: org.id,
-        resource: "agent",
+        resource: "mcpGateway",
         grants: [{ subject, actions: ["read", "use"] }],
       }),
     ).rejects.toThrow(
-      "OAuth clients can only be granted access to knowledge bases, connectors, and files",
+      "OAuth clients can only be granted access to agents, knowledge bases, connectors, and files",
     );
 
-    const agentRecipients = await ResourcePermissions.searchInitialSubjects({
+    const gatewayRecipients = await ResourcePermissions.searchInitialSubjects({
       organizationId: org.id,
       userId: admin.id,
-      resource: "agent",
+      resource: "mcpGateway",
       query: "Knowledge search",
     });
     expect(
-      agentRecipients.some(
+      gatewayRecipients.some(
         (recipient) => recipient.subject.type === "oauthClient",
       ),
     ).toBe(false);

@@ -4,6 +4,7 @@ import {
   getDbResourceExhaustionErrorCode,
   getNonDatabaseConnectionTarget,
   isDbStatementTimeoutError,
+  isDbUnstorableTextError,
 } from "@/database/retry";
 import { extractVaultErrorMessage } from "@/secrets-manager/utils";
 import {
@@ -75,6 +76,11 @@ export function classifyErrorForTracking(
       tags: { error_type: "db_transient", db_error_code: transientDbErrorCode },
     };
   }
+
+  // Text with a NUL character, which PostgreSQL cannot store, came with the
+  // request. The error handler answers 400 whichever route it reached, so it
+  // is a client error like the 4xx ones below, which carry their status.
+  if (isDbUnstorableTextError(error)) return { report: false };
 
   // Statement timeouts (PostgreSQL canceling a query that exceeded
   // statement_timeout) happen under database load or against a slow query
@@ -251,13 +257,19 @@ function isNonActionableError(error: unknown): boolean {
   if (error instanceof ApiError) {
     // 4xx client errors (not found, validation, upstream client errors).
     if (error.statusCode >= 400 && error.statusCode < 500) return true;
+    // A route answering that it deliberately does not support the request.
+    if (error.statusCode === 501) return true;
     // Relayed upstream provider failures (marked at the LLM proxy's error
     // boundary): the provider's own 5xx, not a crash of ours.
     if (error.upstream) return true;
     // Handled transient upstream conditions.
     if (
       error.internalCode === ArchestraInternalErrorCode.UpstreamEmptyResponse ||
-      error.internalCode === ArchestraInternalErrorCode.ProviderOverloaded
+      error.internalCode === ArchestraInternalErrorCode.ProviderOverloaded ||
+      // The provider account is out of credit: a 4xx from the provider, a 503
+      // from a model pool whose members all are.
+      error.internalCode ===
+        ArchestraInternalErrorCode.ProviderInsufficientBalance
     ) {
       return true;
     }

@@ -4,8 +4,18 @@ import {
 } from "@archestra/shared";
 import { vi } from "vitest";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
-import { AgentModel, OrganizationModel } from "@/models";
+import { enterpriseTier } from "@/enterprise-tier";
+import {
+  AgentModel,
+  CredentialDefinitionLabelModel,
+  OrganizationModel,
+  RuntimeCredentialDefinitionModel,
+  ScheduleTriggerLabelModel,
+  ScheduleTriggerModel,
+} from "@/models";
+import { OrganizationRoleLabelModel } from "@/models/entity-labels";
 import ServiceAccountModel from "@/models/service-account";
+import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
@@ -13,7 +23,9 @@ import { type ArchestraContext, executeArchestraTool } from ".";
 vi.mock("@/observability");
 
 const LOCK = { key: "managed-by", value: "terraform" };
-const EDIT_AGENT = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}edit_agent`;
+const tool = (shortName: string) =>
+  `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}${shortName}`;
+const EDIT_AGENT = tool("edit_agent");
 
 describe("built-in tools and the IaC-managed label", () => {
   test("a model acting for a person cannot edit a managed agent; a service account's token can", async ({
@@ -73,5 +85,86 @@ describe("built-in tools and the IaC-managed label", () => {
     );
     expect(allowed.isError, JSON.stringify(allowed.content)).toBe(false);
     expect((await AgentModel.findById(agent.id))?.name).toBe("From code");
+  });
+
+  test("a model acting for a person cannot change a managed credential, role or schedule", async ({
+    makeAgent,
+    makeCustomRole,
+    makeMember,
+    makeOrganization,
+    makeScheduleTrigger,
+    makeUser,
+  }) => {
+    enterpriseTier.setUserCountForTesting(0);
+    const organization = await makeOrganization();
+    const organizationId = organization.id;
+    await OrganizationModel.patch(organizationId, { iacManagedLabel: LOCK });
+    const user = await makeUser();
+    await makeMember(user.id, organizationId, { role: "admin" });
+    const agent = await makeAgent({ agentType: "agent", organizationId });
+    const forPerson: ArchestraContext = {
+      agent: { id: agent.id, name: agent.name },
+      userId: user.id,
+      organizationId,
+    };
+    const expectRefused = async (
+      shortName: string,
+      args: Record<string, unknown>,
+    ) => {
+      const result = await executeArchestraTool(
+        tool(shortName),
+        args,
+        forPerson,
+      );
+      expect(result.isError, JSON.stringify(result.content)).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("managed as code");
+    };
+
+    const credential = await createRuntimeCredentialDefinition({
+      organizationId,
+      userId: user.id,
+      definition: {
+        key: "deploy-token",
+        name: "Deploy token",
+        description: "",
+        icon: null,
+        allowPersonal: false,
+        allowOrganization: true,
+      },
+    });
+    await CredentialDefinitionLabelModel.syncLabels(credential.id, [LOCK]);
+    await expectRefused("update_runtime_credential", {
+      key: "deploy-token",
+      changes: { name: "Edited in chat" },
+    });
+    await expectRefused("delete_runtime_credential", { key: "deploy-token" });
+    expect(
+      await RuntimeCredentialDefinitionModel.findById({
+        id: credential.id,
+        organizationId,
+      }),
+    ).toMatchObject({ name: "Deploy token" });
+
+    const role = await makeCustomRole(organizationId);
+    await OrganizationRoleLabelModel.syncLabels(role.id, [LOCK]);
+    await expectRefused("update_role", { id: role.id, name: "Edited" });
+    await expectRefused("delete_role", { id: role.id });
+
+    const trigger = await makeScheduleTrigger({
+      organizationId,
+      agentId: agent.id,
+      actorUserId: user.id,
+    });
+    await ScheduleTriggerLabelModel.syncLabels(trigger.id, [LOCK]);
+    await expectRefused("update_schedule_trigger", {
+      schedule_trigger_id: trigger.id,
+      name: "Edited",
+    });
+    await expectRefused("delete_schedule_trigger", {
+      schedule_trigger_id: trigger.id,
+    });
+    expect(await ScheduleTriggerModel.findById(trigger.id)).toMatchObject({
+      name: trigger.name,
+    });
   });
 });

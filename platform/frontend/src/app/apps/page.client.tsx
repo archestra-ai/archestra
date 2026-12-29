@@ -11,6 +11,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import {
   LabelFilterBadges,
   LabelKeyRowBase,
@@ -23,7 +24,6 @@ import { AppSettingsDialog } from "@/components/mcp-app/app-settings-dialog";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { EmptyTableSection } from "@/components/table-section-heading";

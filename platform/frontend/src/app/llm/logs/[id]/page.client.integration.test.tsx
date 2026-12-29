@@ -1224,8 +1224,9 @@ it("says which handed-off run's records failed to load, and retries them", async
   );
   await renderPage();
 
-  const notice = (await screen.findByText("Agent Runtime records didn't load"))
-    .parentElement as HTMLElement;
+  const notice = (
+    await screen.findByText("Agent Runtime records didn't load")
+  ).closest('[data-slot="inline-notice"]') as HTMLElement;
   expect(notice).toHaveTextContent("Docs Writer");
   runtimeFails = false;
   fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));

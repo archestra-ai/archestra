@@ -251,10 +251,14 @@ export function handleServerError(
       error: {
         message,
         type: "api_service_unavailable_error",
-        // Lets the frontend leave the operator's full disk out of its error
-        // reporting, as the backend does.
+        // Lets the frontend leave these out of its error reporting. A full
+        // disk is the operator's; exhausted connections the backend reports
+        // itself, once for the whole incident.
         ...(resourceExhaustionCode === "disk_full" && {
           internal_code: "database_storage_full",
+        }),
+        ...(resourceExhaustionCode === "too_many_connections" && {
+          internal_code: "database_connection_limit",
         }),
       },
     });

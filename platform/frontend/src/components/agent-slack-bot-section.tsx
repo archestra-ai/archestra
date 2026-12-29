@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { AgentChannelAccessNote } from "@/components/agent-channel-access-note";
 import { AgentIcon } from "@/components/agent-icon";
+import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import { SettingsSection } from "@/components/settings-section";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
@@ -87,8 +88,11 @@ function SlackBotSectionBody({
               <AgentIcon icon={agentIcon} size={24} />
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate font-mono text-sm font-medium">
-                @{handle}
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-mono text-sm font-medium">
+                  @{handle}
+                </span>
+                <LabelTags labels={bot.labels} />
               </span>
               <span className="text-xs">
                 <BotStatusLine bot={bot} />

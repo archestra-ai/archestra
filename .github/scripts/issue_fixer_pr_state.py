@@ -39,7 +39,7 @@ import urllib.request
 # (archestra-ai/infra, archestra/agents.tf, local.issue_triage).
 REPOSITORIES = ["archestra-ai/archestra", "archestra-ai/OpenAPPA"]
 # The GitHub App whose installation token Issue Fixer pushes and opens with.
-AUTHOR = "archestra-lobster-env[bot]"
+AUTHOR = "archestra-coding-agents[bot]"
 BRANCH = re.compile(r"automation/issue-fixer/[1-9][0-9]{0,8}")
 THREAD = re.compile(r"<!-- thread: ([0-9]{10}\.[0-9]{6}) -->")
 CHANNEL = re.compile(r"[CG][A-Z0-9]{8,}")

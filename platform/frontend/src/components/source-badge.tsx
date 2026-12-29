@@ -9,15 +9,16 @@ import {
   LayoutGrid,
   Mail,
   Minimize2,
-  MoonStar,
   Route,
   ShieldCheck,
   Sparkles,
   Type,
+  Webhook,
   Wrench,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import Image from "@/components/image";
+import { NocturneIcon } from "@/components/nocturne-icon";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -133,6 +134,7 @@ function getSourceIcon({
     ),
     email: <Mail className="h-3 w-3 shrink-0" />,
     "schedule-trigger": <CalendarClock className="h-3 w-3 shrink-0" />,
+    "webhook-trigger": <Webhook className="h-3 w-3 shrink-0" />,
     "knowledge:embedding": <Database className="h-3 w-3 shrink-0" />,
     "knowledge:reranker": <Database className="h-3 w-3 shrink-0" />,
     "knowledge:query-expansion": <Database className="h-3 w-3 shrink-0" />,
@@ -141,8 +143,9 @@ function getSourceIcon({
     "app:llm_complete": <LayoutGrid className="h-3 w-3 shrink-0" />,
     "app:recording_enhancement": <Sparkles className="h-3 w-3 shrink-0" />,
     "tool_search_text:generation": <Sparkles className="h-3 w-3 shrink-0" />,
-    "dreamer:miner": <MoonStar className="h-3 w-3 shrink-0" />,
-    "dreamer:run": <MoonStar className="h-3 w-3 shrink-0" />,
+    "dreamer:miner": <NocturneIcon className="h-3 w-3 shrink-0" />,
+    "dreamer:run": <NocturneIcon className="h-3 w-3 shrink-0" />,
+    "dreamer:embed": <NocturneIcon className="h-3 w-3 shrink-0" />,
   };
 
   return sourceIcon[source];

@@ -15,7 +15,7 @@ const OutcomeKindSchema = z.enum([
 ]);
 type OutcomeKind = z.infer<typeof OutcomeKindSchema>;
 
-const RetryHintSchema = z.enum(["later", "after_repair"]);
+const RetryHintSchema = z.enum(["revise", "later", "after_repair"]);
 
 /**
  * Why the runtime refused an operation, in the typed fields its decision
@@ -239,6 +239,28 @@ export function refusalGuidance(action: RefusalAction): string {
 }
 
 /**
+ * What the host adds when the only thing missing is the person's own
+ * connection. They can repair that themselves, so it sends them there and not
+ * to an administrator. Null when anything else is missing too.
+ */
+export function ownConnectionGuidance(params: {
+  missingFact: z.infer<typeof MissingFactSchema> | undefined;
+  executed: boolean;
+}): string | null {
+  const unobtained = params.missingFact?.unobtained ?? [];
+  if (
+    unobtained.length === 0 ||
+    unobtained.some((item) => item.class !== "principal_credential_missing")
+  )
+    return null;
+  const connect =
+    "Tell the user to connect their own account to this MCP server in the MCP registry.";
+  return params.executed
+    ? `\n\n[appa] The call already ran, so its output is withheld. Do not make the call again: it would run again. ${connect}`
+    : `\n\n[appa] Stop. ${connect} The call can be made again once they have.`;
+}
+
+/**
  * What the host adds to output the runtime withheld from a call that already
  * ran: a check it could not finish says so, and never asks for the call
  * again, which would repeat what it did.
@@ -259,6 +281,9 @@ const DenyReceiptSchema = z.object({
 });
 
 const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
+  // The runtime's text names the arguments to change.
+  revise:
+    "\n\n[appa] The same call will fail again. Correct its arguments and make the changed call. If you do not know the right value, ask the user for it.",
   later:
     "\n\n[appa] Make the same call again later; the check may complete then. If it fails the same way again, stop and tell the user that Guardrails could not check this call.",
   after_repair:
@@ -266,6 +291,8 @@ const UNJUDGED_CALL_GUIDANCE: Record<RetryHint, string> = {
 };
 
 const UNJUDGED_OUTPUT_GUIDANCE: Record<RetryHint, string> = {
+  revise:
+    "\n\n[appa] The call already ran, but Guardrails could not check its output for these arguments, so the output is withheld. Do not make the call again: it would run again. Tell the user that Guardrails could not check this output.",
   later:
     "\n\n[appa] The call already ran, but Guardrails could not finish checking its output, so the output is withheld. Do not make the call again: it would run again. Tell the user that Guardrails could not check this output yet.",
   after_repair:

@@ -71,6 +71,27 @@ type AppTarget = (typeof APP_TARGETS)[number];
  */
 class ServedProgramService {
   /**
+   * A folder that replaces the configured one: the newest release on GitHub
+   * when the deployment follows it (latest-release.ts). Null: the
+   * configured folder.
+   */
+  private overrideDir: string | null = null;
+
+  /** Serves the files of `dir` from now on; null goes back to the configured folder. */
+  useDownloadDir(dir: string | null): void {
+    this.overrideDir = dir;
+  }
+
+  /** The configured folder: the release the image pins. */
+  configuredDir(): string {
+    return config.archestraCli.downloadDir;
+  }
+
+  private downloadDir(): string {
+    return this.overrideDir ?? this.configuredDir();
+  }
+
+  /**
    * The SHA-256 of each served file, by its path, size and time of change: a
    * file that is replaced gets a new entry, and the old one ages out. Holds
    * the promise, so requests that come together read the file once.
@@ -91,7 +112,7 @@ class ServedProgramService {
     if (!parsed) return null;
     const suffix = PROGRAM_SUFFIX_BY_SYSTEM[parsed.system];
     const file = path.join(
-      config.archestraCli.downloadDir,
+      this.downloadDir(),
       `archestra-${parsed.system}-${parsed.cpu}${suffix}`,
     );
     const stats = await stat(file).catch(() => null);
@@ -113,7 +134,7 @@ class ServedProgramService {
     const parsed = parseProgramTarget(target);
     if (!parsed || !isAppTarget(parsed)) return null;
     const file = path.join(
-      config.archestraCli.downloadDir,
+      this.downloadDir(),
       `${APP_FILE_PREFIX}${parsed}.dmg`,
     );
     const stats = await stat(file).catch(() => null);
@@ -169,28 +190,32 @@ class ServedProgramService {
   }
 
   /** The version of the served programs, or null with no valid manifest. */
-  async getVersion(): Promise<string | null> {
-    const text = await readFile(
-      path.join(config.archestraCli.downloadDir, MANIFEST_FILE),
-      "utf8",
-    ).catch(() => null);
-    if (text === null) return null;
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    const manifest = ManifestSchema.safeParse(json);
-    return manifest.success ? manifest.data.version : null;
+  getVersion(): Promise<string | null> {
+    return readManifestVersion(this.downloadDir());
   }
 }
 
 export const servedProgramService = new ServedProgramService();
 
+/** The version in `manifest.json` of a download folder, or null with no valid one. */
+export async function readManifestVersion(dir: string): Promise<string | null> {
+  const text = await readFile(path.join(dir, MANIFEST_FILE), "utf8").catch(
+    () => null,
+  );
+  if (text === null) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const manifest = ManifestSchema.safeParse(json);
+  return manifest.success ? manifest.data.version : null;
+}
+
 // === Internal helpers
 
-const MANIFEST_FILE = "manifest.json";
+export const MANIFEST_FILE = "manifest.json";
 
 // white-label-ok: the file names of the `archestra` program's macOS app, which keeps its name in every deployment
 const APP_FILE_PREFIX = "Archestra-";

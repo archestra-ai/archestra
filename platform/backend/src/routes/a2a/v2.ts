@@ -37,6 +37,7 @@ import {
   SUPPORTED_A2A_VERSION_LIST,
 } from "@/agents/a2a/a2a-protocol";
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
+import { requireOAuthApplicationRuntimeAccess } from "@/agents/a2a/oauth-runtime-access";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
 import { AgentModel, ModelModel } from "@/models";
@@ -1297,12 +1298,10 @@ class A2AV2Router {
   }): Promise<void> {
     const runtime = resolveAgentRuntime(params.agent);
     if (!runtime) return;
-    if (params.actor.oauthExecution) {
-      throw new A2AError(
-        A2AErrorKind.UnsupportedOperation,
-        "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-      );
-    }
+    await requireOAuthApplicationRuntimeAccess({
+      actor: params.actor,
+      agentId: params.agent.id,
+    });
     if (!params.detached || params.request.message.taskId) return;
 
     try {

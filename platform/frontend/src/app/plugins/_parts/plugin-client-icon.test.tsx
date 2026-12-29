@@ -8,6 +8,7 @@ describe("PluginClientIcon", () => {
     ["claude-desktop", "Anthropic"],
     ["codex", "OpenAI"],
     ["cursor", "Cursor"],
+    ["antigravity", "Antigravity logo"],
   ])("draws a logo for %s", (clientType, alt) => {
     render(<PluginClientIcon clientType={clientType} />);
     expect(screen.getByRole("img", { name: alt })).toBeInTheDocument();

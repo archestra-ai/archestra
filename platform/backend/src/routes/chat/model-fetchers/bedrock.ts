@@ -374,9 +374,13 @@ const NON_CHAT_BEDROCK_MODEL_PATTERNS: RegExp[] = [
   /stable-image|stable-diffusion|sdxl|stability\./i, // Stability image models
   /titan-image|nova-canvas/i, // Amazon image generators
   /nova-reel|luma\./i, // video generators
+  // Speech-to-speech models answer only InvokeModelWithBidirectionalStream,
+  // and TwelveLabs video understanding only InvokeModel: Converse rejects both.
+  /sonic/i,
+  /twelvelabs\.pegasus/i,
 ];
 
-function isNonChatBedrockModel(
+export function isNonChatBedrockModel(
   id: string,
   underlyingModelName?: string | null,
 ): boolean {

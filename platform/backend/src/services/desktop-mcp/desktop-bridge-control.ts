@@ -203,7 +203,7 @@ export const desktopBridgeControlService = new DesktopBridgeControlService();
 // === Internal helpers
 
 /**
- * How long the user of the Devices page waits for the tunnel client. A device
+ * How long a user who controls an MCP server waits for the tunnel client. A device
  * that polls answers in less than a second.
  */
 const CONTROL_REQUEST_DEADLINE_MS = 15_000;

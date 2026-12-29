@@ -9,6 +9,7 @@ import {
   openappaHelperBridge,
 } from "@/openappa/helper-bridge";
 import { openappaEnabled } from "@/openappa/service";
+import { refreshOAuthToken } from "@/routes/oauth";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
 import { ApiError, constructResponseSchema } from "@/types";
 import { isLoopbackRequest } from "@/utils/network";
@@ -65,10 +66,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
+      const principal = request.headers["x-appa-principal"];
       const outcome = await openappaHelperBridge.consult({
         installId: request.params.installId,
         externalName: request.params.externalName,
         request: JSON.stringify(request.body),
+        ...(typeof principal === "string" ? { principal } : {}),
+        refreshGrant: refreshOAuthToken,
       });
       // The runtime records this header beside the consult, errors included.
       const diagnostics = diagnosticsOf(outcome);

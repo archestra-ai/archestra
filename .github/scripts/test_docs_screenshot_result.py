@@ -57,6 +57,10 @@ class ScreenshotResultTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("All docs screenshots captured", summary)
 
+    def test_missing_queue_decision_cannot_authorize_a_skip(self):
+        process, _ = self.gate("merge_group", "skipped", e2e_required="")
+        self.assertNotEqual(process.returncode, 0)
+
     def test_manual_validation_cannot_skip_or_fail(self):
         for result in ("skipped", "failure", "cancelled"):
             with self.subTest(result=result):

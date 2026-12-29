@@ -24,12 +24,8 @@ import { type DeploymentTarget, deploymentTarget } from "./deployment-target";
  * with a guard, the guard runs them itself via ARCHESTRA_GUARD_ACTION=disconnect.
  *
  * The cleanup removes the gateway, and the tools Guardrails offer for a
- * blocked step live there. So the Connect page puts a reference into the
- * prompt that points here (the link's `ref`), and Guardrails leave the
- * conversation that presents it unchecked, as they do the conversation that
- * runs a connect installer. This page never reads the reference: it is in the
- * conversation already. It tells the agent what to do when a step is blocked
- * anyway, which means the reference was missing or has expired.
+ * blocked step live there. So this page tells the agent what to do when a
+ * step is blocked: stop, and leave the rest to the user.
  *
  * `programApps`: the apps the deployment sets up with the `archestra` program.
  * For these, the program takes out a setup that it lists. A computer set up
@@ -45,7 +41,9 @@ export function disconnectDocument(
   const target = deploymentTarget(origin, params.get("base"));
   return (
     (client === "generic" ? genericInstructions(target) : null) ??
-    (client === "claude-desktop" ? claudeDesktopInstructions(target) : null) ??
+    (client === "claude-desktop"
+      ? claudeDesktopInstructions(target, programApps)
+      : null) ??
     (client ? focusedInstructions(target, client, programApps) : null) ??
     pickClientInstructions(origin)
   );
@@ -66,8 +64,7 @@ For any other app, read ${origin}/disconnect.md?client=generic.
 
 /**
  * The find → remove → verify flow every client shares. It has no step that
- * waits for the user: sending the prompt is their decision, and a pause
- * would also spend the few minutes the prompt's reference lasts.
+ * waits for the user: sending the prompt is their decision.
  */
 function instructions(params: {
   target: DeploymentTarget;
@@ -100,12 +97,9 @@ existing one). A cleanup command these steps name edits the files itself: make n
 for it. Remove only what step 1 found; do not restore older .archestra-backup files
 wholesale, since they would undo the user's later changes.
 
-Guardrails do not check this conversation when the prompt that started it came from
-the Disconnect dialog on ${origin}/connection less than ten minutes ago: its link
-carries a reference (ref=). If Guardrails block a step anyway, the reference is missing
-or has expired. Do not accept a plan for it, and never put a removed entry back to get
-an approval. Stop, and tell the user to copy a fresh prompt from that dialog into a new
-conversation, or to run the cleanup command the dialog shows in a terminal.
+If Guardrails block a step, do not accept a plan for it, and never put a removed entry
+back to get an approval. Stop, and tell the user which steps are left, so they can run
+them in a terminal themselves.
 Remove the gateway's MCP entry last.
 
 ${params.remove}
@@ -118,9 +112,8 @@ ${
   params.report ??
   `Report what was removed, the files you changed with their backups, and anything left
 for the user to do by hand.
-End by telling the user this only cleaned up this computer, and that the last step is
-to go back to ${origin}/connection and press Revoke access in the Disconnect dialog,
-so the deployment stops accepting this client.`
+End by telling the user this only cleaned up this computer: the client's sign-in to
+${origin} ends when it expires.`
 }
 
 Never ask the user to paste passwords, session cookies, tokens or provider keys into
@@ -263,7 +256,10 @@ function focusedInstructions(
     });
   const guard = startupGuardStem(client);
   if (!details || !guard) {
-    return client === "cursor" ? cursorInstructions(target) : null;
+    if (client === "cursor") return cursorInstructions(target);
+    return client === "antigravity"
+      ? antigravityInstructions(target, programApps)
+      : null;
   }
   const label = INSTALLER_CLIENT_LABELS[client];
   const withOrigin = (text: string) =>
@@ -327,6 +323,9 @@ function programSteps(params: {
   const { client } = params;
   // The receipt names the address the program connected to: this origin.
   const { origin } = params.target;
+  const setup = GUARD_CLIENTS[client]
+    ? "the setup and its\nstartup check"
+    : "the setup";
   return {
     inventory: `- The archestra program: run archestra disconnect --list --json. It changes nothing.
   When it lists ${client} with its deployment at ${origin}, the program removes that
@@ -337,8 +336,7 @@ function programSteps(params: {
     remove: `### If the archestra program lists it
 
 Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
-PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
-startup check from this computer, and revokes this computer's setup on ${origin}. The
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes ${setup} from this computer, and revokes this computer's setup on ${origin}. The
 user's other computers stay connected. A setup of an earlier version left nothing to revoke
 it with: the program removes it from this computer and says that ${origin} still lists it.
 Pass that on in your report. It keeps a value that the user changed after the
@@ -355,7 +353,7 @@ the program does not list.`,
  * for anything but Cursor's own settings.
  */
 function cursorInstructions(target: DeploymentTarget): string {
-  const { base, host, origin } = target;
+  const { base, host } = target;
   return instructions({
     target,
     label: INSTALLER_CLIENT_LABELS.cursor,
@@ -424,31 +422,139 @@ If it prints "Could not disconnect", do that part by hand below, then run it aga
     finish:
       "While the helper's copy waits for Cursor to close, ~/.cursor/archestra/ still holds disconnect.cjs and a file named finishing: that is expected, so leave both.",
     report: `Keep the report short. First say what was removed, one line per part.
-Then say what is left for the user. It is these two steps, in these words, and nothing else:
+Then say what is left for the user. It is this one step, in these words, and nothing else:
 1. Quit and reopen Cursor.
-2. Open ${origin}/connection and press Revoke access in the Disconnect dialog.
 Do not ask the user to check a settings page, their rules or their plugins, and do not
-explain the steps. Add a third step only for something these instructions could not do:
+explain the step. Add a second step only for something these instructions could not do:
 a line the helper printed with "Could not disconnect", a command it printed to run, or a
 setting the by-hand steps ask the user to change.`,
   });
 }
 
-function claudeDesktopInstructions(target: DeploymentTarget): string {
+/**
+ * Antigravity is set up only by the `archestra` program, so the program
+ * removes it. The steps by hand are for a computer that no longer has the
+ * program, or has lost its record of the setup.
+ */
+function antigravityInstructions(
+  target: DeploymentTarget,
+  programApps: ReadonlySet<InstallerClientId>,
+): string {
+  const { origin, host } = target;
+  const program = programApps.has("antigravity")
+    ? programSteps({ target, client: "antigravity" })
+    : null;
+  return instructions({
+    target,
+    label: INSTALLER_CLIENT_LABELS.antigravity,
+    inventory: `${program ? `${program.inventory}\n` : ""}Paths start at the user's home folder. The Antigravity app, its IDE and its CLI (agy) share them.
+- MCP server in ~/.gemini/config/mcp_config.json: the entry in mcpServers whose args have
+  mcp-gateway and ${origin}. Its key is the gateway's name, SERVER_NAME below.
+- Allow rules in ~/.gemini/antigravity-cli/settings.json: the entries of permissions.allow
+  that start with mcp(SERVER_NAME/.
+- Skills and plugins: folders in ~/.gemini/config/plugins/ that the program made. The files
+  ~/.archestra/connect/antigravity/*.json name each such folder and the files in it.
+
+Not part of this connection: ~/.gemini also holds the settings of Gemini CLI, and the
+user's own MCP servers, plugins and skills. Leave them as they are.`,
+    remove: `${program ? `${program.remove}\n\n` : ""}### Otherwise, by hand
+
+- Remove the allow rules and the MCP server found above, and keep the user's own entries.
+- In each such folder, delete only the files that the program's file names. Delete the
+  folder if it is then empty, and that file of the program last. If no file of the program
+  names a folder, do not delete it: tell the user its path and that it may hold skills
+  from ${host}.
+- Delete the address that the program fetched them from, which holds a credential: the
+  *.link files beside those *.json files, or, with none there, the "ai.archestra.cli"
+  entries of the system's credential store whose account starts with "antigravity-skills".
+  Do not print them.`,
+    finish:
+      "Tell the user to quit Antigravity and open it again, and to remove any allow rule for the gateway that they added in the app under Settings, then Permissions.",
+  });
+}
+
+function claudeDesktopInstructions(
+  target: DeploymentTarget,
+  programApps: ReadonlySet<InstallerClientId>,
+): string {
+  // The agent that reads this runs in Claude Desktop, and the program closes
+  // Desktop before it changes anything: a command that the agent starts
+  // can end with the app, with nothing removed. So the agent only looks
+  // (the list changes nothing), and the command is the user's to run.
+  const program = programApps.has("claude-desktop")
+    ? {
+        inventory: programSteps({ target, client: "claude-desktop" }).inventory,
+        remove: `### If the archestra program lists it
+
+Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
+changes anything, and a command that you start can end with the app. Ask the user to
+finish active tasks, and then to run this in a terminal outside Claude Desktop (Terminal
+on macOS):
+
+archestra disconnect claude-desktop
+
+(~/.archestra/bin/archestra when archestra is not on PATH). Tell them what it does. It asks
+nothing, opens no browser and needs no sign-in. It removes the setup from this computer,
+revokes this computer's setup on ${target.origin}, and opens Claude Desktop again. Their
+other computers stay connected. It keeps their sign-in to their Claude subscription on
+this computer for a later connect; with --forget at its end, it removes that too.
+
+The command removes what the program set up. An installer of before may have left more,
+which the program does not know. Look for it now, while the setup still names the
+gateway, and change nothing. SERVER_NAME is the name of the gateway at ${target.host}: in
+the profile's managedMcpServers, or the key of its mcpServers entry (step 1 names both
+files). Leave out what names another host: it is another setup, and stays.
+- Allow rules: the rules under SERVER_NAME in claude-appa-permissions.json. Skip them when
+  Claude Code on this computer uses that gateway too (claude mcp list names it): they
+  are also its rules.
+- The Cowork plugin archestra-appa-permissions.
+- An installer's profile: a setup's profile, as step 1 tells them, whose
+  inferenceCredentialKind is not helper-script. With helper-script it is the program's
+  own, which the command removes. Never print a key from that file. Note whether
+  appliedId in _meta.json is its id.
+- An installer's copy of a setup's profile, as step 1 tells them. It needs only the step
+  that deletes it.
+
+If you found any, the user removes it after the command: Claude Desktop must be closed
+for that, and you run in it. Give them the steps for what you found and nothing else,
+taken from the steps by hand below, with the full paths, SERVER_NAME and the rules of
+this computer: quit Claude Desktop, do them, and open it again. The steps for the profile
+and its entry in _meta.json hold only if that profile file is still there after the
+command. Tell the user so. Give the step for deploymentMode only when appliedId was the
+id of an installer's profile, and under the same condition: otherwise that mode is their
+own.
+
+That is all you do now: end your report with the command, and those steps if any, and do
+not go on to step 3. The rest of this step is for a setup that the program does not list.`,
+      }
+    : null;
   return instructions({
     target,
     label: INSTALLER_CLIENT_LABELS["claude-desktop"],
     inventory: `This runs on the user's host computer. Cowork's code-execution terminal is a VM or
 cloud sandbox, so do not change anything there. If you have no permitted host-terminal
 access, give the user these steps instead.
-
+${program ? `\n${program.inventory}\n` : ""}
 Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 %LOCALAPPDATA%\\Claude-3p on Windows, \${XDG_CONFIG_HOME:-~/.config}/Claude-3p on Linux.
-- configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json: the profile the setup installed. It
-  carries the gateway, the shared marketplace and the proxy settings for ${target.host}.
-- configLibrary/_meta.json: its entry, and appliedId when that profile is active.
+- configLibrary/<id>.json: the profile the setup installed, with the gateway, the shared
+  marketplace and the proxy settings. A file is a setup's profile when both hold:
+  - Its id is ${CLAUDE_DESKTOP_PROFILE_ID}, or one that the first
+    installers made: the third group of the id starts with 5. A profile with any other
+    id is the user's own, whatever it names, and stays.
+  - It has an address at ${target.host} in inferenceGatewayBaseUrl, managedMcpServers or
+    allowedPluginMarketplaces. Setups of other deployments use the same id. If it names
+    only other hosts, the deployment can have its LLM proxy or gateway there: tell the user
+    the hosts, and count the file only if they say it is this deployment.
+- configLibrary/<id>.json.before-archestra: an installer's copy of a profile. It can hold a
+  key. Judge each copy by what is in it, by the same two rules.
+- configLibrary/_meta.json: the entry of a setup's profile, and appliedId when it is active.
 - claude_desktop_config.json: deploymentMode, which the setup set. Files ending in
   .before-archestra hold the state from before the first setup.
+- claude_desktop_config.json of Desktop's own folder (the same place with Claude in
+  place of Claude-3p; %APPDATA%\\Claude on Windows): under mcpServers, the entry whose
+  command ends in archestra and whose args start with mcp-gateway. A setup made with
+  the LLM proxy off added it, with the archestra program.
 - ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json) and
   ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json): permissions.allow rules
@@ -456,12 +562,22 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - local-agent-mode-sessions/*/*/cowork_plugins/marketplaces/local-desktop-app-uploads/archestra-appa-permissions:
   local Cowork plugin auto-allowing internal guardrails tools, registered in
   cowork_plugins/installed_plugins.json and cowork_settings.json.`,
-    remove: `- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
-- Delete configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json.
-- In configLibrary/_meta.json, remove the entry with that id, and remove appliedId if it is that id.
-- In claude_desktop_config.json, set deploymentMode to its value in
-  claude_desktop_config.json.before-archestra, or remove the key if the backup has none
-  or does not exist.
+    remove: `${program ? `${program.remove}\n\n### Otherwise, by hand\n\n` : ""}- Ask the user to finish active tasks and quit Claude Desktop. Do not force it to close.
+- Delete the setup's profiles in configLibrary, and the copies, that step 1 found. Leave
+  every other file there.
+- In configLibrary/_meta.json, remove the entry of each profile you deleted, and remove
+  appliedId if it is the id of one. A copy alone changes nothing here. If there is no file
+  configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json, a run before this one can have
+  stopped halfway: remove the entry and appliedId with that id too.
+- Only if you removed appliedId: remove deploymentMode from claude_desktop_config.json when
+  it is 3p. That mode needs a profile. When appliedId in
+  configLibrary/_meta.json.before-archestra is a profile of the user's own that still has
+  its file and its entry in _meta.json, do not put it back yourself. End your report with
+  its name and with steps that the user can do without you: to use that third-party profile,
+  quit Claude Desktop, set appliedId to that id in _meta.json and deploymentMode to 3p in
+  claude_desktop_config.json (give both full paths), and open it again.
+- In claude_desktop_config.json of Desktop's own folder, remove that mcpServers entry,
+  if it is there. Leave every other entry.
 - Read the SERVER_NAME entry from ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json), remove only those recorded
   rules from permissions.allow in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json),

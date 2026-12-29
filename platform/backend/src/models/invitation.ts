@@ -117,6 +117,8 @@ class InvitationModel {
       if (!existingMember) {
         await MemberModel.create(user.id, organizationId, role);
       }
+      // SSO provisioning may have created the member already, with its own role.
+      const memberRole = existingMember?.role ?? role;
 
       // Create personal token for the new member
       try {
@@ -167,10 +169,10 @@ class InvitationModel {
       });
 
       logger.info(
-        `✅ Invitation accepted: user ${user.email} added to organization ${organizationId} as ${role}`,
+        `✅ Invitation accepted: user ${user.email} added to organization ${organizationId} as ${memberRole}`,
       );
       logger.debug(
-        { invitationId, organizationId, role },
+        { invitationId, organizationId, role: memberRole },
         "InvitationModel.accept: completed successfully",
       );
     } catch (error) {

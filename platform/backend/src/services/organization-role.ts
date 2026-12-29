@@ -1,7 +1,8 @@
 import { PredefinedRoleNameSchema } from "@archestra/shared";
 import { z } from "zod";
+import { OrganizationRoleLabelModel } from "@/models/entity-labels";
 import OrganizationRoleModel from "@/models/organization-role";
-import { ApiError, type OrganizationRole } from "@/types";
+import { ApiError, type OrganizationRoleWithLabels } from "@/types";
 
 /**
  * Role reads, for the REST routes and the built-in tools alike. Writes are in
@@ -27,7 +28,7 @@ export async function listRoles(params: {
   offset: number;
   name?: string;
   customOnly?: boolean;
-}): Promise<{ data: OrganizationRole[]; total: number }> {
+}): Promise<{ data: OrganizationRoleWithLabels[]; total: number }> {
   const result = await OrganizationRoleModel.getAllPaginated({
     organizationId: params.caller.organizationId,
     limit: params.limit,
@@ -35,14 +36,23 @@ export async function listRoles(params: {
     name: params.name,
     customOnly: params.customOnly,
   });
-  return { data: result.data, total: result.total };
+  const labels = await OrganizationRoleLabelModel.getLabelsForMany(
+    result.data.filter((role) => !role.predefined).map((role) => role.id),
+  );
+  return {
+    data: result.data.map((role) => ({
+      ...role,
+      labels: labels.get(role.id) ?? [],
+    })),
+    total: result.total,
+  };
 }
 
 /** One role by built-in name or custom role ID, or 404. */
 export async function getRole(params: {
   organizationId: string;
   roleId: string;
-}): Promise<OrganizationRole> {
+}): Promise<OrganizationRoleWithLabels> {
   const role = await OrganizationRoleModel.getById(
     params.roleId,
     params.organizationId,
@@ -50,5 +60,10 @@ export async function getRole(params: {
   if (!role) {
     throw new ApiError(404, "Role not found");
   }
-  return role;
+  return {
+    ...role,
+    labels: role.predefined
+      ? []
+      : await OrganizationRoleLabelModel.getLabelsFor(role.id),
+  };
 }

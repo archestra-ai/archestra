@@ -21,7 +21,12 @@ import {
   MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
 } from "@/enterprise-tier";
 import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
+import {
+  assertNodePlacementDeclared,
+  findNodePlacement,
+} from "@/k8s/environment-node-placement";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
+import { assertWorkloadNamespaceListed } from "@/k8s/workload-namespaces";
 import logger from "@/logging";
 import {
   AgentModel,
@@ -33,16 +38,19 @@ import {
   OrganizationRoleModel,
   SessionModel,
 } from "@/models";
+import BlobProviderModel from "@/models/blob-provider";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
 import { reconcileManagedPlaywrightSetting } from "@/services/playwright-runtime";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import type {
+  Organization,
   UpdateConnectionSettingsSchema,
   UpdateKnowledgeSettingsSchema,
   UpdateSkillsSettingsSchema,
   UpdateDefaultEnvironmentSchema,
+  UpdateWorkloadPlacement,
   UpdateMcpSettingsSchema,
   UpdateAuthSettingsSchema,
   UpdateSecuritySettingsSchema,
@@ -575,6 +583,102 @@ export async function updateDefaultEnvironment(params: {
   return organization;
 }
 
+/**
+ * Where the organization's pods run when neither an Agent nor an environment
+ * says. A changed value must be one the deployment declares; an unchanged
+ * one is kept as it is, so the other fields still save after the operator
+ * removes a node pool. A new MCP server namespace or node pool restarts the
+ * servers that follow it; agent runs pick the new values up on their next
+ * launch.
+ *
+ * The MCP server namespace is stored as the organization's default
+ * environment namespace, which the default-environment route also writes:
+ * one value, so moving it goes through the same teardown and restart.
+ */
+export async function updateWorkloadPlacement(params: {
+  organizationId: string;
+  body: UpdateWorkloadPlacement;
+}) {
+  const { organizationId, body } = params;
+  const current = await OrganizationModel.getById(organizationId);
+  if (!current) throw new ApiError(404, "Organization not found");
+
+  const data: Partial<
+    Pick<Organization, (typeof WORKLOAD_PLACEMENT_FIELDS)[number]>
+  > = {};
+  for (const field of WORKLOAD_PLACEMENT_FIELDS) {
+    const value = body[field];
+    if (value === undefined || value === current[field]) continue;
+    data[field] = value;
+  }
+
+  const mcpServerNamespace =
+    body.mcpServerNamespace !== undefined &&
+    body.mcpServerNamespace !== (current.defaultEnvironmentNamespace ?? null)
+      ? { value: body.mcpServerNamespace }
+      : null;
+  if (mcpServerNamespace?.value)
+    assertWorkloadNamespaceListed(mcpServerNamespace.value);
+  if (data.agentRuntimeNamespace) {
+    assertWorkloadNamespaceListed(data.agentRuntimeNamespace);
+    await assertNamespaceDeployable(data.agentRuntimeNamespace);
+  }
+  assertNodePlacementDeclared(data.agentRuntimePlacement);
+  assertNodePlacementDeclared(data.agentRuntimePrivilegedPlacement);
+  assertNodePlacementDeclared(data.mcpServerPlacement);
+  if (
+    data.agentRuntimePrivilegedPlacement &&
+    !findNodePlacement(data.agentRuntimePrivilegedPlacement)?.allowPrivileged
+  ) {
+    throw new ApiError(
+      400,
+      `The node pool "${data.agentRuntimePrivilegedPlacement}" does not take privileged runs. Choose one that does, or ask the deployment operator to allow them on it.`,
+    );
+  }
+
+  // After every check above, so a refused field leaves nothing half saved.
+  const moved = mcpServerNamespace
+    ? await updateDefaultEnvironment({
+        organizationId,
+        body: { namespace: mcpServerNamespace.value },
+      })
+    : current;
+  if (Object.keys(data).length === 0) return moved;
+  const organization = await OrganizationModel.patch(organizationId, data);
+  if (!organization) throw new ApiError(404, "Organization not found");
+
+  if ("mcpServerPlacement" in data && mcpServerRuntimeManager.isEnabled) {
+    await reconcileCatalogDeployments({
+      catalogs:
+        await InternalMcpCatalogModel.findLocalCatalogsOnDefaultPlacement(
+          organizationId,
+        ),
+      reason: "default MCP server node pool change",
+    });
+  }
+  return organization;
+}
+
+const WORKLOAD_PLACEMENT_FIELDS = [
+  "agentRuntimeNamespace",
+  "agentRuntimePlacement",
+  "agentRuntimePrivilegedPlacement",
+  "mcpServerPlacement",
+] as const;
+
+/** A namespace the platform cannot deploy into would leave every run stuck. */
+async function assertNamespaceDeployable(namespace: string): Promise<void> {
+  if (!mcpServerRuntimeManager.isEnabled) return;
+  try {
+    await mcpServerRuntimeManager.validateNamespace(namespace);
+  } catch (err) {
+    throw new ApiError(
+      400,
+      err instanceof Error ? err.message : "Namespace validation failed",
+    );
+  }
+}
+
 async function assertCallerCanGrantRole(params: {
   role: OrganizationRole;
   userId: string;
@@ -623,6 +727,13 @@ export async function updateSecuritySettings(params: {
       403,
       "Only administrators can change the built-in browser setting",
     );
+  }
+  if (body.fileStorageBlobProviderId) {
+    const provider = await BlobProviderModel.findById({
+      id: body.fileStorageBlobProviderId,
+      organizationId,
+    });
+    if (!provider) throw new ApiError(404, "Blob provider not found");
   }
   const organization =
     body.playwrightMcpEnabled !== undefined

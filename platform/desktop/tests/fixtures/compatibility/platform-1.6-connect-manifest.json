@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "deploymentId": null,
+  "appName": "Archestra",
+  "programVersion": "0.2.7",
+  "programSha256": "b0fd4577785fcc72a6eb23543c5c87de95611ab1364d005c799ad083f08d9534",
+  "appTargets": [],
+  "platformVersion": "1.6.0",
+  "minProgramVersion": "0.2.0",
+  "mcpToolPrefix": "archestra__",
+  "resultFields": [],
+  "startFields": [],
+  "setupRefresh": false,
+  "icon": null,
+  "apps": [
+    {
+      "id": "claude-code",
+      "label": "Claude Code",
+      "enabled": true
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "enabled": false
+    }
+  ]
+}

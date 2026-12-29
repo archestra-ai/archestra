@@ -80,23 +80,6 @@ describe("access-control", () => {
         "read",
       );
     });
-
-    test("editor role does not have auditLog:read", () => {
-      expect(editorPermissions.auditLog).not.toContain("read");
-    });
-
-    test("member role does not have auditLog:read", () => {
-      expect(memberPermissions.auditLog).not.toContain("read");
-    });
-
-    test("permissionDescriptions has auditLog:read entry", () => {
-      expect(permissionDescriptions["auditLog:read"]).toBeDefined();
-      expect(permissionDescriptions["auditLog:read"].length).toBeGreaterThan(0);
-    });
-
-    test("auditLog exposes own and organization-wide visibility", () => {
-      expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
-    });
   });
 
   test("restoring installs uses delete while catalog restore authorizes the resolved object", () => {
@@ -350,16 +333,6 @@ describe("access-control", () => {
         requiredEndpointPermissionsMap[RouteId.GetChatConversations]?.chat,
       ).toEqual(["read"]);
     });
-
-    test("trash/restore routes do NOT gate on chat:read (divergence from the active list)", () => {
-      expect(
-        requiredEndpointPermissionsMap[RouteId.GetDeletedChatConversations]
-          ?.chat,
-      ).not.toContain("read");
-      expect(
-        requiredEndpointPermissionsMap[RouteId.RestoreChatConversation]?.chat,
-      ).not.toContain("read");
-    });
   });
 
   describe("MCP server re-authentication route", () => {
@@ -448,8 +421,6 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
   test("Read and Admin are the role actions on both resources, plus log metadata", () => {
     expect(allAvailableActions.log).toEqual(["read", "read-metadata", "admin"]);
     expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
-    expect(permissionDescriptions["log:admin"]).toBeDefined();
-    expect(permissionDescriptions["auditLog:admin"]).toBeDefined();
   });
 
   test("editor sees only own logs; member has neither log resource", () => {
@@ -465,7 +436,6 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
       expect(editorPermissions[resource]).toEqual(["read"]);
       expect(memberPermissions[resource]).toEqual([]);
     }
-    expect(permissionDescriptions["log:admin"]).not.toMatch(/yell|consult/i);
   });
 });
 

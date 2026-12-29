@@ -2,10 +2,9 @@ import { isPlainMcpClientServerName } from "@archestra/shared/connection-setup";
 
 /**
  * Agent instructions for right after connecting: a short tour of what the
- * gateway gave the agent, ending in prompts that fit what it found. The
- * Connect page hands out the prompt that points here (welcomePrompt in
- * connection/connect-page-data.ts), with `server` set to the name the client
- * registered the gateway under when the page knows it. The tour stays on the
+ * gateway gave the agent, ending in prompts that fit what it found. A prompt
+ * that points here can set `server` to the name the client registered the
+ * gateway under. The tour stays on the
  * gateway: agents otherwise try every MCP server they have. Other server and
  * product names stay out: the agent reads them from its own tools. The tour
  * describes only what this gateway offers (its search_tools description lists
@@ -45,8 +44,8 @@ shows the work it guides. Neither is a tool the gateway gives you, so do not
 present them as things you can do here.
 
 0. If you have no tools from this gateway, the user isn't connected yet. Say
-   so in one line and tell them to open ${origin}/connection and follow the
-   setup shown for their app first. Stop there.
+   so in one line and tell them to open ${origin}/connection and connect
+   from there first. Stop there.
 1. List what the gateway gives you. If you have its search_tools tool, its
    description names the gateway's built-in capability groups and its MCP
    servers: that is the list. Otherwise, group your tools from the gateway by

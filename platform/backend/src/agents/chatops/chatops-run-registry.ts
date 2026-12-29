@@ -95,7 +95,7 @@ interface ChatOpsRunEntry {
  * keep.
  */
 export function wasRunSuperseded(signal: AbortSignal): boolean {
-  return signal.aborted && signal.reason === SUPERSEDED_ABORT_REASON;
+  return signal.aborted && signal.reason instanceof RunSupersededError;
 }
 
 class ChatOpsRunRegistry {
@@ -157,7 +157,7 @@ class ChatOpsRunRegistry {
             // A newer message than this one already ran: this late-delivered
             // one is stale and gets no reply.
             if (existing.supersede.sequence > entry.supersede.sequence) {
-              entry.controller.abort(SUPERSEDED_ABORT_REASON);
+              entry.controller.abort(new RunSupersededError());
               continue;
             }
             entry.predecessors.add(existing);
@@ -171,7 +171,7 @@ class ChatOpsRunRegistry {
           existing.supersede.sequence <= entry.supersede.sequence
             ? existing
             : entry;
-        loser.controller.abort(SUPERSEDED_ABORT_REASON);
+        loser.controller.abort(new RunSupersededError());
         if (loser === existing) {
           entry.predecessors.add(existing);
           for (const earlier of existing.predecessors) {
@@ -260,4 +260,15 @@ class ChatOpsRunRegistry {
 
 export const chatOpsRunRegistry = new ChatOpsRunRegistry();
 
-const SUPERSEDED_ABORT_REASON = "superseded";
+/**
+ * Why a superseded run was aborted. An abort's reason is what the run's
+ * in-flight model call rejects with, and every layer above it, the AI SDK
+ * included, knows a cancellation by the name `AbortError`. Any other reason
+ * reads as the provider having failed.
+ */
+class RunSupersededError extends Error {
+  constructor() {
+    super("Superseded by the sender's follow-up message");
+    this.name = "AbortError";
+  }
+}

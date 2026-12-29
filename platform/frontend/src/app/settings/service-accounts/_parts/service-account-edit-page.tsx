@@ -31,6 +31,7 @@ import {
   DEFAULT_SERVICE_ACCOUNT_FORM_VALUES,
   ServiceAccountFormSections,
   type ServiceAccountFormValues,
+  toOnBehalfOf,
 } from "./service-account-form";
 
 /**
@@ -69,12 +70,27 @@ export function ServiceAccountEditPage({
           role: account.role,
           teamId: account.teamId,
           labels: account.labels,
+          onBehalfOfUserId: account.onBehalfOf?.userId ?? "",
+          onBehalfOfAgentIds: account.onBehalfOf?.agentIds ?? [],
         }
       : undefined,
     // A background refetch must not wipe edits in progress.
     resetOptions: { keepDirtyValues: true },
   });
   const isDirty = form.formState.isDirty;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // Sent only when changed, so saving other fields keeps an approval.
+  const onBehalfOfDirty =
+    form.getFieldState("onBehalfOfUserId", form.formState).isDirty ||
+    form.getFieldState("onBehalfOfAgentIds", form.formState).isDirty;
+  const onBehalfOfIncomplete =
+    toOnBehalfOf(
+      form.watch("onBehalfOfUserId"),
+      form.watch("onBehalfOfAgentIds"),
+    ) === undefined;
+  // SPDX-SnippetEnd
 
   useEffect(() => {
     setPageHeader({
@@ -139,6 +155,20 @@ export function ServiceAccountEditPage({
             ? { teamId: values.teamId }
             : {}),
           labels,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Only when changed, so saving other fields keeps an approval.
+          ...(onBehalfOfDirty
+            ? {
+                onBehalfOf:
+                  toOnBehalfOf(
+                    values.onBehalfOfUserId,
+                    values.onBehalfOfAgentIds,
+                  ) ?? null,
+              }
+            : {}),
+          // SPDX-SnippetEnd
         },
       })
       // A refused role is explained beside the roles; anything else toasts.
@@ -202,6 +232,7 @@ export function ServiceAccountEditPage({
               disabled={
                 !isDirty ||
                 !form.watch("name").trim() ||
+                onBehalfOfIncomplete ||
                 updateMutation.isPending
               }
             >

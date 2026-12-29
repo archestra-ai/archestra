@@ -25,8 +25,8 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { SearchInput } from "@/components/search-input";
 import { AccountHealthBadge } from "@/components/service-account-status-badge";
 import { TableRowActions } from "@/components/table-row-actions";

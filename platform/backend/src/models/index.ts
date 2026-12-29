@@ -42,6 +42,7 @@ export { default as AppRenderDiagnosticsModel } from "./app-render-diagnostics";
 export { default as AppRenderScreenshotModel } from "./app-render-screenshot";
 export { default as AppToolModel } from "./app-tool";
 export { default as AppVersionModel } from "./app-version";
+export { default as ArchestraCliGrantModel } from "./archestra-cli-grant";
 export { default as AuditLogModel } from "./audit-log";
 export { default as BrowserStorageStateModel } from "./browser-storage-state";
 export { default as BrowserTabStateModel } from "./browser-tab-state";
@@ -61,6 +62,7 @@ export { default as ConversationCompactionModel } from "./conversation-compactio
 export { default as ConversationEnabledToolModel } from "./conversation-enabled-tool";
 export { default as CreatedByModel, lookupCreator } from "./created-by";
 export {
+  CredentialDefinitionLabelModel,
   EnvironmentLabelModel,
   KbFileLabelModel,
   KnowledgeBaseConnectorLabelModel,
@@ -71,8 +73,10 @@ export {
   OauthClientLabelModel,
   PluginLabelModel,
   ProjectLabelModel,
+  ScheduleTriggerLabelModel,
   ServiceAccountLabelModel,
   SkillLabelModel,
+  SlackAgentBotLabelModel,
   VirtualApiKeyLabelModel,
 } from "./entity-labels";
 export { default as EnvironmentModel } from "./environment";
@@ -87,6 +91,7 @@ export { default as InstanceUsageModel } from "./instance-usage";
 export { default as InteractionModel } from "./interaction";
 export { default as InteractionCostBackfillModel } from "./interaction-cost-backfill";
 export { default as InternalMcpCatalogModel } from "./internal-mcp-catalog";
+export { default as InternalMcpCatalogSharedEnvironmentModel } from "./internal-mcp-catalog-shared-environment";
 export { default as InvitationModel } from "./invitation";
 export { default as KbChunkModel } from "./kb-chunk";
 export { default as KbConnectorDocumentCountModel } from "./kb-connector-document-count";
@@ -117,6 +122,7 @@ export { default as McpGatewayTaskModel } from "./mcp-gateway-task";
 export { default as McpHttpSessionModel } from "./mcp-http-session";
 export { default as McpOauthClientModel } from "./mcp-oauth-client";
 export { default as McpServerModel } from "./mcp-server";
+export { default as McpSharedEnvironmentReplicaModel } from "./mcp-shared-environment-replica";
 export { default as McpServerAlertMuteModel } from "./mcp-server-alert-mute";
 export { default as McpServerToolDescriptionModel } from "./mcp-server-tool-description";
 export { default as McpToolCallModel } from "./mcp-tool-call";
@@ -195,3 +201,5 @@ export { default as UserOnboardingSeenItemModel } from "./user-onboarding-seen-i
 export { default as UserTokenModel } from "./user-token";
 export { default as VerificationModel } from "./verification";
 export { default as VirtualApiKeyModel } from "./virtual-api-key";
+export { default as WebhookTriggerModel } from "./webhook-trigger";
+export { default as WebhookTriggerDeliveryModel } from "./webhook-trigger-delivery";

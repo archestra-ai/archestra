@@ -16,7 +16,11 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
-import { rememberGitHubConnectionReturn } from "@/lib/github-connection-return";
+import {
+  GITHUB_CONNECTION_CHANNEL,
+  rememberGitHubConnectionPopup,
+  rememberGitHubConnectionReturn,
+} from "@/lib/github-connection-return";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
 import { reportApiError, throwOnApiError } from "@/lib/utils/api";
 
@@ -241,6 +245,66 @@ export function useStartGitHubUserConnection() {
     },
     onSuccess: (data) => {
       if (data) window.location.assign(data.authorizationUrl);
+    },
+  });
+}
+
+/**
+ * Sign in with GitHub in a popup and resolve once it is connected, so a form
+ * with unsaved edits is never navigated away from. Falls back to the
+ * full-page redirect when the browser blocks the popup.
+ */
+export function useConnectGitHubInPopup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (key: string) => {
+      // Opened before any await, so it counts as the click's popup.
+      const popup = window.open(
+        "",
+        "archestra-github-connect",
+        "popup,width=640,height=780",
+      );
+      const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      const { data, error } = await archestraApiSdk.startGitHubUserConnection({
+        path: { key },
+      });
+      if (error) {
+        popup?.close();
+        throw reportApiError(error);
+      }
+      if (!data) return false;
+      const state = new URL(data.authorizationUrl).searchParams.get("state");
+      if (!popup || !state) {
+        if (state) rememberGitHubConnectionReturn(state, returnTo);
+        window.location.assign(data.authorizationUrl);
+        return false;
+      }
+      rememberGitHubConnectionPopup(state);
+      popup.location.href = data.authorizationUrl;
+      const connected = await new Promise<boolean>((resolve) => {
+        const channel = new BroadcastChannel(GITHUB_CONNECTION_CHANNEL);
+        const finish = (result: boolean) => {
+          window.clearInterval(watch);
+          channel.close();
+          // The popup closes itself, unless GitHub's pages cut it off from us.
+          if (result && !popup.closed) popup.close();
+          resolve(result);
+        };
+        channel.onmessage = (
+          event: MessageEvent<{ state?: string; ok?: boolean }>,
+        ) => {
+          if (event.data?.state === state) finish(event.data.ok === true);
+        };
+        // Closed without finishing: nothing changed.
+        const watch = window.setInterval(() => {
+          if (popup.closed) finish(false);
+        }, 500);
+      });
+      if (connected)
+        await queryClient.invalidateQueries({
+          queryKey: runtimeCredentialsQueryKey,
+        });
+      return connected;
     },
   });
 }

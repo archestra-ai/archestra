@@ -14,7 +14,7 @@
       "dependsOn": ["^build"],
       "cache": false
     },
-    "@archestra/dreamer-rs#build": {
+    "@archestra/nocturne-rs#build": {
       "dependsOn": ["^build"],
       "cache": false
     },
@@ -96,7 +96,6 @@
         "$TURBO_ROOT$/scripts/type-check.ts",
         "$TURBO_ROOT$/scripts/type-check-solution.ts",
         "$TURBO_ROOT$/scripts/backend-types-prebuilt.mjs",
-        "$TURBO_ROOT$/scripts/backend-types-prebuilt.test.mjs",
         "$TURBO_ROOT$/scripts/heavy-lane.ts",
         "$TURBO_ROOT$/vitest.resources.ts",
         "$TURBO_ROOT$/tools/drizzle-migration-linter/src/**",

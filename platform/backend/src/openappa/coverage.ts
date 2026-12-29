@@ -17,7 +17,10 @@ import type {
   CoverageToolsPage,
   CoverageToolsQuery,
 } from "@/types/openappa-coverage";
-import { openappaBatteriesService } from "./batteries";
+import {
+  isUnattachedRepositoryBattery,
+  openappaBatteriesService,
+} from "./batteries";
 import {
   type DeployedFile,
   deployedFiles,
@@ -285,6 +288,8 @@ class OpenAppaCoverageService {
         include: battery.include,
         namespaces: battery.namespaces,
         credentials: battery.credentials,
+        optionalCredentials: battery.optionalCredentials,
+        principalCredentials: battery.principalCredentials,
         benefit: battery.benefit,
         setup: battery.setup,
         newlyCovered: wouldGovern(battery.files, serverTools),
@@ -781,7 +786,12 @@ async function buildReport(
   return {
     tools: rows,
     entities,
-    included: [...statusOf].map(([name, status]) => ({ name, status })),
+    included: snapshot.batteries
+      .filter((battery) => !isUnattachedRepositoryBattery(battery))
+      .map(({ name }) => ({
+        name,
+        status: statusOf.get(name) ?? "unavailable",
+      })),
     composition,
     rootRevision: snapshot.rootRevision,
   };

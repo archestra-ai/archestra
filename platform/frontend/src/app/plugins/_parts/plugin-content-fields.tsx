@@ -30,7 +30,8 @@ export type PluginClientType =
   | "claude-desktop"
   | "copilot-cli"
   | "codex"
-  | "cursor";
+  | "cursor"
+  | "antigravity";
 
 /**
  * The wizard's Content step, shared by the create and edit wizards: the
@@ -200,6 +201,7 @@ const PLUGIN_CLIENT_OPTIONS = [
   ["copilot-cli", "Copilot CLI"],
   ["codex", "Codex"],
   ["cursor", "Cursor (advertised only)"],
+  ["antigravity", "Antigravity"],
 ].map(([value, label]) => ({
   value: value as PluginClientType,
   label,

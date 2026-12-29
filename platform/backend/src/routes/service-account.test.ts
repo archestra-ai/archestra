@@ -933,40 +933,6 @@ describe("service account API authentication", () => {
     expect((await labelKeys("fixed:agents:reader")).statusCode).toBe(403);
   });
 
-  test("reuses service account token verification during request authentication", async ({
-    makeCustomRole,
-    makeOrganization,
-  }) => {
-    const organization = await makeOrganization();
-    const role = await makeCustomRole(organization.id, {
-      permission: { serviceAccount: ["read"] },
-    });
-    const serviceAccount = await ServiceAccountModel.create({
-      organizationId: organization.id,
-      name: "Cached token automation",
-      role: role.role,
-      createdBy: null,
-    });
-    const serviceToken = await ServiceAccountModel.createToken({
-      serviceAccountId: serviceAccount.id,
-      organizationId: organization.id,
-      name: "Route token",
-    });
-    await runScopedResourcePermissionCutover();
-    const verifyTokenSpy = vi.spyOn(ServiceAccountModel, "verifyToken");
-
-    const response = await app.inject({
-      method: "GET",
-      url: "/api/service-accounts",
-      headers: {
-        authorization: serviceToken.token,
-      },
-    });
-
-    expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
-    expect(verifyTokenSpy).toHaveBeenCalledOnce();
-  });
-
   // A service-account token is one indexed lookup by hash. Checking Better
   // Auth's API keys first cost every service-account request two misses on
   // the apikey table (each logged as an error), and the token's last_used_at

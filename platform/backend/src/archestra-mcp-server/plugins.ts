@@ -94,7 +94,7 @@ const CreatePluginToolSchema = z
       .default("")
       .describe("What the plugin does."),
     clientType: ClientTypeSchema.describe(
-      "The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, or cursor.",
+      "The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, cursor, or antigravity.",
     ),
     supportedPlatforms: z
       .array(PluginPlatformSchema)

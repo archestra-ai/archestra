@@ -1,5 +1,6 @@
 "use client";
 
+import { Field } from "@/components/kit/field";
 import {
   LlmModelSearchableSelect,
   type LlmModelSelectOption,
@@ -35,16 +36,52 @@ export function ModelTierPickers({
   value,
   onChange,
   disabled = false,
+  variant = "default",
 }: {
   value: ModelTierSelection;
   onChange: (value: ModelTierSelection) => void;
   disabled?: boolean;
+  /** `kit` draws the pickers with the kit, side by side, on `/next` pages. */
+  variant?: "default" | "kit";
 }) {
   const { data, isPending } = useLlmModels();
   const models = data ?? [];
   const candidates = models.filter(
     (model) => model.capabilities?.supportsToolCalling !== false,
   );
+
+  const select = (tier: ModelTier) => (
+    <LlmModelSearchableSelect
+      variant={variant}
+      ariaLabel={TIER_LABELS[tier]}
+      value={isPending ? "" : (value[tier] ?? UNSET)}
+      onValueChange={(next) =>
+        onChange({ ...value, [tier]: next === UNSET ? null : next })
+      }
+      options={tierOptions({
+        candidates,
+        models,
+        selected: value[tier],
+      })}
+      includeAllOption
+      allLabel="Provider default"
+      placeholder="Loading models..."
+      className="w-full"
+      disabled={disabled || isPending}
+    />
+  );
+
+  if (variant === "kit") {
+    return (
+      <div className="grid gap-4 @md:grid-cols-2">
+        {TIERS.map((tier) => (
+          <Field key={tier} label={TIER_LABELS[tier]}>
+            {select(tier)}
+          </Field>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">

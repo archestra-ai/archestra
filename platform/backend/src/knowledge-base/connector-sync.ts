@@ -27,6 +27,7 @@ import {
   extractErrorMessage,
 } from "./connectors/base-connector";
 import { getConnector } from "./connectors/registry";
+import { lastDeletionCheck, removeDeletedDocuments } from "./deleted-documents";
 import { toKnowledgeBaseUserMessage } from "./errors";
 import { resolveEmbeddingConfig, resolveOcrConfig } from "./kb-llm-client";
 import { OCR_RUN_PAGE_BUDGET } from "./pdf-ocr";
@@ -39,6 +40,8 @@ import { knowledgeSourceAccessControlService } from "./source-access-control";
  * fencing epoch (not this string) is what enforces correctness; the owner is a
  * human-readable tie-breaker and heartbeat guard.
  */
+/** Enough to act on; the run log holds the rest. */
+const MAX_RUN_NOTICES = 5;
 const WORKER_ID = `${hostname()}#${process.pid}`;
 
 /**
@@ -288,6 +291,7 @@ class ConnectorSyncService {
     // a fallback that omits the top-level document increments itemErrors so a
     // modified source that was not refreshed cannot leave a green run.
     let itemFetchFailures = 0;
+    const notices = new Set<string>();
     // A domain-wide connector can fail to fetch a source through one identity
     // and then recover it through another. Defer those unavailable-item counts
     // until the generator closes, removing ids that later produce a document.
@@ -299,6 +303,13 @@ class ConnectorSyncService {
     let batchCount = 0;
     const startTime = Date.now();
     let stoppedEarly = false;
+    const startCheckpoint = connector.checkpoint as Record<
+      string,
+      unknown
+    > | null;
+    // Connectors write whole checkpoints; this field is ours to carry over.
+    let deletionsCheckedAt = lastDeletionCheck(startCheckpoint);
+    let checkpoint: Record<string, unknown> | undefined;
 
     // Resolve the embedding model's supported input modalities (and accepted
     // image formats) so connectors can conditionally ingest non-text content.
@@ -501,19 +512,27 @@ class ConnectorSyncService {
         // loss. Throw before reconciliation/checkpoint so the source page is
         // replayed at least once.
         for (const scope of batch.reconcileScopes ?? []) {
-          const failed = scope.seenSourceIds.find((sourceId) =>
-            failedSourceIds.has(sourceId),
-          );
+          const failed =
+            !scope.listedUpstream &&
+            scope.seenSourceIds.find((sourceId) =>
+              failedSourceIds.has(sourceId),
+            );
           if (failed) {
             throw new Error(
               `Cannot reconcile source scope after failed document ${failed}`,
             );
           }
-          await KbDocumentModel.deleteMissingFromMetadataScope({
+          const removed = await KbDocumentModel.deleteMissingFromMetadataScope({
             connectorId,
             metadataFilter: scope.metadataFilter,
             seenSourceIds: scope.seenSourceIds,
           });
+          if (removed > 0) {
+            runLog.info(
+              { removed, scope: scope.metadataFilter },
+              "Removed documents that no longer exist upstream",
+            );
+          }
         }
         if (batch.completionSweep) {
           await KbDocumentModel.deleteOutsideMetadataGeneration({
@@ -531,6 +550,9 @@ class ConnectorSyncService {
           let unavailableItems = 0;
           let provisionalUnavailableItems = 0;
           for (const failure of batch.failures) {
+            if (failure.notice && notices.size < MAX_RUN_NOTICES) {
+              notices.add(failure.notice);
+            }
             if (failure.itemUnavailable && failure.recoverySourceId) {
               if (
                 !recoveredUnavailableSourceIds?.has(failure.recoverySourceId)
@@ -671,10 +693,11 @@ class ConnectorSyncService {
 
         // Advance the connector checkpoint, gated atomically on this run still
         // being active so a reclaimed zombie owner cannot regress it.
+        checkpoint = { ...batch.checkpoint, deletionsCheckedAt };
         await KnowledgeBaseConnectorModel.setCheckpointIfRunActive({
           connectorId,
           runId: run.id,
-          checkpoint: batch.checkpoint,
+          checkpoint,
         });
 
         // Yield so the heartbeat timer (and other tasks) get to run between
@@ -697,6 +720,32 @@ class ConnectorSyncService {
             break;
           }
         }
+      }
+
+      const withinBudget =
+        !options?.maxDurationMs ||
+        Date.now() - startTime < options.maxDurationMs * 0.9;
+      if (checkpoint && !stoppedEarly && withinBudget) {
+        deletionsCheckedAt = await removeDeletedDocuments({
+          connector: connectorImpl,
+          connectorId,
+          config: connector.config as Record<string, unknown>,
+          credentials,
+          checkpoint: startCheckpoint,
+          isRunActive: () =>
+            ConnectorRunModel.renewLease({
+              runId: run.id,
+              owner: WORKER_ID,
+              epoch,
+              leaseTtlSeconds: config.kb.connectorRunLeaseTtlSeconds,
+            }),
+          log: runLog,
+        });
+        await KnowledgeBaseConnectorModel.setCheckpointIfRunActive({
+          connectorId,
+          runId: run.id,
+          checkpoint: { ...checkpoint, deletionsCheckedAt },
+        });
       }
 
       // Count only provisional failures that no later identity recovered.
@@ -782,7 +831,7 @@ class ConnectorSyncService {
               documentsWithoutText,
               unsupportedItemsSkipped,
             })
-          : null;
+          : [...notices].join("\n\n") || null;
 
         const updated = await ConnectorRunModel.updateIfOwned({
           runId: run.id,
@@ -836,6 +885,7 @@ class ConnectorSyncService {
             documentsProcessed,
             documentsIngested,
             documentsWithoutText,
+            ...(notices.size > 0 ? { error: [...notices].join("\n\n") } : {}),
             logs: options?.getLogOutput?.() ?? null,
           },
           increments: {

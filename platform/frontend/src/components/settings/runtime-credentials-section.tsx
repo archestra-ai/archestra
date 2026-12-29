@@ -13,6 +13,7 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
@@ -20,7 +21,6 @@ import {
   ResourceAccessFilter,
   useResourceAccessParam,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { RuntimeCredentialActions } from "@/components/runtime-credential-actions";
 import { RuntimeCredentialConnectionDialog } from "@/components/runtime-credential-connection-dialog";
 import { RuntimeCredentialDisconnectDialog } from "@/components/runtime-credential-disconnect-dialog";
@@ -191,6 +191,7 @@ export function RuntimeCredentialsSection({
             name={definition.name}
             description={definition.description}
             builtIn={definition.builtIn}
+            labels={definition.labels}
             icon={
               <RuntimeCredentialIcon
                 icon={runtimeCredentialIconOf(definition)}
@@ -309,7 +310,7 @@ export function RuntimeCredentialsSection({
                   <span className="flex items-center gap-2">
                     <RuntimeCredentialIcon
                       icon={
-                        value === "secret"
+                        value === "secret" || value === "ssh_key"
                           ? null
                           : value === "gitlab_token"
                             ? "logo:gitlab"
@@ -388,7 +389,7 @@ export function RuntimeCredentialsSection({
             // provides here, the organization's for an organization
             // credential, yours for one just for you.
             if (
-              created?.kind === "secret" &&
+              (created?.kind === "secret" || created?.kind === "ssh_key") &&
               (personalCreate || created.allowOrganization)
             )
               setConnecting(created);
@@ -526,7 +527,7 @@ function DeleteCredentialDialog({
   );
 }
 
-const CREDENTIAL_KIND_LABELS: Record<
+export const CREDENTIAL_KIND_LABELS: Record<
   RuntimeCredentialDefinition["kind"],
   string
 > = {
@@ -534,11 +535,14 @@ const CREDENTIAL_KIND_LABELS: Record<
   github_app: "GitHub App",
   github_app_user: "GitHub user credential",
   gitlab_token: "GitLab token",
+  ssh_key: "SSH key",
 };
 
 /** The types that take a personal value: GitHub Apps and GitLab tokens are the organization's. */
-const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<typeof CREDENTIAL_KIND_LABELS> =
-  {
-    secret: CREDENTIAL_KIND_LABELS.secret,
-    github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
-  };
+export const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<
+  typeof CREDENTIAL_KIND_LABELS
+> = {
+  secret: CREDENTIAL_KIND_LABELS.secret,
+  ssh_key: CREDENTIAL_KIND_LABELS.ssh_key,
+  github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
+};

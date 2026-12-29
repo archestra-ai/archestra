@@ -19,11 +19,14 @@ import type {
 } from "@/types";
 import { stripHtmlEmail } from "@/utils/strip-html";
 import {
+  EMAIL_SUBSCRIPTION_LIFETIME_MS,
   getDefaultAgentEmailName,
   MAX_ATTACHMENT_SIZE,
   MAX_ATTACHMENTS_PER_EMAIL,
   MAX_TOTAL_ATTACHMENTS_SIZE,
 } from "./constants";
+import { areGraphValidationTokensValid } from "./graph-validation-tokens";
+import { createDiscardedKeyCertificate } from "./self-signed-certificate";
 
 /**
  * Determine whether attachments should be fetched for a message.
@@ -203,19 +206,29 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
     payload: unknown,
     _headers: Record<string, string | string[] | undefined>,
   ): Promise<boolean> {
-    // Microsoft Graph uses client state for validation
-    // The client state is set when creating the subscription and stored in DB
+    // Two proofs, both required: the client state only this subscription knows,
+    // and tokens Microsoft signed for this app. The client state goes first, so
+    // a caller without it cannot make us fetch signing keys.
     if (typeof payload === "object" && payload !== null && "value" in payload) {
       const collection = payload as ChangeNotificationCollection;
-      const notifications = collection.value;
+      const notifications: unknown = collection.value;
       if (Array.isArray(notifications) && notifications.length > 0) {
-        const notification: ChangeNotification = notifications[0];
-
-        if (!notification.clientState) {
-          logger.warn(
-            "[OutlookEmailProvider] Webhook request missing clientState",
-          );
-          return false;
+        // Every notification is processed, so every one must carry the
+        // subscription's client state. Payloads come from unauthenticated
+        // callers, so entries may be any JSON value.
+        const receivedStates: string[] = [];
+        for (const notification of notifications) {
+          const clientState =
+            typeof notification === "object" && notification !== null
+              ? (notification as ChangeNotification).clientState
+              : undefined;
+          if (typeof clientState !== "string" || !clientState) {
+            logger.warn(
+              "[OutlookEmailProvider] Webhook request missing clientState",
+            );
+            return false;
+          }
+          receivedStates.push(clientState);
         }
 
         // Fetch the active subscription from database to get the expected clientState
@@ -230,19 +243,26 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
 
         // Use constant-time comparison to prevent timing attacks
         const expectedBuffer = Buffer.from(activeSubscription.clientState);
-        const receivedBuffer = Buffer.from(notification.clientState);
-
-        if (
-          expectedBuffer.length === receivedBuffer.length &&
-          crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
-        ) {
-          return true;
+        const allMatch = receivedStates.every((clientState) => {
+          const receivedBuffer = Buffer.from(clientState);
+          return (
+            expectedBuffer.length === receivedBuffer.length &&
+            crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
+          );
+        });
+        if (!allMatch) {
+          logger.warn(
+            "[OutlookEmailProvider] Invalid webhook request - client state mismatch",
+          );
+          return false;
         }
 
-        logger.warn(
-          "[OutlookEmailProvider] Invalid webhook request - client state mismatch",
-        );
-        return false;
+        return areGraphValidationTokensValid({
+          validationTokens: (payload as { validationTokens?: unknown })
+            .validationTokens,
+          clientId: this.config.clientId,
+          tenantId: this.config.tenantId,
+        });
       }
     }
 
@@ -280,8 +300,11 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
     const emails: IncomingEmail[] = [];
     const client = this.getGraphClient();
 
-    for (const notif of notifications as ChangeNotification[]) {
+    for (const notif of notifications as (ChangeNotification | null)[]) {
       // Only process new message notifications
+      if (typeof notif !== "object" || notif === null) {
+        continue;
+      }
       if (notif.changeType !== "created") {
         continue;
       }
@@ -392,17 +415,23 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
     // Generate cryptographically secure client state for webhook validation
     const clientState = this.generateClientState();
 
-    // Subscription expires after 3 days (maximum for mail resources)
-    const expirationDateTime = new Date();
-    expirationDateTime.setDate(expirationDateTime.getDate() + 3);
+    const expirationDateTime = new Date(
+      Date.now() + EMAIL_SUBSCRIPTION_LIFETIME_MS,
+    );
 
     try {
+      // Asking for message data is what makes Graph sign its notifications. The
+      // one property selected is never read: it arrives encrypted to a key that
+      // no longer exists.
       const subscription = await client.api("/subscriptions").post({
         changeType: "created",
         notificationUrl: webhookUrl,
-        resource: `/users/${this.config.mailboxAddress}/mailFolders/inbox/messages`,
+        resource: `/users/${this.config.mailboxAddress}/mailFolders/inbox/messages?$select=receivedDateTime`,
         expirationDateTime: expirationDateTime.toISOString(),
         clientState,
+        includeResourceData: true,
+        encryptionCertificate: await createDiscardedKeyCertificate(),
+        encryptionCertificateId: crypto.randomUUID(),
       });
 
       this.subscriptionId = subscription.id;
@@ -455,8 +484,9 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
   async renewSubscription(subscriptionId: string): Promise<Date> {
     const client = this.getGraphClient();
 
-    const expirationDateTime = new Date();
-    expirationDateTime.setDate(expirationDateTime.getDate() + 3);
+    const expirationDateTime = new Date(
+      Date.now() + EMAIL_SUBSCRIPTION_LIFETIME_MS,
+    );
 
     try {
       await client.api(`/subscriptions/${subscriptionId}`).patch({
@@ -492,6 +522,22 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
         },
         "[OutlookEmailProvider] Failed to renew subscription",
       );
+      throw error;
+    }
+  }
+
+  /**
+   * Whether Graph still has the subscription and signs its notifications.
+   * Signing cannot be turned on later, so one without it has to be replaced.
+   */
+  async isSubscriptionSigned(subscriptionId: string): Promise<boolean> {
+    try {
+      const subscription = await this.getGraphClient()
+        .api(`/subscriptions/${subscriptionId}`)
+        .get();
+      return subscription.includeResourceData === true;
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) return false;
       throw error;
     }
   }

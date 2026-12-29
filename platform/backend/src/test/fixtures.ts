@@ -125,6 +125,7 @@ export interface TestFixtures {
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   removeObjectPolicies: typeof removeObjectPolicies;
+  makeWorkloadIdentityProvider: typeof makeWorkloadIdentityProvider;
   // SPDX-SnippetEnd
 }
 
@@ -686,6 +687,37 @@ async function makeServiceAccount(
     .returning();
   return result;
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * Creates a workload identity provider, by default one that reads its keys
+ * from the issuer's metadata.
+ */
+async function makeWorkloadIdentityProvider(
+  organizationId: string,
+  overrides: Partial<
+    Pick<
+      typeof schema.workloadIdentityProvidersTable.$inferInsert,
+      "name" | "issuer" | "keySource" | "jwksUrl" | "jwks"
+    >
+  > = {},
+) {
+  const suffix = crypto.randomUUID().substring(0, 8);
+  const [result] = await db
+    .insert(schema.workloadIdentityProvidersTable)
+    .values({
+      organizationId,
+      name: `test-provider-${suffix}`,
+      issuer: `https://issuer-${suffix}.example.com`,
+      keySource: "issuer_metadata",
+      ...overrides,
+    })
+    .returning();
+  return result;
+}
+// SPDX-SnippetEnd
 
 /**
  * Creates a test member relationship between user and organization
@@ -1641,6 +1673,9 @@ export const test = baseTest.extend<TestFixtures>({
   },
   makeServiceAccount: async ({}, use) => {
     await use(makeServiceAccount);
+  },
+  makeWorkloadIdentityProvider: async ({}, use) => {
+    await use(makeWorkloadIdentityProvider);
   },
   makeMember: async ({}, use) => {
     await use(makeMember);

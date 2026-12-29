@@ -135,6 +135,16 @@ class ReleasePolicyTests(unittest.TestCase):
                         "action": action, "pull_request": release_pr(branch),
                     }, REPOSITORY))
 
+    def test_the_desktop_release_pr_is_no_platform_release_pr(self):
+        pr = release_pr()
+        pr["head"]["ref"] = "release-please--branches--main--components--archestra-desktop"
+        self.assertFalse(POLICY.is_release_pr(pr, REPOSITORY))
+        self.assertFalse(POLICY.requires_scan("pull_request", {"action": "opened", "pull_request": pr}, REPOSITORY))
+        # Any other component is still refused.
+        pr["head"]["ref"] = "release-please--branches--main--components--other"
+        with self.assertRaises(ValueError):
+            POLICY.is_release_pr(pr, REPOSITORY)
+
     def test_feature_fork_label_and_manual_events_do_not_build_scan_candidates(self):
         pr = release_pr()
         pr["head"]["ref"] = "feature"

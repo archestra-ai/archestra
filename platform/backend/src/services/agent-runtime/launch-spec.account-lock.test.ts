@@ -17,6 +17,11 @@ import { makeKeyWithModel } from "@/routes/agent-runtime/agent-runtime-account.t
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
 import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { encodeGithubAppReference } from "@/services/github-app-copilot-token";
+import {
+  approveDelegation,
+  revokeDelegation,
+  setOnBehalfOf,
+} from "@/services/service-account-delegation";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   type Agent,
@@ -649,6 +654,7 @@ describe("an agent's account lock at run time", () => {
           const key = await bindRunProviderKey({
             organizationId,
             actor,
+            accountUserId: actor.kind === "user" ? actor.id : null,
             provider: llm.selectedProvider,
             model: llm.selectedModel,
             companyConnectionId: agent.llmApiKeyId,
@@ -735,6 +741,7 @@ describe("an agent's account lock at run time", () => {
       const key = await bindRunProviderKey({
         organizationId,
         actor: { kind: "user", id: author.id, organizationId },
+        accountUserId: author.id,
         provider: llm.selectedProvider,
         model: llm.selectedModel,
         companyConnectionId: agent.llmApiKeyId,
@@ -804,6 +811,7 @@ describe("an agent's account lock at run time", () => {
         bindRunProviderKey({
           organizationId,
           actor: { kind: "user", id: author.id, organizationId },
+          accountUserId: author.id,
           provider: llm.selectedProvider,
           model: llm.selectedModel,
           companyConnectionId: agent.llmApiKeyId,
@@ -1012,6 +1020,78 @@ describe("an agent's account lock at run time", () => {
         message: expect.stringContaining("Connect your own ChatGPT"),
       });
     });
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    test("a service account runs on the ChatGPT subscription of the person whose approved delegation covers the agent", async ({
+      makeAgent,
+      makeServiceAccount,
+    }) => {
+      const { agent, own } = await agentWith({
+        makeAgent,
+        provider: "openai",
+        modelId: "gpt-5.4",
+      });
+      const runtime: ResolvedAgentRuntime = {
+        ...codexRuntime(agent),
+        accountLock: "subscription",
+      };
+      const account = await makeServiceAccount(organizationId);
+      const actor: A2AActor = {
+        kind: "serviceAccount",
+        id: account.id,
+        organizationId,
+      };
+      const chatgpt = await makeKeyWithModel({
+        organizationId,
+        provider: "openai",
+        modelId: "gpt-5.4",
+        userId: author.id,
+        apiKeyValue: "chatgpt-oauth:example-subscription",
+      });
+      const caller = { userId: author.id, organizationId };
+      await setOnBehalfOf({
+        caller,
+        serviceAccountId: account.id,
+        input: { userId: author.id, agentIds: [agent.id] },
+      });
+
+      // Proposed but not approved: the account has no person's subscription.
+      await expect(launch({ agent, runtime, actor })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      await expect(
+        preflightAgentRuntimeModelReadiness({ agent, runtime, actor }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      await approveDelegation({
+        caller,
+        serviceAccountId: account.id,
+        interactive: true,
+      });
+      await expect(
+        preflightAgentRuntimeModelReadiness({ agent, runtime, actor }),
+      ).resolves.toBeUndefined();
+      const run = await launch({ agent, runtime, actor });
+      const bound = await boundKeyId(run.virtualApiKeyId);
+      expect(bound).toEqual([chatgpt.key.id]);
+      expect(bound).not.toContain(own.key.id);
+      // The run key stays the account's: spend and audit name it, and the
+      // proxy re-checks the delegation on every call.
+      expect(
+        await VirtualApiKeyModel.findById(run.virtualApiKeyId as string),
+      ).toMatchObject({
+        authorId: null,
+        createdByServiceAccountId: account.id,
+      });
+
+      await revokeDelegation({ caller, serviceAccountId: account.id });
+      await expect(launch({ agent, runtime, actor })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    });
+    // SPDX-SnippetEnd
   });
 
   describe("the company API key with no connection set or chosen", () => {

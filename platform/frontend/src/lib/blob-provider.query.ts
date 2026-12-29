@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import { organizationKeys } from "./organization.query";
 
 export type BlobProvider =
   archestraApiTypes.ListBlobProvidersResponses["200"][number];
@@ -95,9 +96,10 @@ export function useDeleteBlobProvider() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: blobProviderKeys.all });
-      // Cost exports and the log archive may now point elsewhere.
+      // Cost exports, the log archive and file storage may now point elsewhere.
       queryClient.invalidateQueries({ queryKey: ["cost-exports"] });
       queryClient.invalidateQueries({ queryKey: ["log-archive"] });
+      queryClient.invalidateQueries({ queryKey: organizationKeys.details() });
       toast.success("Blob provider deleted");
     },
   });

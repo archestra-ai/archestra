@@ -103,28 +103,34 @@ describe("validateProviderAllowed", () => {
   test("throws error when creating Gemini API key with Vertex AI enabled", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("gemini")).toThrow(ApiError);
-    expect(() => validateProviderAllowed("gemini")).toThrow(
+    expect(() => validateProviderAllowed("gemini", true)).toThrow(ApiError);
+    expect(() => validateProviderAllowed("gemini", true)).toThrow(
       "Cannot create Gemini API key: Vertex AI is configured",
     );
+  });
+
+  test("allows a keyless Gemini connection with Vertex AI enabled", () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    expect(() => validateProviderAllowed("gemini", false)).not.toThrow();
   });
 
   test("allows Gemini API key creation when Vertex AI is disabled", () => {
     mockIsVertexAiEnabled.mockReturnValue(false);
 
-    expect(() => validateProviderAllowed("gemini")).not.toThrow();
+    expect(() => validateProviderAllowed("gemini", true)).not.toThrow();
   });
 
   test("allows OpenAI API key creation regardless of Vertex AI status", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("openai")).not.toThrow();
+    expect(() => validateProviderAllowed("openai", true)).not.toThrow();
   });
 
   test("allows Anthropic API key creation regardless of Vertex AI status", () => {
     mockIsVertexAiEnabled.mockReturnValue(true);
 
-    expect(() => validateProviderAllowed("anthropic")).not.toThrow();
+    expect(() => validateProviderAllowed("anthropic", true)).not.toThrow();
   });
 });
 
@@ -1387,6 +1393,194 @@ describe("LLM Provider API Keys CRUD", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.message).toContain(message);
+    expect(mockTestProviderApiKey).not.toHaveBeenCalled();
+  });
+
+  test("stores a keyless Gemini connection's Vertex AI settings and validates with them", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+    const vertexAiSettings = {
+      project: "second-project-123",
+      location: "europe-west4",
+      workloadIdentityProvider:
+        "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+      serviceAccount: "vertex@second-project-123.iam.gserviceaccount.com",
+    };
+
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex AI Second Project",
+        provider: "gemini",
+        vertexAiSettings,
+      },
+    });
+
+    expect(createResponse.statusCode).toBe(200);
+    const createdKey = createResponse.json();
+    expect(createdKey).toMatchObject({ secretId: null, vertexAiSettings });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "gemini",
+        apiKey: "",
+        vertexAiSettings,
+      }),
+    );
+    mockTestProviderApiKey.mockClear();
+
+    // Changing the settings alone validates the connection again, with them.
+    const nextSettings = { project: "third-project-456" };
+    const updateResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { vertexAiSettings: nextSettings },
+    });
+
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.json()).toMatchObject({
+      vertexAiSettings: nextSettings,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "gemini",
+        apiKey: "",
+        vertexAiSettings: nextSettings,
+      }),
+    );
+
+    // Emptied settings clear the column: the connection uses the deployment's.
+    const clearResponse = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-provider-api-keys/${createdKey.id}`,
+      payload: { vertexAiSettings: {} },
+    });
+    expect(clearResponse.statusCode).toBe(200);
+    expect(clearResponse.json()).toMatchObject({ vertexAiSettings: null });
+  });
+
+  test("creates a keyless Gemini connection on the deployment's own Vertex AI settings", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: { name: "Vertex AI Default", provider: "gemini" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      secretId: null,
+      vertexAiSettings: null,
+    });
+    expect(mockTestProviderApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "gemini", apiKey: "" }),
+    );
+  });
+
+  test("refuses a Gemini connection that fails Vertex AI validation", async () => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+    mockTestProviderApiKey.mockRejectedValueOnce(
+      new Error("Permission 'aiplatform.endpoints.predict' denied"),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex AI Wrong Project",
+        provider: "gemini",
+        vertexAiSettings: { project: "no-access-project" },
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain(
+      "Vertex AI validation failed",
+    );
+    expect(response.json().error.message).toContain(
+      "aiplatform.endpoints.predict",
+    );
+  });
+
+  test.each([
+    {
+      name: "a Gemini API key",
+      vertexEnabled: true,
+      payload: { provider: "gemini", apiKey: "AIza-test" },
+      message: "Cannot create Gemini API key",
+    },
+    {
+      name: "another provider",
+      vertexEnabled: true,
+      payload: { provider: "openai", apiKey: "sk-test" },
+      message: "can only be set on a Gemini connection",
+    },
+    {
+      name: "a deployment without Vertex AI",
+      vertexEnabled: false,
+      payload: { provider: "gemini", apiKey: "AIza-test" },
+      message: "does not run on Vertex AI",
+    },
+  ])(
+    "refuses Vertex AI settings on $name",
+    async ({ vertexEnabled, payload, message }) => {
+      mockIsVertexAiEnabled.mockReturnValue(vertexEnabled);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/llm-provider-api-keys",
+        payload: {
+          name: "Vertex Settings Refused",
+          vertexAiSettings: { project: "second-project-123" },
+          ...payload,
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain(message);
+      expect(mockTestProviderApiKey).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    {
+      name: "a malformed project",
+      vertexAiSettings: { project: "Not A Project" },
+    },
+    {
+      name: "a provider that is not a workload identity pool provider",
+      vertexAiSettings: {
+        workloadIdentityProvider: "https://attacker.example.com/token",
+      },
+    },
+    {
+      name: "a service account outside Google Cloud",
+      vertexAiSettings: {
+        workloadIdentityProvider:
+          "projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+        serviceAccount: "someone@example.com",
+      },
+    },
+    {
+      name: "a service account without a workload identity provider",
+      vertexAiSettings: {
+        serviceAccount: "vertex@second-project-123.iam.gserviceaccount.com",
+      },
+    },
+  ])("rejects $name", async ({ vertexAiSettings }) => {
+    mockIsVertexAiEnabled.mockReturnValue(true);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/llm-provider-api-keys",
+      payload: {
+        name: "Vertex Settings Invalid",
+        provider: "gemini",
+        vertexAiSettings,
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
     expect(mockTestProviderApiKey).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@
 import { format } from "date-fns/format";
 import { CalendarIcon, ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { DateTimeCalendar } from "@/components/ui/date-time-calendar";
 import {
   Popover,
@@ -18,6 +18,8 @@ export function ExpirySelect({
   onChange,
   disabledDate,
   inlineLabel = false,
+  triggerSize,
+  triggerClassName,
 }: {
   id?: string;
   value: Date | null;
@@ -28,6 +30,10 @@ export function ExpirySelect({
    * for a form that shows no label above it.
    */
   inlineLabel?: boolean;
+  /** For a trigger outside a form, such as a chip in a page header. */
+  triggerSize?: ButtonProps["size"];
+  /** Replaces the full-width field look, e.g. with `CHIP_BUTTON_CLASS`. */
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -43,7 +49,9 @@ export function ExpirySelect({
     ? null
     : !value
       ? "Never expires"
-      : `Expires ${format(value, preset ? "MMM d, yyyy" : "MMM d, yyyy · HH:mm")}`;
+      : preset
+        ? `Expires in ${preset.days} days (${format(value, "MMM d, yyyy")})`
+        : `Expires ${format(value, "MMM d, yyyy, HH:mm")}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -51,7 +59,10 @@ export function ExpirySelect({
           id={id}
           type="button"
           variant="outline"
-          className="w-full min-w-0 justify-between font-normal"
+          size={triggerSize}
+          className={
+            triggerClassName ?? "w-full min-w-0 justify-between font-normal"
+          }
           aria-label="Expires"
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -63,11 +74,11 @@ export function ExpirySelect({
                   ? "Never"
                   : preset
                     ? `${preset.days} days`
-                    : format(value, "MMM d, yyyy · HH:mm"))}
+                    : format(value, "MMM d, yyyy, HH:mm"))}
             </span>
             {preset && value && !inlineText && (
               <span className="truncate text-muted-foreground">
-                · {format(value, "MMM d, yyyy")}
+                ({format(value, "MMM d, yyyy")})
               </span>
             )}
           </span>

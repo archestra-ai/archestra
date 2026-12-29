@@ -25,6 +25,8 @@ import { useAllPermissions } from "@/lib/auth/auth.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoleCreatePage } from "./role-create-page.ee";
 
+vi.mock("@/lib/organization.query");
+
 vi.mock("@/lib/navigation");
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
@@ -47,6 +49,7 @@ const roles = [
     role: "member",
     description: null,
     predefined: true,
+    labels: [],
     permission: { chat: ["read", "create"] },
   },
   {
@@ -55,6 +58,7 @@ const roles = [
     role: "reviewer",
     description: "Reads everything, changes nothing.",
     predefined: false,
+    labels: [],
     permission: { agent: ["read"], skill: ["read"] },
   },
 ];
@@ -149,6 +153,7 @@ describe("RoleCreatePage", () => {
       expect(body).toEqual({
         name: "QA",
         permission: { agent: ["read", "create"], skill: ["read"] },
+        labels: [],
       }),
     );
     expect(push).toHaveBeenCalledWith("/settings/roles/role-2");
@@ -244,6 +249,7 @@ describe("RoleCreatePage", () => {
       role: `custom_${index}`,
       description: "",
       predefined: false,
+      labels: [],
       permission: { chat: ["read"] },
     }));
     server.use(

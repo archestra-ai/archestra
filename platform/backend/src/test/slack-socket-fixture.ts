@@ -8,7 +8,10 @@ import { WebSocketServer } from "ws";
 export const slackSocketBoundary = { apiUrl: undefined as string | undefined };
 
 /** Plain loopback HTTP/WS; real Slack SDK and fetch requests reach the fixture. */
-export async function createSlackSocketFixture() {
+export async function createSlackSocketFixture(
+  /** `botAppId`: the app `bots.info` reports for the bot token. */
+  options: { botAppId?: string } = {},
+) {
   let stalledMethod: string | undefined;
   let dribblingMethod: string | undefined;
   let abortedDribbles = 0;
@@ -55,7 +58,10 @@ export async function createSlackSocketFixture() {
           user: "test-bot",
           team_id: "T_TEST",
           team: "Fixture",
+          ...(options.botAppId && { bot_id: "BBOT_TEST" }),
         });
+      } else if (method === "bots.info") {
+        body.bot = { id: "BBOT_TEST", app_id: options.botAppId };
       } else if (method === "users.info") {
         body.user = { name: "test-bot", real_name: "Test Bot" };
       } else if (method === "apps.connections.open") {

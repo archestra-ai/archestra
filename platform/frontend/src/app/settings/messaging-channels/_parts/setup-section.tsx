@@ -2,9 +2,12 @@
 
 import { CheckCircle2 } from "lucide-react";
 import { useState } from "react";
+import { Button as KitButton } from "@/components/kit/button";
+import { Skeleton as KitSkeleton } from "@/components/kit/skeleton";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChannelDocsLink, ChannelSection, StatusBadge } from "./channel-layout";
+import { useChannelVariant } from "./channel-variant.context";
 
 export function SetupSection({
   allStepsCompleted,
@@ -27,6 +30,46 @@ export function SetupSection({
 }) {
   const [expanded, setExpanded] = useState(false);
   const collapsed = collapseWhenDone && allStepsCompleted && !expanded;
+  if (useChannelVariant() === "kit") {
+    // One card, a step per row, like the kit's setup steps. Done, it folds
+    // to its heading and "Show setup"; the docs are on the page bar.
+    return (
+      <ChannelSection
+        title="Setup"
+        badge={
+          !isLoading &&
+          allStepsCompleted && (
+            <StatusBadge tone="success">Completed</StatusBadge>
+          )
+        }
+        actions={
+          collapseWhenDone &&
+          allStepsCompleted &&
+          !isLoading && (
+            <KitButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={!collapsed}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {collapsed ? "Show setup" : "Hide setup"}
+            </KitButton>
+          )
+        }
+      >
+        {isLoading ? (
+          <KitSkeleton className="h-56 w-full" />
+        ) : (
+          !collapsed && (
+            <div className="flex flex-col divide-y divide-[color:var(--divider,var(--border))] overflow-hidden rounded-lg border bg-card text-sm">
+              {children}
+            </div>
+          )
+        )}
+      </ChannelSection>
+    );
+  }
   return (
     <ChannelSection
       title="Setup"

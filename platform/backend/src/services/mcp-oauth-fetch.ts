@@ -1,4 +1,4 @@
-import type { Agent } from "undici";
+import type { Dispatcher } from "undici";
 import config from "@/config";
 import logger from "@/logging";
 import EnvironmentModel from "@/models/environment";
@@ -93,13 +93,17 @@ class GuardedMcpOAuthFetch {
     const signal = callerSignal
       ? AbortSignal.any([callerSignal, controller.signal])
       : controller.signal;
-    let dispatcher: Agent | undefined;
+    let dispatcher: Dispatcher | undefined;
     let destinationUrl: string | undefined;
+    // Operator-approved private hosts; every redirect hop is checked against it too.
+    const privateAllowlist = config.mcpOAuth.allowedPrivateDestinations;
     try {
       // Request normalizes URL/method/headers without accepting dispatcher or
       // redirect overrides. Only the validated URL is passed to fetch below.
       destinationUrl = input instanceof Request ? input.url : String(input);
-      const initialUrl = validateOutboundUrl(destinationUrl);
+      const initialUrl = validateOutboundUrl(destinationUrl, {
+        privateAllowlist,
+      });
       if (!initialUrl.ok) throw new McpOAuthOutboundError(initialUrl.reason);
       const request = new Request(input, init);
       signal.throwIfAborted();
@@ -113,7 +117,7 @@ class GuardedMcpOAuthFetch {
         signal.throwIfAborted();
         // Recheck the normalized initial URL and each subsequent redirect.
         destinationUrl = url;
-        const validation = validateOutboundUrl(url);
+        const validation = validateOutboundUrl(url, { privateAllowlist });
         if (!validation.ok) throw new McpOAuthOutboundError(validation.reason);
         if (
           !isHostAllowedByNetworkPolicy({
@@ -129,6 +133,7 @@ class GuardedMcpOAuthFetch {
         // won. No socket may be opened after cancellation.
         const pinning = createPinnedOutboundDispatcher({
           hostname: validation.url.hostname,
+          privateAllowlist,
         });
         void pinning
           .then((result) => {

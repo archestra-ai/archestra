@@ -114,6 +114,26 @@ export const LABEL_JUNCTIONS: LabelJunction[] = [
     keyId: schema.virtualApiKeyLabelsTable.keyId,
     valueId: schema.virtualApiKeyLabelsTable.valueId,
   },
+  {
+    table: schema.credentialDefinitionLabelsTable,
+    keyId: schema.credentialDefinitionLabelsTable.keyId,
+    valueId: schema.credentialDefinitionLabelsTable.valueId,
+  },
+  {
+    table: schema.organizationRoleLabelsTable,
+    keyId: schema.organizationRoleLabelsTable.keyId,
+    valueId: schema.organizationRoleLabelsTable.valueId,
+  },
+  {
+    table: schema.scheduleTriggerLabelsTable,
+    keyId: schema.scheduleTriggerLabelsTable.keyId,
+    valueId: schema.scheduleTriggerLabelsTable.valueId,
+  },
+  {
+    table: schema.slackAgentBotLabelsTable,
+    keyId: schema.slackAgentBotLabelsTable.keyId,
+    valueId: schema.slackAgentBotLabelsTable.valueId,
+  },
 ];
 
 // =============================================================================

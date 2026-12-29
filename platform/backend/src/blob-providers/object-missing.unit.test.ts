@@ -48,10 +48,27 @@ describe("isObjectMissing", () => {
         status,
         response: { status, data: { error: { message } } },
       });
+    // A media read (`alt=media`, ArrayBuffer response) gets its error back as
+    // plain-text bytes, with a generic error message: the shape seen live.
+    const mediaReadError = (status: number, body: string) =>
+      Object.assign(new Error(`Request failed with status code ${status}`), {
+        status,
+        response: { status, data: new TextEncoder().encode(body).buffer },
+      });
 
     expect(
       provider.isObjectMissing(gcsError(404, "No such object: archive/a.gz")),
     ).toBe(true);
+    expect(
+      provider.isObjectMissing(
+        mediaReadError(404, "No such object: archive/a.gz"),
+      ),
+    ).toBe(true);
+    expect(
+      provider.isObjectMissing(
+        mediaReadError(404, "The specified bucket does not exist."),
+      ),
+    ).toBe(false);
     expect(
       provider.isObjectMissing(
         gcsError(404, "The specified bucket does not exist."),

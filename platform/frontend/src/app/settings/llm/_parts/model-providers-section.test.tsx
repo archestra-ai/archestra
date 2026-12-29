@@ -49,6 +49,19 @@ const planSwitch = (plan: "personal subscription" | "enterprise plan") =>
   });
 const save = async () =>
   userEvent.click(await screen.findByRole("button", { name: "Save" }));
+/** Opens a row's name in place, as an admin does with its pencil. */
+const openRename = async (label: string) => {
+  await userEvent.click(
+    screen.getByRole("button", { name: `Rename ${label}` }),
+  );
+  return screen.getByRole("textbox", { name: `${label} display name` });
+};
+/** Renames a row and applies the name with Enter. */
+const rename = async (label: string, name: string) => {
+  const input = await openRename(label);
+  await userEvent.clear(input);
+  await userEvent.type(input, `${name}{Enter}`);
+};
 
 describe("ModelProvidersSection — GitHub Copilot", () => {
   it("shows one card per plan, each with its own switch", () => {
@@ -109,7 +122,7 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
     });
   });
 
-  it("names the enterprise card GitHub Copilot Organization by default", () => {
+  it("names the enterprise card GitHub Copilot Organization by default", async () => {
     render(<ModelProvidersSection />);
 
     const card = screen.getByTestId(
@@ -117,27 +130,24 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
     );
     expect(card).toHaveTextContent("GitHub Copilot Organization");
     expect(
-      screen.getByRole("textbox", {
-        name: "GitHub Copilot Organization enterprise plan display name",
-      }),
-    ).toHaveAttribute("placeholder", "Show as “GitHub Copilot Organization”");
+      await openRename("GitHub Copilot Organization enterprise plan"),
+    ).toHaveAttribute("placeholder", "GitHub Copilot Organization");
   });
 
   it("gives each card its own name", async () => {
     render(<ModelProvidersSection />);
 
-    await userEvent.type(
-      screen.getByRole("textbox", {
-        name: "GitHub Copilot Organization enterprise plan display name",
-      }),
+    await rename(
+      "GitHub Copilot Organization enterprise plan",
       "Copilot for Teams",
     );
 
     expect(
-      screen.getByRole("textbox", {
-        name: "GitHub Copilot personal subscription display name",
-      }),
-    ).toHaveValue("");
+      screen.getByTestId("model-provider-row-github-copilot-enterprise"),
+    ).toHaveTextContent("Copilot for Teams");
+    expect(
+      screen.getByTestId("model-provider-row-github-copilot-personal"),
+    ).not.toHaveTextContent("Copilot for Teams");
     await save();
     expect(mockMutateAsync).toHaveBeenCalledWith({
       modelProviderOverrides: {
@@ -198,7 +208,7 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
 
   it.each(pairs)(
     "shows $apiKeys API keys and $personal as two cards",
-    ({ provider, apiKeys, personal }) => {
+    async ({ provider, apiKeys, personal }) => {
       render(<ModelProvidersSection />);
 
       const apiKeyCard = screen.getByTestId(`model-provider-row-${provider}`);
@@ -211,10 +221,8 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
       expect(personalCard).toHaveTextContent(personal);
       expect(personalCard).toHaveTextContent("Personal subscription");
       expect(
-        screen.getByRole("textbox", {
-          name: `${personal} personal subscription display name`,
-        }),
-      ).toHaveAttribute("placeholder", `Show as “${personal}”`);
+        await openRename(`${personal} personal subscription`),
+      ).toHaveAttribute("placeholder", personal);
     },
   );
 
@@ -274,16 +282,8 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
   it("names the personal subscription apart from its provider's API keys", async () => {
     render(<ModelProvidersSection />);
 
-    await userEvent.type(
-      screen.getByRole("textbox", {
-        name: "ChatGPT personal subscription display name",
-      }),
-      "My ChatGPT",
-    );
-    await userEvent.type(
-      screen.getByRole("textbox", { name: "OpenAI API keys display name" }),
-      "OpenAI (company)",
-    );
+    await rename("ChatGPT personal subscription", "My ChatGPT");
+    await rename("OpenAI API keys", "OpenAI (company)");
     await save();
 
     expect(mockMutateAsync).toHaveBeenCalledWith({
@@ -304,11 +304,10 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
     };
     render(<ModelProvidersSection />);
 
+    // The new name, with the subscription's own beside it.
     expect(
-      screen.getByRole("textbox", {
-        name: "SuperGrok personal subscription display name",
-      }),
-    ).toHaveValue("Grok");
+      screen.getByTestId("model-provider-row-xai-personal"),
+    ).toHaveTextContent("Grokrenamed from SuperGrok");
     await userEvent.click(personalSwitch("SuperGrok"));
     await save();
 
@@ -342,5 +341,86 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
       expect(screen.queryByTestId("model-provider-row-gemini")).toBeNull(),
     );
     expect(screen.getByTestId(testId)).toBeInTheDocument();
+  });
+});
+
+describe("ModelProvidersSection — renaming in place", () => {
+  it("throws the edit away on Escape", async () => {
+    render(<ModelProvidersSection />);
+
+    const input = await openRename("Mistral AI");
+    await userEvent.type(input, "Le Chat{Escape}");
+
+    expect(
+      screen.queryByRole("textbox", { name: "Mistral AI display name" }),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("model-provider-row-mistral"),
+    ).not.toHaveTextContent("Le Chat");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("keeps the name typed when the field loses focus", async () => {
+    render(<ModelProvidersSection />);
+
+    const input = await openRename("Mistral AI");
+    await userEvent.type(input, "Le Chat");
+    await userEvent.click(screen.getByPlaceholderText("Search providers…"));
+    await save();
+
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: { mistral: { displayName: "Le Chat" } },
+    });
+  });
+
+  it("goes back to the provider's own name when the name is cleared", async () => {
+    mockOrganization = {
+      modelProviderOverrides: { mistral: { displayName: "Le Chat" } },
+    };
+    render(<ModelProvidersSection />);
+
+    const input = await openRename("Mistral AI");
+    await userEvent.clear(input);
+    await userEvent.type(input, "{Enter}");
+    await save();
+
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: null,
+    });
+  });
+
+  it("resets a renamed provider to its own name", async () => {
+    mockOrganization = {
+      modelProviderOverrides: { mistral: { displayName: "Le Chat" } },
+    };
+    render(<ModelProvidersSection />);
+
+    const row = screen.getByTestId("model-provider-row-mistral");
+    expect(row).toHaveTextContent("Le Chatrenamed from Mistral AI");
+    await openRename("Mistral AI");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset to Mistral AI" }),
+    );
+
+    expect(row).not.toHaveTextContent("Le Chat");
+    await save();
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: null,
+    });
+  });
+
+  it("offers no rename or switch to someone who cannot change settings", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+      isPending: false,
+    } as ReturnType<typeof useHasPermissions>);
+    render(<ModelProvidersSection />);
+
+    expect(
+      screen.getByRole("button", { name: "Rename Mistral AI" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("switch", { name: "Make Mistral AI available" }),
+    ).toBeDisabled();
   });
 });

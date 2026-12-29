@@ -104,7 +104,7 @@ type AdminGate = { isGlobalAdmin: boolean; isLoading: boolean };
  * to "not an admin" while it loads, so that state needs its own reason —
  * telling a real admin they lack the role is worse than saying nothing yet.
  */
-function adminGateReason({
+export function adminGateReason({
   isGlobalAdmin,
   isLoading,
 }: AdminGate): string | undefined {

@@ -26,6 +26,10 @@ import McpServerModel, {
   MCP_SERVER_LAST_USED_REFRESH_INTERVAL_MS,
 } from "@/models/mcp-server";
 import { describe, expect, test } from "@/test";
+import {
+  loadK8sDeployment,
+  mcpRuntimeInternals,
+} from "@/test/mcp-runtime-internals";
 import type K8sDeployment from "./k8s-deployment";
 import { McpServerRuntimeManager } from "./manager";
 import type { K8sRuntimeStatus } from "./schemas";
@@ -243,7 +247,7 @@ function makeManager(cluster: FakeK8sCluster) {
   } as unknown as k8s.CustomObjectsApi;
 
   const manager = new McpServerRuntimeManager();
-  const internals = manager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(manager);
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = appsApi;
   internals.k8sAuthApi = {} as k8s.AuthorizationV1Api;
@@ -306,9 +310,7 @@ describe("MCP idle hibernation vs a foreign owner of spec.replicas", () => {
       makeInternalMcpCatalog,
       makeMcpServer,
     });
-    const deploymentA = await replicaA.manager.getOrLoadDeployment(
-      mcpServer.id,
-    );
+    const deploymentA = await loadK8sDeployment(replicaA.manager, mcpServer.id);
     expect(deploymentA).toBeDefined();
     if (!deploymentA) return;
     deploymentA.syncStateFromSibling("pending");
@@ -361,7 +363,7 @@ describe("MCP idle hibernation vs a foreign owner of spec.replicas", () => {
       teardowns++;
     });
 
-    const deployment = await manager.getOrLoadDeployment(mcpServer.id);
+    const deployment = await loadK8sDeployment(manager, mcpServer.id);
     expect(deployment).toBeDefined();
     if (!deployment) return;
     deployment.syncStateFromSibling("pending");

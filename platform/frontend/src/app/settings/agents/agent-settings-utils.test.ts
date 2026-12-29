@@ -32,6 +32,7 @@ describe("resolveInitialState", () => {
       defaultLlmApiKeyId: "key-1",
       defaultAgentId: "agent-1",
       defaultAutoRouterId: null,
+      defaultModelPoolId: null,
     };
     const state = resolveInitialState(org, apiKeys);
     expect(state).toEqual({
@@ -40,6 +41,23 @@ describe("resolveInitialState", () => {
       tiers: { fast: null, smart: null },
       defaultAgentId: "agent-1",
       defaultAutoRouterId: null,
+      defaultModelPoolId: null,
+    });
+  });
+
+  it("shows a default pool in place of the member it keeps as the key and model", () => {
+    const state = resolveInitialState(
+      {
+        defaultModelId: "model-uuid-1",
+        defaultLlmApiKeyId: "key-1",
+        defaultModelPoolId: "pool-1",
+      },
+      apiKeys,
+    );
+    expect(state).toMatchObject({
+      selectedApiKeyId: "",
+      defaultModel: "",
+      defaultModelPoolId: "pool-1",
     });
   });
 
@@ -62,6 +80,7 @@ describe("resolveInitialState", () => {
       defaultLlmApiKeyId: null,
       defaultAgentId: null,
       defaultAutoRouterId: null,
+      defaultModelPoolId: null,
     };
     const state = resolveInitialState(org, apiKeys);
     expect(state).toEqual({
@@ -70,6 +89,7 @@ describe("resolveInitialState", () => {
       tiers: { fast: null, smart: null },
       defaultAgentId: "",
       defaultAutoRouterId: null,
+      defaultModelPoolId: null,
     });
   });
 
@@ -79,6 +99,7 @@ describe("resolveInitialState", () => {
       defaultLlmApiKeyId: "deleted-key",
       defaultAgentId: null,
       defaultAutoRouterId: null,
+      defaultModelPoolId: null,
     };
     const state = resolveInitialState(org, apiKeys);
     expect(state.selectedApiKeyId).toBe("");
@@ -101,6 +122,7 @@ describe("detectChanges", () => {
     tiers: NO_TIERS,
     defaultAgentId: "agent-1",
     defaultAutoRouterId: null,
+    defaultModelPoolId: null,
   };
 
   it("detects no changes when state matches saved", () => {
@@ -156,6 +178,7 @@ describe("detectChanges", () => {
         tiers: NO_TIERS,
         defaultAgentId: "agent-2",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
       saved,
     );
@@ -175,6 +198,7 @@ describe("detectChanges", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
       {
         selectedApiKeyId: "key-1",
@@ -182,6 +206,7 @@ describe("detectChanges", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
     );
     expect(result.hasModelChanges).toBe(true);
@@ -205,7 +230,25 @@ describe("buildSavePayload", () => {
     tiers: NO_TIERS,
     defaultAgentId: "agent-1",
     defaultAutoRouterId: null,
+    defaultModelPoolId: null,
   };
+
+  it("sends the pool with the tiers, and lets the server pick its member as the model", () => {
+    const payload = buildSavePayload(
+      {
+        ...saved,
+        selectedApiKeyId: "",
+        defaultModel: "",
+        defaultModelPoolId: "pool-1",
+      },
+      saved,
+    );
+    expect(payload).toEqual({
+      defaultModelPoolId: "pool-1",
+      defaultFastModelId: null,
+      defaultSmartModelId: null,
+    });
+  });
 
   it("sends only the router id when the default becomes an auto router, keeping the model built-in agents run on", () => {
     const payload = buildSavePayload(
@@ -296,6 +339,7 @@ describe("buildSavePayload", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
       saved,
     );
@@ -321,6 +365,7 @@ describe("buildSavePayload", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
       {
         selectedApiKeyId: "key-1",
@@ -328,6 +373,7 @@ describe("buildSavePayload", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
     );
     expect(payload).toEqual({
@@ -346,6 +392,7 @@ describe("buildSavePayload", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
       {
         selectedApiKeyId: "key-1",
@@ -353,6 +400,7 @@ describe("buildSavePayload", () => {
         tiers: NO_TIERS,
         defaultAgentId: "",
         defaultAutoRouterId: null,
+        defaultModelPoolId: null,
       },
     );
     expect(payload).toEqual({

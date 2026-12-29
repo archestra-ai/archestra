@@ -4,6 +4,7 @@ import { Braces } from "lucide-react";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { EncryptedChatContentUnavailable } from "@/components/encrypted-chat-content-unavailable";
+import { ExecutedAsBadge } from "@/components/executed-as-badge";
 import { PaneHeader } from "@/components/log-detail/pane-header";
 import { ToolCallOutcomeNotice } from "@/components/log-detail/tool-call-outcome-notice";
 import {
@@ -16,6 +17,7 @@ import { McpToolCallStatusLabel } from "@/components/mcp-tool-call-status";
 import { credentialClientLabel } from "@/lib/mcp-logs/credential-client";
 import { readMcpToolCall } from "@/lib/mcp-logs/tool-call-content";
 import type { McpServerDisplay } from "@/lib/mcp-logs/use-mcp-server-display";
+import { formatCallerIdentity } from "@/lib/mcp/mcp-tool-call.query";
 import { formatDate } from "@/lib/utils/date-time";
 import { formatElapsed, formatLatency } from "@/lib/utils/format-duration";
 import { cn } from "@/lib/utils/tailwind";
@@ -142,6 +144,14 @@ export function ToolCallOverview({
                 <CopyButton text={call.id} size={11} />
               </span>
             </OverviewFact>
+            {content.executedAs ? (
+              <OverviewFact label="Called as">
+                <ExecutedAsBadge
+                  executedAs={content.executedAs}
+                  caller={formatCallerIdentity(call)}
+                />
+              </OverviewFact>
+            ) : null}
             {call.credentialClientId ? (
               <>
                 <OverviewFact

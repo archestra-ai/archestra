@@ -43,7 +43,7 @@ class HermesStartupTest(unittest.TestCase):
         script = (
             "import logging, threading\n"
             "from hermes_cli import mcp_startup\n"
-            "from tools.mcp import client as mcp_tool, discovery as mcp_tool_discovery\n"
+            "from tools.mcp import connection as mcp_tool, manager as mcp_tool_manager\n"
             "callers, ensure = [], mcp_tool._ensure_mcp_sdk\n"
             "def recording_ensure():\n"
             "    callers.append(threading.current_thread().name)\n"
@@ -52,11 +52,11 @@ class HermesStartupTest(unittest.TestCase):
             "    mcp_tool._ensure_mcp_sdk()\n"
             "    return []\n"
             "mcp_tool._ensure_mcp_sdk = recording_ensure\n"
-            "mcp_tool_discovery.discover_mcp_tools = discover_without_connecting\n"
+            "mcp_tool_manager.discover_mcp_tools = discover_without_connecting\n"
             "mcp_startup.start_background_mcp_discovery(logger=logging.getLogger('test'), thread_name='test-discovery')\n"
             "assert mcp_startup.join_mcp_discovery(timeout=30), 'discovery did not finish'\n"
             "assert callers[:1] == ['MainThread'], f'first MCP SDK import ran on {callers}'\n"
-            "assert mcp_tool._MCP_HTTP_AVAILABLE, 'the MCP SDK has no HTTP transport'\n"
+            "assert mcp_tool.streamable_http_client is not None, 'the MCP SDK has no HTTP transport'\n"
         )
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "config.yaml").write_text(json.dumps({"mcp_servers": {"archestra": {"url": "http://127.0.0.1:9/mcp"}}}))
@@ -247,7 +247,17 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "tools/call": {"content": [{"type": "text", "text": "ECHO_OK"}]},
                 "resources/list": {"resources": []},
                 "prompts/list": {"prompts": []},
-            }[method]
+            }.get(method)
+            if result is None:
+                # Answer like the gateway's MCP SDK does for a method it does
+                # not serve, e.g. Hermes 1.0's server/discover probe, so
+                # Hermes falls back to initialize.
+                self.respond({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                })
+                return
             self.respond({"jsonrpc": "2.0", "id": request["id"], "result": result})
             return
         tools = request.get("tools", [])

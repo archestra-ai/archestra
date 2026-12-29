@@ -1407,12 +1407,15 @@ function buildMetadataFilterPredicate(
     // An empty value list would render `()`. The schema rejects it, but this
     // runs on a security-adjacent path, so never emit invalid SQL.
     if (values.length === 0) continue;
-    const alternatives = values.flatMap((value) =>
-      metadataMatchCandidates(value).flatMap((candidate) => [
+    const alternatives = values.flatMap((value) => {
+      if (key === "filePath" && value.endsWith("/")) {
+        return [sql`starts_with(d.metadata->>'filePath', ${value})`];
+      }
+      return metadataMatchCandidates(value).flatMap((candidate) => [
         sql`d.metadata @> ${JSON.stringify({ [key]: candidate })}::jsonb`,
         sql`d.metadata @> ${JSON.stringify({ [key]: [candidate] })}::jsonb`,
-      ]),
-    );
+      ]);
+    });
     perKey.push(sql`(${sql.join(alternatives, sql` OR `)})`);
   }
   if (perKey.length === 0) return sql``;

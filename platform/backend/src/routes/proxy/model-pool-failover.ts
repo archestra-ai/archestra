@@ -16,7 +16,10 @@
  */
 import { createHash, randomInt } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { SupportedProvider } from "@archestra/shared";
+import {
+  ArchestraInternalErrorCode,
+  type SupportedProvider,
+} from "@archestra/shared";
 import {
   MODEL_POOL_RETRY_DEFAULTS,
   type ModelPoolRetrySettings,
@@ -32,7 +35,7 @@ import {
   type ModelPoolWithHealth,
 } from "@/types";
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
-import { poolFailoverReason } from "./llm-proxy-helpers";
+import { CONVERSATION_MISMATCH, poolFailoverReason } from "./llm-proxy-helpers";
 import {
   canReachMember,
   type MemberTransport,
@@ -446,10 +449,7 @@ export async function openThroughModelPool<T>(params: {
     try {
       await params.prepareAttempt?.(member);
     } catch (error) {
-      if (
-        !(error instanceof ApiError) ||
-        error.internalCode !== "model_hidden"
-      ) {
+      if (!isPassedOverMember(error)) {
         await recordPreviousFailure("failed_over");
         throw error;
       }
@@ -486,7 +486,7 @@ export async function openThroughModelPool<T>(params: {
       attempt.attemptOutcome = "answered";
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.internalCode === "model_hidden") {
+      if (isPassedOverMember(error)) {
         hiddenError = error;
         selection.skip(member);
         attempted--;
@@ -514,7 +514,11 @@ export async function openThroughModelPool<T>(params: {
       // Keep the existing cooldown policy. Only a sole deployment gets its
       // bounded recovery attempts before being benched: there is no sibling
       // to select. A group never resurrects a cooling member to fill a budget.
-      if (delayMs === undefined || plan.members.length > 1)
+      // A conversation bound to another member says nothing about this one.
+      if (
+        !failover.reason.startsWith(CONVERSATION_MISMATCH) &&
+        (delayMs === undefined || plan.members.length > 1)
+      )
         await benchMember({
           poolId: plan.poolId,
           memberId: member.memberId,
@@ -576,14 +580,24 @@ export async function openThroughModelPool<T>(params: {
   if (hiddenError) throw hiddenError;
   // Selection skips benched members, so a pool whose members all ran out of
   // credit reaches here without trying any of them.
-  if (
-    creditCoolingDown ||
-    (attempted === 0 && (await everyMemberOutOfCredit(plan)))
-  )
-    throw new ApiError(
+  const creditReturnsAt = await creditCooldownEnd(plan);
+  if (creditCoolingDown || (attempted === 0 && creditReturnsAt !== undefined)) {
+    const error = new ApiError(
       503,
       "All compatible model pool members are cooling down after credit exhaustion. Try again after their cooldown expires.",
+      ArchestraInternalErrorCode.ProviderInsufficientBalance,
     );
+    // Every request until then is refused the same way, so SDK clients should
+    // show this at once instead of retrying it as an ordinary 503.
+    if (creditReturnsAt !== undefined) {
+      error.shouldRetry = false;
+      error.retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((creditReturnsAt - Date.now()) / 1000),
+      );
+    }
+    throw error;
+  }
   throw new ApiError(503, "No healthy model pool members are available");
 }
 
@@ -958,19 +972,29 @@ async function readBenches(pool: {
   return byMember;
 }
 
-async function everyMemberOutOfCredit(plan: ModelPoolPlan) {
+/**
+ * When the first member returns to a pool whose members are all out of
+ * credit; undefined while any member could still answer sooner.
+ */
+async function creditCooldownEnd(
+  plan: ModelPoolPlan,
+): Promise<number | undefined> {
   const benches = await readBenches({
     id: plan.poolId,
     members: plan.members.map((member) => ({ id: member.memberId })),
   });
-  return plan.members.every((member) => {
-    const bench = benches.get(member.memberId);
-    return (
-      bench !== undefined &&
-      bench.until > Date.now() &&
-      bench.reason.startsWith("credit_exhausted")
-    );
-  });
+  const ends: number[] = [];
+  for (const { memberId } of plan.members) {
+    const bench = benches.get(memberId);
+    if (
+      bench === undefined ||
+      bench.until <= Date.now() ||
+      !bench.reason.startsWith("credit_exhausted")
+    )
+      return undefined;
+    ends.push(bench.until);
+  }
+  return ends.length > 0 ? Math.min(...ends) : undefined;
 }
 
 function toMs(seconds: number | null): number | undefined {
@@ -986,4 +1010,16 @@ function random(seed: string | undefined, draw: number): number {
   if (seed === undefined) return randomInt(0x100000000) / 0x100000000;
   const digest = createHash("sha256").update(`${seed}:${draw}`).digest();
   return digest.readUInt32BE(0) / 2 ** 32;
+}
+
+/**
+ * A member the pool passes over instead of failing on: its model is hidden,
+ * or unpriced while the organization blocks unpriced models.
+ */
+function isPassedOverMember(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    (error.internalCode === "model_hidden" ||
+      error.internalCode === "model_unpriced")
+  );
 }

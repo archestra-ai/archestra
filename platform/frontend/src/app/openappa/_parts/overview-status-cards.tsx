@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CircleCheck,
   CircleDashed,
+  CirclePause,
   CircleX,
   ClipboardCheck,
   Github,
@@ -36,6 +37,7 @@ import { useOpenAppaYellsSummary } from "@/lib/openappa-yells.query";
 import { formatDate, formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { GithubSyncSetupDialog } from "./github-sync-setup-dialog";
 import { OpenAppaChatButton } from "./openappa-chat-button";
+import { STOPPED_SYNC_AUDIT_HREF, stoppedSyncText } from "./stopped-sync";
 import {
   ValidationRunChart,
   ValidationRunChartPlaceholder,
@@ -94,6 +96,9 @@ function GithubSyncCard() {
   const source = sync.data?.source ?? null;
   const connected = Boolean(source?.interval);
   const failed = source?.lastSyncError;
+  // A repository that is saved but no longer pulled: someone stopped the sync.
+  const stopped = !connected && !failed && Boolean(source?.repo);
+  const { data: canReadAudit } = useHasPermissions({ auditLog: ["read"] });
   return (
     <>
       <StatusCard
@@ -111,6 +116,8 @@ function GithubSyncCard() {
             <Status done>Connected</Status>
           ) : !sync.data.enabled ? (
             <Status>Not available</Status>
+          ) : stopped ? (
+            <Status stopped>Sync stopped</Status>
           ) : (
             <Status>Not connected</Status>
           )
@@ -144,6 +151,27 @@ function GithubSyncCard() {
             </span>
           ) : sync.data && !sync.data.enabled ? (
             "GitHub sync is turned off on this server."
+          ) : stopped && source?.repo ? (
+            <span className="flex flex-col gap-3">
+              <span>{stoppedSyncText(source.lastSyncedAt)}</span>
+              <a
+                href={`${sync.data?.githubWebUrl}/${source.repo}`}
+                target="_blank"
+                rel="noreferrer"
+                title={source.repo}
+                className="block truncate rounded-md border bg-background px-3 py-2 font-mono text-xs text-foreground hover:underline underline-offset-4"
+              >
+                <RepoName repo={source.repo} />
+              </a>
+              {canReadAudit && (
+                <Link
+                  href={STOPPED_SYNC_AUDIT_HREF}
+                  className="text-foreground underline underline-offset-4"
+                >
+                  See who stopped it
+                </Link>
+              )}
+            </span>
           ) : (
             "Keep your guardrail policy in a repository, so every change is a reviewed pull request."
           )
@@ -151,12 +179,16 @@ function GithubSyncCard() {
         action={
           // A setup that waits is finished from the Finish setup notice above.
           !sync.data?.enabled ? null : !canManage ? (
-            connected ? null : (
+            connected ? null : stopped ? (
+              <p className="text-sm text-muted-foreground">
+                Ask an administrator to reconnect the repository.
+              </p>
+            ) : (
               <p className="text-sm text-muted-foreground">
                 Ask an administrator to connect a repository.
               </p>
             )
-          ) : connected || failed ? (
+          ) : connected || failed || stopped ? (
             <Button size="sm" variant="outline" asChild>
               <Link href="/settings/guardrails">
                 <span>Sync settings</span>
@@ -230,12 +262,20 @@ function ValidationCard() {
       }
     >
       {history.isError ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => history.refetch()}
+            >
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <CircleX />
           <span className="font-medium">Could not load validation</span>
-          <Button size="xs" variant="outline" onClick={() => history.refetch()}>
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : pending ? (
         <Skeleton className="h-32 w-full" />
@@ -350,10 +390,12 @@ function CardIcon({ children }: { children: ReactNode }) {
 function Status({
   done,
   failed,
+  stopped,
   children,
 }: {
   done?: boolean;
   failed?: boolean;
+  stopped?: boolean;
   children: string;
 }) {
   return (
@@ -362,6 +404,8 @@ function Status({
         <CircleX />
       ) : done ? (
         <CircleCheck className="text-emerald-600 dark:text-emerald-400" />
+      ) : stopped ? (
+        <CirclePause className="text-amber-600 dark:text-amber-400" />
       ) : (
         <CircleDashed className="text-muted-foreground" />
       )}

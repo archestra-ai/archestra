@@ -218,19 +218,22 @@ export function TraceWaterfall(
         askerLookup.failed ? (
           <>
             <div className="border-b px-4 py-2">
-              <InlineNotice variant="error">
+              <InlineNotice
+                variant="error"
+                action={
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={askerLookup.retry}
+                  >
+                    <span>Retry</span>
+                  </Button>
+                }
+              >
                 <TriangleAlert />
                 <InlineNoticeText>
                   Couldn't look up which earlier request caused a label change.
                 </InlineNoticeText>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="ml-auto"
-                  onClick={askerLookup.retry}
-                >
-                  <span>Retry</span>
-                </Button>
               </InlineNotice>
             </div>
             {props.notice}

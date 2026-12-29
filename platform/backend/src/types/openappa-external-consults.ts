@@ -32,9 +32,12 @@ export type ExternalConsultBackend = z.infer<
 export const ExternalConsultOutcomeSchema = z.enum([
   "answered",
   "unregistered",
+  "no_principal",
+  "principal_credential_missing",
   "unreachable",
   "dismissed",
   "non_success",
+  "refused",
   "timeout",
   "saturated",
   "transport",

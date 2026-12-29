@@ -910,7 +910,14 @@ export class McpImagePrepuller {
    * deletes the DaemonSet.
    */
   private async collectSources(): Promise<PrepullSource[] | null> {
-    const servers = await McpServerModel.findAll();
+    const servers = await McpServerModel.findAll(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { includeReplicas: true },
+    );
     const catalogIds = sortedStrings(
       new Set(
         servers

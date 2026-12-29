@@ -1,12 +1,17 @@
 "use client";
 
-import { defaultCredentialGrants } from "@archestra/shared";
+import {
+  CREDENTIAL_ALLOWED_HOST_PATTERN,
+  defaultCredentialGrants,
+} from "@archestra/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
@@ -115,9 +120,14 @@ export function RuntimeCredentialDefinitionDialog({
   const offersEveryone = recipients.data?.some(
     (recipient) => recipient.subject.type === "organization",
   );
+  const labelsRef = useRef<ProfileLabelsRef>(null);
   const form = useForm<DefinitionFormValues>({
     resolver: zodResolver(DefinitionFormSchema),
     defaultValues: {
+      labels: (definition?.labels ?? []).map(({ key, value }) => ({
+        key,
+        value,
+      })),
       name: definition?.name ?? initialValues?.name ?? "",
       kind: definition?.kind ?? initialKind ?? "secret",
       githubUrl: definition?.githubUrl ?? "https://api.github.com",
@@ -125,6 +135,7 @@ export function RuntimeCredentialDefinitionDialog({
       installationId: definition?.installationId ?? "",
       githubClientId: definition?.githubClientId ?? "",
       githubAppCredentialKey: definition?.githubAppCredentialKey ?? "",
+      allowedHosts: (definition?.allowedHosts ?? []).join("\n"),
       description: definition?.description ?? initialValues?.description ?? "",
       icon: definition?.icon ?? initialValues?.icon ?? null,
       scope: definition?.allowOrganization
@@ -153,6 +164,7 @@ export function RuntimeCredentialDefinitionDialog({
   const pending = create.isPending || update.isPending;
 
   const save = async (values: DefinitionFormValues) => {
+    const labels = labelsRef.current?.saveUnsavedLabel() ?? values.labels;
     if (definition) {
       await permissionsSave.current?.();
       update.mutate(
@@ -173,8 +185,10 @@ export function RuntimeCredentialDefinitionDialog({
               values.kind === "github_app_user"
                 ? values.githubAppCredentialKey
                 : null,
+            allowedHosts: allowedHostsOf(values),
             description: values.description.trim(),
             icon: values.icon,
+            labels,
           },
         },
         { onSuccess: onClose },
@@ -197,10 +211,12 @@ export function RuntimeCredentialDefinitionDialog({
             ? values.githubAppCredentialKey
             : null,
         name: values.name.trim(),
+        allowedHosts: allowedHostsOf(values),
         description: values.description.trim(),
         icon: values.icon,
         allowPersonal: values.scope === "personal",
         allowOrganization: values.scope === "organization",
+        labels,
         initialGrants: initialGrants.map(({ subject, actions }) => ({
           subject,
           actions,
@@ -280,6 +296,12 @@ export function RuntimeCredentialDefinitionDialog({
         render={({ field }) => (
           <FormItem>
             <FormLabel>Credential type</FormLabel>
+            {field.value === "ssh_key" && (
+              <FormDescription>
+                For git and ssh. Agents and MCP servers sign in with the key but
+                never see it; the variable holds its public key.
+              </FormDescription>
+            )}
             {field.value === "github_app" && initialKind !== "github_app" && (
               <FormDescription>
                 Add the App details, then connect its private key after saving.
@@ -326,6 +348,14 @@ export function RuntimeCredentialDefinitionDialog({
                 >
                   Custom secret
                 </SelectItem>
+                <SelectItem
+                  value="ssh_key"
+                  icon={
+                    <RuntimeCredentialIcon icon={null} className="size-4" />
+                  }
+                >
+                  SSH key
+                </SelectItem>
                 {!personal && (
                   <SelectItem
                     value="github_app"
@@ -370,19 +400,23 @@ export function RuntimeCredentialDefinitionDialog({
             {!definition &&
               initialKind !== "github_app" &&
               credentialsFailed && (
-                <InlineNotice variant="error">
+                <InlineNotice
+                  variant="error"
+                  action={
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      onClick={() => refetchCredentials()}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
                   <InlineNoticeText>
                     Couldn&apos;t check GitHub Apps.
                   </InlineNoticeText>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="ml-auto h-auto p-0 text-xs"
-                    onClick={() => refetchCredentials()}
-                  >
-                    Retry
-                  </Button>
                 </InlineNotice>
               )}
             <FormMessage />
@@ -453,6 +487,33 @@ export function RuntimeCredentialDefinitionDialog({
           )}
         />
       )}
+      {form.watch("kind") !== "ssh_key" && (
+        <FormField
+          control={form.control}
+          name="allowedHosts"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Allowed hosts (optional)</FormLabel>
+              <FormDescription>
+                Agents and MCP servers see a placeholder. The real value is
+                added only to HTTPS requests to these hosts.{" "}
+                {form.watch("kind") === "secret"
+                  ? "Empty: they get the real value."
+                  : "This credential's own service is always included."}
+              </FormDescription>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  aria-label="Allowed hosts"
+                  placeholder={"api.example.com\n*.example.com"}
+                  className="min-h-16 font-mono text-sm"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      )}
       {!definition &&
         !personal &&
         (!hideProvidedBy || form.watch("kind") !== "github_app") && (
@@ -471,7 +532,10 @@ export function RuntimeCredentialDefinitionDialog({
                 <Select
                   value={field.value}
                   onValueChange={field.onChange}
-                  disabled={form.watch("kind") !== "secret"}
+                  disabled={
+                    form.watch("kind") !== "secret" &&
+                    form.watch("kind") !== "ssh_key"
+                  }
                 >
                   <FormControl>
                     <SelectTrigger className="w-full">
@@ -553,6 +617,15 @@ export function RuntimeCredentialDefinitionDialog({
     >
       <fieldset disabled={!!definition && !canUpdate} className="space-y-4">
         <Form {...form}>{fields}</Form>
+        <AdvancedLabelsSection
+          collapsible
+          defaultOpen={form.getValues("labels").length > 0}
+          ref={labelsRef}
+          labels={form.watch("labels")}
+          onLabelsChange={(labels) =>
+            form.setValue("labels", labels, { shouldDirty: true })
+          }
+        />
       </fieldset>
       {/* SPDX-SnippetBegin
           SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -588,16 +661,33 @@ const DefinitionFormSchema = z
       .regex(/[a-z0-9]/i, "Name must include a letter or number"),
     description: z.string().max(1_000),
     icon: z.string().nullable(),
+    labels: z.array(z.object({ key: z.string(), value: z.string() })),
     scope: z.enum(["personal", "organization"]),
     // A GitLab token is added from a Git setup; here it is only renamed.
-    kind: z.enum(["secret", "github_app", "github_app_user", "gitlab_token"]),
+    kind: z.enum([
+      "secret",
+      "github_app",
+      "github_app_user",
+      "gitlab_token",
+      "ssh_key",
+    ]),
     githubUrl: z.string(),
     appId: z.string(),
     installationId: z.string(),
     githubClientId: z.string(),
     githubAppCredentialKey: z.string(),
+    allowedHosts: z.string(),
   })
   .superRefine((value, ctx) => {
+    const invalid = allowedHostsOf(value).find(
+      (host) => !CREDENTIAL_ALLOWED_HOST_PATTERN.test(host),
+    );
+    if (invalid)
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowedHosts"],
+        message: `Enter host names such as api.example.com or *.example.com, without a scheme, port or path: ${invalid}`,
+      });
     if (value.kind === "github_app_user" && !value.githubAppCredentialKey)
       ctx.addIssue({
         code: "custom",
@@ -624,6 +714,25 @@ const DefinitionFormSchema = z
   });
 
 type DefinitionFormValues = z.infer<typeof DefinitionFormSchema>;
+
+/** An SSH key has no hosts, whatever was typed before choosing that type. */
+function allowedHostsOf(values: DefinitionFormValues): string[] {
+  return values.kind === "ssh_key"
+    ? []
+    : parseAllowedHosts(values.allowedHosts);
+}
+
+/** Hosts typed one per line or separated by commas, lowercased. */
+function parseAllowedHosts(text: string): string[] {
+  return [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
 
 export function slugifyCredentialKey(value: string): string {
   return (

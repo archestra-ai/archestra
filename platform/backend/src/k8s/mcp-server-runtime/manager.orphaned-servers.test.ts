@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import config from "@/config";
 import { createK8sClients } from "@/k8s/shared";
 import { afterEach, beforeEach, expect, test } from "@/test";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import { useMswServer } from "@/test/msw";
 import { McpServerRuntimeManager } from "./manager";
 
@@ -219,7 +220,7 @@ function managerFor(namespace: string): McpServerRuntimeManager {
   });
   const clients = createK8sClients(kubeConfig, namespace);
   const manager = new McpServerRuntimeManager();
-  Object.assign(manager, {
+  Object.assign(mcpRuntimeInternals<object>(manager), {
     namespace,
     k8sApi: clients.coreApi,
     k8sAppsApi: clients.appsApi,
@@ -230,9 +231,9 @@ function managerFor(namespace: string): McpServerRuntimeManager {
 }
 
 function sweep(manager: McpServerRuntimeManager): Promise<void> {
-  return (
-    manager as unknown as { removeObjectsOfMissingServers: () => Promise<void> }
-  ).removeObjectsOfMissingServers();
+  return mcpRuntimeInternals<{
+    removeObjectsOfMissingServers: () => Promise<void>;
+  }>(manager).removeObjectsOfMissingServers();
 }
 
 function owned(name: string, ownerUid = OWNER_UID) {

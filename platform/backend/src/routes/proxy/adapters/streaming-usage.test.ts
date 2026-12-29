@@ -312,11 +312,14 @@ describe("bedrock-openai reports the gross prompt count", () => {
   });
 
   test("emits the same counts on the stream's usage chunk", () => {
-    const chunk = createConverseToOpenaiSseEncoder(
-      BEDROCK_CTX,
-    ).encodeBedrockEvent({ metadata: { usage: bedrockUsage } } as never);
+    const encoder = createConverseToOpenaiSseEncoder(BEDROCK_CTX);
+    // Held until the end of the stream, where it is the chunk before [DONE].
+    expect(
+      encoder.encodeBedrockEvent({
+        metadata: { usage: bedrockUsage },
+      } as never),
+    ).toBeNull();
 
-    expect(chunk).not.toBeNull();
-    expect(usageOf(chunk as Uint8Array)).toEqual(expected);
+    expect(usageOf(encoder.formatEnd())).toEqual(expected);
   });
 });

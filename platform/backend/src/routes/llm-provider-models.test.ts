@@ -1592,6 +1592,115 @@ describe("chat model routes", () => {
       ).toBeNull();
     });
 
+    describe("default reasoning effort on any provider", () => {
+      async function makeBedrockModel(modelId: string) {
+        return ModelModel.create({
+          externalId: `bedrock/${modelId}`,
+          provider: "bedrock",
+          modelId,
+          contextLength: 200000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          lastSyncedAt: new Date(),
+        });
+      }
+
+      test("saves a level the model takes", async () => {
+        const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+
+        const response = await app.inject({
+          method: "PATCH",
+          url: `/api/llm-models/${model.id}`,
+          payload: { configuredParameters: { reasoning_effort: "max" } },
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json().configuredParameters).toEqual({
+          reasoning_effort: "max",
+        });
+      });
+
+      test("lists the levels the model takes", async ({
+        makeSecret,
+        makeLlmProviderApiKey,
+      }) => {
+        const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+        const secret = await makeSecret({ secret: { apiKey: "bedrock" } });
+        const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+          provider: "bedrock",
+        });
+        await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+          key.id,
+          [{ id: model.id, modelId: model.modelId }],
+          "bedrock",
+        );
+
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/llm-models",
+        });
+
+        expect(response.statusCode).toBe(200);
+        const listed = response
+          .json()
+          .find((m: { id: string }) => m.id === model.id);
+        expect(listed.defaultReasoningEffortLevels).toEqual([
+          "low",
+          "medium",
+          "high",
+          "max",
+        ]);
+      });
+
+      test("rejects a level the model does not take", async () => {
+        const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+
+        const response = await app.inject({
+          method: "PATCH",
+          url: `/api/llm-models/${model.id}`,
+          payload: { configuredParameters: { reasoning_effort: "xhigh" } },
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.message).toContain(
+          "low, medium, high, max",
+        );
+        expect(
+          (await ModelModel.findById(model.id))?.configuredParameters,
+        ).toBeNull();
+      });
+
+      test("rejects any level on a model that takes no reasoning effort", async () => {
+        const model = await makeBedrockModel("meta.llama3-70b-instruct-v1:0");
+
+        const response = await app.inject({
+          method: "PATCH",
+          url: `/api/llm-models/${model.id}`,
+          payload: { configuredParameters: { reasoning_effort: "low" } },
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.message).toContain(
+          "takes no reasoning effort",
+        );
+      });
+
+      test("still rejects Ollama-only parameters beside it", async () => {
+        const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+
+        const response = await app.inject({
+          method: "PATCH",
+          url: `/api/llm-models/${model.id}`,
+          payload: {
+            configuredParameters: { reasoning_effort: "low", num_ctx: 8192 },
+          },
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.message).toContain("Ollama (Native)");
+      });
+    });
+
     test("rejects a num_ctx above the model's context length", async () => {
       const model = await makeNativeModel(131072);
 

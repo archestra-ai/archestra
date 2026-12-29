@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import {
   ARCHESTRA_MCP_CATALOG_ID,
   resolveAgentRuntimeTiers,
@@ -6,6 +7,7 @@ import {
 } from "@archestra/shared";
 import { assert, vi } from "vitest";
 import config from "@/config";
+import { agentEnvironment } from "@/k8s/agent-runtime/manifests";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -26,6 +28,10 @@ import { storeClaudeSubscription } from "@/routes/agent-runtime/agent-runtime-ac
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { resolveModelRoute } from "@/routes/proxy/model-router-resolver";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
+import {
+  createRuntimeCredentialDefinition,
+  setRuntimeCredentialConnection,
+} from "@/services/agent-runtime/runtime-credentials";
 import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import {
@@ -912,6 +918,141 @@ describe("buildAgentRunLaunchSpec", () => {
     }
   });
 
+  test("a run lands on its Agent's node pool, then its Environment's, then the organization's, and a privileged run only where the pool allows", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const launch = (params: {
+      privileged: boolean;
+      environment?: { name: string; placement: string | null } | null;
+      agentPlacement?: string;
+    }) => {
+      const agentRuntime = {
+        ...runtime(setup.agent, "openai_chat"),
+        privileged: params.privileged,
+        runtimePlacement: params.agentPlacement ?? null,
+      };
+      return buildAgentRunLaunchSpec({
+        runtime: agentRuntime,
+        limits: resolveAgentRunLimits({ tiers: TIERS, runtime: agentRuntime }),
+        taskId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
+        agentId: setup.agent.id,
+        actor: {
+          id: setup.user.id,
+          kind: "user",
+          organizationId: setup.agent.organizationId,
+        },
+        organizationId: setup.agent.organizationId,
+        runtimeScope: "agent-tests",
+        environment: params.environment,
+        organization: {
+          agentRuntimePlacement: "runtime",
+          agentRuntimePrivilegedPlacement: "untrusted-docker",
+        },
+        effectiveNetworkPolicy: { source: "built_in", policy: null },
+        appName: "Archestra",
+        runMode: "one_shot",
+      });
+    };
+    config.agentRuntime.allowPrivileged = true;
+    config.orchestrator.kubernetes.nodePlacements = [
+      {
+        name: "runtime",
+        nodeSelector: { pool: "runtime" },
+        runtimeClassName: "kata-qemu",
+        allowPrivileged: false,
+      },
+      {
+        name: "untrusted",
+        nodeSelector: { pool: "untrusted" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: false,
+      },
+      {
+        name: "untrusted-docker",
+        nodeSelector: { pool: "untrusted-docker" },
+        allowPrivileged: true,
+      },
+    ];
+
+    // No Environment, or one without a node pool: the organization's.
+    for (const environment of [null, { name: "Staging", placement: null }]) {
+      const { spec } = await launch({ privileged: false, environment });
+      expect(spec.nodeSelector).toEqual({ pool: "runtime" });
+      expect(spec.runtimeClassName).toBe("kata-qemu");
+      const privileged = await launch({ privileged: true, environment });
+      expect(privileged.spec.nodeSelector).toEqual({
+        pool: "untrusted-docker",
+      });
+    }
+
+    // The Agent's own node pool wins over its Environment's.
+    const onOwnPool = await launch({
+      privileged: false,
+      environment: { name: "Public", placement: "untrusted" },
+      agentPlacement: "runtime",
+    });
+    expect(onOwnPool.spec.nodeSelector).toEqual({ pool: "runtime" });
+
+    const onPool = await launch({
+      privileged: false,
+      environment: { name: "Public", placement: "untrusted" },
+    });
+    expect(onPool.spec.nodeSelector).toEqual({ pool: "untrusted" });
+    expect(onPool.spec.runtimeClassName).toBe("gvisor");
+
+    const privilegedAllowed = await launch({
+      privileged: true,
+      environment: { name: "Public Docker", placement: "untrusted-docker" },
+    });
+    expect(privilegedAllowed.spec.privileged).toBe(true);
+    expect(privilegedAllowed.spec.nodeSelector).toEqual({
+      pool: "untrusted-docker",
+    });
+    expect(privilegedAllowed.spec.runtimeClassName).toBeUndefined();
+
+    const providerKeyId = setup.agent.llmApiKeyId as string;
+    const keysBefore =
+      await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId);
+    await expect(
+      launch({
+        privileged: true,
+        environment: { name: "Public", placement: "untrusted" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: expect.stringMatching(/"untrusted".*"Public"/),
+    });
+    // A pool the deployment no longer declares refuses every run there.
+    await expect(
+      launch({
+        privileged: false,
+        environment: { name: "Public", placement: "retired" },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/"Public".*"retired"/),
+    });
+    // Both were refused before anything was minted for the run.
+    expect(
+      await VirtualApiKeyModel.countByProviderApiKeyId(providerKeyId),
+    ).toBe(keysBefore);
+  });
+
   test("rejects a Responses-only model for a Chat Completions image", async ({
     makeOrganization,
     makeAdmin,
@@ -1015,6 +1156,161 @@ describe("buildAgentRunLaunchSpec", () => {
 
     expect(spec.secretEnv.GITHUB_TOKEN).toBe("github-token");
     expect(spec.secretEnv.GH_TOKEN).toBe("github-token");
+    // A value typed for the agent names no hosts, so the agent holds it.
+    expect(spec.hostCredentials).toBeUndefined();
+  });
+
+  test("keeps an SSH key credential out of everything the agent gets", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const owner = {
+      organizationId: setup.agent.organizationId,
+      userId: setup.user.id,
+    };
+    await createRuntimeCredentialDefinition({
+      ...owner,
+      definition: {
+        key: "deploy-key",
+        name: "Deploy key",
+        kind: "ssh_key",
+        allowPersonal: false,
+        allowOrganization: true,
+      } as Parameters<
+        typeof createRuntimeCredentialDefinition
+      >[0]["definition"],
+    });
+    await setRuntimeCredentialConnection({
+      ...owner,
+      credentialId: "deploy-key",
+      scope: "organization",
+      value: generateKeyPairSync("ed25519")
+        .privateKey.export({ type: "pkcs8", format: "pem" })
+        .toString(),
+    });
+    const configuredRuntime = runtime(setup.agent, "openai_responses");
+    // The name that is also copied to GH_TOKEN.
+    configuredRuntime.credentials = [
+      {
+        key: "GITHUB_TOKEN",
+        scope: "shared",
+        credentialId: "deploy-key",
+        label: "Deploy key",
+        required: true,
+      },
+    ];
+
+    const { spec } = await buildAgentRunLaunchSpec({
+      runtime: configuredRuntime,
+      limits: resolveAgentRunLimits({
+        runtime: configuredRuntime,
+        tiers: TIERS,
+      }),
+      taskId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      agentId: setup.agent.id,
+      actor: { id: setup.user.id, kind: "user", ...owner },
+      organizationId: setup.agent.organizationId,
+      runtimeScope: "agent-tests",
+      effectiveNetworkPolicy: { source: "built_in", policy: null },
+      appName: "Archestra",
+      runMode: "one_shot",
+    });
+
+    expect(spec.sshKeys).toEqual(["GITHUB_TOKEN"]);
+    const { bundle, ...agent } = agentEnvironment({
+      ...spec,
+      egress: {
+        image: "runtime-egress:test",
+        upstream: config.agentRuntime.platformBaseUrl.replace(/\/+$/, ""),
+      },
+    } as Parameters<typeof agentEnvironment>[0]);
+    expect(agent.secretEnv.GITHUB_TOKEN).toMatch(/^ssh-ed25519 \S+$/);
+    expect(JSON.stringify(agent)).not.toContain("PRIVATE KEY");
+    expect(JSON.stringify(bundle?.sshKeys)).toContain("PRIVATE KEY");
+    // A workspace without a sidecar gets no key at all.
+    expect(() => agentEnvironment({ ...spec, egress: null })).toThrow(
+      "Start a new run",
+    );
+  });
+
+  test("keeps Archestra's own credentials over Agent credentials of the same name", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "openai",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "openai_responses");
+    configuredRuntime.credentials = [
+      "ARCHESTRA_VIRTUAL_KEY",
+      "ARCHESTRA_MCP_GATEWAY_TOKEN",
+    ].map((key) => ({
+      key,
+      scope: "per_user" as const,
+      label: key,
+      required: true,
+    }));
+    for (const key of ["ARCHESTRA_VIRTUAL_KEY", "ARCHESTRA_MCP_GATEWAY_TOKEN"])
+      await UserCredentialModel.upsert({
+        organizationId: setup.agent.organizationId,
+        userId: setup.user.id,
+        agentId: setup.agent.id,
+        key,
+        value: "agent-supplied",
+      });
+
+    const { spec } = await buildAgentRunLaunchSpec({
+      runtime: configuredRuntime,
+      limits: resolveAgentRunLimits({
+        runtime: configuredRuntime,
+        tiers: TIERS,
+      }),
+      taskId: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      agentId: setup.agent.id,
+      actor: {
+        id: setup.user.id,
+        kind: "user",
+        organizationId: setup.agent.organizationId,
+      },
+      organizationId: setup.agent.organizationId,
+      runtimeScope: "agent-tests",
+      effectiveNetworkPolicy: { source: "built_in", policy: null },
+      appName: "Archestra",
+      runMode: "one_shot",
+    });
+
+    expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toMatch(/^arch_/);
+    expect(spec.secretEnv.ARCHESTRA_VIRTUAL_KEY).toBe(
+      spec.secretEnv.OPENAI_API_KEY,
+    );
+    expect(spec.secretEnv.ARCHESTRA_MCP_GATEWAY_TOKEN).not.toBe(
+      "agent-supplied",
+    );
   });
 
   test.for([

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { KbFileModel } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
   accessGrants,
@@ -29,7 +29,7 @@ describe("scoped knowledge file grants", () => {
   });
 
   function createFile(filename: string, access: TestAccess) {
-    return KbFileModel.create({
+    return createKnowledgeFile({
       filename,
       organizationId: ctx.organizationId,
       directoryId: null,

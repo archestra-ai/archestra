@@ -93,7 +93,7 @@ vi.mock("@/app/apps/_parts/app-tools-editor", () => ({
 // The access editor is its own tested component; here it hands the dialog a
 // save so the one Save can be asserted to commit it, and reports dirty the way
 // the real one does: true after an edit, false once its save resolves.
-vi.mock("@/components/resource-permissions", async () => {
+vi.mock("@/components/kit/access/resource-permissions", async () => {
   const { useCallback, useEffect, useState } = await import("react");
   return {
     ResourcePermissions: ({

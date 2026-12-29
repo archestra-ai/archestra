@@ -213,7 +213,7 @@ test("retries a failed post after checking the thread, and a failed edit without
   if (!task) throw new Error("Expected queued notice");
   await expect(handleAgentRunAttentionNotice(task.payload)).rejects.toThrow();
   const retry = await TaskModel.fail({
-    id: task.id,
+    claim: task.claim,
     error: "Slack unavailable",
     attempt: task.attempt,
     maxAttempts: task.maxAttempts,
@@ -503,7 +503,7 @@ async function deliverNext() {
   const task = await TaskModel.dequeue(["agent_run_attention_notice"]);
   if (!task) throw new Error("Expected queued notice");
   await handleAgentRunAttentionNotice(task.payload);
-  await TaskModel.complete(task.id);
+  await TaskModel.complete(task.claim);
 }
 async function setTarget(completionTarget: AgentRunRecord["completionTarget"]) {
   await db

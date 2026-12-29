@@ -2,7 +2,6 @@
 
 import { Folder, FolderPlus } from "lucide-react";
 import { useState } from "react";
-import { AdvancedSection } from "@/components/advanced-section";
 import { ScheduleDialog } from "@/components/scheduled-tasks/schedule-dialog";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -56,47 +55,45 @@ export function AgentScheduleCreateDialog({
       resolveProjectId={resolveProjectId}
       onSaved={onCreated}
       projectField={
-        <AdvancedSection>
-          <div className="space-y-1.5">
-            <Label htmlFor="agent-schedule-project">Project</Label>
-            {projectId === AUTO_PROJECT && (
-              <p
-                id="agent-schedule-project-description"
-                className="text-xs text-muted-foreground"
-              >
-                {createdProjectId
-                  ? `This schedule will use the “${projectName}” project created for it, private to you by default.`
-                  : `A project named “${projectName}” will be created for this schedule, private to you by default.`}
-              </p>
-            )}
-            <SearchableSelect
-              id="agent-schedule-project"
-              ariaLabel="Project"
-              className="w-full"
-              aria-describedby={
-                projectId === AUTO_PROJECT
-                  ? "agent-schedule-project-description"
-                  : undefined
-              }
-              value={projectId}
-              onValueChange={setProjectId}
-              searchPlaceholder="Search projects"
-              emptyMessage="No matching projects."
-              pinnedItems={[
-                {
-                  value: AUTO_PROJECT,
-                  label: "Create automatically",
-                  icon: <FolderPlus />,
-                },
-              ]}
-              items={(projects.data ?? []).map((project) => ({
-                value: project.id,
-                label: project.name,
-                icon: <Folder />,
-              }))}
-            />
-          </div>
-        </AdvancedSection>
+        <div className="space-y-1.5">
+          <Label htmlFor="agent-schedule-project">Project</Label>
+          {projectId === AUTO_PROJECT && (
+            <p
+              id="agent-schedule-project-description"
+              className="text-xs text-muted-foreground"
+            >
+              {createdProjectId
+                ? `This schedule will use the “${projectName}” project created for it, private to you by default.`
+                : `A project named “${projectName}” will be created for this schedule, private to you by default.`}
+            </p>
+          )}
+          <SearchableSelect
+            id="agent-schedule-project"
+            ariaLabel="Project"
+            className="w-full"
+            aria-describedby={
+              projectId === AUTO_PROJECT
+                ? "agent-schedule-project-description"
+                : undefined
+            }
+            value={projectId}
+            onValueChange={setProjectId}
+            searchPlaceholder="Search projects"
+            emptyMessage="No matching projects."
+            pinnedItems={[
+              {
+                value: AUTO_PROJECT,
+                label: "Create automatically",
+                icon: <FolderPlus />,
+              },
+            ]}
+            items={(projects.data ?? []).map((project) => ({
+              value: project.id,
+              label: project.name,
+              icon: <Folder />,
+            }))}
+          />
+        </div>
       }
     />
   );

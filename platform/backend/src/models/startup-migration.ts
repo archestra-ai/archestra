@@ -3,6 +3,15 @@ import db, { type Transaction } from "@/database";
 import startupMigrationsTable from "@/database/schemas/startup-migration";
 
 export default class StartupMigrationModel {
+  /** Whether a migration has run to completion. */
+  static async isCompleted(id: string): Promise<boolean> {
+    const completed = await db
+      .select({ id: startupMigrationsTable.id })
+      .from(startupMigrationsTable)
+      .where(eq(startupMigrationsTable.id, id));
+    return completed.length > 0;
+  }
+
   /**
    * A failed or disconnected owner rolls back both data and completion, and
    * releases its transaction lock. Another replica can then retry safely.
@@ -12,11 +21,7 @@ export default class StartupMigrationModel {
     id: string;
     migrate: (tx: Transaction) => Promise<void>;
   }): Promise<boolean> {
-    const completed = await db
-      .select({ id: startupMigrationsTable.id })
-      .from(startupMigrationsTable)
-      .where(eq(startupMigrationsTable.id, params.id));
-    if (completed.length) return true;
+    if (await StartupMigrationModel.isCompleted(params.id)) return true;
 
     return db.transaction(async (tx) => {
       const lock = await tx.execute<{ acquired: boolean }>(sql`

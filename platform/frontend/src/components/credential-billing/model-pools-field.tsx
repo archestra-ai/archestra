@@ -46,10 +46,13 @@ export function useCanSetModelPools(): boolean {
 export function ModelPoolsField({
   value,
   onChange,
+  manageHref = "/llm/model-pools",
 }: {
   /** Pools added by name. */
   value: string[];
   onChange: (value: string[]) => void;
+  /** Where "Manage pools" goes; `/next` pages pass their own pools page. */
+  manageHref?: string;
 }) {
   const id = useId();
   const { data: pools = [] } = useModelPools();
@@ -64,7 +67,7 @@ export function ModelPoolsField({
       <div className="flex min-h-8 items-center justify-between gap-2">
         <Label htmlFor={id}>Model pools</Label>
         <Button variant="link" size="xs" className="h-auto px-0" asChild>
-          <Link href="/llm/model-pools">Manage pools</Link>
+          <Link href={manageHref}>Manage pools</Link>
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">

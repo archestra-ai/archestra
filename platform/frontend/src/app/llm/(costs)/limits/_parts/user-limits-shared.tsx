@@ -11,7 +11,13 @@ import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
 
 export type UserLimitStatus = UserLimitUsage["status"];
-export type RosterFilter = "all" | "at" | "near" | "custom" | "none";
+export type RosterFilter =
+  | "all"
+  | "at"
+  | "near"
+  | "custom"
+  | "default"
+  | "none";
 export type RosterOpen = {
   filter?: RosterFilter;
   focusId?: string;

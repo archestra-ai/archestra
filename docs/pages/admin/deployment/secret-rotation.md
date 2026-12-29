@@ -105,7 +105,7 @@ Users stay signed in and stored credentials stay readable.
 
 ### Encrypted Chat Escrow Key
 
-[`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) applies only to [encrypted chats](/docs/chat#encrypted-chats) created after the change. Older chats stay escrowed to the old key, so keep its private key while those chats exist. Each escrowed chat key records the fingerprint of the public key it used, so recovery operators can tell which private key opens it.
+[`ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_ENCRYPTED_CHAT_ESCROW_PUBLIC_KEY) applies only to [encrypted chats](/docs/chat#encrypted-chats) created after the change. Older chats stay escrowed to the old key, so keep its private key while those chats exist. Each escrowed chat key records the fingerprint of the public key it used, so recovery operators can tell which private key opens it. The same applies when you move from an RSA key to an ML-KEM-1024 key: keep the RSA private key for chats created before the switch.
 
 ## Credentials in the App
 
@@ -128,7 +128,7 @@ People create these in Archestra, and replace them there. None needs a restart.
 
 Your identity provider issues these, so a change starts there. Update Archestra before the old value expires, or sign-in fails.
 
-- **OIDC client secret:** create a new secret at the identity provider. In **Settings → Identity Providers**, edit the provider and enter it. A blank field keeps the stored value.
+- **OIDC client secret:** create a new secret at the identity provider. In **Settings → Identity Providers → Single Sign-On**, edit the provider and enter it. A blank field keeps the stored value.
 - **SAML certificate:** download the identity provider's new metadata and update the certificate on the same page. An old certificate fails sign-in with `signature_validation_failed`, as [SSO troubleshooting](/docs/admin/identity/sso#troubleshooting) shows.
 - **Entra On-Behalf-Of:** the OBO exchange uses the same provider's client secret. Rotate it the same way. See [Microsoft Entra ID](/docs/admin/identity/entra-obo).
 

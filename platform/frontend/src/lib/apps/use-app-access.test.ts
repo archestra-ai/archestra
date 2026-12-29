@@ -79,9 +79,7 @@ describe("appActionDisabledReason", () => {
     expect(access).toMatchObject({ canEdit: false, canDeleteApp: false });
     expect(
       appActionDisabledReason({ app: orgApp, access, action: "delete" }),
-    ).toBe(
-      "Managed as code (label managed-by:terraform), so only a service account can change it",
-    );
+    ).toBe("Managed as code (managed-by:terraform)");
   });
 
   it("names the scope rule when the caller holds no grant on the app", () => {

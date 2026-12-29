@@ -21,6 +21,7 @@ import {
   CredentialResolutionBatch,
   preflightMcpCredentials,
   resolveCredentialValue,
+  resolveMcpCredentials,
   resolveMcpCredentialValues,
 } from "./credentials";
 
@@ -240,6 +241,23 @@ test("GitHub Apps deliver installation tokens rather than private keys", async (
       ],
     }),
   ).toEqual({ GITHUB_TOKEN: "short-lived-installation-token" });
+  // An MCP server's egress sidecar holds it for github.com, unasked.
+  const resolved = await resolveMcpCredentials({
+    organizationId: organization.id,
+    userId: null,
+    installationScope: "org",
+    environment: [
+      {
+        key: "GITHUB_TOKEN",
+        type: "secret",
+        credentialId: `github-app.${app.id}`,
+        credentialScope: "organization" as const,
+        promptOnInstallation: false,
+        required: true,
+      },
+    ],
+  });
+  expect(resolved.hostBindings.GITHUB_TOKEN?.hosts).toContain("github.com");
 });
 
 test("GitHub import resolves an ordinary custom secret after a name-only edit", async ({

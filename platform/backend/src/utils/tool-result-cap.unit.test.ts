@@ -14,6 +14,7 @@ describe("capToolResultText", () => {
       text,
       path: "/home/sandbox/tool-results/a.txt",
       suffix: "\n\n[hook feedback] stop",
+      inspectTool: "acme__run_command",
     });
 
     expect(Buffer.byteLength(capped, "utf8")).toBe(
@@ -29,6 +30,7 @@ describe("capToolResultText", () => {
       text: "é".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES),
       path: null,
       suffix: "",
+      inspectTool: "acme__run_command",
     });
 
     expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(
@@ -43,6 +45,7 @@ describe("capToolResultText", () => {
       text: "x".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2),
       path: null,
       suffix: "f".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2),
+      inspectTool: "acme__run_command",
     });
 
     expect(Buffer.byteLength(capped, "utf8")).toBe(

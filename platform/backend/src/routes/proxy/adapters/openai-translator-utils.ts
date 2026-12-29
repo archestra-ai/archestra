@@ -157,3 +157,17 @@ export function withSystemForDeveloperRole<T extends { messages?: unknown }>(
     ),
   };
 }
+
+/**
+ * Thinking-token budgets for an OpenAI `reasoning_effort`, for models that take
+ * a numeric budget instead of a level (Gemini 2.5, Claude extended thinking).
+ * Gemini's own OpenAI compatibility layer uses these numbers; 1024 is also
+ * Claude's minimum budget.
+ * https://ai.google.dev/gemini-api/docs/openai#thinking
+ */
+export const REASONING_EFFORT_THINKING_BUDGET_TOKENS = {
+  minimal: 1024,
+  low: 1024,
+  medium: 8192,
+  high: 24576,
+} as const;

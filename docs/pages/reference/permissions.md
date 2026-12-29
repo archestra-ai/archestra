@@ -268,8 +268,8 @@ A [custom role](/docs/admin/access-control#custom-roles) can hold any of these p
 | <span id="team:create"></span>`team:create` | Create new teams |
 | <span id="team:update"></span>`team:update` | Modify team settings |
 | <span id="team:delete"></span>`team:delete` | Delete teams |
-| <span id="identityProvider:read"></span>`identityProvider:read` | View identity provider configurations (SSO) |
-| <span id="identityProvider:create"></span>`identityProvider:create` | Set up new identity providers |
+| <span id="identityProvider:read"></span>`identityProvider:read` | View identity provider configurations (single sign-on and workload identity) |
+| <span id="identityProvider:create"></span>`identityProvider:create` | Set up new single sign-on and workload identity providers |
 | <span id="identityProvider:update"></span>`identityProvider:update` | Modify identity provider settings |
 | <span id="identityProvider:delete"></span>`identityProvider:delete` | Remove identity providers |
 | <span id="apiKey:read"></span>`apiKey:read` | View API keys |

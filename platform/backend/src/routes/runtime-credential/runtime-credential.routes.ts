@@ -24,8 +24,8 @@ import { githubUserConnectionManager } from "@/services/github-user-connection";
 import {
   constructResponseSchema,
   RuntimeCredentialDefinitionViewSchema,
+  RuntimeCredentialDefinitionWithLabelsSchema,
   RuntimeCredentialUsageSchema,
-  SelectRuntimeCredentialDefinitionSchema,
   UpdateRuntimeCredentialDefinitionSchema,
 } from "@/types";
 
@@ -44,11 +44,10 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request) => {
       request.auditSkip = true;
-      await CredentialAccess.requireByKey({
+      await CredentialAccess.requirePersonalConnect({
         organizationId: request.organizationId,
         userId: request.user.id,
         key: request.params.key,
-        action: "use",
       });
       return githubUserConnectionManager.start({
         organizationId: request.organizationId,
@@ -140,7 +139,7 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Credentials"],
         body: CreateRuntimeCredentialBodySchema,
         response: constructResponseSchema(
-          SelectRuntimeCredentialDefinitionSchema,
+          RuntimeCredentialDefinitionWithLabelsSchema,
         ),
       },
     },
@@ -191,7 +190,7 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
         params: CredentialKeyParamsSchema,
         body: UpdateRuntimeCredentialDefinitionSchema,
         response: constructResponseSchema(
-          SelectRuntimeCredentialDefinitionSchema,
+          RuntimeCredentialDefinitionWithLabelsSchema,
         ),
       },
     },
@@ -256,11 +255,10 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       request.auditSkip = true;
-      await CredentialAccess.requireByKey({
+      await CredentialAccess.requirePersonalConnect({
         organizationId: request.organizationId,
         userId: request.user.id,
         key: request.params.key,
-        action: "use",
       });
       await setRuntimeCredentialConnection({
         organizationId: request.organizationId,

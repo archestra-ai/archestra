@@ -1,17 +1,17 @@
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { S3Client } from "@aws-sdk/client-s3";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { FakeS3Client } from "@/test/fake-s3-client";
-import { FilesystemObjectStore } from "./file-storage";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { FilesystemBlobProvider } from "@/blob-providers/filesystem-blob-provider";
+import { S3BlobProvider } from "@/blob-providers/s3-blob-provider";
+import { useFilesystemVolume, useFakeS3 } from "@/test/file-storage";
+import { BlobProviderObjectStore } from "./blob-provider-object-store";
 import {
   type EnumerableObjectStore,
   FileBytesMissingError,
   FilePathConflictError,
   type OwnerScope,
 } from "./object-store";
-import { S3ObjectStore } from "./s3-storage";
 
 // Project scope → folder "acme" on either backend.
 const SCOPE: OwnerScope = { kind: "project", projectId: "p1", label: "acme" };
@@ -24,28 +24,36 @@ type Harness = {
 
 async function fsHarness(): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "contract-fs-"));
+  const restoreVolume = useFilesystemVolume(root);
   return {
-    store: new FilesystemObjectStore(() => root),
+    store: new BlobProviderObjectStore(
+      new FilesystemBlobProvider({
+        organizationId: "org",
+        // The volume's top, so raw files dropped there are the store's.
+        config: { type: "filesystem", keyPrefix: "", scope: "volume" },
+      }),
+    ),
     dropRaw: async (folder, name, content) => {
       const dir = path.join(root, folder);
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, name), content);
     },
-    cleanup: () => fs.rm(root, { recursive: true, force: true }),
+    cleanup: async () => {
+      restoreVolume();
+      await fs.rm(root, { recursive: true, force: true });
+    },
   };
 }
 
 async function s3Harness(): Promise<Harness> {
-  const fake = new FakeS3Client();
+  const fake = useFakeS3();
   return {
-    store: new S3ObjectStore({
-      getClient: () => fake as unknown as S3Client,
-      getBucket: () => "test-bucket",
-      getKeyPrefix: () => "",
-    }),
+    store: s3Store(""),
     dropRaw: async (folder, name, content) =>
       fake.putRaw(`${folder}/${name}`, content),
-    cleanup: async () => {},
+    cleanup: async () => {
+      vi.restoreAllMocks();
+    },
   };
 }
 
@@ -149,17 +157,17 @@ describe.each([
   });
 });
 
-// keyPrefix is S3-only (no filesystem analogue), so it lives outside the shared
+// A key prefix has no filesystem analogue, so it lives outside the shared
 // contract: the prefix is applied to the underlying bucket key but stripped from
 // the store-level key/name the caller sees.
-describe("S3ObjectStore keyPrefix", () => {
+describe("BlobProviderObjectStore key prefix", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   test("write prefixes the underlying object but returns a prefix-free key", async () => {
-    const fake = new FakeS3Client();
-    const store = new S3ObjectStore({
-      getClient: () => fake as unknown as S3Client,
-      getBucket: () => "test-bucket",
-      getKeyPrefix: () => "tenant1",
-    });
+    const fake = useFakeS3();
+    const store = s3Store("tenant1");
 
     const { key } = await store.write({
       scope: SCOPE,
@@ -167,27 +175,18 @@ describe("S3ObjectStore keyPrefix", () => {
       data: Buffer.from("hello"),
     });
     expect(key).toBe("acme/a.txt"); // keyPrefix-free
+    expect(fake.keys()).toEqual(["tenant1/acme/a.txt"]);
     expect((await store.read("acme/a.txt")).toString()).toBe("hello");
 
-    // The bytes really live under the prefixed bucket key: a prefix-free store
-    // over the SAME fake cannot reach them (keyPrefix isolation).
-    const noPrefix = new S3ObjectStore({
-      getClient: () => fake as unknown as S3Client,
-      getBucket: () => "test-bucket",
-      getKeyPrefix: () => "",
-    });
-    await expect(noPrefix.read("acme/a.txt")).rejects.toBeInstanceOf(
+    // A prefix-free store over the same bucket cannot reach them.
+    await expect(s3Store("").read("acme/a.txt")).rejects.toBeInstanceOf(
       FileBytesMissingError,
     );
   });
 
   test("enumerate strips the keyPrefix from key and name", async () => {
-    const fake = new FakeS3Client();
-    const store = new S3ObjectStore({
-      getClient: () => fake as unknown as S3Client,
-      getBucket: () => "test-bucket",
-      getKeyPrefix: () => "tenant1",
-    });
+    const fake = useFakeS3();
+    const store = s3Store("tenant1");
 
     fake.putRaw("tenant1/acme/dropped.csv", "a,b,c");
     const objs = await store.enumerate(SCOPE);
@@ -196,3 +195,22 @@ describe("S3ObjectStore keyPrefix", () => {
     expect(objs[0].size).toBe(5);
   });
 });
+
+function s3Store(keyPrefix: string): BlobProviderObjectStore {
+  return new BlobProviderObjectStore(
+    new S3BlobProvider({
+      config: {
+        type: "s3",
+        bucket: "test-bucket",
+        region: "us-east-1",
+        keyPrefix,
+        endpoint: null,
+        forcePathStyle: false,
+        authMethod: "default_chain",
+        roleArn: null,
+        externalId: null,
+      },
+      credentials: null,
+    }),
+  );
+}

@@ -76,6 +76,18 @@ describe("pluginStarterFiles", () => {
       JSON.parse(read(starter("cursor"), "hooks/hooks.json")).hooks
         .sessionStart,
     ).toEqual([{ command: 'node "./scripts/session-start.mjs"' }]);
+    // Antigravity names groups of hooks, and adds what the output says.
+    const antigravity = starter("antigravity");
+    expect(JSON.parse(read(antigravity, "hooks.json"))).toEqual({
+      "session-start": {
+        SessionStart: [
+          { type: "command", command: 'node "./scripts/session-start.mjs"' },
+        ],
+      },
+    });
+    expect(read(antigravity, "scripts/session-start.mjs")).toContain(
+      "injectSteps",
+    );
     // Copilot CLI's hooks file has a field per shell, so it needs no script.
     const copilot = starter("copilot-cli");
     expect(paths(copilot).some((path) => path.startsWith("scripts/"))).toBe(

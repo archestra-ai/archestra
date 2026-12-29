@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 
 import { createHash } from "node:crypto";
+import { followAgentCatalogImage } from "@archestra/shared";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
+import { findNodePlacement } from "@/k8s/environment-node-placement";
 import { buildPrepullDaemonSet } from "@/k8s/mcp-server-runtime/image-prepuller.ee";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
@@ -12,6 +14,8 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
+import { AgentModel, OrganizationModel } from "@/models";
+import { resolveAgentRunEgress } from "./egress-image";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import { agentSandboxApi } from "./sandbox-api";
 
@@ -73,11 +77,16 @@ class AgentImagePrefetcher {
       // One DaemonSet per image: an unavailable image must not block its peers.
       // Disabled, nothing is desired, so the loop below removes the
       // DaemonSets an earlier run created.
-      const images = config.agentRuntime.imagePrefetchEnabled
-        ? new Set(Object.values(config.agentRuntime.catalogImages))
-        : new Set<string>();
-      for (const image of images) {
-        const name = `${release.slice(0, 30).replace(/-$/, "")}-agent-image-${hash(`${release}:${image}`).slice(0, 12)}`;
+      const images = await prefetchedImages();
+      const nodeSelectors = images.size ? await prefetchNodeSelectors() : [];
+      const targets = [...images].flatMap((image) =>
+        nodeSelectors.map((nodeSelector) => ({ image, nodeSelector })),
+      );
+      for (const { image, nodeSelector } of targets) {
+        const selectorKey = Object.keys(nodeSelector).length
+          ? `:${JSON.stringify(Object.entries(nodeSelector).sort())}`
+          : "";
+        const name = `${release.slice(0, 30).replace(/-$/, "")}-agent-image-${hash(`${release}:${image}${selectorKey}`).slice(0, 12)}`;
         names.add(name);
         const desired = buildPrepullDaemonSet({
           name,
@@ -97,15 +106,13 @@ class AgentImagePrefetcher {
             : undefined,
           pullSecretNames,
           bootstrapImage: settings.bootstrapImage,
-          nodeSelector: config.agentRuntime.nodeSelector,
-          tolerations: Object.entries(config.agentRuntime.nodeSelector).map(
-            ([key, value]) => ({
-              key,
-              value,
-              operator: "Equal",
-              effect: "NoSchedule",
-            }),
-          ),
+          nodeSelector,
+          tolerations: Object.entries(nodeSelector).map(([key, value]) => ({
+            key,
+            value,
+            operator: "Equal",
+            effect: "NoSchedule",
+          })),
           ownerReferences,
           resources: settings.resources,
           priorityClassName: settings.priorityClassName,
@@ -177,7 +184,48 @@ class AgentImagePrefetcher {
 
 export const agentImagePrefetcher = new AgentImagePrefetcher();
 
+/**
+ * The images to keep on every runtime node: the credential sidecar every run
+ * Pod starts, and the catalog images. With the `in-use` scope, only the
+ * catalog images some Agent launches: a saved catalog image of any tag
+ * launches as this release's, so that is the one to pull.
+ */
+async function prefetchedImages(): Promise<Set<string>> {
+  const { imagePrefetchEnabled, imagePrefetchScope, catalogImages } =
+    config.agentRuntime;
+  if (!imagePrefetchEnabled) return new Set();
+  const { image: egressImage } = resolveAgentRunEgress();
+  const catalog = new Set(Object.values(catalogImages));
+  if (imagePrefetchScope === "all") return new Set([egressImage, ...catalog]);
+  const launched = (await AgentModel.findRuntimeImages()).map((image) =>
+    followAgentCatalogImage({ image, catalogImages }),
+  );
+  return new Set([
+    egressImage,
+    ...launched.filter((image) => catalog.has(image)),
+  ]);
+}
+
 const FINGERPRINT = "archestra.io/agent-image-prefetch-hash";
+/**
+ * The nodes to fill: those of each organization's default node pool for
+ * agent runs, or every node for an organization that names none. A pool the
+ * deployment no longer declares takes no runs, so it is left out.
+ */
+async function prefetchNodeSelectors(): Promise<Record<string, string>[]> {
+  const selectors = new Map<string, Record<string, string>>();
+  for (const name of await OrganizationModel.listAgentRuntimePlacements()) {
+    const placement = name ? findNodePlacement(name) : null;
+    if (placement === undefined) continue;
+    const nodeSelector = placement?.nodeSelector ?? {};
+    selectors.set(
+      JSON.stringify(Object.entries(nodeSelector).sort()),
+      nodeSelector,
+    );
+  }
+  return [...selectors.values()];
+}
+
 function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }

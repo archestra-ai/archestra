@@ -28,6 +28,7 @@ class AgentSetupItemModel {
         scope: items.scope,
         description: items.description,
         text: items.text,
+        deviceMtime: items.deviceMtime,
       })
       .from(items)
       .where(ownedBy(owner))
@@ -36,7 +37,9 @@ class AgentSetupItemModel {
 
   /**
    * Replaces the person's set. An item with no text keeps the text the
-   * deployment has; the caller checked that it has it at that hash.
+   * deployment has; the caller checked that it has it at that hash. Each
+   * item's device time is the one its upload carries, or none: it is only
+   * ever the time of the text it was read with.
    */
   static async replace(params: {
     owner: Owner;
@@ -59,6 +62,7 @@ class AgentSetupItemModel {
           name: item.name,
           scope: item.scope,
           description: item.description,
+          deviceMtime: item.mtime ?? null,
         };
         if (item.text === undefined) {
           await tx

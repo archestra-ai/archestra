@@ -5,7 +5,7 @@
 //! `types/app-diagnostics.ts`) so this crate never mirrors them.
 //!
 //! Every value is treated as hostile data — these run on text that originated
-//! inside an untrusted app iframe.
+//! inside an untrusted app iframe, so nothing here trusts its length or content.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

@@ -1,8 +1,11 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
   DEFAULT_ADMIN_EMAIL,
   IDENTITY_PROVIDER_ID,
   OAUTH_GRANT_TYPE,
+  OAUTH_SCOPES,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
 } from "@archestra/shared";
@@ -40,6 +43,10 @@ import {
   isConnectorTargetedResource,
   resolveAppConnectorResource,
 } from "@/services/apps/app-connector-resource";
+import {
+  ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS,
+  exchangeArchestraCliToken,
+} from "@/services/archestra-cli-grant";
 import { defaultAdminPasswordCheck } from "@/services/default-admin-password";
 import {
   buildOAuthIssuer,
@@ -51,6 +58,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
   dropRevokedRefreshToken,
+  keepRefreshedPairOfLiveGrant,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -59,10 +67,15 @@ import { oauthTokenRateLimiter } from "@/services/oauth-token-rate-limit";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import type { FederationRequestContext } from "@/services/workload-identity/federated-token";
 import {
   authenticateOauthClientAssertion,
   type FederatedOauthClient,
 } from "@/services/workload-identity/oauth-client-assertion";
+import {
+  exchangeWorkloadAuthorizationGrant,
+  isWorkloadAuthorizationGrant,
+} from "@/services/workload-identity/workload-authorization-grant";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   isLoopbackRedirectUri,
@@ -395,6 +408,16 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // authorize-time scopes against the client's *stored* scopes, so the two
       // must agree. Two native-client mismatches need reconciling here:
       const currentScopes = url.searchParams.get("scope") ?? "";
+      if (
+        clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+        currentScopes.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
       if (clientId) {
         const client = await OAuthClientModel.findByClientId(clientId);
         const clientHasOfflineAccess = !!client?.scopes?.includes(
@@ -539,6 +562,40 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
             error: `CIMD registration failed: ${(error as Error).message}`,
           });
         }
+      }
+
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // A Workload Authorization Grant is told from an ID-JAG by its `typ`
+      // header, before any client is looked for: it comes with none.
+      if (
+        body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer &&
+        isWorkloadAuthorizationGrant(body.assertion)
+      ) {
+        const result = await exchangeWorkloadAuthorizationGrant({
+          assertion: body.assertion as string,
+          resource: optionalString(body.resource),
+          scope: optionalString(body.scope),
+          request: federationRequestContext(request),
+        });
+        return reply.status(result.statusCode).send(result.body);
+      }
+      // SPDX-SnippetEnd
+      if (body?.grant_type === OAUTH_GRANT_TYPE.TokenExchange) {
+        const result = await exchangeArchestraCliToken({
+          clientId: optionalString(body.client_id),
+          subjectToken: optionalString(body.subject_token),
+          subjectTokenType: optionalString(body.subject_token_type),
+          scope: optionalString(body.scope),
+          resource: optionalString(body.resource),
+          tokenEndpointOrigin: getPublicRequestOrigin(request),
+        });
+        return reply
+          .status(result.ok ? 200 : result.statusCode)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send(result.body);
       }
 
       if (body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer) {
@@ -696,6 +753,30 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const response = await betterAuth.handler(req);
       const rawResponseBody = await readBetterAuthResponseBody(response);
+
+      // A refresh that better-auth rotated while the user's grant for the
+      // client ended (a revoke of the computer that had the agent) must not
+      // leave the new pair standing.
+      if (
+        response.ok &&
+        body?.grant_type === "refresh_token" &&
+        !(await keepRefreshedPairOfLiveGrant({
+          presentedRefreshToken:
+            typeof body.refresh_token === "string"
+              ? body.refresh_token
+              : undefined,
+          responseBody: rawResponseBody,
+        }))
+      ) {
+        return reply
+          .status(400)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send({
+            error: "invalid_grant",
+            error_description: "the grant was revoked",
+          });
+      }
 
       // Bind a shareable-App connector token to its canonical resource URI
       // (RFC 8707) so it is accepted only at its own connector — before deriving
@@ -1044,6 +1125,23 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "[auth:oauth2/register] Dynamic client registration request received",
       );
 
+      if (
+        typeof body.scope === "string" &&
+        body.scope.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
+
+      if (body.scope === undefined) {
+        body.scope = OAUTH_SCOPES.filter(
+          (scope) => scope !== CONNECT_OAUTH_SCOPE,
+        ).join(" ");
+      }
+
       // Override any client-provided value — see route comment above
       body.token_endpoint_auth_method = "none";
 
@@ -1100,9 +1198,18 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const response = await betterAuth.handler(req);
 
       if (response.ok && response.body) {
-        const responseText = await response.text();
+        let responseText = await response.text();
         try {
           const registrationResponse = JSON.parse(responseText);
+          if (typeof registrationResponse.client_id === "string") {
+            const scopes = await OAuthClientModel.removeConnectScope(
+              registrationResponse.client_id,
+            );
+            if (typeof registrationResponse.scope === "string") {
+              registrationResponse.scope = scopes.join(" ");
+              responseText = JSON.stringify(registrationResponse);
+            }
+          }
           logger.info(
             {
               clientId: registrationResponse.client_id,
@@ -1120,6 +1227,7 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response.headers.forEach((value: string, key: string) => {
           reply.header(key, value);
         });
+        reply.header("content-length", Buffer.byteLength(responseText));
         reply.send(responseText);
         return;
       }
@@ -1371,19 +1479,11 @@ async function authenticateOauthClientAssertionGrant(params: {
           "Authenticate with either client_secret or client_assertion, not both",
       },
     };
-  const { request } = params;
   const result = await authenticateOauthClientAssertion({
     clientId: params.clientId,
     clientAssertionType: optionalString(params.body.client_assertion_type),
     clientAssertion: optionalString(params.body.client_assertion) ?? "",
-    request: {
-      method: request.method,
-      path: "/api/auth/oauth2/token",
-      route: request.routeOptions.url ?? null,
-      requestId: request.id,
-      sourceIp: request.ip || null,
-      userAgent: (request.headers["user-agent"] as string | undefined) ?? null,
-    },
+    request: federationRequestContext(params.request),
   });
   if (!result.ok)
     return {
@@ -1397,6 +1497,20 @@ async function authenticateOauthClientAssertionGrant(params: {
       client: result.client,
       federatedCredentialId: result.federatedCredentialId,
     },
+  };
+}
+
+/** Where a token endpoint request came from, for the audit log. */
+function federationRequestContext(
+  request: FastifyRequest,
+): FederationRequestContext {
+  return {
+    method: request.method,
+    path: "/api/auth/oauth2/token",
+    route: request.routeOptions.url ?? null,
+    requestId: request.id,
+    sourceIp: request.ip || null,
+    userAgent: (request.headers["user-agent"] as string | undefined) ?? null,
   };
 }
 
@@ -1652,18 +1766,29 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
     return responseText;
   }
 
-  const lifetimeSeconds = await getOAuthAccessTokenLifetimeSeconds({
-    resource: params.resource,
-    referenceId: storedToken?.referenceId,
-    tokenEndpointOrigin: params.tokenEndpointOrigin,
-    userId: storedToken.userId,
-  });
+  const lifetimeSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS
+      : await getOAuthAccessTokenLifetimeSeconds({
+          resource: params.resource,
+          referenceId: storedToken?.referenceId,
+          tokenEndpointOrigin: params.tokenEndpointOrigin,
+          userId: storedToken.userId,
+        });
   if (!lifetimeSeconds) {
     return responseText;
   }
 
   const issuedAtSeconds = getIssuedAtSeconds(tokenBody);
-  const expiresAtSeconds = issuedAtSeconds + lifetimeSeconds;
+  // A token of the archestra program ends no later than its service set:
+  // the token of a fixed grant ends with the grant.
+  const expiresAtSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? Math.min(
+          issuedAtSeconds + lifetimeSeconds,
+          Math.floor(storedToken.expiresAt.getTime() / 1000),
+        )
+      : issuedAtSeconds + lifetimeSeconds;
   const updatedToken = await OAuthAccessTokenModel.updateExpiresAtByTokenHash({
     tokenHash,
     expiresAt: new Date(expiresAtSeconds * 1000),
@@ -1674,7 +1799,7 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
 
   return JSON.stringify({
     ...tokenBody,
-    expires_in: lifetimeSeconds,
+    expires_in: Math.max(0, expiresAtSeconds - issuedAtSeconds),
     expires_at: expiresAtSeconds,
   });
 }

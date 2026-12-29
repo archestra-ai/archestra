@@ -1,3 +1,7 @@
+import {
+  type ConnectPlatform,
+  connectPlatformOf,
+} from "@archestra/shared/connection-setup";
 import { getAuthSessionCookieNames } from "@archestra/shared/consts";
 import type {
   DocumentBoot,
@@ -58,8 +62,6 @@ function publicEnv(): DocumentBoot["env"] {
     sentryEnvironment: process.env.ARCHESTRA_SENTRY_ENVIRONMENT || undefined,
     enterpriseLicenseActivated: config.enterpriseFeatures.core,
     fullWhiteLabeling: config.enterpriseFeatures.fullWhiteLabeling,
-    ...(config.rooms.enabled ? { roomsEnabled: true as const } : {}),
-    ...(config.dreamer.enabled ? { dreamerEnabled: true as const } : {}),
   };
 }
 
@@ -99,6 +101,9 @@ async function readShellSeed(
     const response = await fastify.inject({
       method: "GET",
       url,
+      // The visitor's own address, so a rate limit per address counts the
+      // read for them and not for everyone together.
+      remoteAddress: request.ip,
       headers: {
         cookie: request.headers.cookie,
         host: request.headers.host,
@@ -174,18 +179,35 @@ function isBootstrap(value: unknown): value is DocumentShellSeed["bootstrap"] {
   return typeof value === "object" && value !== null;
 }
 
-/** The page a document request is for: its path and query string. */
+/**
+ * The page a document request is for: its path and query string, and the
+ * system of the browser that asks.
+ */
 function pageOf(request: FastifyRequest): {
   pathname: string;
   search: string | null;
+  platform: ConnectPlatform;
 } {
+  const platform = platformOf(request);
   const queryStart = request.url.indexOf("?");
   return queryStart === -1
-    ? { pathname: request.url, search: null }
+    ? { pathname: request.url, search: null, platform }
     : {
         pathname: request.url.slice(0, queryStart),
         search: request.url.slice(queryStart + 1),
+        platform,
       };
+}
+
+/**
+ * The browser's system, read in the order the Connect page reads it
+ * (`detectPlatform`). Where the two differ the page asks for its own manifest.
+ */
+function platformOf(request: FastifyRequest): ConnectPlatform {
+  const hint = request.headers["sec-ch-ua-platform"];
+  return connectPlatformOf(
+    (typeof hint === "string" && hint) || request.headers["user-agent"] || "",
+  );
 }
 
 function isSession(

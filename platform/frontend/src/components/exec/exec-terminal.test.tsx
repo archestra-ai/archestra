@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1211,6 +1212,40 @@ describe("ExecTerminal", () => {
     act(() => session.handlers?.onClosed(null));
 
     expect(screen.queryByText("Execution finishing…")).not.toBeInTheDocument();
+  });
+
+  it("moves the input switch into the status bar, as icons, with compact controls", async () => {
+    const transport: ExecSessionTransport = {
+      open: (handlers) => {
+        handlers.onStarted(null);
+        return vi.fn();
+      },
+      sendInput: vi.fn(),
+      sendResize: vi.fn(),
+    };
+
+    render(
+      <ExecTerminal
+        sessionKey="task-1"
+        transport={transport}
+        isActive
+        title="Live terminal"
+        compactControls
+      />,
+    );
+
+    const connected = await screen.findByText("Connected");
+    const statusBar = connected.parentElement as HTMLElement;
+    expect(screen.queryByText("Live terminal")).toBeNull();
+    const type = within(statusBar).getByRole("button", {
+      name: "Type in terminal",
+    });
+    expect(type).toHaveAttribute("aria-pressed", "true");
+    expect(type).not.toHaveTextContent("Type");
+    fireEvent.click(
+      within(statusBar).getByRole("button", { name: "Select terminal text" }),
+    );
+    expect(type).toHaveAttribute("aria-pressed", "false");
   });
 
   it("can expose the manual command without rendering it inline", async () => {

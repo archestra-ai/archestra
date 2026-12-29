@@ -1,18 +1,13 @@
-import path from "node:path";
-
 /**
- * Path safety for the filesystem byte backend. Caller-supplied names (a user's
- * email, a project name, a stored object key, a decoded disk ref) become path
- * segments under the storage root; these helpers keep them confined to a single
- * directory level and inside the root. They are lexical/prefix guards — symlink
- * following is additionally refused at open time (`O_NOFOLLOW`) by the storage
- * provider, and listings skip symlinks.
+ * Path safety for stored file names. A caller-supplied name (a user's email, a
+ * project name, an uploaded file name) becomes one segment of an object key;
+ * {@link safeSegment} keeps it to a single level with no traversal.
  */
 
 /**
  * A name could not be turned into a safe path segment, or a path escaped root.
  *
- * @public — thrown by safeSegment/resolveWithinRoot; asserted by name in tests.
+ * @public — thrown by safeSegment; asserted by name in tests.
  */
 export class UnsafePathError extends Error {
   constructor(message: string) {
@@ -44,20 +39,6 @@ export function safeSegment(name: string): string {
     throw new UnsafePathError("path segment is too long");
   }
   return trimmed;
-}
-
-/**
- * Join `segments` (each validated by {@link safeSegment}) under `root` and return
- * the absolute path, guaranteed to stay within `root`. Pass a stored object key
- * as its split parts (`...objectKey.split("/")`).
- */
-export function resolveWithinRoot(root: string, ...segments: string[]): string {
-  const rootResolved = path.resolve(root);
-  const full = path.resolve(rootResolved, ...segments.map(safeSegment));
-  if (full !== rootResolved && !full.startsWith(rootResolved + path.sep)) {
-    throw new UnsafePathError("resolved path escapes the storage root");
-  }
-  return full;
 }
 
 // === internal ===

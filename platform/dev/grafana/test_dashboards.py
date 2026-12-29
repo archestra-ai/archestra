@@ -38,6 +38,17 @@ def expression(board, title, variables=None):
     )
 
 
+class LayoutTest(unittest.TestCase):
+    def test_collapsed_row_children_start_below_their_row(self):
+        for path in sorted((ROOT / "dashboards").rglob("*.json")):
+            for row in json.loads(path.read_text())["panels"]:
+                if row["type"] != "row" or not row.get("panels"):
+                    continue
+                with self.subTest(dashboard=path.name, row=row["title"]):
+                    top = min(c["gridPos"]["y"] for c in row["panels"])
+                    self.assertEqual(top, row["gridPos"]["y"] + row["gridPos"]["h"])
+
+
 class ImporterTest(unittest.TestCase):
     def test_upsert_preserves_identity_binds_sources_and_reports_failures(self):
         received = []

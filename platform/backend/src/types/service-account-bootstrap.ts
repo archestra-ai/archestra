@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { z } from "zod";
 import { CreateServiceAccountBodySchema } from "./service-account";
-import { CreateServiceAccountFederatedCredentialBodySchema } from "./service-account-federated-credential";
+import { ServiceAccountFederatedCredentialByIssuerSchema } from "./service-account-federated-credential";
 
 /**
  * Service accounts declared in `ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP` (the Helm
@@ -35,7 +35,7 @@ export const ServiceAccountBootstrapSchema = z.array(
         .min(1)
         .max(50),
       federatedCredentials: z
-        .array(CreateServiceAccountFederatedCredentialBodySchema)
+        .array(ServiceAccountFederatedCredentialByIssuerSchema)
         .max(20)
         .default([]),
     })

@@ -8,6 +8,9 @@ const config: KnipConfig = {
     // Fastify route plugins are registered dynamically via `Object.values(routes)` in
     // src/server.ts, so knip can't statically see individual route exports as used.
     "src/routes/**/*.ts!",
+    // The Node.js installer of the old per-agent setup: no route serves it,
+    // and it stays, with its tests, to be ported to the Archestra app.
+    "src/services/agent-connection-setup/bootstrap/client-connection-installer.ts!",
     // Standalone scripts run via `tsx` from package.json scripts (not picked up by tsdown plugin)
     "src/standalone-scripts/**/*.ts!",
     // The `!` script entries below are package.json scripts too, so the dev
@@ -62,6 +65,7 @@ const config: KnipConfig = {
     "unshare",
     "pwsh",
     "flock",
+    "ssh-keygen",
   ],
   // An export its own file names in a type (a schema behind a z.infer, a type
   // in a public signature) is not dead, as knip 5 judged it. Exports used in

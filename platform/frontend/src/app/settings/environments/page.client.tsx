@@ -2,7 +2,7 @@
 
 import { Plus, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
-import { ResourceListActions } from "@/components/resource-list-actions";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnvironments } from "@/lib/environment.query";

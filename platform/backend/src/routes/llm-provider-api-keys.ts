@@ -27,6 +27,7 @@ import {
   type BedrockSigV4Credentials,
   encodeBedrockSigV4Marker,
 } from "@/clients/bedrock-credentials";
+import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import logger from "@/logging";
 import {
   CreatedByModel,
@@ -54,6 +55,7 @@ import {
   LlmProviderApiKeyWithScopeInfoSchema,
   type ResourceVisibilityScope,
   type SelectSecret,
+  VertexAiSettingsSchema,
 } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
 import { BulkOutcomeSchema, runBulk } from "./bulk-route";
@@ -63,6 +65,7 @@ import {
   AZURE_IDENTITY_FIELD_DESCRIPTION,
   assertApiKeyIsNotSystem,
   assertAzureIdentityAllowed,
+  assertVertexAiSettingsAllowed,
   assertNoGithubAppReference,
   assertPerUserCredentialOwnership,
   authorizeApiKeyAccess,
@@ -76,13 +79,16 @@ import {
   getLlmProviderApiKey,
   getVisibleLlmProviderApiKeys,
   normalizeAzureIdentity,
+  normalizeVertexAiSettings,
   resolveRuntimeTestBaseUrl,
   testApiKeyOrThrow,
   testKeylessAzureEntraOrThrow,
+  testKeylessVertexAiOrThrow,
   testKeylessConnectivityOrThrow,
   updateLlmProviderApiKey,
   UpdateLlmProviderApiKeyBodySchema,
   validateProviderAllowed,
+  VERTEX_AI_SETTINGS_FIELD_DESCRIPTION,
   writeKeyWithStoredSecret,
 } from "@/services/llm-provider-api-key";
 
@@ -191,6 +197,9 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
             azureIdentity: AzureIdentitySchema.nullable()
               .optional()
               .describe(AZURE_IDENTITY_FIELD_DESCRIPTION),
+            vertexAiSettings: VertexAiSettingsSchema.nullable()
+              .optional()
+              .describe(VERTEX_AI_SETTINGS_FIELD_DESCRIPTION),
             shared: z
               .boolean()
               .default(false)
@@ -233,6 +242,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   provider: data.provider,
                   azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
                   anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+                  geminiVertexAiEnabled: isVertexAiEnabled(),
                 }) || data.apiKey
               );
             },
@@ -293,7 +303,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         grants: body.initialGrants ?? [],
       });
       // Prevent creating Gemini API keys when Vertex AI is enabled
-      validateProviderAllowed(body.provider);
+      validateProviderAllowed(body.provider, Boolean(body.apiKey));
       // …and providers, or a provider's API keys or personal subscriptions,
       // the organization's admins switched off. A GitHub Copilot key made
       // here is always a personal sign-in: the organization's plan comes only
@@ -360,6 +370,11 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       assertAzureIdentityAllowed({
         provider: body.provider,
         azureIdentity: body.azureIdentity,
+        hasApiKey: Boolean(body.apiKey),
+      });
+      assertVertexAiSettingsAllowed({
+        provider: body.provider,
+        vertexAiSettings: body.vertexAiSettings,
         hasApiKey: Boolean(body.apiKey),
       });
 
@@ -440,6 +455,14 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           );
         }
       } else if (
+        body.provider === "gemini" &&
+        !actualApiKeyValue &&
+        isVertexAiEnabled()
+      ) {
+        // Sign in with the connection's (or the deployment's) Google Cloud
+        // identity and list its project's models before saving it.
+        await testKeylessVertexAiOrThrow(body.vertexAiSettings);
+      } else if (
         body.provider === "anthropic" &&
         !actualApiKeyValue &&
         isAnthropicKeylessAuthEnabled()
@@ -478,6 +501,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           provider: body.provider,
           azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
           anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+          geminiVertexAiEnabled: isVertexAiEnabled(),
         })
       ) {
         throw new ApiError(
@@ -505,6 +529,9 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
               inferenceBaseUrl: body.inferenceBaseUrl ?? null,
               extraHeaders: body.extraHeaders ?? null,
               azureIdentity: normalizeAzureIdentity(body.azureIdentity),
+              vertexAiSettings: normalizeVertexAiSettings(
+                body.vertexAiSettings,
+              ),
               scope,
               userId: ownerId,
               teamId: null,
@@ -546,6 +573,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           provider: body.provider,
           azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
           anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+          geminiVertexAiEnabled: isVertexAiEnabled(),
         });
       if (canSync) {
         try {

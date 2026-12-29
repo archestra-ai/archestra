@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 
 class OAuthAccessTokenModel {
@@ -22,8 +22,10 @@ class OAuthAccessTokenModel {
     referenceId?: string | null;
     sessionId?: string | null;
     refreshId?: string | null;
+    grantId?: string | null;
+    tx?: Transaction;
   }) {
-    const [accessToken] = await db
+    const [accessToken] = await (params.tx ?? db)
       .insert(schema.oauthAccessTokensTable)
       .values({
         id: params.id ?? crypto.randomUUID(),
@@ -35,6 +37,7 @@ class OAuthAccessTokenModel {
         referenceId: params.referenceId ?? null,
         sessionId: params.sessionId ?? null,
         refreshId: params.refreshId ?? null,
+        authorizationCodeId: params.grantId ?? null,
         createdAt: new Date(),
       })
       .onConflictDoUpdate({
@@ -48,6 +51,7 @@ class OAuthAccessTokenModel {
           referenceId: params.referenceId ?? null,
           sessionId: params.sessionId ?? null,
           refreshId: params.refreshId ?? null,
+          authorizationCodeId: params.grantId ?? null,
           createdAt: new Date(),
         },
       })
@@ -69,13 +73,42 @@ class OAuthAccessTokenModel {
    * Delete access tokens minted for the given refresh token rows. Returns the
    * number of rows removed.
    */
-  static async deleteByRefreshIds(refreshIds: string[]): Promise<number> {
+  static async deleteByRefreshIds(
+    refreshIds: string[],
+    tx?: Transaction,
+  ): Promise<number> {
     if (refreshIds.length === 0) {
       return 0;
     }
-    const rows = await db
+    const rows = await (tx ?? db)
       .delete(schema.oauthAccessTokensTable)
       .where(inArray(schema.oauthAccessTokensTable.refreshId, refreshIds))
+      .returning({ id: schema.oauthAccessTokensTable.id });
+    return rows.length;
+  }
+
+  /** `false`: the access token of `tokenHash` is gone. */
+  static async existsByTokenHash(params: {
+    tokenHash: string;
+    tx: Transaction;
+  }): Promise<boolean> {
+    const rows = await params.tx
+      .select({ id: schema.oauthAccessTokensTable.id })
+      .from(schema.oauthAccessTokensTable)
+      .where(eq(schema.oauthAccessTokensTable.token, params.tokenHash));
+    return rows.length > 0;
+  }
+
+  /** Delete a CLI grant's parent and derived access tokens by stable lineage id. */
+  static async deleteByGrantId(params: {
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<number> {
+    const rows = await (params.tx ?? db)
+      .delete(schema.oauthAccessTokensTable)
+      .where(
+        eq(schema.oauthAccessTokensTable.authorizationCodeId, params.grantId),
+      )
       .returning({ id: schema.oauthAccessTokensTable.id });
     return rows.length;
   }
@@ -88,6 +121,10 @@ class OAuthAccessTokenModel {
     referenceId?: string | null;
     /** Set when the client authenticated with a federated credential. */
     federatedCredentialId?: string | null;
+    /** Set when the token was issued for a Workload Authorization Grant. */
+    workloadAgentId?: string | null;
+    /** The one gateway the token may be used at, or null for no limit. */
+    boundGatewayId?: string | null;
   }) {
     const [accessToken] = await db
       .insert(schema.oauthAccessTokensTable)
@@ -99,6 +136,8 @@ class OAuthAccessTokenModel {
         scopes: params.scopes,
         referenceId: params.referenceId ?? null,
         federatedCredentialId: params.federatedCredentialId ?? null,
+        workloadAgentId: params.workloadAgentId ?? null,
+        boundGatewayId: params.boundGatewayId ?? null,
         createdAt: new Date(),
       })
       .returning();
@@ -210,7 +249,10 @@ class OAuthAccessTokenModel {
         sessionId: schema.oauthAccessTokensTable.sessionId,
         userId: schema.oauthAccessTokensTable.userId,
         referenceId: schema.oauthAccessTokensTable.referenceId,
+        boundGatewayId: schema.oauthAccessTokensTable.boundGatewayId,
+        workloadAgentId: schema.oauthAccessTokensTable.workloadAgentId,
         refreshId: schema.oauthAccessTokensTable.refreshId,
+        grantId: schema.oauthAccessTokensTable.authorizationCodeId,
         expiresAt: schema.oauthAccessTokensTable.expiresAt,
         createdAt: schema.oauthAccessTokensTable.createdAt,
         scopes: schema.oauthAccessTokensTable.scopes,

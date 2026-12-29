@@ -6,8 +6,11 @@ merge queue removes the PR although none of its checks failed. Most often the
 VM shuts down in order: the runner is told to stop, cancels the step it is on
 and GitHub fails the job with "The operation was canceled." When the VM
 vanishes first, GitHub fails the job with "The self-hosted runner lost
-communication with the server". This runs when a merge-group workflow run
-completes, and queues the PR again when:
+communication with the server". Sometimes GitHub ends the job "cancelled",
+with "The operation was canceled." as its only annotation, as a job someone
+cancelled ends; the runner's "received a shutdown signal" is then only in
+the job's log, which is read for that case. This runs when a merge-group
+workflow run completes, and queues the PR again when:
 
 - a job of the run lost its runner (a ci-runner-* VM), and no job of the
   group failed before it. Later failures are the aggregate gates and the
@@ -38,8 +41,9 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 LOST_RUNNER = ("The self-hosted runner lost communication with the server",
                "The runner has received a shutdown signal")
 # The runner's annotation when the VM's shutdown stopped it mid-step. A job
-# someone cancelled, or one the queue cancelled, ends "cancelled" instead;
-# only a runner stopped under the job ends "failure" with this message.
+# someone cancelled, or one the queue cancelled, ends "cancelled" with it too,
+# so a "cancelled" job with it is a lost runner only when its log says the
+# runner was shut down.
 STOPPED_RUNNER = "The operation was canceled."
 RUNNER_PREFIX = "ci-runner-"
 FAILED = {"failure", "timed_out"}
@@ -71,18 +75,28 @@ class GitHub:
     def __init__(self, token):
         self.token = token
 
-    def call(self, url, payload=None):
+    def fetch(self, url, payload=None):
         request = urllib.request.Request(
             url, data=None if payload is None else json.dumps(payload).encode(),
             method="GET" if payload is None else "POST",
-            headers={"Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"},
+            headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
         )
+        # Unredirected: a job's log redirects to signed storage, which must not get the token.
+        request.add_unredirected_header("Authorization", "Bearer " + self.token)
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read())
+            return response.read()
+
+    def call(self, url, payload=None):
+        return json.loads(self.fetch(url, payload))
+
+    def url(self, path):
+        return os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + path
 
     def rest(self, path):
-        return self.call(os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + path)
+        return self.call(self.url(path))
+
+    def job_log(self, job_id):
+        return self.fetch(self.url(f"/actions/jobs/{job_id}/logs")).decode("utf-8", "replace")
 
     def graphql(self, query, **variables):
         body = self.call(os.environ["GITHUB_GRAPHQL_URL"], {"query": query, "variables": variables})
@@ -116,6 +130,19 @@ def lost_runner(job, messages):
     if any(text in message for message in messages for text in LOST_RUNNER):
         return True
     return job.get("conclusion") == "failure" and any(message.strip() == STOPPED_RUNNER for message in messages)
+
+
+def log_needed(job, messages):
+    """A cancelled job whose annotations only say "The operation was
+    canceled.": a cancel or a runner shut down under it, which only the
+    job's log tells apart."""
+    return (job.get("conclusion") == "cancelled" and might_have_lost_runner(job)
+            and any(message.strip() == STOPPED_RUNNER for message in messages))
+
+
+def log_says_lost(log):
+    """Whether the job's log has the runner's own word that it was lost."""
+    return any(text in log for text in LOST_RUNNER)
 
 
 def lost_runner_first(group_jobs, lost_ids):
@@ -166,8 +193,14 @@ def main():
     group_sha, number = run["head_sha"], int(match["pr"])
 
     run_jobs = jobs_of(actions, f'/actions/runs/{run["id"]}/attempts/{run["run_attempt"]}/jobs')
-    lost = [job for job in run_jobs if might_have_lost_runner(job) and lost_runner(job, [
-        note.get("message") or "" for note in actions.rest(f'/check-runs/{job["id"]}/annotations?per_page=100')])]
+    lost = []
+    for job in run_jobs:
+        if not might_have_lost_runner(job):
+            continue
+        messages = [note.get("message") or "" for note in
+                    actions.rest(f'/check-runs/{job["id"]}/annotations?per_page=100')]
+        if lost_runner(job, messages) or (log_needed(job, messages) and log_says_lost(actions.job_log(job["id"]))):
+            lost.append(job)
     if not lost:
         print(f'No job of run {run["id"]} lost its runner.')
         return

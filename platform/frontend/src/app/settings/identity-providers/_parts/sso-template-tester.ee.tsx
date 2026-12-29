@@ -137,17 +137,21 @@ export function SsoTemplateTester({
       </div>
       {query.isError ? (
         <div className="border-t p-3">
-          <InlineNotice variant="error">
+          <InlineNotice
+            variant="error"
+            action={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => query.refetch()}
+              >
+                <span>Try again</span>
+              </Button>
+            }
+          >
             <span className="font-medium">Could not load sign-in data.</span>
             <InlineNoticeText>Try loading it again.</InlineNoticeText>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => query.refetch()}
-            >
-              <span>Try again</span>
-            </Button>
           </InlineNotice>
         </div>
       ) : (

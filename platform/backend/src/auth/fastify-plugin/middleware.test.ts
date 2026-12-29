@@ -302,6 +302,39 @@ describe("Authnz", () => {
       ).rejects.toMatchObject({ statusCode: 401 });
     });
 
+    test("lets anyone read the MCP OAuth Client ID Metadata Document, and only read it", async () => {
+      const mockReply = {
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      } as unknown as FastifyReply;
+      await authnz.handle(
+        {
+          url: "/api/mcp/oauth/client-metadata.json",
+          method: "GET",
+          headers: {},
+          routeOptions: MATCHED_ROUTE,
+        } as FastifyRequest,
+        mockReply,
+      );
+      expect(mockReply.status).not.toHaveBeenCalled();
+
+      await expect(
+        authnz.handle(
+          {
+            url: "/api/mcp/oauth/client-metadata.json",
+            method: "POST",
+            headers: {},
+            routeOptions: MATCHED_ROUTE,
+          } as FastifyRequest,
+          {
+            status: vi.fn().mockReturnThis(),
+            send: vi.fn(),
+            header: vi.fn(),
+          } as unknown as FastifyReply,
+        ),
+      ).rejects.toMatchObject({ statusCode: 401 });
+    });
+
     test("should skip auth for GET requests to public config endpoint", async () => {
       const mockRequest = {
         url: "/api/config/public",
@@ -472,6 +505,42 @@ describe("Authnz", () => {
 
         expect(mockReply.status).not.toHaveBeenCalled();
         expect(mockReply.send).not.toHaveBeenCalled();
+      }
+    });
+
+    test("lets a sender post to a webhook trigger, and nothing else there", async () => {
+      const id = "00000000-0000-4000-8000-000000000001";
+      const delivery = {
+        url: `/api/webhooks/triggers/${id}`,
+        method: "POST",
+        headers: {},
+        routeOptions: MATCHED_ROUTE,
+      } as FastifyRequest;
+      const reply = {
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      } as unknown as FastifyReply;
+      await authnz.handle(delivery, reply);
+      expect(reply.status).not.toHaveBeenCalled();
+
+      for (const [method, url] of [
+        ["GET", `/api/webhooks/triggers/${id}`],
+        ["GET", "/api/webhook-triggers"],
+        ["POST", "/api/webhook-triggers"],
+        ["PATCH", `/api/webhook-triggers/${id}`],
+      ]) {
+        await expect(
+          authnz.handle(
+            {
+              url,
+              method,
+              headers: {},
+              routeOptions: MATCHED_ROUTE,
+            } as FastifyRequest,
+            reply,
+          ),
+          `${method} ${url}`,
+        ).rejects.toThrow("Unauthenticated");
       }
     });
 

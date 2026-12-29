@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // Run once on the finished revision, immediately before requesting queue entry.
-// No build, backend suite, browser, code generation, or running database needed.
+// Static checks only. CI runs test suites on release candidates.
 const platform = fileURLToPath(new URL("../", import.meta.url));
 
 try {
@@ -21,21 +21,9 @@ try {
     "all-commit",
   ]);
   run("pnpm", ["check:white-label"]);
-  // Catch frontend/shared unit failures without the native backend or browser suites.
-  run("pnpm", [
-    "--filter",
-    "@frontend",
-    "--filter",
-    "@archestra/shared",
-    "--workspace-concurrency=1",
-    "test",
-    "run",
-  ]);
 
   assertRevision(head);
-  console.log(
-    `Preflight passed for ${head}. Run the relevant focused tests before enqueueing.`,
-  );
+  console.log(`Preflight passed for ${head}.`);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

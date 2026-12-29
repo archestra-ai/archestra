@@ -5,6 +5,11 @@ import logger from "@/logging";
 import { AgentModel, SecretModel, UserCredentialModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import {
+  type HostCredentialBinding,
+  hostCredentialBinding,
+} from "@/services/agent-runtime/credential-hosts";
+import {
+  assertSshPrivateKey,
   deleteRuntimeCredentialConnection,
   setRuntimeCredentialConnection,
 } from "@/services/agent-runtime/runtime-credentials";
@@ -31,6 +36,10 @@ import type { RenewableCredential } from "@/types/renewable-credential";
  */
 type AgentRuntimeCredentialResolution = {
   env: Record<string, string>;
+  /** The hosts each credential in `env` belongs to, where one is known. */
+  hostBindings: Record<string, HostCredentialBinding>;
+  /** The names in `env` that hold an SSH private key. */
+  sshKeys: string[];
   renewableCredentials: Record<string, RenewableCredential>;
   missing: MissingAgentRuntimeCredential[];
   misconfigured: MissingAgentRuntimeCredential[];
@@ -139,6 +148,7 @@ export async function resolveAgentRuntimeCredentials(params: {
       }
       return {
         env,
+        ...sidecarCredentialsOf(env, params.runtime.credentials, batch),
         renewableCredentials,
         missing,
         misconfigured,
@@ -217,6 +227,7 @@ export async function resolveAgentRuntimeCredentials(params: {
 
   return {
     env,
+    ...sidecarCredentialsOf(env, params.runtime.credentials, batch),
     renewableCredentials,
     missing,
     misconfigured,
@@ -384,7 +395,7 @@ export async function preflightAgentRuntimeCredentials(params: {
         missing.push(toMissing(declaration));
       }
     }
-    const usable = await CredentialAccess.usableKeys({
+    const usable = await CredentialAccess.personallyConnectableKeys({
       organizationId: params.organizationId,
       userId: params.userId,
       keys: missing.flatMap((entry) =>
@@ -543,11 +554,10 @@ export async function validateEphemeralRuntimeCredential(params: {
       required: false,
     });
   } else if (existing.credentialId) {
-    await CredentialAccess.requireOnKey({
+    await CredentialAccess.requirePersonalConnect({
       organizationId: params.organizationId,
       userId: params.userId,
       key: existing.credentialId,
-      action: "use",
       message: `You don't have access to the "${existing.label}" credential. Ask an admin to share it with you.`,
     });
   }
@@ -626,16 +636,24 @@ export async function setAgentRuntimeCredential(params: {
   }
   const declaration = requireDeclaration(params.runtime, params.key);
 
-  // A value stored here is a value of the saved credential, so it takes the
-  // same grant the Credentials page asks for: `use` to add your own,
-  // `update` to set the organization's.
-  if (declaration.credentialId)
+  // A value stored here is a value of the saved credential. Your own takes
+  // what the Credentials page asks for, or an agent you may use that asks
+  // each person for it; the organization's takes `update`.
+  const refusal = `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`;
+  if (declaration.credentialId && declaration.scope === "per_user")
+    await CredentialAccess.requirePersonalConnect({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      key: declaration.credentialId,
+      message: refusal,
+    });
+  else if (declaration.credentialId)
     await CredentialAccess.requireOnKey({
       organizationId: params.organizationId,
       userId: params.userId,
       key: declaration.credentialId,
-      action: declaration.scope === "per_user" ? "use" : "update",
-      message: `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`,
+      action: "update",
+      message: refusal,
     });
 
   if (declaration.scope === "per_user") {
@@ -720,6 +738,35 @@ export async function deleteAgentRuntimeCredential(params: {
 }
 
 // ===================== internals =====================
+
+/** How each resolved credential reaches the run, from its definition. */
+function sidecarCredentialsOf(
+  env: Record<string, string>,
+  declarations: ResolvedAgentRuntime["credentials"],
+  batch: CredentialResolutionBatch,
+): Pick<AgentRuntimeCredentialResolution, "hostBindings" | "sshKeys"> {
+  const credentialIds = new Map(
+    (declarations ?? []).map((declaration) => [
+      declaration.key,
+      declaration.credentialId,
+    ]),
+  );
+  const hostBindings: Record<string, HostCredentialBinding> = {};
+  const sshKeys: string[] = [];
+  for (const key of Object.keys(env)) {
+    const credentialId = credentialIds.get(key);
+    const definition = credentialId ? batch.definition(credentialId) : null;
+    if (definition?.kind === "ssh_key") {
+      // A saved value was checked when it was saved; one passed for this run
+      // was not.
+      assertSshPrivateKey(env[key]);
+      sshKeys.push(key);
+    }
+    const binding = hostCredentialBinding(definition);
+    if (binding) hostBindings[key] = binding;
+  }
+  return { hostBindings, sshKeys };
+}
 
 function splitDeclarations(
   declarations: AgentRuntimeCredentialDeclaration[] | null | undefined,
@@ -857,8 +904,8 @@ function unavailableEntry(
 
 /**
  * The unavailable credentials the person can set up themselves. A saved
- * credential they may not use is one only an administrator can share with
- * them, so a link to set it up would lead nowhere.
+ * credential they may not connect a value of their own for is one only an
+ * administrator can share with them, so a link to set it up would lead nowhere.
  */
 async function settableByUser(params: {
   unavailable: Array<AgentRunUnavailableCredential & { credentialId?: string }>;
@@ -870,7 +917,7 @@ async function settableByUser(params: {
   );
   const usable =
     params.userId && saved.length > 0
-      ? await CredentialAccess.usableKeys({
+      ? await CredentialAccess.personallyConnectableKeys({
           organizationId: params.organizationId,
           userId: params.userId,
           keys: saved,

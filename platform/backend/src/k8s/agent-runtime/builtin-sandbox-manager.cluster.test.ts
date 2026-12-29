@@ -65,7 +65,6 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
     config.agentRuntime.workspaceStorageSize = "1Gi";
     config.agentRuntime.workspaceStorageGiB = 1;
     config.agentRuntime.workspaceStorageClass = undefined;
-    config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = kubeconfigPath;
     const kubeConfig = new k8s.KubeConfig();
@@ -155,6 +154,7 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
         frozenName: workloadName,
         tier: "S",
         warmTiers: [],
+        egress: null,
         env: { ARCHESTRA_AGENT_RUNTIME_TASK_ID: task.id },
         command: [
           "/bin/sh",

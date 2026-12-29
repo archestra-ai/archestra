@@ -6,6 +6,7 @@ import {
 } from "@archestra/shared";
 import { RuntimeCredentialDefinitionModel } from "@/models";
 import { resolveCredentialValue } from "@/services/credentials";
+import { GitHubReconnectRequiredError } from "@/services/github-user-connection";
 import { ApiError } from "@/types";
 import { GitHostClient } from "./git-host-client";
 
@@ -18,11 +19,14 @@ export interface GitAccess {
 /**
  * The host and token behind a stored credential: a GitHub App (its own host,
  * so GitHub Enterprise Server works), a GitLab access token (its own host),
- * or a legacy GitHub personal access token (github.com).
+ * or a legacy GitHub personal access token (github.com). Given `userId`, a
+ * personal credential gives that person's own connection: their token, or
+ * their GitHub sign-in (github.com only, like the sign-in itself).
  */
 export async function resolveGitCredentialAccess(params: {
   organizationId: string;
   credentialId: string;
+  userId?: string;
 }): Promise<GitAccess> {
   const definition = await RuntimeCredentialDefinitionModel.findById({
     id: params.credentialId,
@@ -34,10 +38,28 @@ export async function resolveGitCredentialAccess(params: {
       ? gitHostFromUrl({ provider: "gitlab", url: definition.gitlabUrl })
       : definition.kind === "github_app"
         ? gitHostFromUrl({ provider: "github", url: definition.githubUrl })
-        : definition.kind === "secret"
+        : definition.kind === "secret" ||
+            (params.userId && definition.kind === "github_app_user")
           ? gitHostFromUrl({ provider: "github" })
           : null;
   if (!host) throw new ApiError(400, "This credential can't read repositories");
+  if (params.userId && definition.allowPersonal) {
+    const token = await resolveCredentialValue({
+      organizationId: params.organizationId,
+      credentialId: definition.key,
+      scope: "personal",
+      userId: params.userId,
+    }).catch((error: unknown) => {
+      if (error instanceof GitHubReconnectRequiredError) return null;
+      throw error;
+    });
+    if (!token)
+      throw new ApiError(
+        400,
+        `Connect ${definition.name} on the Credentials page, then try again.`,
+      );
+    return { host, token };
+  }
   const token = await resolveCredentialValue({
     organizationId: params.organizationId,
     credentialId: definition.key,

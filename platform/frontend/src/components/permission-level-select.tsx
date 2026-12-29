@@ -2,17 +2,12 @@
 "use client";
 
 import type { ResourcePermissionAction } from "@archestra/shared";
-import {
-  Crown,
-  Eye,
-  KeyRound,
-  type LucideIcon,
-  Pencil,
-  Play,
-  Server,
-  ShieldAlert,
-} from "lucide-react";
+import { Crown, ShieldAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import {
+  type PermissionLevelOption,
+  permissionLevelIcon,
+} from "@/components/kit/access/permission-levels";
 import {
   Select,
   SelectContent,
@@ -22,14 +17,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils/tailwind";
-
-export type PermissionLevelOption = {
-  value: string;
-  label: string;
-  description: string;
-  actions: readonly ResourcePermissionAction[];
-  disabled?: boolean;
-};
 
 /**
  * The one dropdown for choosing what a recipient can do. Every place that
@@ -252,19 +239,6 @@ function LevelDetail({
   );
 }
 
-/** The icon a level carries wherever levels are listed. */
-export function permissionLevelIcon(
-  option: Pick<PermissionLevelOption, "actions">,
-): LucideIcon {
-  const has = (action: ResourcePermissionAction) =>
-    option.actions.includes(action);
-  if (has("configure-deployment-spec")) return Server;
-  if (has("manage-permissions")) return KeyRound;
-  if (has("update") || has("configure")) return Pencil;
-  if (has("use") || option.actions.some(isDeployAction)) return Play;
-  return Eye;
-}
-
 // The action item's value: never a level, so the select never shows it.
 const ACTION_VALUE = "__action";
 
@@ -289,7 +263,3 @@ const actionChipLabels: Record<(typeof actionOrder)[number], string> = {
   "configure-deployment-spec": "Deploy",
   configure: "Configure",
 };
-
-function isDeployAction(action: ResourcePermissionAction): boolean {
-  return action.startsWith("deploy-");
-}

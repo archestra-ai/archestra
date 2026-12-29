@@ -447,17 +447,16 @@ function StatusPart({
 function LoadFailedNotice({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="border-b px-4 py-2.5">
-      <InlineNotice variant="error">
+      <InlineNotice
+        variant="error"
+        action={
+          <Button variant="outline" size="xs" onClick={onRetry}>
+            <span>Retry</span>
+          </Button>
+        }
+      >
         <TriangleAlert />
         <span className="font-medium">Nearby records didn't load</span>
-        <Button
-          variant="outline"
-          size="xs"
-          className="ml-auto"
-          onClick={onRetry}
-        >
-          <span>Retry</span>
-        </Button>
       </InlineNotice>
     </div>
   );

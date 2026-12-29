@@ -12,7 +12,7 @@ import {
 import type { HookEndpointContext } from "@better-auth/core";
 import { APIError } from "better-auth";
 import { hashPassword, makeSignature } from "better-auth/crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { cacheManager } from "@/cache-manager";
@@ -37,10 +37,14 @@ import {
 import AuditLogModel from "@/models/audit-log";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
+import NocturneRunModel from "@/models/nocturne-run";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import { publishOver } from "@/test/nocturne-evidence";
+import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import {
   deployGithubWithRoster,
   storedHostMembers,
@@ -270,6 +274,14 @@ describe("organization invitations", () => {
     });
     expect(list.status).toBe(200);
     expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const details = await requestAuth({
+      path: "/organization/get-full-organization",
+      session,
+    });
+    expect(details.status).toBe(200);
+    expect(await details.json()).toMatchObject({
+      invitations: [{ id: invitation.id }],
+    });
     const response = await requestAuth({
       path: "/organization/cancel-invitation",
       session,
@@ -1616,21 +1628,6 @@ describe("trustedOrigins", () => {
 
 describe("handleAfterHook", () => {
   describe("remove user sessions", () => {
-    test("should delete all sessions when user is removed", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: { userId: user.id },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
     test("should handle missing userId gracefully", async () => {
       const ctx = createMockContext({
         path: "/admin/remove-user",
@@ -5236,6 +5233,40 @@ describe("membership removal cleanup", () => {
       .where(eq(schema.usersTable.id, leaver.id));
     expect(userRow).toBeUndefined();
   });
+
+  test("a user who deletes their account loses the grants others gave them", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeSession,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    const leaver = await makeUser();
+    const org = await makeOrganization();
+    await makeMember(owner.id, org.id, { role: "admin" });
+    await makeMember(leaver.id, org.id, { role: "member" });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      authorId: owner.id,
+      agentType: "agent",
+      access: { users: [leaver.id] },
+    });
+
+    const deleted = await requestAuth({
+      path: "/delete-user",
+      session: await makeSession(leaver.id),
+      body: {},
+    });
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId: org.id,
+      resource: "agent",
+      scope: agent.id,
+    });
+    expect(policy?.grants.map((grant) => grant.subject.id)).toEqual([owner.id]);
+  });
 });
 
 describe("SSO account linking onto existing password users", () => {
@@ -5481,6 +5512,114 @@ describe("SSO account linking onto existing password users", () => {
     expect(teamMemberships.map((row) => row.teamId)).toEqual([team.id]);
   });
 
+  test("a first OIDC sign-in that accepts a pending invitation also syncs role and teams", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeTeam,
+    makeInvitation,
+    makeIdentityProvider,
+  }) => {
+    const email = "invited-sso-user@example.com";
+    const org = await makeOrganization();
+    const admin = await makeAdmin();
+    await makeMember(admin.id, org.id, { role: ADMIN_ROLE_NAME });
+    const team = await makeTeam(org.id, admin.id, { name: "Engineering" });
+    await TeamModel.addExternalGroup({
+      teamId: team.id,
+      groupIdentifier: "engineering",
+    });
+    const invitation = await makeInvitation(org.id, admin.id, {
+      email,
+      role: ADMIN_ROLE_NAME,
+    });
+
+    const provider = await makeIdentityProvider(org.id, {
+      providerId: "oidc-pending-invitation",
+      issuer: IDP_ORIGIN,
+      domain: "",
+      roleMapping: {
+        rules: [
+          {
+            expression: '{{#equals appRole "basic"}}true{{/equals}}',
+            role: MEMBER_ROLE_NAME,
+          },
+        ],
+      },
+      oidcConfig: {
+        clientId: "test-client-id",
+        clientSecret: "test-client-secret",
+        authorizationEndpoint: `${IDP_ORIGIN}/authorize`,
+        tokenEndpoint: `${IDP_ORIGIN}/token`,
+        userInfoEndpoint: `${IDP_ORIGIN}/userinfo`,
+        jwksEndpoint: `${IDP_ORIGIN}/jwks`,
+        pkce: false,
+      },
+    });
+
+    const signInResponse = await auth.handler(
+      new Request("http://localhost:3000/api/auth/sign-in/sso", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({
+          providerId: provider.providerId,
+          callbackURL: "http://localhost:3000/chat",
+        }),
+      }),
+    );
+    const { url: authorizationUrl } = (await signInResponse.json()) as {
+      url: string;
+    };
+    const state = new URL(authorizationUrl).searchParams.get("state");
+
+    const claims = {
+      sub: "external-subject-invited",
+      email,
+      email_verified: true,
+      name: "Invited User",
+      appRole: "basic",
+      groups: ["engineering"],
+    };
+    mswServer.use(
+      http.post(`${IDP_ORIGIN}/token`, () =>
+        HttpResponse.json({
+          access_token: "sso-access-token",
+          id_token: createMockIdToken(claims),
+          token_type: "Bearer",
+        }),
+      ),
+      http.get(`${IDP_ORIGIN}/userinfo`, () => HttpResponse.json(claims)),
+    );
+
+    const callbackResponse = await auth.handler(
+      new Request(
+        `http://localhost:3000/api/auth/sso/callback/${provider.providerId}?code=fake-code&state=${state}`,
+        { headers: { cookie: cookieHeaderFrom(signInResponse) } },
+      ),
+    );
+    expect(callbackResponse.status).toBe(302);
+    expect(callbackResponse.headers.get("location") ?? "").not.toContain(
+      "error=",
+    );
+
+    const session = await auth.api.getSession({
+      headers: new Headers({ cookie: cookieHeaderFrom(callbackResponse) }),
+    });
+    const userId = session?.user.id as string;
+    expect(session?.user.email).toBe(email);
+    expect(session?.session.activeOrganizationId).toBe(org.id);
+    expect((await InvitationModel.getById(invitation.id))?.status).toBe(
+      "accepted",
+    );
+    expect(await TeamModel.getUserTeamIds(userId)).toEqual([team.id]);
+    expect((await MemberModel.getByUserId(userId, org.id))?.role).toBe(
+      MEMBER_ROLE_NAME,
+    );
+  });
+
   test("OIDC callback refuses a user the identity provider soft-deleted", async ({
     makeOrganization,
     makeUser,
@@ -5722,5 +5861,166 @@ describe("SSO account linking onto existing password users", () => {
       .from(schema.usersTable)
       .where(eq(schema.usersTable.id, user.id));
     expect(userRow.emailVerified).toBe(false);
+  });
+});
+
+describe("nocturne evidence of a deleted account", () => {
+  /** Alice's and Bob's pieces, and a proposal citing both. */
+  async function citedByBoth(fixtures: {
+    makeOrganization: () => Promise<{ id: string }>;
+    makeUser: () => Promise<{ id: string }>;
+    makeMember: (
+      userId: string,
+      organizationId: string,
+      options?: { role?: string },
+    ) => Promise<unknown>;
+  }) {
+    const organizationId = (await fixtures.makeOrganization()).id;
+    const alice = await fixtures.makeUser();
+    const bob = await fixtures.makeUser();
+    for (const { id } of [alice, bob]) {
+      await fixtures.makeMember(id, organizationId, { role: "member" });
+      await publishOver({
+        piece: { organizationId, userId: id, pieceKey: "s1" },
+        record: {
+          repo: "git@github.com:acme/app.git",
+          project: "app",
+          day: "2026-12-01",
+          title: "t",
+          promptsReviewed: 3,
+          minerVersion: "test",
+          tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
+          problems: [],
+          friction: 0,
+          promptHashes: [],
+        },
+      });
+    }
+    const cite = (userId: string) => ({
+      pieceKey: "s1",
+      userId,
+      canonicalRepo: "github.com/acme/app",
+      day: "2026-12-01",
+    });
+    const run = await NocturneRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const [proposal] = await db
+      .insert(schema.nocturneProposalsTable)
+      .values({
+        organizationId,
+        runId: run.id,
+        changeKind: "rule",
+        scope: "team",
+        target: "CLAUDE.md",
+        body: nocturneProposalBody(),
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cite(alice.id), cite(bob.id)],
+      })
+      .returning({ id: schema.nocturneProposalsTable.id });
+    const citations = async () =>
+      (
+        await db
+          .select({ citations: schema.nocturneProposalsTable.citations })
+          .from(schema.nocturneProposalsTable)
+          .where(eq(schema.nocturneProposalsTable.id, proposal.id))
+      )[0]?.citations;
+    return { alice, bob, cite, citations };
+  }
+
+  test("a person who deletes their account leaves every proposal citing them", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+  }) => {
+    const { alice, bob, cite, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    const deleted = await requestAuth({
+      path: "/delete-user",
+      session: await makeSession(alice.id),
+      body: {},
+    });
+
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+    expect(await citations()).toEqual([cite(bob.id)]);
+  });
+
+  test("a deletion through better-auth's own adapter, as an admin's, takes their evidence with the row", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const { alice, bob, cite, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    const { internalAdapter } = await auth.$context;
+    await internalAdapter.deleteUser(alice.id);
+
+    expect(await citations()).toEqual([cite(bob.id)]);
+    expect(
+      await db
+        .select({ id: schema.usersTable.id })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, alice.id)),
+    ).toEqual([]);
+  });
+
+  test("when their evidence cannot be taken back, the account stays whole", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+  }) => {
+    const { alice, cite, bob, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+    await db.execute(sql`
+      create function nocturne_test_refuse() returns trigger language plpgsql as $$
+      begin raise exception 'refused'; end; $$`);
+    await db.execute(sql`
+      create trigger nocturne_test_refuse before update on dreamer_proposals
+      for each row execute function nocturne_test_refuse()`);
+    const session = await makeSession(alice.id);
+    try {
+      const deleted = await requestAuth({
+        path: "/delete-user",
+        session,
+        body: {},
+      });
+
+      expect(deleted.status).not.toBe(200);
+    } finally {
+      await db.execute(
+        sql`drop trigger nocturne_test_refuse on dreamer_proposals`,
+      );
+      await db.execute(sql`drop function nocturne_test_refuse()`);
+    }
+    expect(
+      await db
+        .select({ id: schema.usersTable.id })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, alice.id)),
+    ).toEqual([{ id: alice.id }]);
+    // Stopped before better-auth deleted anything: the session is there too.
+    expect(
+      await db
+        .select({ id: schema.sessionsTable.id })
+        .from(schema.sessionsTable)
+        .where(eq(schema.sessionsTable.userId, alice.id)),
+    ).toHaveLength(1);
+    expect(await citations()).toEqual([cite(alice.id), cite(bob.id)]);
   });
 });

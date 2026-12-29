@@ -1,5 +1,4 @@
 import { withDbTransaction } from "@/database";
-import ConnectedClientModel from "@/models/connected-client";
 import ConnectionSetupModel from "@/models/connection-setup";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import MemberModel from "@/models/member";
@@ -142,13 +141,7 @@ describe("automatic virtual key providers", () => {
         ),
       ).toEqual([explicit.id]);
       await withDbTransaction((tx) =>
-        ConnectedClientModel.revokeForUser({
-          organizationId: org.id,
-          userId: owner.id,
-          clientId: "opencode",
-          revokedByUserId: owner.id,
-          tx,
-        }),
+        ConnectionSetupModel.revokeById({ id: pending.setup.id, tx }),
       );
       expect(await mappedIds()).toEqual([explicit.id]);
       const renewed = await ConnectionSetupModel.create(setupParams);

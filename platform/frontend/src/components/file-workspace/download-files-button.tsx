@@ -20,13 +20,7 @@ export function DownloadFilesButton({
   name: string;
   files: ArchiveFile[];
 }) {
-  const [pending, setPending] = useState(false);
-  const save = () => {
-    setPending(true);
-    downloadZip({ name: name.trim() || "files", files })
-      .catch(() => toast.error("Could not download the files"))
-      .finally(() => setPending(false));
-  };
+  const { download: save, pending } = useDownloadFiles({ name, files });
   return (
     <Button
       type="button"
@@ -46,4 +40,27 @@ export function DownloadFilesButton({
       <span className="sr-only sm:not-sr-only">Download</span>
     </Button>
   );
+}
+
+/**
+ * The button's download as a function, for a menu item ("Download .zip" in
+ * a page's ⋯ menu): `download()` saves the files as a .zip, `pending` is
+ * true while it builds, and a failure shows a toast.
+ */
+export function useDownloadFiles({
+  name,
+  files,
+}: {
+  name: string;
+  files: ArchiveFile[];
+}) {
+  const [pending, setPending] = useState(false);
+  const download = () => {
+    if (files.length === 0) return;
+    setPending(true);
+    downloadZip({ name: name.trim() || "files", files })
+      .catch(() => toast.error("Could not download the files"))
+      .finally(() => setPending(false));
+  };
+  return { download, pending, empty: files.length === 0 };
 }

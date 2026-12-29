@@ -1,0 +1,29 @@
+/* A spinning top looks the same from every side, so what shows the spin is the
+   wobble on its point and a mark passing across the front of the disc. The two
+   opposite rotateY turns lean it all the way round without ever showing the
+   flat drawing edge-on. */
+.wobble {
+  transform-origin: 50% 92%;
+  animation: nocturne-wobble 2s linear infinite;
+}
+
+.mark {
+  animation: nocturne-mark 0.8s linear infinite;
+}
+
+@keyframes nocturne-wobble {
+  from { transform: rotateY(0deg) rotateZ(12deg) rotateY(0deg); }
+  to { transform: rotateY(360deg) rotateZ(12deg) rotateY(-360deg); }
+}
+
+/* Across the front for half a turn, then out of sight behind. */
+@keyframes nocturne-mark {
+  0% { transform: translateX(-7px); opacity: 1; }
+  50% { transform: translateX(7px); opacity: 1; }
+  50.01%, 100% { transform: translateX(7px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wobble { animation: none; }
+  .mark { display: none; }
+}

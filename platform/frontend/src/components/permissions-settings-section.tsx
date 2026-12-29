@@ -3,7 +3,7 @@
 
 import type { ResourceVisibilityScope } from "@archestra/shared";
 import type { ReactNode } from "react";
-import { AccessAudienceHeader } from "@/components/audience-chip";
+import { AccessAudienceAside } from "@/components/kit/access/audience-chip";
 import { SettingsSection } from "@/components/settings-section";
 
 /**
@@ -34,5 +34,29 @@ export function PermissionsSettingsSection({
         {children}
       </div>
     </SettingsSection>
+  );
+}
+
+/**
+ * The old access block's header: what the grants add up to.
+ */
+export function AccessAudienceHeader({
+  audience,
+  action,
+  lockedReason,
+}: {
+  audience: ResourceVisibilityScope;
+  action?: ReactNode;
+  /** Why the viewer cannot change these grants; null when they can. */
+  lockedReason?: string | null;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">Who can use it</h3>
+        <AccessAudienceAside audience={audience} lockedReason={lockedReason} />
+      </div>
+      {action}
+    </div>
   );
 }

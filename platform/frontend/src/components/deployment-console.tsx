@@ -193,6 +193,7 @@ export function DeploymentLogPanel({
   contentTestId,
   errorTestId,
   contentRenderer,
+  footer,
 }: {
   title?: string;
   detail?: string | null;
@@ -211,6 +212,7 @@ export function DeploymentLogPanel({
   contentTestId?: string;
   errorTestId?: string;
   contentRenderer?: (content: string) => ReactNode;
+  footer?: boolean;
 }) {
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col gap-2", className)}>
@@ -257,6 +259,7 @@ export function DeploymentLogPanel({
         contentTestId={contentTestId}
         errorTestId={errorTestId}
         contentRenderer={contentRenderer}
+        footer={footer}
       />
     </div>
   );

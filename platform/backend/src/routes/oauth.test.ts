@@ -1009,6 +1009,43 @@ describe("OAuth routes", () => {
     expect(url.searchParams.get("client_id")).toBe("fixture-client-id");
   });
 
+  test("asks Google for a sign-in that lasts, which it gives only on request", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const serverUrl = "https://gmailmcp.googleapis.com/mcp/v1";
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "remote",
+      serverUrl,
+      oauthConfig: {
+        name: "Google",
+        server_url: serverUrl,
+        grant_type: "authorization_code",
+        client_id: "fixture-client-id",
+        client_secret: "fixture-oauth-secret",
+        redirect_uris: ["http://localhost:3000/oauth-callback"],
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        default_scopes: [],
+        supports_resource_metadata: false,
+        authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint: "https://oauth2.googleapis.com/token",
+      },
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/oauth/initiate",
+      payload: { catalogId: catalog.id },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const asked = new URL(response.json().authorizationUrl).searchParams;
+    expect(asked.get("access_type")).toBe("offline");
+    expect(asked.get("prompt")).toBe("consent");
+    // Google refuses a request that names `offline_access`.
+    expect(asked.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly",
+    );
+  });
+
   test("uses a configured OAuth resource separately from the MCP endpoint URL", async ({
     makeInternalMcpCatalog,
   }) => {

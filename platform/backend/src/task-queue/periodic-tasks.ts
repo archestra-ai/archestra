@@ -72,6 +72,13 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // read, so this tick is what keeps the catalog current.
   { taskType: "llm_model_sync", intervalSeconds: 60, payload: {} },
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
+  // Deletes Nocturne curator trajectories past their retention; hourly, so
+  // none outlives it by more than an hour.
+  {
+    taskType: "nocturne_trajectory_cleanup",
+    intervalSeconds: 3600,
+    payload: {},
+  },
   // Sends audit rows queued for OTLP export and clears each batch once the
   // destination accepts it. A missed or failed tick only delays delivery: the
   // rows stay queued. A no-op while audit export is off.
@@ -177,6 +184,13 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   {
     taskType: "tool_search_text_reconcile",
     intervalSeconds: 600,
+    payload: {},
+  },
+  // Deletes webhook trigger deliveries older than 30 days. Daily: the table
+  // only grows by deliveries, and a late sweep only keeps history longer.
+  {
+    taskType: "webhook_trigger_delivery_cleanup",
+    intervalSeconds: 86400,
     payload: {},
   },
 ];

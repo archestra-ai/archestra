@@ -2313,6 +2313,8 @@ class ToolModel {
       name: string;
       rawName: string | null;
       description: string | null;
+      parameters: Record<string, unknown> | undefined;
+      clonedPendingDiscovery: boolean;
     }>
   > {
     return db
@@ -2321,6 +2323,8 @@ class ToolModel {
         name: schema.toolsTable.name,
         rawName: schema.toolsTable.rawName,
         description: schema.toolsTable.description,
+        parameters: schema.toolsTable.parameters,
+        clonedPendingDiscovery: schema.toolsTable.clonedPendingDiscovery,
       })
       .from(schema.toolsTable)
       .where(
@@ -4244,7 +4248,8 @@ class ToolModel {
 
   /**
    * Order for an app's assigned tools when one name exists twice: the app's
-   * own environment (its backing catalog's environment) before Default, then
+   * own environment (its backing catalog's environment; a server shared with
+   * that environment counts as in it) before Default, then
    * a healthy install, then a stable id. For an app in Default the environment
    * term is true for every candidate row, so the older order stands.
    */
@@ -4258,9 +4263,10 @@ class ToolModel {
         on app_catalog.id = app_server.catalog_id
       where app.id = ${appId}
     )`;
+    const shares = schema.internalMcpCatalogSharedEnvironmentsTable;
     return [
       desc(
-        sql`${schema.internalMcpCatalogTable.environmentId} is not distinct from ${appEnvironment}`,
+        sql`(${schema.internalMcpCatalogTable.environmentId} is not distinct from ${appEnvironment} or exists (select 1 from ${shares} where ${shares.catalogId} = ${schema.internalMcpCatalogTable.id} and ${shares.environmentId} = ${appEnvironment}))`,
       ),
       desc(
         ToolModel.hasHealthyMcpServerInstall(schema.appToolsTable.mcpServerId),

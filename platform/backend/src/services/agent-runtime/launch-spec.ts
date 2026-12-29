@@ -17,10 +17,16 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getBedrockRegion } from "@/clients/bedrock-credentials";
 import { selectMCPGatewayToken } from "@/clients/chat-mcp-client";
 import config from "@/config";
+import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
 } from "@/k8s/agent-runtime/node-placement";
+import {
+  chooseAgentRunNodePlacement,
+  describeNodePlacementChoice,
+  resolveNodePlacement,
+} from "@/k8s/environment-node-placement";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -38,12 +44,15 @@ import { archestraMarkWithText } from "@/services/archestra-mark";
 import { isGuardrailsV2Active } from "@/services/guardrails-deployment";
 import { MCP_RESOURCE_REFERENCE_PREFIX } from "@/services/identity-providers/enterprise-managed/authorization";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
+import { resolveRunAccountUserId } from "@/services/service-account-delegation";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
 import type {
   AgentRunInput,
   AgentRunUnavailableCredential,
   AgentRuntimeAccountLock,
   EffectiveNetworkPolicy,
+  Environment,
+  Organization,
   ResolvedAgentRuntime,
 } from "@/types";
 import {
@@ -127,6 +136,19 @@ export async function buildAgentRunLaunchSpec(params: {
   actor: A2AActor;
   organizationId: string;
   runtimeScope: string;
+  /**
+   * The Agent's Environment, when it has one: its node placement decides
+   * which nodes the run lands on.
+   */
+  environment?: Pick<Environment, "name" | "placement"> | null;
+  /**
+   * The Agent's organization: its default node pools apply when neither the
+   * Agent nor its Environment names one.
+   */
+  organization?: Pick<
+    Organization,
+    "agentRuntimePlacement" | "agentRuntimePrivilegedPlacement"
+  > | null;
   effectiveNetworkPolicy: EffectiveNetworkPolicy;
   /** White-label product name rendered by the built-in terminal UI. */
   appName: string;
@@ -179,6 +201,27 @@ export async function buildAgentRunLaunchSpec(params: {
     throw new ApiError(
       403,
       "This Agent's background deployment is privileged, and the deployment operator has disabled privileged background deployments. An Agent administrator must turn off privileged mode on the Agent before it can run.",
+    );
+  }
+  // The run's node pool decides the same thing for its own nodes. The pool
+  // can change after the Agent was saved: the Agent moves to another
+  // Environment, or an administrator changes a default.
+  const placementChoice = chooseAgentRunNodePlacement({
+    privileged: params.runtime.privileged,
+    agentPlacement: params.runtime.runtimePlacement,
+    environment: params.environment,
+    organization: params.organization,
+  });
+  const placement = resolveNodePlacement(placementChoice);
+  if (
+    params.runtime.privileged &&
+    placementChoice &&
+    placement &&
+    !placement.allowPrivileged
+  ) {
+    throw new ApiError(
+      403,
+      `This Agent's background deployment is privileged, and it runs on ${describeNodePlacementChoice(placementChoice)}, which does not take privileged runs. Turn off privileged mode on the Agent, or give it a node pool that allows privileged runs.`,
     );
   }
 
@@ -327,6 +370,7 @@ export async function buildAgentRunLaunchSpec(params: {
     : await createProviderBackedVirtualKey({
         organizationId: params.organizationId,
         actor: params.actor,
+        agentId: params.agentId,
         taskId: params.taskId,
         provider: llm.selectedProvider,
         model: llm.selectedModel,
@@ -546,11 +590,9 @@ export async function buildAgentRunLaunchSpec(params: {
     ],
   });
   const secretEnv: Record<string, string> = {
-    ARCHESTRA_MCP_GATEWAY_TOKEN: gatewayToken,
     ...(usesClaudeCodeSubscription
       ? { CLAUDE_CODE_OAUTH_TOKEN: virtualKeyValue }
       : {}),
-    ...(virtualKey ? { ARCHESTRA_VIRTUAL_KEY: virtualKeyValue } : {}),
     ...(!isClaudeCodeBedrock && !usesClaudeCodeSubscription
       ? {
           // Maintained and bring-your-own CLIs read the provider variables,
@@ -567,6 +609,10 @@ export async function buildAgentRunLaunchSpec(params: {
     ),
     ...(task ? { ARCHESTRA_AGENT_RUNTIME_TASK: task } : {}),
     ...credentialEnv,
+    // Archestra's own credentials come after the Agent's: a credential the
+    // Agent declares under one of these names cannot stand in for them.
+    ARCHESTRA_MCP_GATEWAY_TOKEN: gatewayToken,
+    ...(virtualKey ? { ARCHESTRA_VIRTUAL_KEY: virtualKeyValue } : {}),
     ...(isClaudeCodeBedrock
       ? { AWS_BEARER_TOKEN_BEDROCK: virtualKeyValue }
       : {}),
@@ -627,21 +673,25 @@ export async function buildAgentRunLaunchSpec(params: {
         : [],
       env: nonSecretEnv,
       secretEnv,
+      egress: resolveAgentRunEgress(),
       systemPromptParts,
       ...(Object.keys(credentials.renewableCredentials).length
         ? { renewableCredentials: credentials.renewableCredentials }
         : {}),
+      ...(Object.keys(credentials.hostBindings).length
+        ? { hostCredentials: credentials.hostBindings }
+        : {}),
+      ...(credentials.sshKeys.length ? { sshKeys: credentials.sshKeys } : {}),
       activeDeadlineSeconds: params.limits.maxDurationHours * 60 * 60,
       workspaceStorageSize: resolveRunWorkspaceStorageSize(
         params.limits.tier,
         tiers,
       ),
       workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
-      nodeSelector: resolveAgentRuntimeNodeSelector({
-        privileged: params.runtime.privileged,
-      }),
+      nodeSelector: resolveAgentRuntimeNodeSelector({ placement }),
       runtimeClassName: resolveAgentRuntimeClassName({
         privileged: params.runtime.privileged,
+        placement,
       }),
       imagePullSecrets: params.imagePullSecrets ?? [],
       effectiveNetworkPolicy: params.effectiveNetworkPolicy,
@@ -727,6 +777,7 @@ function claudeCodeCustomHeaders(params: {
 async function createProviderBackedVirtualKey(params: {
   organizationId: string;
   actor: A2AActor;
+  agentId: string;
   taskId: string;
   provider: SupportedProvider;
   model: string;
@@ -747,6 +798,10 @@ async function createProviderBackedVirtualKey(params: {
   const providerApiKey = await bindRunProviderKey({
     organizationId: params.organizationId,
     actor: params.actor,
+    accountUserId: await resolveRunAccountUserId({
+      actor: params.actor,
+      agentId: params.agentId,
+    }),
     provider: params.provider,
     model: params.model,
     companyConnectionId: params.companyConnectionId,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { OLLAMA_THINK_EXPLICIT_HEADER } from "@/clients/llm-client";
 import { buildOllamaNativeProviderOptions } from "./ollama-native-params";
 
 describe("buildOllamaNativeProviderOptions", () => {
@@ -39,7 +38,6 @@ describe("buildOllamaNativeProviderOptions", () => {
         },
       },
     });
-    expect(result?.headers).toBeUndefined();
   });
 
   test("omits unset fields so Ollama's own defaults are inherited", () => {
@@ -51,17 +49,17 @@ describe("buildOllamaNativeProviderOptions", () => {
     });
   });
 
-  test("maps reasoning effort to a boolean think (v6 package constraint)", () => {
+  test("sends no think: the proxy applies the default reasoning effort", () => {
     expect(
       buildOllamaNativeProviderOptions({
         configured: { reasoning_effort: "none" },
-      })?.providerOptions,
-    ).toEqual({ ollama: { think: false } });
+      }),
+    ).toBeUndefined();
     expect(
       buildOllamaNativeProviderOptions({
-        configured: { reasoning_effort: "medium" },
+        configured: { reasoning_effort: "medium", num_ctx: 4096 },
       })?.providerOptions,
-    ).toEqual({ ollama: { think: true } });
+    ).toEqual({ ollama: { options: { num_ctx: 4096 } } });
   });
 
   test("a request-body temperature overrides the configured one", () => {
@@ -85,47 +83,6 @@ describe("buildOllamaNativeProviderOptions", () => {
       seed: 0,
       top_k: 0,
     });
-  });
-
-  // These pin the *intent* signal only. The wire behaviour lives in
-  // `createOllamaNativeFetch` (clients/llm-client.test.ts): the package emits
-  // `think: ollamaOptions?.think ?? false` regardless of what is set here, so an
-  // assertion on this bag alone cannot tell whether thinking is actually on.
-  test("an unset reasoning_effort sets neither `think` nor the explicit header", () => {
-    const result = buildOllamaNativeProviderOptions({
-      configured: { num_ctx: 4096 },
-    });
-    expect(result?.providerOptions.ollama).not.toHaveProperty("think");
-    expect(result?.headers).toBeUndefined();
-  });
-
-  test("an explicit reasoning_effort marks the choice as deliberate", () => {
-    const result = buildOllamaNativeProviderOptions({
-      configured: { reasoning_effort: "medium" },
-    });
-    expect(result?.providerOptions.ollama.think).toBe(true);
-    expect(result?.headers?.[OLLAMA_THINK_EXPLICIT_HEADER]).toBe("1");
-  });
-
-  test('"none" is a deliberate choice, so the marker still rides along', () => {
-    // Without the marker this would be indistinguishable from "unset" and the
-    // wrapper would strip `think`, silently turning thinking back on.
-    const result = buildOllamaNativeProviderOptions({
-      configured: { reasoning_effort: "none" },
-    });
-    expect(result?.providerOptions.ollama.think).toBe(false);
-    expect(result?.headers?.[OLLAMA_THINK_EXPLICIT_HEADER]).toBe("1");
-  });
-
-  test("the marker never rides in the options bag", () => {
-    // It used to. ollama-ai-provider-v2 parses `providerOptions.ollama` through
-    // a closed Zod object, so anything inside `options` that is not one of its
-    // ten known keys is stripped before the body is built — the wrapper never
-    // saw the marker and unconditionally deleted `think`.
-    const result = buildOllamaNativeProviderOptions({
-      configured: { reasoning_effort: "none", num_ctx: 4096 },
-    });
-    expect(result?.providerOptions.ollama.options).toEqual({ num_ctx: 4096 });
   });
 });
 

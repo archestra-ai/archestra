@@ -186,4 +186,75 @@ describe("OpenAppaOperationModel.activityByDay", () => {
       blocked: 2,
     });
   });
+
+  test("counts a call by the answer to an offer that opened after a script ruled", async ({
+    makeOrganization,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const now = new Date();
+    const operation = { organizationId, root: "root-1", createdAt: now };
+    const consult = {
+      organizationId,
+      createdAt: now,
+      startedAt: now,
+      durationMs: 10,
+      role: "authority" as const,
+      externalName: "review",
+      backend: "url" as const,
+      request: {},
+      outcome: "answered" as const,
+      root: "root-1",
+      trajectory: "root-1",
+    };
+    // In each session a script refuses the call, then a person rules on it.
+    for (const [sessionId, ruling] of [
+      ["sess-approved", "approve"],
+      ["sess-denied", "deny"],
+    ]) {
+      const script = canonicalOfferId();
+      const person = canonicalOfferId();
+      await db.insert(schema.openappaOperationsTable).values([
+        {
+          ...operation,
+          sessionId,
+          operationId: "call:refund",
+          status: "complete",
+          input: { event: "tool_call", tool: "refund" },
+          decision: {
+            decision: "deny_call",
+            offers: [{ offer_id: script.slice(0, 16) }],
+          },
+        },
+        {
+          ...operation,
+          sessionId,
+          operationId: "result:check",
+          status: "complete",
+          input: { event: "remedy" },
+          decision: {
+            decision: "rule_result",
+            offers: [{ offer_id: person.slice(0, 16) }],
+            blocked_call: { tool: "refund", operation: "call:refund" },
+          },
+        },
+      ]);
+      await db.insert(schema.openappaExternalConsultsTable).values([
+        {
+          ...consult,
+          id: randomUUID(),
+          answer: { ruling: "deny" },
+          offerId: script,
+        },
+        { ...consult, id: randomUUID(), answer: { ruling }, offerId: person },
+      ]);
+    }
+
+    const days = await OpenAppaOperationModel.activityByDay({
+      organizationId,
+      timeZone: "UTC",
+      days: 1,
+    });
+
+    expect(days).toMatchObject([{ approved: 1, cleaned: 0, blocked: 1 }]);
+  });
 });

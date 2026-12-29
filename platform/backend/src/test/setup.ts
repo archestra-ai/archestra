@@ -40,6 +40,10 @@ assertPortsBound();
 // The port the backend reaches itself on. Fixed, so a test that stubs the
 // platform's own endpoints names one address on every machine.
 process.env.ARCHESTRA_PORT = "9000";
+// The tests send the session cookie under its default name. A development
+// run on a port other than the default one names its cookies after the port,
+// so say the prefix here.
+process.env.ARCHESTRA_AUTH_COOKIE_PREFIX = "archestra";
 process.env.ARCHESTRA_SENTRY_BACKEND_DSN = "";
 process.env.ARCHESTRA_SENTRY_ENVIRONMENT = "test";
 // Silence backend pino output during unit tests while preserving logger calls for spies/assertions.
@@ -50,9 +54,9 @@ process.env.ARCHESTRA_ENTERPRISE_LICENSE_FULL_WHITE_LABELING = "true";
 // PGlite-backed tests do not provide a session-stable pg.Client connection for
 // LISTEN/NOTIFY, so use the polling compatibility notifier by default in tests.
 process.env.ARCHESTRA_CHAT_ACTIVE_RUN_POLLING_COMPATIBILITY_ENABLED = "true";
-// Pin "My Files" byte storage to the inline (db) provider for hermetic tests,
-// independent of the dev .env. The filesystem-specific suites opt in by
-// overriding config.fileStorage at runtime against a temp root.
+// Keep the deprecated ARCHESTRA_FILE_STORAGE_* selection of a dev .env out of
+// tests: files go to the database unless a suite gives its organization a
+// blob provider (test/file-storage.ts).
 process.env.ARCHESTRA_FILE_STORAGE_PROVIDER = "db";
 process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT = "";
 // Vertex AI mode must not leak in from a developer's .env (config.ts loads it

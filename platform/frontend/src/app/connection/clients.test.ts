@@ -21,7 +21,6 @@ import {
   type ProxyStep,
   visibleClients,
 } from "./clients";
-import { SKILL_MARKETPLACE_CLIENTS } from "./skills-marketplace-clients";
 
 describe("shared Grok client connection", () => {
   it("configures the native proxy route and session-correlated MCP instead of duplicating the placeholder", () => {
@@ -62,22 +61,6 @@ describe("shared Grok client connection", () => {
 });
 
 describe("Cursor connection instructions", () => {
-  it("installs shared skills in Cursor's discovered skills folder", () => {
-    const client = SKILL_MARKETPLACE_CLIENTS.find(
-      (candidate) => candidate.id === "cursor",
-    );
-    if (!client) throw new Error("Missing Cursor marketplace instructions");
-    const steps = client.getInstallSteps({
-      cloneUrl: "https://example.test/skills/repo.git",
-      marketplaceName: "example-skills",
-    });
-    expect(steps[0].code).toBe(
-      "git clone 'https://example.test/skills/repo.git' \"$HOME/.cursor/skills/example-skills\"",
-    );
-    expect(steps[1].code).toContain("git -C");
-    expect(steps[1].body).toContain("Customize → Skills");
-  });
-
   it("enables the custom OpenAI key in the current Cursor settings flow", () => {
     const client = CONNECT_CLIENTS.find(
       (candidate) => candidate.id === "cursor",
@@ -435,20 +418,6 @@ describe("Kilo Code connection client", () => {
     );
   });
 
-  it("clones shared skills into the folder Kilo Code loads them from", () => {
-    const client = SKILL_MARKETPLACE_CLIENTS.find(({ id }) => id === "kilo");
-    if (!client) throw new Error("Missing Kilo Code marketplace instructions");
-    const steps = client.getInstallSteps({
-      cloneUrl: "https://example.test/skills/repo.git",
-      marketplaceName: "example-skills",
-    });
-
-    expect(steps.map((step) => step.code)).toEqual([
-      'git clone https://example.test/skills/repo.git "$HOME/.config/kilo/skills/example-skills"',
-      'git -C "$HOME/.config/kilo/skills/example-skills" pull',
-    ]);
-  });
-
   it("brands proxy instructions with the deployment's app name", () => {
     const prose = proxySteps("kilo", { provider: "openai", appName: "Acme AI" })
       .map((step) => `${step.title} ${step.body ?? ""}`)
@@ -510,5 +479,25 @@ describe("Connect agent ordering", () => {
       ).map((c) => c.id),
     ).toEqual(["codex", "claude-code", "generic"]);
     expect(visibleClients([], ["codex"]).map((c) => c.id)).toEqual(["generic"]);
+  });
+});
+
+describe("Antigravity connection instructions", () => {
+  it("names the gateway in the form Antigravity reads", () => {
+    const client = CONNECT_CLIENTS.find(({ id }) => id === "antigravity");
+    if (client?.mcp.kind !== "custom" || !client.mcp.buildConfig)
+      throw new Error("Missing Antigravity instructions");
+    const url = "https://gateway.example/v1/mcp/gateway";
+    const config = (token: string | null = null) =>
+      JSON.parse(
+        client.mcp.kind === "custom" && client.mcp.buildConfig
+          ? client.mcp.buildConfig({ url, token, serverName: "gateway" })
+          : "",
+      ).mcpServers.gateway;
+    // `url` is the key of other clients: Antigravity has its own.
+    expect(config()).toEqual({ serverUrl: url });
+    expect(config("synthetic-token").headers.Authorization).toBe(
+      "Bearer synthetic-token",
+    );
   });
 });

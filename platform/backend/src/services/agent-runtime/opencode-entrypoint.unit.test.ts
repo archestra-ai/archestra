@@ -79,7 +79,10 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
-await hooks.event({ event: { type: "session.idle", properties: { sessionID: "session-1" } } });
+// opencode run exits right after this event: it waits for dispose, not for the hook.
+void hooks.event({ event: { type: "session.idle", properties: { sessionID: "session-1" } } });
+await hooks.dispose?.();
+process.exit();
 JS
   trap 'exit 0' TERM
   while :; do sleep 1; done

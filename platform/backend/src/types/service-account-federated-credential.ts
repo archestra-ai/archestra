@@ -72,33 +72,74 @@ export const ServiceAccountFederatedCredentialResponseSchema =
     id: true,
     serviceAccountId: true,
     name: true,
-    issuer: true,
+    providerId: true,
     audience: true,
     subject: true,
     claimConditions: true,
     lastUsedAt: true,
     createdAt: true,
     updatedAt: true,
+  }).extend({
+    /** The provider's issuer, the `iss` a token must carry. */
+    issuer: z.string(),
   });
 export type ServiceAccountFederatedCredentialResponse = z.infer<
   typeof ServiceAccountFederatedCredentialResponseSchema
 >;
 
-export const CreateServiceAccountFederatedCredentialBodySchema = z
-  .object({
+/**
+ * Whose tokens a credential trusts: a workload identity provider of the
+ * organization, by `providerId`, or an `issuer` URL. An issuer the
+ * organization has no provider for gets one that reads its keys from the
+ * issuer's metadata.
+ */
+export const FederatedCredentialProviderFieldsSchema = z.object({
+  providerId: z.string().uuid().optional(),
+  issuer: IssuerSchema.optional(),
+});
+
+const ServiceAccountFederatedCredentialFieldsSchema =
+  FederatedCredentialProviderFieldsSchema.extend({
     name: z.string().trim().min(1).max(256),
-    issuer: IssuerSchema,
     audience: z.string().trim().min(1).max(1024),
     subject: z.string().trim().min(1).max(1024),
     claimConditions: FederatedCredentialClaimConditionsSchema.optional(),
-  })
-  .strict();
+  }).strict();
+
+/**
+ * A credential named by its issuer alone, as the Helm chart declares them:
+ * no provider exists before Archestra first starts.
+ */
+export const ServiceAccountFederatedCredentialByIssuerSchema =
+  ServiceAccountFederatedCredentialFieldsSchema.omit({
+    providerId: true,
+  }).required({ issuer: true });
+
+export const CreateServiceAccountFederatedCredentialBodySchema =
+  ServiceAccountFederatedCredentialFieldsSchema.refine(namesOneProvider, {
+    message: "Send providerId or issuer",
+  });
+export type CreateServiceAccountFederatedCredentialBody = z.infer<
+  typeof CreateServiceAccountFederatedCredentialBodySchema
+>;
 
 export const UpdateServiceAccountFederatedCredentialBodySchema =
-  CreateServiceAccountFederatedCredentialBodySchema.partial().strict();
+  ServiceAccountFederatedCredentialFieldsSchema.partial()
+    .strict()
+    .refine((body) => !(body.providerId && body.issuer), {
+      message: "Send providerId or issuer, not both",
+    });
 export type UpdateServiceAccountFederatedCredentialBody = z.infer<
   typeof UpdateServiceAccountFederatedCredentialBodySchema
 >;
+
+/** A create names its provider exactly once. */
+export function namesOneProvider(body: {
+  providerId?: string;
+  issuer?: string;
+}): boolean {
+  return Boolean(body.providerId) !== Boolean(body.issuer);
+}
 
 export const ServiceAccountFederatedCredentialParamsSchema = z.object({
   id: z.string().uuid(),

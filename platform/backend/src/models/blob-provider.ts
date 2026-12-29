@@ -1,23 +1,24 @@
 import { and, asc, eq } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import type { BlobProviderConfig, BlobProviderRow } from "@/types";
 
 class BlobProviderModel {
   static async findByOrganization(
     organizationId: string,
+    executor: typeof db | Transaction = db,
   ): Promise<BlobProviderRow[]> {
-    return db
+    return executor
       .select()
       .from(schema.blobProvidersTable)
       .where(eq(schema.blobProvidersTable.organizationId, organizationId))
       .orderBy(asc(schema.blobProvidersTable.name));
   }
 
-  static async findById(params: {
-    id: string;
-    organizationId: string;
-  }): Promise<BlobProviderRow | null> {
-    const [row] = await db
+  static async findById(
+    params: { id: string; organizationId: string },
+    executor: typeof db | Transaction = db,
+  ): Promise<BlobProviderRow | null> {
+    const [row] = await executor
       .select()
       .from(schema.blobProvidersTable)
       .where(

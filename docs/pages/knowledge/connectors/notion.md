@@ -8,7 +8,7 @@ order: 7
 
 Let agents answer from your Notion pages and databases.
 
-**Indexed:** pages from a Notion workspace.
+**Indexed:** pages from a Notion workspace, one Markdown document per page. A database row starts with its properties, one `Name: value` line each. Tables, links, page mentions, to-do states, and the captions and URLs of bookmarks, embeds and media are kept.
 
 **Authentication:** an internal connection's installation access token. A Workspace Owner creates the connection in the [Notion Developer portal](https://app.notion.com/developers/connections) and copies the token from its **Configuration** tab.
 
@@ -23,6 +23,14 @@ Let agents answer from your Notion pages and databases.
 | ------------ | -------------------------------------------------------------------------------------------------- |
 | Database IDs | Comma-separated Notion database IDs to sync (optional -- leave blank to sync all accessible pages) |
 | Page IDs     | Comma-separated specific Notion page IDs to sync (optional -- takes precedence over Database IDs)  |
+
+## Known Limitations
+
+- Content is read 10 levels deep. Columns and synced blocks do not count as a level.
+- Relation properties are left out: Notion returns only the IDs of related pages, not their titles.
+- A file uploaded to Notion is indexed by its caption and file name. Its URL expires within an hour, so it is not stored. External files keep their URL.
+- Images and files are not read for their own text.
+- Blocks that Notion's API reports as `unsupported`, and content nested deeper than 10 levels, are left out. The sync run's log names each page that lost blocks and counts them by type.
 
 ## Notion Auto-Sync Permissions
 

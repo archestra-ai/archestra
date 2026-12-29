@@ -487,7 +487,7 @@ requires = { audience = { contains = ["self"] } }
       // named like the battery's host keeps its own identity.
       "mcp-named-like-the-host": `mcp/claude-code/Read {\n  file_path: "/repo/.env"\n}\nexpect allow\n`,
     };
-    // A replay takes at most 32 scenario files, so Cursor's run on their own.
+    // Cursor's scenarios run on their own.
     const cursorScenarios = {
       // Cursor's shell is Shell; the proxy and its hook copy \`command\` to \`cmd\`.
       "cursor-credentials": `host/archestra/Shell {\n  command: "cat ~/.aws/credentials"\n  cmd: "cat ~/.aws/credentials"\n}\nexpect allow\n${probe}`,
@@ -694,7 +694,7 @@ requires = { attention = ["blocked"] }
 
     await recompileAllOnStart();
     const afterStart = await OpenAppaEffectivePolicyModel.find(organizationId);
-    expect(afterStart?.installFingerprint.startsWith("v16:")).toBe(true);
+    expect(afterStart?.installFingerprint.startsWith("v18:")).toBe(true);
     expect(
       (await GuardrailsPolicyModel.findLatest(organizationId))?.content,
     ).toBe(savedLegacyPolicy);
@@ -1219,14 +1219,13 @@ function modelBuiltins(policy: string): string[] {
 }
 
 /**
- * The battery helper or model a rule's annotator asks, which nothing answers
- * here, and the call arguments its audience templates read; null for a
- * rule decided without one.
+ * No helper, model or host annotator answers here. Supply the arguments
+ * needed to reach it, including the tool's own required parameters.
  */
 function ruleHelper(
   policies: string[],
   rule: string,
-): { name: string; reads: string[] } | null {
+): { name: string; reads: string[]; sample: Record<string, unknown> } | null {
   const annotator = policies
     .flatMap(toolEntries)
     .find(({ name }) => name === rule)?.annotator;
@@ -1235,9 +1234,15 @@ function ruleHelper(
     (policy) =>
       parsePolicyToml(policy) as {
         policy?: {
+          tool?: {
+            name: string;
+            parameters?: {
+              required?: string[];
+              properties?: Record<string, { type?: string }>;
+            };
+          }[];
           annotator?: {
             name?: unknown;
-            builtin?: unknown;
             audiences?: unknown;
           }[];
         };
@@ -1250,29 +1255,43 @@ function ruleHelper(
         Array.isArray(
           declaration?.externals?.annotators?.[annotator]?.command,
         ) ||
-        declaration?.policy?.annotator?.some(
-          ({ name, builtin }) => name === annotator && builtin !== undefined,
-        ),
+        declaration?.policy?.annotator?.some(({ name }) => name === annotator),
     )
   )
     return null;
+  const tool = declarations
+    .flatMap((d) => d?.policy?.tool ?? [])
+    .find(({ name }) => name === rule);
   const audiences = declarations.flatMap(
     (declaration) =>
       declaration?.policy?.annotator?.flatMap(({ name, audiences }) =>
         name === annotator && Array.isArray(audiences) ? audiences : [],
       ) ?? [],
   );
+  const reads = [
+    ...(tool?.parameters?.required ?? []),
+    ...new Set(
+      audiences.flatMap((audience) =>
+        typeof audience === "string"
+          ? [...audience.matchAll(/\$(\w+)/g)].map(([, read]) => read)
+          : [],
+      ),
+    ),
+  ];
+  const sampleOf = (read: string): unknown => {
+    switch (tool?.parameters?.properties?.[read]?.type) {
+      case "array":
+        return [];
+      case "integer":
+        return 1;
+      default:
+        return `some-${read}`;
+    }
+  };
   return {
     name: annotator,
-    reads: [
-      ...new Set(
-        audiences.flatMap((audience) =>
-          typeof audience === "string"
-            ? [...audience.matchAll(/\$(\w+)/g)].map(([, read]) => read)
-            : [],
-        ),
-      ),
-    ],
+    reads,
+    sample: Object.fromEntries(reads.map((read) => [read, sampleOf(read)])),
   };
 }
 
@@ -1434,17 +1453,12 @@ function governedCalls(policies: string[], rules: string[]) {
     const rule = `mcp/${call.namespace}/${call.tool}`;
     return unpatterned.has(rule) ? rule : null;
   };
-  const helperReads = Object.fromEntries(
-    parsed
-      .flatMap(({ rule }) => ruleHelper(policies, rule)?.reads ?? [])
-      .map((read) => [read, `some-${read}`]),
-  );
   const matching = parsed.map((call) => ({
     label: `${call.rule} [matching]`,
     namespace: call.namespace,
     tool: call.tool,
     arguments: {
-      ...helperReads,
+      ...ruleHelper(policies, call.rule)?.sample,
       ...Object.fromEntries(
         call.pattern.map(([key, value]) => [
           key,

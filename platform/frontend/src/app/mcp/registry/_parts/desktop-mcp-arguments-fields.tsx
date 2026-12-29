@@ -2,11 +2,7 @@
 
 import { TriangleAlert } from "lucide-react";
 import { ContainerArgumentsField } from "@/components/container-deployment-fields";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { DesktopArgumentsProgramNotice } from "@/lib/mcp/desktop-mcp";
@@ -87,16 +83,14 @@ export function DesktopMcpArgumentsNotice({
   return (
     <InlineNotice variant="warning">
       <TriangleAlert />
-      <InlineNoticeBody>
-        <span className="font-medium">{notice.title}</span>
-        <InlineNoticeText>
-          <span>{notice.text.before}</span>
-          {notice.text.command ? (
-            <code className="font-mono">{notice.text.command}</code>
-          ) : null}
-          <span>{notice.text.after}</span>
-        </InlineNoticeText>
-      </InlineNoticeBody>
+      <span className="font-medium">{notice.title}</span>
+      <InlineNoticeText>
+        <span>{notice.text.before}</span>
+        {notice.text.command ? (
+          <code className="font-mono">{notice.text.command}</code>
+        ) : null}
+        <span>{notice.text.after}</span>
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

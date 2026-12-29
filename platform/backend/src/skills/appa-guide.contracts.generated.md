@@ -658,6 +658,12 @@ An attention mark is an identifier for an approval requirement (such as `sre-sig
 
 Authorities with `permits = { attention = ["*"] }` can approve any declared attention mark (excluding `blocked`). The wildcard `"*"` must be the sole entry in `permits.attention`; combining it with named marks causes a configuration load error.
 
+When more than one authority can approve a mark, each one is a separate remedy plan. OpenAPPA lists an authority before every authority that permits all of its marks and more. An authority with `["*"]` therefore comes after an authority with named marks. The agent selects one of the listed plans.
+
+A person is asked last. While another authority can approve the call, OpenAPPA does not list the plan that asks a [`hitl`](#implementing-an-authority) authority for the same approval. It offers that plan after the other authority denies the call. If the other authority gives no answer, OpenAPPA lists the plans that ask the remaining authorities first, and the plan that asks the person after them. If the other authority can approve only some of the marks, the person is asked only for the rest.
+
+A person's denial is final. In the same trajectory, OpenAPPA offers no plan that asks an authority about that exact call again. Plans that ask no authority, such as sanitization, remain available.
+
 `blocked` is a reserved attention mark used for unconditional denials. No authority can permit `blocked`, and the `["*"]` wildcard does not match it. A call requiring `blocked` cannot be approved by any authority or remedy plan.
 
 ## Annotators
@@ -902,10 +908,11 @@ Annotators respond with an `answer` object specifying `delta`, `requires`, and `
 ```
 
 Protocol constraints:
-- `answer` must define `delta`, `requires`, and `emits`, and may include `forwards` and `evidence`. Unrecognized keys are rejected.
+- `answer` must define `delta`, `requires`, and `emits` (see the exception for empty vocabularies below), and may include `forwards` and `evidence`. Unrecognized keys are rejected.
 - `evidence` is an optional opaque string (up to 1,024 bytes) recording provenance (such as a policy version or file hash). It is part of the recorded annotation and is forwarded to configured [recorders](#recorders).
 - `forwards` uses the same structure and validation as `delta`.
 - `requires` must include `history` and `attention` arrays (even when empty).
+- If `declaration.effects` is empty, `answer` may omit `emits` and `requires.history`. If `declaration.attention_marks` is empty, `answer` may omit `requires.attention`. An omitted array is equivalent to `[]`.
 - `requires.audience` must contain exactly `contains`.
 - History checks use `{"contains":"<effect>"}` or `{"excludes":"<effect>"}`.
 - Audience arrays use `"public"` or a list of permitted audiences. `"public"` must not be placed inside an audience list.
@@ -913,9 +920,33 @@ Protocol constraints:
 
 OpenAPPA rejects responses containing unknown keys, null values, empty audience objects, duplicate emitted effects, or values outside configured permits. If a response violates permits, OpenAPPA denies the call and logs the violating field and allowed set (e.g. `field=delta.audience allowed=declaration.audiences`) without echoing the unvetted value. Built-in model classifiers return the inner `answer` object directly.
 
+An annotator that uses `command` or `url` MAY return a `refusal` object instead of an `answer` object:
+
+```json
+{
+  "version": 1,
+  "refusal": {
+    "retry": "revise",
+    "arguments": ["network_hosts"]
+  }
+}
+```
+
+Refusal constraints:
+- The response MUST include `"version": 1` and either `answer` or `refusal`. The response MUST NOT include both.
+- `refusal` MUST include `retry`. Its value MUST be `"revise"`, `"later"`, or `"after_repair"`.
+  - `"revise"` indicates that the agent must change the call arguments before retrying.
+  - `"later"` indicates that the same call can succeed later without changes.
+  - `"after_repair"` indicates that an operator must repair the deployment first.
+- `refusal` MAY include `arguments` only when `retry` is `"revise"`. In all other cases, omit `arguments`.
+- When present, `arguments` MUST be a JSON array of 0 to 8 unique strings (not `null`). Each string MUST be 1 to 64 ASCII characters matching `^[A-Za-z_][A-Za-z0-9_-]*$`.
+- `refusal` MUST NOT include unknown keys.
+
+OpenAPPA treats a refusal as no answer. If the route declares `on_no_answer`, OpenAPPA uses that fallback. Otherwise, OpenAPPA refuses the call with `missing_fact` and the retry hint. OpenAPPA builds model feedback from the validated argument names. If any constraint fails, OpenAPPA discards the entire refusal and uses `after_repair` as the retry hint.
+
 Annotations are bound strictly to the specific call evaluated. Any change to call arguments requires a fresh annotation. Replaying a recorded session reuses cached annotations and membership data without re-querying annotators.
 
-If an annotator fails, times out, or returns values outside its permits, the call is denied. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
+Without `on_no_answer`, OpenAPPA denies the call if an annotator fails, times out, or returns values outside its permits. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
 
 ### Test an annotator
 
@@ -1589,8 +1620,9 @@ OpenAPPA evaluates root declarations before included files, processing included 
 - Included files cannot include other files.
 - Included files cannot override deployment-wide settings. The sole exception is `confined_results` under `[policy.deployment]`: included files may append tools they declare. Included files must not set `[policy.deployment] hint`.
 - Root declarations for `[[policy.annotator]]` or `[[policy.sanitizer]]` replace included components sharing the same name. Omitted fields in the replacement are not inherited.
+- A root binding under `[externals.annotators]` replaces an included binding with the same name. It inherits no field of the included binding, so the replacement never receives the credentials that the included binding names.
 - Two included files cannot declare the same annotator name. They also cannot both declare an annotator or sanitizer that the root declares. OpenAPPA refuses such a configuration at load.
-- Multiple files cannot configure the same external component name within the same category (e.g. two `[externals.sanitizers.clean]` blocks).
+- Otherwise, multiple files cannot configure the same external component name within the same category (e.g. two `[externals.sanitizers.clean]` blocks).
 
 See [Batteries](/batteries) for pre-packaged policy bundles.
 
@@ -1673,6 +1705,24 @@ If a command requires credentials, specify `token_env` with an environment varia
 
 OpenAPPA does not require credential variables to be present at policy load time; the process must handle missing credentials at runtime.
 
+### Session principal credentials
+
+A command can act for the [session principal](#session-principal). Three fields of its binding control this:
+
+| Field | Effect |
+|---|---|
+| `principal_token_env` | One variable name or a list. The command gets the credentials that the session principal supplied under these names. The command also gets `APPA_PRINCIPAL`. |
+| `principal = true` | The command gets `APPA_PRINCIPAL` only. |
+| `principal_token_fallback` | One variable of the same binding's `token_env`. If the session principal did not supply a credential, and this variable has a value, the command starts without a credential of the principal. |
+
+`APPA_PRINCIPAL` contains the email address of the session principal. Names in `principal_token_env` must start with `APPA_PROVIDER_`. A name must not be in `token_env` too.
+
+If the session has no principal, or the principal did not supply a credential, OpenAPPA does not start the command, and the consult has no answer. For an audience source, a sanitizer, or an annotator without `on_no_answer`, the call is refused. An annotator with `on_no_answer` uses that fallback. An authority does not approve. A context provider reports an error in place of its facts, and the annotator still judges the call. OpenAPPA does not use a variable of its own environment or a `token_env` credential instead, unless `principal_token_fallback` names that credential. `principal_token_fallback` needs exactly one variable in `principal_token_env`.
+
+A person supplies a credential with `APPA_BATTERY_TARGET=multi-user appa ui --battery <name> --principal <address>`. OpenAPPA keeps it in the credential store beside the root config, separately for each principal.
+
+In a battery, only the policy file of the `multi-user` target can contain these fields.
+
 ### The consult request
 
 Consult requests send a standardized JSON payload to external components across HTTP and local command transports:
@@ -1707,7 +1757,7 @@ Payload structure by component kind:
 | Kind | `declaration` contents | `artifact` contents | Expected `answer` contents |
 |---|---|---|---|
 | `authority` | `hint`, `permits` | `tool`, `arguments`, `requirements` | `ruling`, optional `reason` |
-| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body` | `body` |
+| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body`; `arguments` for the result of a tool call | `body` |
 | `annotation` | `hint`, optional `deployment_hint` and `context_hints`, `inputs`, `trust_ranks`, `audiences`, `attention_marks`, `effects` | `args`, `context` | `delta`, optional `forwards`, `requires`, `emits` |
 | `audience` | `templates` | `selector` or `member` | `members` or `principal` |
 | `context` | Empty | `tool`, `arguments`, optional `cwd` | Arbitrary JSON or `null` |
@@ -1717,6 +1767,8 @@ In audience requests, `declaration.templates` lists the selector templates decla
 OpenAPPA pins membership responses in the audit record alongside the decision. If an evaluation pauses for approval or remediation, cached membership responses are reused when execution resumes. Fresh decisions execute new membership queries. Replaying recorded decisions reuses saved responses without contacting external services.
 
 Consult requests never expose the agent's full trajectory label, history, or conversation transcript. Components process input data in `artifact` strictly within the bounds specified by `declaration`. Context requests uniquely include `cwd`, and context answers are passed directly to annotators without engine validation.
+
+For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send the `arguments` field to a model (`claude-code` or `llm`).
 
 Components must respond with `{"version":1,"answer":{...}}` containing fields corresponding to their component type. Additional top-level fields are rejected.
 

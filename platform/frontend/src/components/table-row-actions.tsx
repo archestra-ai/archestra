@@ -258,7 +258,7 @@ function ActionButton({
           button
         )}
       </TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="max-w-64">
         {(action.disabled && action.disabledTooltipContent) || tooltipText}
       </TooltipContent>
     </Tooltip>

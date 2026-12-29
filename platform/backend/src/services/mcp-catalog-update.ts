@@ -49,6 +49,7 @@ import {
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import { assertSharedEnvironmentsAcceptable } from "@/services/mcp-catalog-shared-environments";
 import { holdInstallIfImageGated } from "@/services/mcp-install-policy";
 import {
   autoReinstallServer,
@@ -59,6 +60,7 @@ import {
   reinstallMultitenantCatalog,
   requiresNewUserInputForReinstall,
 } from "@/services/mcp-reinstall";
+import { reconcileSharedEnvironmentReplicas } from "@/services/mcp-shared-environment-replicas";
 import { reallocateCatalogToolPrefix } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -67,6 +69,7 @@ import {
   type InternalMcpCatalog,
   type LocalConfig,
   mergedAwsIamSettings,
+  workloadGrantConfigConflict,
   PartialUpdateInternalMcpCatalogSchema,
   RetiredSharingUpdateFieldSchema,
 } from "@/types";
@@ -502,13 +505,14 @@ export async function updateMcpCatalogItem(params: {
     );
   }
 
-  const awsIamConflict = awsIamConfigConflict(
-    mergedAwsIamSettings({
-      update: restBody,
-      current: originalCatalogItem,
-    }),
-  );
-  if (awsIamConflict) throw new ApiError(400, awsIamConflict);
+  const mergedSignIn = mergedAwsIamSettings({
+    update: restBody,
+    current: originalCatalogItem,
+  });
+  const signInConflict =
+    awsIamConfigConflict(mergedSignIn) ??
+    workloadGrantConfigConflict(mergedSignIn);
+  if (signInConflict) throw new ApiError(400, signInConflict);
 
   const isAppCatalog = originalCatalogItem.serverType === "app";
   const linkedAppId = isAppCatalog
@@ -712,6 +716,23 @@ export async function updateMcpCatalogItem(params: {
       ? restBody.environmentId
       : originalCatalogItem.environmentId
   ) as string | null;
+  // The environments the server is shared with once this request is stored:
+  // the requested set, or the stored one less the environment the server
+  // moves into (its home is never in its own shared set).
+  const previousSharedEnvironmentIds = originalCatalogItem.sharedEnvironmentIds;
+  const nextSharedEnvironmentIds = [
+    ...new Set(
+      restBody.sharedEnvironmentIds ??
+        previousSharedEnvironmentIds.filter(
+          (environmentId) => environmentId !== governingEnvironmentId,
+        ),
+    ),
+  ];
+  const addedSharedEnvironmentIds = nextSharedEnvironmentIds.filter(
+    (environmentId) => !previousSharedEnvironmentIds.includes(environmentId),
+  );
+  const remoteTargetChanged =
+    restBody.serverUrl !== undefined || restBody.serverType !== undefined;
   // Every check the governing environment makes on this request. It runs
   // twice for a rename: once before the rename is committed, so a request
   // the environment refuses leaves the name as it was, and once at its
@@ -790,6 +811,49 @@ export async function updateMcpCatalogItem(params: {
         organizationId: organizationId,
       });
     }
+
+    // The same for the environments the server is shared with. An unchanged
+    // set is grandfathered like an unchanged home, unless the server moved
+    // into one of them or what it connects to changed.
+    if (
+      restBody.sharedEnvironmentIds !== undefined ||
+      environmentChanged ||
+      remoteTargetChanged
+    ) {
+      await assertSharedEnvironmentsAcceptable({
+        organizationId,
+        userId,
+        homeEnvironmentId: governingEnvironmentId,
+        next: nextSharedEnvironmentIds,
+        previous: previousSharedEnvironmentIds,
+        server: {
+          serverType: restBody.serverType ?? originalCatalogItem.serverType,
+          serverUrl:
+            (restBody.serverUrl !== undefined
+              ? restBody.serverUrl
+              : originalCatalogItem.serverUrl) ?? null,
+          isVariant:
+            nextSharedEnvironmentIds.length > 0 &&
+            (await InternalMcpCatalogModel.findNameCheckTarget(id))
+              ?.parentCatalogItemId != null,
+        },
+        urlChanged: remoteTargetChanged,
+      });
+    }
+    // Sharing a server with an environment that already holds its name is
+    // the same conflict as moving it there. A rename checks its new name in
+    // every environment itself, below.
+    if (addedSharedEnvironmentIds.length > 0 && !nameChanges) {
+      await InternalMcpCatalogModel.assertRootNameAvailable({
+        name: originalCatalogItemForGate.name,
+        organizationId,
+        environmentId: addedSharedEnvironmentIds[0],
+        sharedEnvironmentIds: addedSharedEnvironmentIds.slice(1),
+        audience: await catalogNameAudienceOf(originalCatalogItemForGate),
+        excludeId: id,
+        toolPrefix: originalCatalogItemForGate.toolPrefix,
+      });
+    }
   };
 
   if (nameChanges) {
@@ -804,7 +868,8 @@ export async function updateMcpCatalogItem(params: {
     // A request can rename and move at once. The rename below is
     // committed before the move's own gates run, and a refused move
     // leaves the server where it is, so the new name must be free in
-    // the current environment as well as in the destination.
+    // the current environment as well as in the destination. The same
+    // goes for the environments it is shared with, before and after.
     const renameAudience = await catalogNameAudienceOf(
       originalCatalogItemForGate,
     );
@@ -813,6 +878,8 @@ export async function updateMcpCatalogItem(params: {
       "environmentId" in restBody
         ? ((restBody.environmentId ?? null) as string | null)
         : (originalCatalogItemForGate.environmentId ?? null),
+      ...previousSharedEnvironmentIds,
+      ...nextSharedEnvironmentIds,
     ]);
     for (const environmentId of renameEnvironmentIds) {
       await InternalMcpCatalogModel.assertRootNameAvailable({
@@ -1033,6 +1100,19 @@ export async function updateMcpCatalogItem(params: {
     }
     // SPDX-SnippetEnd
 
+    // Bring the server's environment copies in line with the edit before
+    // anything restarts: a copy restarts with its install below, and must
+    // restart into the edited configuration. A copy that can't be reconciled
+    // now is reconciled by the periodic sweep; the edit itself stands.
+    try {
+      await reconcileSharedEnvironmentReplicas(id);
+    } catch (error) {
+      logger.error(
+        { err: error, catalogId: id },
+        "Failed to reconcile the environment replicas of an edited MCP server",
+      );
+    }
+
     // Only tear down the old-namespace deployment when it will actually be
     // recreated. A single-tenant edit that ALSO requires new user input (e.g.
     // a command or prompted-env-var change in the same PUT) makes the cascade
@@ -1125,6 +1205,8 @@ export async function updateMcpCatalogItem(params: {
     if (params.expectedEnvironmentId !== undefined) {
       await InternalMcpCatalogModel.update(id, {
         environmentId: params.expectedEnvironmentId,
+        // The move dropped a share with the destination; put the set back.
+        sharedEnvironmentIds: previousSharedEnvironmentIds,
         expectedEnvironmentId: catalogItem.environmentId,
       });
     }

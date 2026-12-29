@@ -548,6 +548,8 @@ export function assertSnapshotDeltaMatchesSource({
 const ALLOW_BREAKING_MARKER =
   /--[ \t]*drizzle-migration-linter:[ \t]*allow-breaking\b/i;
 
+// A meta/*_snapshot.json holds the whole schema and is over 1 MiB, Node's default limit.
+const GIT_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
 const DEFAULT_DRIZZLE_KIT_TIMEOUT_MS = 60_000;
 
 const defaultBackendDir = path.resolve(
@@ -1065,6 +1067,7 @@ function git(args, cwd) {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
     stdio: ["ignore", "pipe", "pipe"],
   });
 }

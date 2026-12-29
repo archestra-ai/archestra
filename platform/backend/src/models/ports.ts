@@ -14,6 +14,7 @@
  * `globalThis`, so a test that resets the module registry keeps them.
  */
 import type { LocalMcpInstallationState } from "@archestra/shared";
+import type { PlatformCredentials } from "@/k8s/mcp-server-runtime/platform-credential-guard";
 import type {
   CommonMcpToolDefinition,
   ConnectorRun,
@@ -21,12 +22,17 @@ import type {
   TaskHandlerContext,
 } from "@/types";
 
-/** Tears down an MCP server's Kubernetes deployment (k8s/mcp-server-runtime). */
+/**
+ * Tears down an MCP server's Kubernetes deployment, and reads the platform's
+ * own credentials that deployment settings may not reference
+ * (k8s/mcp-server-runtime).
+ */
 export interface McpServerRuntimePort {
   removeMcpServer: (
     mcpServerId: string,
     options?: { strictCleanup?: boolean; requirePlaywrightDisabled?: boolean },
   ) => Promise<void>;
+  getPlatformCredentials: () => Promise<PlatformCredentials | null>;
 }
 
 /** Connects to an installed MCP server and lists its tools (clients/mcp-client). */
@@ -156,19 +162,30 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
- * The dreamer's review of one uploaded coding session
- * (services/session-upload-dreamer), for its task-queue handler.
+ * The nocturne's review of one uploaded coding session
+ * (services/session-upload-nocturne), for its task-queue handler.
  */
 
 /**
- * Runs, or resumes, one dreamer run (services/dreamer-job), for its
+ * Runs, or resumes, one nocturne run (services/nocturne-job), for its
  * task-queue handler.
  */
-export interface DreamerRunPort {
-  handleDreamerRun: (
+export interface NocturneRunPort {
+  handleNocturneRun: (
     payload: Record<string, unknown>,
     context: TaskHandlerContext,
   ) => Promise<void>;
+}
+
+/**
+ * Starts one accepted webhook trigger delivery's run, and drops old
+ * deliveries (agents/webhook-trigger-delivery), for their task-queue handlers.
+ */
+export interface WebhookTriggerDeliveryPort {
+  handleWebhookTriggerDelivery: (
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+  handleWebhookTriggerDeliveryCleanup: () => Promise<void>;
 }
 
 /**
@@ -216,7 +233,8 @@ export interface Ports {
   selfServiceInclude: SelfServiceIncludePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
-  dreamerRun: DreamerRunPort;
+  nocturneRun: NocturneRunPort;
+  webhookTriggerDelivery: WebhookTriggerDeliveryPort;
   archivedLogContent: ArchivedLogContentPort;
 }
 
@@ -279,7 +297,8 @@ const PORT_NAMES = [
   "selfServiceInclude",
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
-  "dreamerRun",
+  "nocturneRun",
+  "webhookTriggerDelivery",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 

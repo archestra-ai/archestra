@@ -16,14 +16,24 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExpirySelect } from "@/components/credential-billing/expiry-select";
 import { Editor } from "@/components/editor";
+import {
+  SiteAnnouncement,
+  type SiteAnnouncementTone,
+} from "@/components/site-announcement";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  RadioGroup,
+  RadioGroupItem,
+  radioCardClass,
+} from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -31,6 +41,7 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { formatBytes } from "@/lib/utils/format-bytes";
+import { cn } from "@/lib/utils/tailwind";
 import type {
   OnboardingWizardPageValue,
   OnboardingWizardValidationError,
@@ -207,63 +218,65 @@ export function OnboardingGuide({
   );
 }
 
-export function SiteAnnouncement({
+export function SiteAnnouncementSetting({
   content,
   expiresAt,
   dismissible,
+  tone,
+  linkText,
+  linkUrl,
   disabled,
   onChange,
   onRemove,
-}: {
-  content: string;
-  expiresAt: Date | null;
-  dismissible: boolean;
+}: AnnouncementValue & {
   disabled: boolean;
   onChange: (value: AnnouncementValue) => void;
   onRemove: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const value = { content, expiresAt, dismissible, tone, linkText, linkUrl };
   return (
     <div className="space-y-3">
       <div className="space-y-2">
         <Label>Site notification</Label>
         <FieldDescription>
-          An announcement shown across the app.
+          An announcement shown above the title of every page.
         </FieldDescription>
       </div>
       {content.trim() ? (
-        <div className="flex min-w-0 items-center gap-3 border-y py-2">
-          <UnstyledButton
-            aria-label={`${disabled ? "View" : "Edit"} site notification`}
-            aria-haspopup="dialog"
-            onClick={() => setEditing(true)}
-            className="flex min-w-0 flex-1 items-center gap-3 rounded py-2 text-left hover:bg-muted/30 focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="truncate text-sm">
-                {content
-                  .replace(/[*#`>]/g, "")
-                  .split("\n")
-                  .find((line) => line.trim()) || "Site notification"}
-              </p>
-              <FieldDescription>
-                {expiresAt
-                  ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiration(expiresAt)}`
-                  : "No expiration"}
-                {!dismissible && <span> · Users can't dismiss it</span>}
-              </FieldDescription>
+        <div className="space-y-2">
+          <SiteAnnouncement
+            preview
+            content={content}
+            tone={tone}
+            link={announcementLink(linkText, linkUrl)}
+            dismissible={dismissible}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <FieldDescription>
+              {announcementFacts({ expiresAt, dismissible, tone })}
+            </FieldDescription>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`${disabled ? "View" : "Edit"} site notification`}
+                aria-haspopup="dialog"
+                onClick={() => setEditing(true)}
+              >
+                <span>{disabled ? "View" : "Edit"}</span>
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Remove site notification"
+                disabled={disabled}
+                onClick={onRemove}
+              >
+                <Trash2 />
+              </Button>
             </div>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </UnstyledButton>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Remove site notification"
-            disabled={disabled}
-            onClick={onRemove}
-          >
-            <Trash2 />
-          </Button>
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -281,14 +294,12 @@ export function SiteAnnouncement({
       )}
       {editing && (
         <AnnouncementDialog
-          content={content}
-          expiresAt={expiresAt}
-          dismissible={dismissible}
+          value={value}
           disabled={disabled}
           onClose={() => setEditing(false)}
-          onKeep={(value) => {
+          onKeep={(next) => {
             if (disabled) return;
-            onChange(value);
+            onChange(next);
             setEditing(false);
           }}
         />
@@ -453,29 +464,41 @@ type AnnouncementValue = {
   content: string;
   expiresAt: Date | null;
   dismissible: boolean;
+  tone: SiteAnnouncementTone;
+  linkText: string;
+  linkUrl: string;
+};
+
+type AnnouncementErrors = {
+  content?: string;
+  linkText?: string;
+  linkUrl?: string;
 };
 
 function AnnouncementDialog({
-  content,
-  expiresAt,
-  dismissible,
+  value,
   disabled,
   onClose,
   onKeep,
 }: {
-  content: string;
-  expiresAt: Date | null;
-  dismissible: boolean;
+  value: AnnouncementValue;
   disabled: boolean;
   onClose: () => void;
   onKeep: (value: AnnouncementValue) => void;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState(content);
-  const [expiration, setExpiration] = useState(expiresAt);
-  const [allowDismiss, setAllowDismiss] = useState(dismissible);
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState(value);
+  const [errors, setErrors] = useState<AnnouncementErrors>({});
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const critical = draft.tone === "critical";
+  const length = draft.content.trim().length;
+  const set = <K extends keyof AnnouncementValue>(
+    field: K,
+    next: AnnouncementValue[K],
+  ) => {
+    setDraft((current) => ({ ...current, [field]: next }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+  };
   return (
     <StandardDialog
       open
@@ -493,14 +516,15 @@ function AnnouncementDialog({
           {!disabled && (
             <Button
               onClick={() => {
-                if (!draft.trim()) {
-                  setError("Enter notification content.");
+                const found = validateAnnouncement(draft);
+                if (Object.values(found).some(Boolean)) {
+                  setErrors(found);
                   return;
                 }
                 onKeep({
-                  content: draft,
-                  expiresAt: expiration,
-                  dismissible: allowDismiss,
+                  ...draft,
+                  linkText: draft.linkText.trim(),
+                  linkUrl: draft.linkUrl.trim(),
                 });
               }}
             >
@@ -510,51 +534,195 @@ function AnnouncementDialog({
         </>
       }
     >
-      <div className="space-y-4">
-        <MarkdownEditor
-          id={`${id}-content`}
-          label="Notification content"
-          description="Markdown formatting is supported."
-          value={draft}
-          disabled={disabled}
-          onChange={(value) => {
-            setDraft(value);
-            setError(null);
-          }}
-        />
-        {error && <ValidationMessage message={error} />}
+      <fieldset disabled={disabled} className="min-w-0 space-y-6">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-message`}>Message</Label>
+          <Textarea
+            id={`${id}-message`}
+            aria-describedby={`${id}-message-count`}
+            aria-invalid={!!errors.content}
+            rows={3}
+            value={draft.content}
+            onChange={(event) => set("content", event.target.value)}
+          />
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              {errors.content && <ValidationMessage message={errors.content} />}
+            </div>
+            <p
+              id={`${id}-message-count`}
+              className={cn(
+                "shrink-0 text-xs tabular-nums",
+                length > MESSAGE_SOFT_LIMIT
+                  ? "text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {length} / {MESSAGE_SOFT_LIMIT}
+            </p>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <Label id={`${id}-tone`}>Tone</Label>
+          <RadioGroup
+            aria-labelledby={`${id}-tone`}
+            value={draft.tone}
+            onValueChange={(tone) => set("tone", tone as SiteAnnouncementTone)}
+            className="grid gap-2 sm:grid-cols-3"
+          >
+            {TONE_OPTIONS.map((option) => (
+              <Label
+                key={option.value}
+                className={cn(
+                  "flex cursor-pointer items-start gap-3 rounded-lg p-3 font-normal",
+                  radioCardClass(),
+                )}
+              >
+                <RadioGroupItem value={option.value} className="mt-0.5" />
+                <span className="min-w-0 space-y-1">
+                  <span className="block text-sm font-medium">
+                    {option.label}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {option.description}
+                  </span>
+                </span>
+              </Label>
+            ))}
+          </RadioGroup>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-link-text`}>Link text (optional)</Label>
+            <Input
+              id={`${id}-link-text`}
+              aria-invalid={!!errors.linkText}
+              value={draft.linkText}
+              maxLength={80}
+              placeholder="Release notes"
+              onChange={(event) => set("linkText", event.target.value)}
+            />
+            {errors.linkText && <ValidationMessage message={errors.linkText} />}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-link-url`}>Link URL (optional)</Label>
+            <Input
+              id={`${id}-link-url`}
+              type="url"
+              aria-invalid={!!errors.linkUrl}
+              value={draft.linkUrl}
+              placeholder="https://"
+              onChange={(event) => set("linkUrl", event.target.value)}
+            />
+            {errors.linkUrl && <ValidationMessage message={errors.linkUrl} />}
+          </div>
+        </div>
         <div className="space-y-2">
           <Label htmlFor={`${id}-expiration`}>Expiration</Label>
           <FieldDescription>
             Optional. Times shown in {timeZone}.
           </FieldDescription>
-          <fieldset disabled={disabled}>
-            <ExpirySelect
-              id={`${id}-expiration`}
-              value={expiration}
-              onChange={setExpiration}
-            />
-          </fieldset>
+          <ExpirySelect
+            id={`${id}-expiration`}
+            value={draft.expiresAt}
+            onChange={(expiresAt) => set("expiresAt", expiresAt)}
+          />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-2">
             <Label htmlFor={`${id}-dismissible`}>Allow users to dismiss</Label>
             <FieldDescription id={`${id}-dismissible-description`}>
-              When off, the notification has no close button and stays until you
-              remove it or it expires.
+              {critical
+                ? "Critical announcements can't be dismissed."
+                : "When off, it has no close button and stays until you remove it or it expires."}
             </FieldDescription>
           </div>
           <Switch
             id={`${id}-dismissible`}
-            checked={allowDismiss}
-            onCheckedChange={setAllowDismiss}
-            disabled={disabled}
+            checked={draft.dismissible && !critical}
+            onCheckedChange={(checked) => set("dismissible", checked)}
+            disabled={critical}
             aria-describedby={`${id}-dismissible-description`}
           />
         </div>
-      </div>
+        <section aria-labelledby={`${id}-preview`} className="space-y-2">
+          <h3 id={`${id}-preview`} className="text-sm font-medium">
+            Preview
+          </h3>
+          {draft.content.trim() ? (
+            <SiteAnnouncement
+              preview
+              content={draft.content}
+              tone={draft.tone}
+              link={announcementLink(draft.linkText, draft.linkUrl)}
+              dismissible={draft.dismissible}
+            />
+          ) : (
+            <FieldDescription>Write a message to see it here.</FieldDescription>
+          )}
+        </section>
+      </fieldset>
     </StandardDialog>
   );
+}
+
+const MESSAGE_SOFT_LIMIT = 140;
+
+const TONE_OPTIONS: {
+  value: SiteAnnouncementTone;
+  label: string;
+  description: string;
+}[] = [
+  { value: "info", label: "Info", description: "News and updates" },
+  { value: "warning", label: "Warning", description: "Something to act on" },
+  {
+    value: "critical",
+    label: "Critical",
+    description: "Can't be dismissed",
+  },
+];
+
+function validateAnnouncement(value: AnnouncementValue): AnnouncementErrors {
+  const text = value.linkText.trim();
+  const url = value.linkUrl.trim();
+  return {
+    content: value.content.trim() ? undefined : "Enter a message.",
+    linkText: !text && url ? "Enter the link text." : undefined,
+    linkUrl:
+      text && !url
+        ? "Enter the link URL."
+        : url && !isWebUrl(url)
+          ? "Enter a URL that starts with https:// or http://."
+          : undefined,
+  };
+}
+
+function isWebUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function announcementLink(text: string, url: string) {
+  return text.trim() && url.trim()
+    ? { text: text.trim(), url: url.trim() }
+    : null;
+}
+
+function announcementFacts({
+  expiresAt,
+  dismissible,
+  tone,
+}: Pick<AnnouncementValue, "expiresAt" | "dismissible" | "tone">) {
+  const expiry = expiresAt
+    ? `${expiresAt.getTime() < Date.now() ? "Expired" : "Expires"} ${formatExpiration(expiresAt)}.`
+    : "No expiration.";
+  return dismissible && tone !== "critical"
+    ? expiry
+    : `${expiry} Users can't dismiss it.`;
 }
 
 function MarkdownEditor({

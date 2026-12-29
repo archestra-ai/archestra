@@ -114,7 +114,7 @@ Required RBAC permission: [`guardrailsLog:read`](/docs/reference/permissions#gua
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sessionId` | `string` | Yes | The session to read, such as the sessionId of a yell. |
-| `outcome` | `"answered" \| "unregistered" \| "unreachable" \| "dismissed" \| "non_success" \| "timeout" \| "saturated" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
+| `outcome` | `"answered" \| "unregistered" \| "no_principal" \| "principal_credential_missing" \| "unreachable" \| "dismissed" \| "non_success" \| "refused" \| "timeout" \| "saturated" \| "transport" \| "malformed" \| "oversized" \| "unsupported_version" \| "module_error" \| "module_panicked"` | No | Only consults with this outcome, such as non_success. |
 | `externalName` | `string` | No | Only consults of this external, such as github.repository-visibility. |
 | `role` | `"authority" \| "sanitizer" \| "annotator" \| "audience_source" \| "input" \| "context_provider"` | No | Only consults of externals in this role, such as annotator. |
 | `cursor` | `string` | No | The nextCursor of the previous call, with the same filters, for the next page. |
@@ -389,8 +389,8 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
@@ -408,8 +408,8 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
 | `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
-| `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
-| `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
+| `battery` | `object` | No | Instead of `content`: attach a bundled battery, or one of the policy repository's own, to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
+| `battery.name` | `string` | Yes | The name of the bundled battery, such as microsoft-learn, or of the policy repository's own battery. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
 | `battery.others` | `object[]` | No | Every other MCP server the same battery is attached to or detached from in this request. When the user asks for several servers at once, call this tool once, for one of them, and name the rest here: one call per server opens pull requests that change the same lines and conflict. The user must be able to edit each one. |
 | `battery.others[].mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
@@ -460,17 +460,23 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `key` | `string` | Yes |  |
 | `name` | `string` | Yes |  |
-| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token"` | No |  |
+| `kind` | `"secret" \| "github_app" \| "github_app_user" \| "gitlab_token" \| "ssh_key"` | No |  |
 | `githubUrl` | `string \| null` | No |  |
 | `appId` | `string \| null` | No |  |
 | `installationId` | `string \| null` | No |  |
 | `githubClientId` | `string \| null` | No |  |
 | `githubAppCredentialKey` | `string \| null` | No |  |
 | `gitlabUrl` | `string \| null` | No |  |
+| `allowedHosts` | `string[]` | No |  |
 | `description` | `string` | No |  |
 | `icon` | `string \| null` | No |  |
 | `allowPersonal` | `boolean` | No |  |
 | `allowOrganization` | `boolean` | No |  |
+| `labels` | `object[]` | No |  |
+| `labels[].key` | `string` | Yes |  |
+| `labels[].value` | `string` | Yes |  |
+| `labels[].keyId` | `string` | No |  |
+| `labels[].valueId` | `string` | No |  |
 | `initialGrants` | `object[]` | No |  |
 | `initialGrants[].subject` | `object` | Yes |  |
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
@@ -489,6 +495,7 @@ Required RBAC permission: None
 | `key` | `string` | Yes |  |
 | `changes` | `object` | Yes |  |
 | `changes.name` | `string` | No |  |
+| `changes.allowedHosts` | `string[]` | No |  |
 | `changes.githubUrl` | `string \| null` | No |  |
 | `changes.gitlabUrl` | `string \| null` | No |  |
 | `changes.appId` | `string \| null` | No |  |
@@ -497,6 +504,11 @@ Required RBAC permission: None
 | `changes.githubAppCredentialKey` | `string \| null` | No |  |
 | `changes.description` | `string` | No |  |
 | `changes.icon` | `string \| null` | No |  |
+| `changes.labels` | `object[]` | No |  |
+| `changes.labels[].key` | `string` | Yes |  |
+| `changes.labels[].value` | `string` | Yes |  |
+| `changes.labels[].keyId` | `string` | No |  |
+| `changes.labels[].valueId` | `string` | No |  |
 
 
 ### delete_runtime_credential
@@ -541,3 +553,5 @@ Required RBAC permission: [`credential:create`](/docs/reference/permissions#cred
 | `batteries[].benefit` | `string \| null` | Yes |  |
 | `batteries[].setup` | `string[]` | Yes |  |
 | `batteries[].credentials` | `string[]` | Yes |  |
+| `batteries[].optionalCredentials` | `string[]` | Yes | The credentials that the battery also works without. |
+| `batteries[].principalCredentials` | `string[]` | Yes | What each person supplies by connecting their own account to the server. No key is bound to these. |

@@ -23,6 +23,11 @@ version: 0.0.1
 # It is recommended to use it with quotes.
 appVersion: "0.0.1"
 
+# Agent Runtime pods, and MCP servers that hold credentials, run the
+# runtime-egress sidecar as a native sidecar container (an init container with
+# restartPolicy: Always), which older Kubernetes versions don't run.
+kubeVersion: ">=1.29.0-0"
+
 dependencies:
   - name: postgresql
     version: "18.0.8"

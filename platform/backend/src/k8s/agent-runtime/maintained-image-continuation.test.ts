@@ -71,6 +71,7 @@ test.skipIf(process.env.ARCHESTRA_TEST_SANDBOX_CONTEXT !== "orbstack")(
       resources: { cpuRequest: "100m", memoryRequest: "128Mi" },
       tier: null,
       warmTiers: [],
+      egress: null,
       env: { ARCHESTRA_AGENT_RUNTIME_TASK_ID: task.id },
       secretEnv: {},
       activeDeadlineSeconds: 600,

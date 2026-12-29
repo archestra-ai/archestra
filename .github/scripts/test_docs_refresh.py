@@ -230,7 +230,7 @@ class RecentTest(unittest.TestCase):
     def listed(self, **extra):
         return {
             "number": 7, "state": "open", "updated_at": "2026-12-07T06:30:00Z",
-            "user": {"login": "archestra-releaser[bot]"},
+            "user": {"login": "archestra-automation-bot[bot]"},
             "head": {"ref": "automation/docs-refresh/main", "repo": {"full_name": REPOSITORY}},
             **extra,
         }

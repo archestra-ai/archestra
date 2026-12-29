@@ -224,6 +224,7 @@ describe("computeLayout", () => {
       makePlugin("copilot-cli", "copilot-hook"),
       makePlugin("codex", "codex-hook"),
       makePlugin("cursor", "cursor-hook"),
+      makePlugin("antigravity", "antigravity-hook"),
     ];
     const files = computeLayout(
       {
@@ -246,6 +247,12 @@ describe("computeLayout", () => {
       "org-abcd1234-skills",
       "claude-hook",
     ]);
+    // Antigravity reads the folder itself: its manifest, and no catalog.
+    expect(
+      JSON.parse(
+        byPath.get("plugins/antigravity-hook/plugin.json")?.content ?? "{}",
+      ).name,
+    ).toBe("antigravity-hook");
     expect(manifestNames(".cursor-plugin/marketplace.json")).toEqual([
       "org-abcd1234-skills",
       "cursor-hook",

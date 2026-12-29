@@ -784,6 +784,89 @@ describe("EditConnectorDialog - Jira admin API key", () => {
   });
 });
 
+describe("EditConnectorDialog - Web Crawler basic auth", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useTeams).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useTeams>);
+  });
+
+  function makeWebCrawlerConnector(secretId: string | null): ConnectorFixture {
+    return {
+      id: "conn-crawler-1",
+      name: "Intranet",
+      description: "",
+      visibility: "org-wide",
+      syncPermissionsFromSource: false,
+      teamIds: [],
+      connectorType: "web_crawler",
+      environmentId: null,
+      config: {
+        type: "web_crawler",
+        startUrl: "https://intranet.example.com/",
+      },
+      schedule: "0 */6 * * *",
+      ftsLanguage: "english",
+      permissionSyncIntervalSeconds: 1800,
+      enabled: true,
+      secretId,
+    } as ConnectorFixture;
+  }
+
+  it("submits a new password alone, keeping the stored username", async () => {
+    mockMutateAsync.mockResolvedValue({ id: "conn-crawler-1" });
+    const user = userEvent.setup();
+    renderDialog(makeWebCrawlerConnector("secret-1"));
+
+    fireEvent.change(screen.getByLabelText("Password (optional)"), {
+      target: { value: "rotated-password" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(mockMutateAsync.mock.calls[0][0].body.credentials).toEqual({
+      apiToken: "rotated-password",
+    });
+  });
+
+  it("removes stored credentials when asked", async () => {
+    mockMutateAsync.mockResolvedValue({ id: "conn-crawler-1" });
+    const user = userEvent.setup();
+    renderDialog(makeWebCrawlerConnector("secret-1"));
+
+    await user.click(
+      screen.getByRole("switch", { name: "Remove basic authentication" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(mockMutateAsync.mock.calls[0][0].body.credentials).toBeNull();
+  });
+
+  it("offers no removal when nothing is stored", async () => {
+    mockMutateAsync.mockResolvedValue({ id: "conn-crawler-1" });
+    const user = userEvent.setup();
+    renderDialog(makeWebCrawlerConnector(null));
+
+    expect(
+      screen.queryByRole("switch", { name: "Remove basic authentication" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+    });
+    expect(mockMutateAsync.mock.calls[0][0].body).not.toHaveProperty(
+      "credentials",
+    );
+  });
+});
+
 describe("EditConnectorDialog - Perforce permission sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();

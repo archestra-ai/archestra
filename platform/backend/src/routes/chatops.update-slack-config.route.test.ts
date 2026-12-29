@@ -275,6 +275,65 @@ describe("Slack configuration and channel discovery routes", () => {
   }
 
   for (const target of ["main", "agent"] as const) {
+    test(`${target} Save rejects Socket Mode tokens of two different Slack apps`, async ({
+      makeOrganization,
+      makeUser,
+      makeInternalAgent,
+    }) => {
+      server.close();
+      const fixture = await createSlackSocketFixture({ botAppId: "A0FIRST" });
+      const org = await makeOrganization();
+      const agent =
+        target === "agent"
+          ? await makeInternalAgent({ organizationId: org.id })
+          : undefined;
+      const app = await makeApp({
+        makeOrganization: async () => org,
+        makeUser,
+      });
+      const save = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: "PUT",
+          url: `/api/chatops/config/slack${agent ? `/agents/${agent.id}` : ""}`,
+          payload: { ...slackConfig, ...payload },
+        });
+      const stored = async () =>
+        agent
+          ? (await ChatOpsConfigModel.getSlackAgentBots())[0]
+          : await ChatOpsConfigModel.getSlackConfig();
+      try {
+        const mixed = await save({
+          appId: "",
+          appLevelToken: "xapp-1-A0SECOND-1234-abcdef",
+        });
+        expect(mixed.statusCode).toBe(400);
+        expect(mixed.json().error.message).toContain("A0FIRST");
+        expect(mixed.json().error.message).toContain("A0SECOND");
+        expect(await stored()).toBeFalsy();
+        expect(fixture.connections).toBe(0);
+
+        const wrongAppId = await save({
+          appId: "A0THIRD",
+          appLevelToken: "xapp-1-A0FIRST-1234-abcdef",
+        });
+        expect(wrongAppId.statusCode).toBe(400);
+        expect(wrongAppId.json().error.message).toContain("A0THIRD");
+        expect(await stored()).toBeFalsy();
+
+        const matching = await save({
+          appId: "A0FIRST",
+          appLevelToken: "xapp-1-A0FIRST-1234-abcdef",
+        });
+        expect(matching.statusCode).toBe(200);
+        expect(await stored()).toMatchObject({ appId: "A0FIRST" });
+        expect(fixture.connections).toBe(1);
+      } finally {
+        await chatOpsManager.cleanup();
+        await app.close();
+        await fixture.close();
+      }
+    });
+
     test(`${target} Save reports failed socket startup and an explicit retry connects`, async ({
       makeOrganization,
       makeUser,

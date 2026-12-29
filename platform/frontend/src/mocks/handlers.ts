@@ -442,8 +442,10 @@ export const handlers: HttpHandler[] = [
     environmentOverrides: [],
     annotatorModelId: null,
     annotatorLlmApiKeyId: null,
+    annotatorModelPoolId: null,
     reviewSummaryModelId: null,
     reviewSummaryLlmApiKeyId: null,
+    reviewSummaryModelPoolId: null,
   } satisfies archestraApiTypes.GetGuardrailsDeploymentResponses[200]),
   ...getJson("/health", healthSeed),
   ...getJson("/ready", {
@@ -487,6 +489,8 @@ export const handlers: HttpHandler[] = [
       custom: 0,
       none: 0,
       organizationDefault: 0,
+      organizationDefaultAt: 0,
+      organizationDefaultNear: 0,
       environmentDefault: 0,
       flaggedCustom: 0,
       spent: 0,
@@ -511,19 +515,18 @@ export const handlers: HttpHandler[] = [
   }),
   ...postJson("/api/onboarding/seen-nav-items", { items: [] }),
   ...getJson("/api/organization/mcp-preset-entries", []),
-  ...getJson("/api/connected-clients", []),
-  ...getJson("/api/connected-clients/disconnect-reference", {
-    reference: "cdr1_sample_0123456789abcdefghijkl",
+  ...getJson("/api/connected-clients", { appSignedIn: false, clients: [] }),
+  ...getJson("/api/connected-devices", []),
+  // The CLI's login command on the Connect page carries a setup code.
+  ...postJson("/api/desktop-devices/setup-codes", {
+    setupCode: "mock-setup-code",
     expiresAt: "2099-01-01T00:00:00.000Z",
   }),
   ...getJson("/api/chat/agents/:agentId/mcp-tools", []),
-  // Connect reads the gateway's served tool list and initial context cost.
-  ...getJson("/api/agents/:id/mcp-tool-preview", {
-    toolExposureMode: "full",
-    tools: [],
-    tokenCount: { total: 0, source: "estimate", model: null, observedAt: null },
-  }),
   ...getJson("/api/projects", paginated([], { limit: 20 })),
+  // The agents table asks each row's schedules; none by default. The
+  // schedule review mode registers its own list above.
+  ...getJson("/api/schedule-triggers", paginated([], { limit: 25 })),
   ...getJson("/api/apps", {
     data: [],
     pagination: {
@@ -671,6 +674,10 @@ export const handlers: HttpHandler[] = [
     lastUsedAt: null,
   }),
 
+  // The service accounts asking to act on the caller's behalf, read by the
+  // account page.
+  ...getJson("/api/service-account-delegations/mine", []),
+
   // Agents
   ...getJson("/api/agents", agentsSeed),
   ...paths("/api/agent-catalog").map((url) =>
@@ -766,6 +773,8 @@ export const handlers: HttpHandler[] = [
     defaultDecisionModel: "jev-1.13.0",
   }),
   ...getJson("/api/organization/agent-runtime-tiers", agentRuntimeTiersSeed),
+  // A live run usually waits on no approval.
+  ...getJson("/api/agent-runs/:taskId/openappa-review", null),
   // The LLM settings page's "Archive old logs" section.
   ...getJson("/api/organization/log-archive", logArchiveSeed),
   ...getJson("/api/blob-providers", []),
@@ -1013,9 +1022,9 @@ export const handlers: HttpHandler[] = [
   // /connection probes the org's default gateway + the single LLM Proxy
   ...getJson("/api/mcp-gateways/default", makeAgent()),
   ...getJson("/api/llm-proxy", makeAgent()),
-  // What /connection reads about the `archestra` program. This deployment
-  // serves none, so the page keeps today's commands; a spec that shows
-  // `archestra connect` answers with a program and an app's plan.
+  // What /connection reads about the `archestra` app. This deployment
+  // serves none, so the page offers no download; a spec that shows the
+  // download answers with a program version.
   ...getJson("/api/archestra-cli/connect-manifest", {
     format: 1,
     deploymentId: null,
@@ -1043,7 +1052,6 @@ export const handlers: HttpHandler[] = [
     gateway: null,
     plugins: null,
     deviceName: "test-laptop",
-    userCode: "ABCD-1234",
     expiresAt: "2099-01-01T00:00:00.000Z",
   }),
   ...getJson("/api/skills/names", { data: [], total: 0 }),

@@ -4,7 +4,11 @@ import type {
   ConnectionSetupClientId,
 } from "@/types/connection-setup";
 import type { SetupScriptContext } from "../types";
+import { buildAntigravityPlan } from "./antigravity";
+import { buildChatGptPlan } from "./chatgpt";
 import { buildClaudeCodePlan } from "./claude-code";
+import { buildClaudeDesktopPlan } from "./claude-desktop";
+import { buildCodexPlan } from "./codex";
 
 /**
  * Plans for `archestra connect`: what a redeemed batch ticket returns in
@@ -18,6 +22,12 @@ export interface ConnectPlanInput {
   setup: ConnectionSetup;
   /** The context today's script is rendered from, re-validated, with the skills section minted. */
   context: SetupScriptContext;
+  /**
+   * Set when the setup belongs to a CLI grant: the app gets short-lived
+   * credentials from the program's helpers, not stored keys. `appVersion` is
+   * the app's version as the program found it, or null.
+   */
+  grant: { appVersion: string | null } | null;
   /** The fields every plan carries, filled in by the redemption. */
   plan: Pick<
     ConnectPlan,
@@ -42,4 +52,8 @@ export const CONNECT_PLAN_BUILDERS: Partial<
   Record<ConnectionSetupClientId, ConnectPlanBuilder>
 > = {
   "claude-code": buildClaudeCodePlan,
+  codex: buildCodexPlan,
+  chatgpt: buildChatGptPlan,
+  "claude-desktop": buildClaudeDesktopPlan,
+  antigravity: buildAntigravityPlan,
 };

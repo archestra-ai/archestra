@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
 import {
+  REPOSITORY_BATTERIES_ENTRY,
   resolveOpenAppaBatteryChangesPrompt,
   resolveOpenAppaBatteryPrompt,
   resolveOpenAppaLaunchPrompt,
@@ -129,4 +130,29 @@ test("the changes a dialog saves together are asked for as one: a single change 
       { serverEditor: true },
     ),
   ).toMatch(/I may edit these servers .* the servers' batteries\.$/);
+});
+
+test("no change to a policy repository battery takes out the include it shares with the others", () => {
+  const battery = {
+    name: "helpdesk",
+    entry: REPOSITORY_BATTERIES_ENTRY,
+    namespaces: ["helpdesk"],
+  };
+  const detach = {
+    promptKey: "detachBattery" as const,
+    battery,
+    server: { id: "catalog-1", name: "Helpdesk", toolPrefix: "helpdesk" },
+  };
+  const both = [
+    detach,
+    { ...detach, server: { ...detach.server, id: "catalog-2" } },
+  ];
+  for (const prompt of [
+    resolveOpenAppaBatteryPrompt(detach),
+    resolveOpenAppaBatteryChangesPrompt(both),
+  ]) {
+    expect(prompt).toContain("leave `include` as it is");
+    expect(prompt).not.toContain("take its entry out");
+    expect(prompt).not.toContain("take the entry out");
+  }
 });

@@ -105,7 +105,10 @@ import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-pa
 import { useCanReauthenticateInputsReady } from "@/lib/mcp/use-can-reauthenticate";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { resolveCatalogEnvironmentLabel } from "./catalog-environment-label";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "./catalog-environment-label";
 import {
   type BulkRemoveKind,
   bulkRemoveCopy,
@@ -1052,6 +1055,13 @@ export function InternalMCPCatalog() {
         environments: environments ?? [],
       });
       if (label) set.add(label);
+      // A server shared with an environment is listed under it too, as the
+      // filter matches it there.
+      for (const name of resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: it.sharedEnvironmentIds,
+        environments: environments ?? [],
+      }))
+        set.add(name);
     }
     return [...set].sort().map((value) => ({ value, label: value }));
   }, [issueIndex, environments]);
@@ -1316,7 +1326,18 @@ export function InternalMCPCatalog() {
             // The shell stays: a refused or failed request must not take the
             // search box and filters with it, or nobody could undo it.
             isPageError ? (
-              <InlineNotice variant="error">
+              <InlineNotice
+                variant="error"
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchPage()}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
                 <AlertTriangle />
                 <span className="font-medium">
                   MCP servers could not be loaded
@@ -1324,14 +1345,6 @@ export function InternalMCPCatalog() {
                 <InlineNoticeText>
                   Change the filters or try again.
                 </InlineNoticeText>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => void refetchPage()}
-                >
-                  Try again
-                </Button>
               </InlineNotice>
             ) : null
           ) : selectedFacet ? (

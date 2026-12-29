@@ -10,6 +10,7 @@ import {
 import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { AgentModel, MemberModel, ProjectModel } from "@/models";
 import { syncAgentNetworkRuntimes } from "@/services/agent-network-policy";
+import { assertAgentHoldsNothingManaged } from "@/services/iac-managed-children";
 import { ApiError, type AgentType } from "@/types";
 
 /**
@@ -67,6 +68,7 @@ export async function applyAgentDelete(params: {
 }): Promise<void> {
   const { agent, organizationId } = params;
   await assertNotManaged({ organizationId, kind: "agent", ids: [agent.id] });
+  await assertAgentHoldsNothingManaged({ organizationId, agentId: agent.id });
   const deleted = await AgentModel.delete(agent.id);
   if (!deleted) {
     throw new ApiError(404, "Agent not found");

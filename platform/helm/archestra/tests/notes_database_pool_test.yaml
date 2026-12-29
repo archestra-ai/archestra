@@ -1,0 +1,77 @@
+suite: NOTES warns when the connection budget leaves a small query pool
+templates:
+  - templates/NOTES.txt
+release:
+  name: archestra-platform
+  namespace: archestra
+# One web replica and no worker Deployment: with the default 25% surge, the
+# peak is 3 pods. A budget of 87 gives each 29 connections, 24 of them
+# reserved, so a query pool of 5; 86 leaves 4.
+set:
+  archestra.replicaCount: 1
+  archestra.worker.enabled: false
+tests:
+  - it: warns with the split and the fixes when the derived pool is under 5
+    set:
+      archestra.replicaCount: 4
+      archestra.horizontalPodAutoscaler.enabled: true
+      archestra.horizontalPodAutoscaler.maxReplicas: 5
+      archestra.deploymentStrategy.rollingUpdate.maxSurge: 50%
+      archestra.worker.enabled: true
+      archestra.worker.replicaCount: 3
+      archestra.database.connectionBudget: 550
+    asserts:
+      - matchRegexRaw:
+          pattern: "\nDatabase connection pool warning:\n  Each backend pod gets a query pool of 3 connections, below the recommended minimum of 5.\n  archestra.database.connectionBudget \\(550\\) split across 20 peak backend pods\n  is 27 connections per pod, and 24 of them are reserved \\(10 cache,\n  2 listeners, 12 Guardrails\\)."
+      - matchRegexRaw:
+          pattern: "  - Raise archestra.database.connectionBudget, and PostgreSQL max_connections with it.\n  - Lower the peak pod count: HPA maxReplicas, worker replicas, or rollout surge.\n  - Set archestra.database.poolMax explicitly.\n"
+
+  - it: warns one connection under the threshold
+    set:
+      archestra.database.connectionBudget: 86
+    asserts:
+      - matchRegexRaw:
+          pattern: "query pool of 4 connections"
+
+  - it: reports a Guardrails limit set in archestra.env
+    set:
+      archestra.database.connectionBudget: 60
+      archestra.env.ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS: "6"
+    asserts:
+      - matchRegexRaw:
+          pattern: "query pool of 2 connections.*\n.*\n.*18 of them are reserved \\(10 cache,\n  2 listeners, 6 Guardrails\\)"
+
+  - it: says nothing when the derived pool is 5
+    set:
+      archestra.database.connectionBudget: 87
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection pool warning
+
+  - it: says nothing when the derived pool is above 5
+    set:
+      archestra.database.connectionBudget: 200
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection pool warning
+
+  - it: says nothing with an explicit poolMax
+    set:
+      archestra.database.connectionBudget: 86
+      archestra.database.poolMax: 2
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection pool warning
+
+  - it: says nothing when archestra.env sets the pool
+    set:
+      archestra.database.connectionBudget: 86
+      archestra.env.ARCHESTRA_DATABASE_POOL_MAX: "2"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection pool warning
+
+  - it: says nothing without a connection budget
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection pool warning

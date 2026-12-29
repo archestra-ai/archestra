@@ -2,10 +2,10 @@
 
 import type { PropsWithChildren } from "react";
 import { Version } from "@/components/version";
-import { EnvSiteNotificationBar } from "./site-notification-bar";
+import { EnvSiteAnnouncement } from "./site-announcements";
 
 /**
- * The frame every auth surface renders in: notification bar on top, version
+ * The frame every auth surface renders in: announcement on top, version
  * footer at the bottom, and a flex column for the content between them.
  *
  * The session gate (WithAuthCheck) and the app shell's auth branch both draw
@@ -16,7 +16,9 @@ import { EnvSiteNotificationBar } from "./site-notification-bar";
 export function AuthSurfaceFrame({ children }: PropsWithChildren) {
   return (
     <main className="h-app-viewport w-full flex flex-col bg-background">
-      <EnvSiteNotificationBar />
+      <div className="shrink-0 px-4 pt-6 empty:hidden">
+        <EnvSiteAnnouncement />
+      </div>
       <div className="flex-1 flex flex-col">{children}</div>
       <Version />
     </main>

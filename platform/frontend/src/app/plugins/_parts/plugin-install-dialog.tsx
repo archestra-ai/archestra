@@ -3,10 +3,8 @@
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectStep } from "@/components/connect-rail";
-import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
-import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -46,6 +44,8 @@ type InstallablePlugin = Pick<
   "id" | "displayName" | "clientType" | "supportedPlatforms"
 >;
 
+const CONNECT_ANTIGRAVITY = "archestra connect antigravity";
+
 export function PluginInstallDialog({
   plugins,
   open,
@@ -69,9 +69,11 @@ export function PluginInstallDialog({
   const compatibility = resolvePluginInstallSelection(plugins);
   const clientType = compatibility.clientType ?? "claude-code";
   // A Claude Desktop setup writes its whole profile (gateway, tools, and
-  // plugins together), so a plugin-only setup would drop the rest. Desktop
-  // plugins install through Connect instead.
-  const installsThroughConnect = clientType === "claude-desktop";
+  // plugins together), so a plugin-only setup would drop the rest. Nothing
+  // sets Claude Desktop up yet: the dialog says so. Antigravity has no setup
+  // script: the program on the computer adds its plugins.
+  const installsThroughConnect =
+    clientType === "claude-desktop" || clientType === "antigravity";
   const pluginIdsKey = plugins.map((plugin) => plugin.id).join(",");
   const pluginIds = useMemo(
     () => pluginIdsKey.split(",").filter(Boolean),
@@ -179,7 +181,7 @@ export function PluginInstallDialog({
       }
       description={
         installsThroughConnect
-          ? "Claude Desktop installs plugins with its Connect setup."
+          ? `${CLIENT_LABELS[clientType]} installs plugins with its Connect setup.`
           : "Review the target, then run the setup command."
       }
       size="medium"
@@ -272,25 +274,40 @@ export function PluginInstallDialog({
               plugin installs keep working.
             </div>
           </ConnectStep>
+        ) : clientType === "antigravity" ? (
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Connect Antigravity"
+            last
+          >
+            <div className="flex flex-col gap-3">
+              <TerminalCard>
+                <SetupCommandLine
+                  command={CONNECT_ANTIGRAVITY}
+                  pending={false}
+                  failed={false}
+                  onRetry={() => {}}
+                />
+              </TerminalCard>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                Antigravity gets every plugin you can use when it connects. If
+                it is connected already, run the command again to add new ones.
+              </p>
+            </div>
+          </ConnectStep>
         ) : installsThroughConnect ? (
           <ConnectStep
             variant="wizard"
             number={2}
-            title="Set up Claude Desktop from Connect"
+            title="Claude Desktop gets its plugins with its setup"
             last
           >
-            <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
-              <p className="max-w-2xl">
-                Desktop’s setup installs its approved plugins together with its
-                gateway and tools. Run it from Connect, or run it again there to
-                pick up new plugins.
-              </p>
-              <Button asChild size="sm">
-                <Link href="/connection?clientId=claude-desktop">
-                  Open Connect
-                </Link>
-              </Button>
-            </div>
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              Desktop’s setup installs its approved plugins together with its
+              gateway and tools, so a setup of plugins alone would drop the
+              rest. That setup is not available yet.
+            </p>
           </ConnectStep>
         ) : (
           <ConnectStep

@@ -52,7 +52,7 @@ jobs:
         run: echo "value=$(node platform/scripts/napi-prebuilt.mjs --key)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -91,7 +91,7 @@ jobs:
               corepack enable
               rustup show active-toolchain
               pnpm install --frozen-lockfile --filter "./archestra-rs/**"
-              pnpm --filter @archestra/app-runtime-rs --filter @archestra/dreamer-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
+              pnpm --filter @archestra/app-runtime-rs --filter @archestra/nocturne-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
                 --filter @archestra/router-rs build:dev
               node scripts/napi-prebuilt.mjs --pack /out
             '

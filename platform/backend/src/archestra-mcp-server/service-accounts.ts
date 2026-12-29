@@ -20,6 +20,10 @@ import {
   UpdateServiceAccountBodySchema,
   UuidIdSchema,
 } from "@/types";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { OnBehalfOfResponseSchema } from "@/types/service-account-delegation";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -27,6 +31,10 @@ import {
   structuredSuccessResult,
 } from "./helpers";
 import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
+
+const OnBehalfOfArgDescription =
+  "Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it.";
+// SPDX-SnippetEnd
 
 // === Constants ===
 
@@ -55,6 +63,18 @@ const ServiceAccountOutputSchema = z.object({
   lastUsedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  onBehalfOf: OnBehalfOfResponseSchema.extend({
+    approvedAt: z.string().nullable(),
+  })
+    .nullable()
+    .optional()
+    .describe(
+      "Who the account acts on behalf of, for which agents, and whether that person approved it. Left out of lists.",
+    ),
+  // SPDX-SnippetEnd
 });
 
 const RoleArgDescription = `The role identifier the account holds (the role field ${TOOL_LIST_ROLES_SHORT_NAME} returns), or several separated by commas. A key of the account acts with these roles, so you can assign only roles whose permissions you hold yourself.`;
@@ -75,6 +95,9 @@ const CreateServiceAccountToolArgsSchema = z
     team_id:
       CreateServiceAccountBodySchema.shape.teamId.describe(TeamArgDescription),
     labels: LabelsArgSchema,
+    on_behalf_of: CreateServiceAccountBodySchema.shape.onBehalfOf.describe(
+      OnBehalfOfArgDescription,
+    ),
   })
   .strict();
 
@@ -93,6 +116,9 @@ const UpdateServiceAccountToolArgsSchema = z
       "A disabled account's keys stop authenticating until it is enabled again.",
     ),
     labels: LabelsArgSchema,
+    on_behalf_of: UpdateServiceAccountBodySchema.shape.onBehalfOf.describe(
+      OnBehalfOfArgDescription,
+    ),
   })
   .strict();
 
@@ -151,13 +177,13 @@ const registry = defineArchestraTools([
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
-      const { team_id: teamId, ...rest } = args;
+      const { team_id: teamId, on_behalf_of: onBehalfOf, ...rest } = args;
       return callService("creating the service account", async () =>
         structuredSuccessResult(
           serializeServiceAccount(
             await createServiceAccount({
               caller,
-              input: { ...rest, teamId },
+              input: { ...rest, teamId, onBehalfOf },
             }),
           ),
         ),
@@ -168,21 +194,25 @@ const registry = defineArchestraTools([
     shortName: TOOL_UPDATE_SERVICE_ACCOUNT_SHORT_NAME,
     title: "Update Service Account",
     description:
-      "Change a service account's name, description, roles, team, labels, or disable it. Fields left out stay as they are. Requires update access to that account.",
+      "Change a service account's name, description, roles, team, labels, who it acts on behalf of, or disable it. Fields left out stay as they are. Requires update access to that account.",
     schema: UpdateServiceAccountToolArgsSchema,
     outputSchema: ServiceAccountOutputSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
-      const { id, team_id: teamId, ...rest } = args;
+      const { id, team_id: teamId, on_behalf_of: onBehalfOf, ...rest } = args;
       return callService("updating the service account", async () =>
         structuredSuccessResult(
           serializeServiceAccount(
             await updateServiceAccount({
               caller,
               id,
-              // A team left out is left alone; null unlinks.
-              input: "team_id" in args ? { ...rest, teamId } : rest,
+              // A team or delegation left out is left alone; null clears it.
+              input: {
+                ...rest,
+                ...("team_id" in args ? { teamId } : {}),
+                ...("on_behalf_of" in args ? { onBehalfOf } : {}),
+              },
             }),
           ),
         ),
@@ -212,8 +242,24 @@ export const tools = registry.tools;
 
 // === Internal helpers ===
 
-function serializeServiceAccount(account: ServiceAccountResponse) {
+function serializeServiceAccount(
+  account: ServiceAccountResponse & {
+    onBehalfOf?: z.infer<typeof OnBehalfOfResponseSchema> | null;
+  },
+) {
   return {
+    ...("onBehalfOf" in account
+      ? {
+          onBehalfOf: account.onBehalfOf
+            ? {
+                ...account.onBehalfOf,
+                approvedAt: account.onBehalfOf.approvedAt
+                  ? new Date(account.onBehalfOf.approvedAt).toISOString()
+                  : null,
+              }
+            : null,
+        }
+      : {}),
     id: account.id,
     name: account.name,
     description: account.description,

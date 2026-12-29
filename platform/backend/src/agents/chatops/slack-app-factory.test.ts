@@ -437,7 +437,10 @@ describe("SlackAppFactory", () => {
       permissions_updated: app_id === "A_MAIN",
     }));
 
-    const results = await slackAppFactory.migrateExistingApps(USER_ID);
+    const results = await slackAppFactory.migrateExistingApps({
+      userId: USER_ID,
+      organizationId: "org-1",
+    });
 
     expect(results).toEqual([
       {
@@ -569,7 +572,10 @@ describe("SlackAppFactory", () => {
     });
     slack.update.mockResolvedValue({ ok: true });
 
-    const results = await slackAppFactory.migrateExistingApps(USER_ID);
+    const results = await slackAppFactory.migrateExistingApps({
+      userId: USER_ID,
+      organizationId: "org-1",
+    });
 
     expect(results).toEqual([
       { appId: "A_NOT_MINE", ok: false, error: "no_permission" },
@@ -598,7 +604,10 @@ describe("SlackAppFactory", () => {
     });
     slack.update.mockResolvedValue({ ok: true });
 
-    const results = await slackAppFactory.migrateExistingApps(USER_ID);
+    const results = await slackAppFactory.migrateExistingApps({
+      userId: USER_ID,
+      organizationId: "org-1",
+    });
 
     // A teammate's app is theirs: Slack would refuse this token for it.
     expect(results.map((result) => result.appId)).toEqual([

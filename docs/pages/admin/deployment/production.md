@@ -22,6 +22,7 @@ Test an exact release in staging before applying it to production.
 Configure [Networking](/docs/admin/deployment/networking#public-urls-and-ingress) before exposing the instance.
 
 - Use HTTPS and configure the public UI and API URLs to match your ingress.
+- Turn on [post-quantum key exchange](/docs/admin/deployment/networking#post-quantum-tls) at your ingress.
 - Test a streaming model request and an MCP tool call through the public endpoint. Set proxy timeouts for long responses.
 - For MCP Apps that need persistent browser storage, configure a [sandbox domain](/docs/admin/deployment/networking#mcp-apps-sandbox).
 
@@ -29,9 +30,9 @@ Configure [Networking](/docs/admin/deployment/networking#public-urls-and-ingress
 
 Archestra runs code other people wrote: MCP servers, agent runs, and code sandboxes. Keep it away from the platform's keys, and keep everything except the ingress private.
 
-- **Separate workload namespace:** set `archestra.orchestrator.kubernetes.namespace` to a namespace of its own, and create it before you install. It can enforce the `baseline` Pod Security level. To split them further, set `agentRuntimeNamespace` for Agent Runtime and `codeRuntimeNamespace` for code sandboxes. The identity that runs `helm upgrade` must be able to create Roles in these namespaces, with `escalate` on them.
+- **Separate workload namespace:** set `archestra.orchestrator.kubernetes.namespace` to a namespace of its own, and create it before you install. It can enforce the `baseline` Pod Security level. To split them further, list a namespace for agent runs in `archestra.orchestrator.kubernetes.rbac.environmentNamespaces` and choose it under **Settings → Environments → Kubernetes defaults**, and set `codeRuntimeNamespace` for code sandboxes. The identity that runs `helm upgrade` must be able to create Roles in these namespaces, with `escalate` on them.
   - To move workloads to a new namespace later, list the old one in `archestra.orchestrator.kubernetes.rbac.retiredNamespaces` ([`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES)) in the same upgrade. The platform empties it; remove it from the list once the logs say it is clean.
-- **Sandboxed agent runs:** set [`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME) to a sandboxing RuntimeClass such as gVisor ([Sandboxed Runtime](/docs/agents/runtime/setup#sandboxed-runtime)). Keep [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED) off, and put runs on their own node pool with [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR).
+- **Sandboxed agent runs:** put runs on a [node pool](/docs/admin/environments#node-pools) of their own with a sandboxing RuntimeClass such as gVisor ([Sandboxed Runtime](/docs/agents/runtime/setup#sandboxed-runtime)). Keep [`ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_ALLOW_PRIVILEGED) off.
 - **Hardened pods:** by default the platform pods run as non-root UID 10001 with a read-only root filesystem, so the release namespace can enforce the `restricted` level. NFS and `hostPath` volumes must belong to UID 10001. On OpenShift, set `archestra.runAsNonRoot: false`.
 - **No shell in the image:** the default `-slim` image has no shell or package manager. Run maintenance scripts with `node`, as in [Reset a Password from the CLI](/docs/admin/identity/account-security#helm-or-kubernetes).
 - **Secrets in your secret manager:** sync the platform keys into a Kubernetes Secret, for example with External Secrets, and point `archestra.authSecret.existingSecretName` and `archestra.envFromSecrets` at it; Argo CD [requires this](/docs/admin/deployment/helm#install). Keep saved credentials in [Vault](/docs/admin/deployment/secret-storage#hashicorp-vault), and rotate keys with [Secret Rotation](/docs/admin/deployment/secret-rotation).
@@ -73,9 +74,6 @@ Use a dedicated [service account](/docs/reference/api#service-accounts) for auto
 
 ### Lock Objects Managed as Code
 
-An edit made in the app to an object your code manages is lost at the next apply. To stop that, enter a label in **Settings → Auth → Lock Objects Managed as Code** as `key:value`, for example `managed-by:terraform`, and put it on the objects your code manages.
+An edit made in the app to an object your code manages is lost at the next apply. To prevent that, enter a label such as `managed-by:terraform` in **Settings → Auth → Lock Objects Managed as Code**, and put the same label on those objects.
 
-- An object with the label is read-only in the app for everyone, administrators included. Only a service account can change it, delete it, or remove the label.
-- Everyone can still use it: chat with the agent, send requests through the key, sync the connector.
-- A person can clone it; the copy has no label. The trash is not locked.
-- Only an administrator or a service account can set or clear the label. Clearing it unlocks everything.
+Labelled objects are read-only in the app, even for administrators: only a service account can change or delete them. People can still use them, for example to chat with an agent or run a schedule.

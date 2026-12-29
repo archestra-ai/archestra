@@ -1,5 +1,6 @@
 "use client";
 
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import {
   createContext,
   type ReactNode,
@@ -125,10 +126,18 @@ function useSuite({
     collection.activeDirectory !== baseline.activeDirectory;
   const available = !collection.error && !loadError && !sourceChanged;
   const runnable =
-    canWrite && !busy && files.length <= 32 && validPaths && available;
+    canWrite &&
+    !busy &&
+    files.length <= OPENAPPA_VALIDATIONS_MAX &&
+    validPaths &&
+    available;
   const inspection = useValidationInspection(
     files,
-    ready && files.length > 0 && available && validPaths && files.length <= 32,
+    ready &&
+      files.length > 0 &&
+      available &&
+      validPaths &&
+      files.length <= OPENAPPA_VALIDATIONS_MAX,
   );
   function save(
     path: string,

@@ -4,6 +4,29 @@ import { matchBatteries } from "./openappa-battery-match";
 const available = new Set(["github", "notion", "slack", "linear"]);
 
 describe("matchBatteries", () => {
+  test("only Google's official file servers match the Workspace battery", () => {
+    const batteries = new Set(["google-workspace"]);
+    for (const product of ["drive", "docs", "sheets", "slides"])
+      expect(
+        matchBatteries(
+          {
+            name: "Documents",
+            serverUrl: `https://${product}mcp.googleapis.com/mcp/v1`,
+          },
+          batteries,
+        ),
+      ).toEqual([{ battery: "google-workspace", evidence: "host" }]);
+    for (const url of [
+      null,
+      "https://gmailmcp.googleapis.com/mcp/v1",
+      "https://drivemcp.googleapis.com.example.com/mcp/v1",
+    ]) {
+      expect(
+        matchBatteries({ name: "Google Drive", serverUrl: url }, batteries),
+      ).toEqual([]);
+    }
+  });
+
   test("a known server host or image outweighs a misleading name", () => {
     expect(
       matchBatteries(

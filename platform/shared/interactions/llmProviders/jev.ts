@@ -1,10 +1,14 @@
 import type { PartialUIMessage } from "../types";
 import type { Interaction, InteractionUtils } from "./common";
 
-type JevInteraction = Extract<Interaction, { type: "jev:decisions" }>;
+type JevInteraction = Extract<
+  Interaction,
+  { type: "jev:decisions" | "azure:decisions" }
+>;
 
 /**
- * Interaction class for Jev decisions. A decision has no conversation or tool
+ * Interaction class for System One decisions: Jev, and Microsoft's decision
+ * models on Azure AI Foundry. A decision has no conversation or tool
  * calls: the state is shown as the user turn and the answers as the reply, one
  * line per question with the winning option and its probability.
  */

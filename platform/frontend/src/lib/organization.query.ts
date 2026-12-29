@@ -559,6 +559,9 @@ export function useUpdateSecuritySettings(
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
       queryClient.invalidateQueries({ queryKey: ["config"] });
+      // Each blob provider reports whether file storage writes to it.
+      // The literal key: blob-provider.query imports this module.
+      queryClient.invalidateQueries({ queryKey: ["blob-providers"] });
       toast.success(onSuccessMessage);
     },
   });
@@ -835,6 +838,31 @@ export function useUpdateDefaultEnvironment(
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
       queryClient.invalidateQueries({ queryKey: environmentKeys.list() });
       toast.success(onSuccessMessage);
+    },
+  });
+}
+
+/**
+ * Update where the organization's pods run by default: the namespace and
+ * node pools for agent runs and the node pool for MCP servers.
+ */
+export function useUpdateWorkloadPlacement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      data: archestraApiTypes.UpdateWorkloadPlacementData["body"],
+    ) => {
+      const { data: updatedOrganization, error } =
+        await archestraApiSdk.updateWorkloadPlacement({ body: data });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return updatedOrganization;
+    },
+    onSuccess: (updatedOrganization) => {
+      queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
+      toast.success("Defaults saved");
     },
   });
 }

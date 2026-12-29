@@ -51,7 +51,7 @@ import config, {
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
   parseSandboxDeniedCidrs,
-  parseFileStorageFilesystemRoot,
+  parseFilesystemBlobProviderVolume,
   parseFileStorageProvider,
   parseFileStorageS3Config,
   parseFrontendBaseUrl,
@@ -78,6 +78,9 @@ import config, {
   parseOptionalNamespace,
   parseOptionalPort,
   parseOtelCaptureContent,
+  parseMcpOAuthClientMetadataUrl,
+  parseMcpOAuthClientName,
+  parseNocturneCuratorIsolation,
   parseProcessType,
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
@@ -85,9 +88,11 @@ import config, {
   parseShutdownSeconds,
   parseSpiffeTrustDomain,
   parseSreApiServerCidrs,
+  parseStallTimeoutMinutes,
   parseTrustProxy,
   parseVirtualKeyDefaultExpiration,
   resolveAllowedOrigins,
+  resolveAuthCookiePrefix,
   validateShutdownPodGrace,
 } from "./config";
 
@@ -569,6 +574,44 @@ describe("parseSpiffeTrustDomain", () => {
   });
 });
 
+describe("parseMcpOAuthClientMetadataUrl", () => {
+  test("is unset when blank", () => {
+    expect(parseMcpOAuthClientMetadataUrl(undefined)).toBeUndefined();
+    expect(parseMcpOAuthClientMetadataUrl("  ")).toBeUndefined();
+  });
+
+  test("keeps a valid client ID URL exactly as written", () => {
+    expect(
+      parseMcpOAuthClientMetadataUrl(
+        " https://cimd.Example.com/archestra/client-metadata.json?v=1 ",
+      ),
+    ).toBe("https://cimd.Example.com/archestra/client-metadata.json?v=1");
+    expect(
+      parseMcpOAuthClientMetadataUrl("http://localhost:4000/cimd.json"),
+    ).toBe("http://localhost:4000/cimd.json");
+  });
+
+  test.each([
+    ["not a URL", "client-metadata.json", /it is not a URL/],
+    ["plain HTTP", "http://cimd.example.com/doc.json", /does not use https/],
+    ["no path", "https://cimd.example.com/", /has no path/],
+    ["a fragment", "https://cimd.example.com/doc.json#x", /fragment/],
+    ["an empty fragment", "https://cimd.example.com/doc.json#", /fragment/],
+    ["credentials", "https://u:p@cimd.example.com/doc.json", /credentials/],
+    ["a dot segment", "https://cimd.example.com/a/../doc.json", /segment/],
+  ])("rejects %s", (_name, rawValue, message) => {
+    expect(() => parseMcpOAuthClientMetadataUrl(rawValue)).toThrow(message);
+  });
+});
+
+describe("parseMcpOAuthClientName", () => {
+  test("trims a name and leaves a blank one unset", () => {
+    expect(parseMcpOAuthClientName(" Acme Archestra ")).toBe("Acme Archestra");
+    expect(parseMcpOAuthClientName(" ")).toBeUndefined();
+    expect(parseMcpOAuthClientName(undefined)).toBeUndefined();
+  });
+});
+
 describe("parseFrontendBaseUrl", () => {
   test("defaults to localhost when unset or blank", () => {
     expect(parseFrontendBaseUrl(undefined)).toBe("http://localhost:3000");
@@ -876,6 +919,65 @@ describe("parseBodyLimit", () => {
     test("should return default value for space between number and unit", () => {
       expect(parseBodyLimit("50 MB", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
     });
+  });
+});
+
+describe("resolveAuthCookiePrefix", () => {
+  // Browsers ignore the port of a cookie, so two local stacks on one host
+  // need cookie names of their own.
+  test("a development run on another port names its cookies with the port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("archestra_47610");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 41733,
+        production: false,
+      }),
+    ).toBe("archestra_41733");
+  });
+
+  test("the default port keeps the default prefix", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 3000,
+        production: false,
+      }),
+    ).toBe("archestra");
+  });
+
+  // A new name would sign every person out once at the upgrade.
+  test("a production run keeps the default prefix on every port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "  ",
+        port: 8080,
+        production: true,
+      }),
+    ).toBe("archestra");
+  });
+
+  test("ARCHESTRA_AUTH_COOKIE_PREFIX wins", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: " staging ",
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("staging");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "staging",
+        port: 3000,
+        production: true,
+      }),
+    ).toBe("staging");
   });
 });
 
@@ -2075,6 +2177,174 @@ describe("parseServiceAccountBootstrap", () => {
   });
 });
 
+describe("legacyAgentRuntimePlacements", () => {
+  const none = {
+    nodeSelector: undefined,
+    privilegedNodeSelector: undefined,
+    runtimeClassName: undefined,
+    declared: [],
+  };
+
+  test("makes no node pool when no variable is set", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    expect(legacyAgentRuntimePlacements(none)).toEqual([]);
+  });
+
+  test("makes a node pool from the selector and RuntimeClass, and one for privileged runs from their selector", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    expect(
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=agents",
+        privilegedNodeSelector: "pool=docker",
+        runtimeClassName: " gvisor ",
+      }),
+    ).toEqual([
+      {
+        name: "agent-runtime",
+        nodeSelector: { pool: "agents" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: true,
+      },
+      {
+        name: "agent-runtime-privileged",
+        nodeSelector: { pool: "docker" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: true,
+      },
+    ]);
+    // A RuntimeClass alone still needs a pool to carry it.
+    expect(
+      legacyAgentRuntimePlacements({ ...none, runtimeClassName: "kata-qemu" }),
+    ).toEqual([
+      {
+        name: "agent-runtime",
+        nodeSelector: {},
+        runtimeClassName: "kata-qemu",
+        allowPrivileged: true,
+      },
+    ]);
+  });
+
+  test("lets the operator declare the same node pool, and refuses a different one under the name", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    const declared = {
+      name: "agent-runtime",
+      nodeSelector: { pool: "agents" },
+      allowPrivileged: false,
+    };
+    expect(
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=agents",
+        declared: [declared],
+      }),
+    ).toEqual([]);
+    expect(() =>
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=other",
+        declared: [declared],
+      }),
+    ).toThrow(/agent-runtime/);
+  });
+});
+
+describe("parseNodePlacements", () => {
+  test("declares none when unset or empty", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(parseNodePlacements(undefined)).toEqual([]);
+    expect(parseNodePlacements("  ")).toEqual([]);
+    expect(parseNodePlacements("[]")).toEqual([]);
+  });
+
+  test("returns the declared placements, privileged runs off unless allowed", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(
+      parseNodePlacements(
+        JSON.stringify([
+          {
+            name: "untrusted",
+            nodeSelector: { "archestra.io/pool": "untrusted" },
+            runtimeClassName: "gvisor",
+          },
+          {
+            name: "untrusted-docker",
+            nodeSelector: { "archestra.io/pool": "untrusted-docker" },
+            allowPrivileged: true,
+          },
+        ]),
+      ),
+    ).toEqual([
+      {
+        name: "untrusted",
+        nodeSelector: { "archestra.io/pool": "untrusted" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: false,
+      },
+      {
+        name: "untrusted-docker",
+        nodeSelector: { "archestra.io/pool": "untrusted-docker" },
+        allowPrivileged: true,
+      },
+    ]);
+  });
+
+  test("fails startup on a value that is not a JSON array", async () => {
+    const { parseNodePlacements } = await import("./config");
+    for (const raw of ["not json", '{"name":"untrusted"}']) {
+      expect(() => parseNodePlacements(raw)).toThrow(
+        /ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be/,
+      );
+    }
+  });
+
+  test.each([
+    ["a missing name", { nodeSelector: { pool: "a" } }, /entry 1.*name/],
+    [
+      "a name with a space",
+      { name: "my pool", nodeSelector: { pool: "a" } },
+      /entry 1.*name/,
+    ],
+    ["a missing nodeSelector", { name: "a" }, /entry 1.*nodeSelector/],
+    [
+      "an empty nodeSelector",
+      { name: "a", nodeSelector: {} },
+      /entry 1.*nodeSelector.*at least one label/,
+    ],
+    [
+      "a nodeSelector value that is not text",
+      { name: "a", nodeSelector: { pool: true } },
+      /entry 1.*nodeSelector/,
+    ],
+    [
+      "an allowPrivileged that is not a boolean",
+      { name: "a", nodeSelector: { pool: "a" }, allowPrivileged: "yes" },
+      /entry 1.*allowPrivileged/,
+    ],
+    [
+      "a misspelled field",
+      { name: "a", nodeSelector: { pool: "a" }, runtimeClass: "gvisor" },
+      /entry 1.*runtimeClass/,
+    ],
+  ])("fails startup on %s", async (_case, entry, message) => {
+    const { parseNodePlacements } = await import("./config");
+    expect(() => parseNodePlacements(JSON.stringify([entry]))).toThrow(message);
+  });
+
+  test("fails startup when two placements share a name", async () => {
+    const { parseNodePlacements } = await import("./config");
+    expect(() =>
+      parseNodePlacements(
+        JSON.stringify([
+          { name: "untrusted", nodeSelector: { pool: "a" } },
+          { name: "untrusted", nodeSelector: { pool: "b" } },
+        ]),
+      ),
+    ).toThrow(/"untrusted" more than once/);
+  });
+});
+
 describe("mcp gateway config", () => {
   const originalEnv = process.env;
 
@@ -2326,6 +2596,25 @@ describe("parseVirtualKeyDefaultExpiration", () => {
   });
 });
 
+describe("parseStallTimeoutMinutes", () => {
+  test("defaults to two hours when unset or invalid", () => {
+    expect(parseStallTimeoutMinutes(undefined)).toBe(120);
+    expect(parseStallTimeoutMinutes("")).toBe(120);
+    expect(parseStallTimeoutMinutes("soon")).toBe(120);
+    expect(parseStallTimeoutMinutes("-5")).toBe(120);
+    expect(parseStallTimeoutMinutes("1.5")).toBe(120);
+  });
+
+  test("takes a whole number of minutes", () => {
+    expect(parseStallTimeoutMinutes("45")).toBe(45);
+    expect(parseStallTimeoutMinutes(" 300 ")).toBe(300);
+  });
+
+  test("keeps 0, which turns the check off", () => {
+    expect(parseStallTimeoutMinutes("0")).toBe(0);
+  });
+});
+
 describe("parseConnectorSyncMaxDuration", () => {
   test("should return default 3300 when undefined", () => {
     expect(parseConnectorSyncMaxDuration(undefined)).toBe(3300);
@@ -2474,25 +2763,28 @@ describe("parseFileStorageS3Config", () => {
   });
 });
 
-describe("parseFileStorageFilesystemRoot", () => {
-  test("ignores the root when provider is db", () => {
-    expect(parseFileStorageFilesystemRoot({ provider: "db", value: "" })).toBe(
-      "",
-    );
+describe("parseFilesystemBlobProviderVolume", () => {
+  test("is the fixed volume path unless the filesystem provider is set", () => {
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "db", value: "/mnt/x" }),
+    ).toBe("/data/archestra_results");
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "s3", value: undefined }),
+    ).toBe("/data/archestra_results");
   });
 
-  test("trims a configured absolute root for the filesystem provider", () => {
+  test("is the deprecated root while the filesystem provider is set", () => {
     expect(
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
-        value: "  /data/archestra_results  ",
+        value: "  /mnt/files/  ",
       }),
-    ).toBe("/data/archestra_results");
+    ).toBe("/mnt/files");
   });
 
   test("requires a root when provider is filesystem", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({ provider: "filesystem", value: " " }),
+      parseFilesystemBlobProviderVolume({ provider: "filesystem", value: " " }),
     ).toThrow(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
     );
@@ -2500,7 +2792,7 @@ describe("parseFileStorageFilesystemRoot", () => {
 
   test("rejects a relative root for the filesystem provider", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
         value: "relative/dir",
       }),
@@ -2509,6 +2801,18 @@ describe("parseFileStorageFilesystemRoot", () => {
     );
   });
 });
+describe("parseNocturneCuratorIsolation", () => {
+  test("defaults to process and accepts sandbox", () => {
+    expect(parseNocturneCuratorIsolation(undefined)).toBe("process");
+    expect(parseNocturneCuratorIsolation("")).toBe("process");
+    expect(parseNocturneCuratorIsolation(" Sandbox ")).toBe("sandbox");
+  });
+
+  test("refuses any other value instead of weakening the confinement", () => {
+    expect(() => parseNocturneCuratorIsolation("sandbx")).toThrow();
+  });
+});
+
 describe("parseProcessType", () => {
   test("should return 'all' when undefined", () => {
     expect(parseProcessType(undefined)).toBe("all");

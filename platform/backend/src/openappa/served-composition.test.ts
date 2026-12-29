@@ -77,6 +77,7 @@ describe("what a refused composition keeps serving", () => {
           target: null,
           installId: install.id,
           credentialBindings: {},
+          catalogIds: [catalogId],
         },
       ],
     });

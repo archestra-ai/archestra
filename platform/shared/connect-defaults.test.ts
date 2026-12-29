@@ -49,6 +49,7 @@ describe("connect defaults", () => {
       "copilot-cli",
       "codex",
       "cursor",
+      "antigravity",
     ]) {
       expect(takesPlugins(id)).toBe(true);
     }

@@ -44,6 +44,7 @@ import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { FieldDescription } from "@/components/ui/field-description";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
@@ -96,6 +97,7 @@ import {
   resolveEditorDraftPolicy,
   resolveNetworkPolicyUpdate,
 } from "./environment-policy-draft";
+import { formatPolicySummary } from "./environment-policy-summary";
 import { EnvironmentResourceDefaultsDialog } from "./environment-resource-defaults-dialog";
 import { compileValidationRegex } from "./environment-validation-helpers";
 
@@ -623,6 +625,8 @@ export function NetworkPolicyCell({
 // Sentinel for the "use default" namespace option (maps to a null namespace —
 // the environment inherits the org default). shadcn Select can't use "".
 const NAMESPACE_DEFAULT_VALUE = "__default_namespace__";
+// The same for the "deployment default" node pool (a null placement).
+const PLACEMENT_DEFAULT_VALUE = "__default_placement__";
 
 function EnvironmentEditorDialog({
   mode,
@@ -663,9 +667,12 @@ function EnvironmentEditorDialog({
   // These populate the namespace dropdown so an admin can't pick a namespace the
   // platform can't deploy to.
   const environmentNamespaces = useFeature("environmentNamespaces");
+  // Node pools the operator declared (Helm orchestrator.kubernetes.nodePlacements).
+  const nodePlacements = useFeature("nodePlacements") ?? [];
 
   const [name, setName] = useState("");
   const [namespace, setNamespace] = useState("");
+  const [placement, setPlacement] = useState("");
   const [description, setDescription] = useState("");
   const [egressMode, setEgressMode] = useState<EgressMode>("restricted");
   const [domainPreset, setDomainPreset] = useState<DomainPreset>("none");
@@ -721,6 +728,7 @@ function EnvironmentEditorDialog({
         setLabels([]);
         setName(defaultEnvironment?.name ?? "");
         setNamespace(defaultEnvironment?.namespace ?? "");
+        setPlacement("");
         setDescription(defaultEnvironment?.description ?? "");
         syncNetworkPolicyDraft(
           resolveEditorDraftPolicy({
@@ -738,6 +746,7 @@ function EnvironmentEditorDialog({
         setLabels(environment?.labels ?? []);
         setName(environment?.name ?? "");
         setNamespace(environment?.namespace ?? "");
+        setPlacement(environment?.placement ?? "");
         setDescription(environment?.description ?? "");
         syncNetworkPolicyDraft(
           resolveEditorDraftPolicy({
@@ -836,11 +845,27 @@ function EnvironmentEditorDialog({
     ),
   );
 
+  // Shown only where the deployment declares node pools, or the environment
+  // still names one it no longer declares, which stays listed. The Default
+  // environment has no node pool of its own.
+  const placementMissing =
+    placement !== "" && !nodePlacements.some(({ name }) => name === placement);
+  const placementOptions = [
+    ...nodePlacements.map(({ name, allowPrivileged }) => ({
+      name,
+      note: allowPrivileged ? "Allows privileged runs" : null,
+    })),
+    ...(placementMissing ? [{ name: placement, note: "Not available" }] : []),
+  ];
+  const showPlacement = mode !== "default" && placementOptions.length > 0;
+  const placementValue = placement === "" ? null : placement;
+
   const willRestart =
     mode === "edit" &&
     environment !== null &&
     environment.assignedCatalogCount > 0 &&
-    trimmedNamespace !== (environment.namespace ?? "");
+    (trimmedNamespace !== (environment.namespace ?? "") ||
+      placement !== (environment.placement ?? ""));
 
   const doSave = async () => {
     try {
@@ -865,6 +890,7 @@ function EnvironmentEditorDialog({
         {
           name: trimmedName,
           namespace: namespaceValue,
+          placement: placementValue,
           description: descriptionValue,
           ...policyPatch,
           validationRegex: validationRegexValue,
@@ -892,6 +918,7 @@ function EnvironmentEditorDialog({
           body: {
             name: trimmedName,
             namespace: namespaceValue,
+            placement: placementValue,
             description: descriptionValue,
             ...policyPatch,
             validationRegex: validationRegexValue,
@@ -1040,6 +1067,50 @@ function EnvironmentEditorDialog({
             </SelectContent>
           </Select>
         </div>
+        {showPlacement && (
+          <div className="space-y-2">
+            <Label htmlFor="environment-placement">Node pool</Label>
+            {placementMissing && (
+              <InlineNotice>
+                <span className="font-medium">
+                  This deployment no longer has the node pool {placement}
+                </span>
+                <InlineNoticeText>
+                  Agent runs and MCP servers here are refused until you choose
+                  another.
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+            <Select
+              value={placement === "" ? PLACEMENT_DEFAULT_VALUE : placement}
+              onValueChange={(value) => {
+                setPlacement(value === PLACEMENT_DEFAULT_VALUE ? "" : value);
+                setShowConfirm(false);
+              }}
+              disabled={isPending}
+            >
+              <SelectTrigger id="environment-placement" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={PLACEMENT_DEFAULT_VALUE}>
+                  Organization default
+                </SelectItem>
+                {placementOptions.map(({ name, note }) => (
+                  <SelectItem key={name} value={name}>
+                    <span>{name}</span>
+                    {note && (
+                      <span className="ml-2 text-muted-foreground">{note}</span>
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              The nodes this environment's agent runs and MCP servers run on.
+            </FieldDescription>
+          </div>
+        )}
         <Accordion type="single" collapsible className="border-t">
           <AccordionItem value="advanced">
             <AccordionTrigger className="hover:no-underline">
@@ -1203,30 +1274,6 @@ type EnvironmentDialogSection = "general" | "egress";
 
 function formatEgressMode(mode: EgressMode) {
   return EGRESS_MODE_LABELS[mode];
-}
-
-function formatPolicySummary(policy: NetworkPolicy) {
-  if (policy.egressMode === "off") return "No outbound egress";
-  if (policy.egressMode === "unrestricted")
-    return policy.allowedCidrs.length > 0
-      ? `${policy.allowedCidrs.length} CIDR exception${policy.allowedCidrs.length === 1 ? "" : "s"}`
-      : "Private ranges blocked in-cluster";
-
-  const parts: string[] = [];
-  if (policy.domainPreset !== "none") {
-    parts.push(
-      policy.domainPreset === "common_dependencies"
-        ? "Common dependencies"
-        : "Package managers",
-    );
-  }
-  if (policy.allowedDomains.length > 0) {
-    parts.push(`${policy.allowedDomains.length} domain rules`);
-  }
-  if (policy.allowedCidrs.length > 0) {
-    parts.push(`${policy.allowedCidrs.length} CIDR rules`);
-  }
-  return parts.length > 0 ? parts.join(", ") : "No egress rules";
 }
 
 // The sidebar warning links here. The probe that runs after each Helm install

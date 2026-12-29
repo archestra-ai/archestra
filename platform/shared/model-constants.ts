@@ -74,11 +74,15 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "azure:chatCompletions",
   "azure:responses",
   "azure:images",
+  "azure:decisions",
+  "azure:rerank",
+  "azure:parse",
   "azure:audio",
   "openai:audio",
   "openai:images",
   "openai:passthrough",
   "anthropic:passthrough",
+  "gemini:passthrough",
   "openai:realtime",
   "azure:realtime",
   "github-copilot:chatCompletions",
@@ -409,7 +413,8 @@ export function providerSupportsChat(
 /**
  * Providers where an API key can be omitted when creating a provider key.
  * Self-hosted providers are always optional. Azure is optional only when
- * Microsoft Entra ID authentication is enabled in the backend environment.
+ * Microsoft Entra ID authentication is enabled in the backend environment, and
+ * Gemini only when it runs on Vertex AI.
  */
 const PROVIDERS_WITH_OPTIONAL_API_KEY = new Set<SupportedProvider>([
   "ollama",
@@ -511,10 +516,13 @@ export function isProviderApiKeyOptional(params: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  /** Gemini runs on Vertex AI, which signs in with Google Cloud credentials. */
+  geminiVertexAiEnabled?: boolean;
 }): boolean {
   return (
     PROVIDERS_WITH_OPTIONAL_API_KEY.has(params.provider) ||
     (params.provider === "azure" && params.azureEntraIdEnabled === true) ||
+    (params.provider === "gemini" && params.geminiVertexAiEnabled === true) ||
     (params.provider === "anthropic" &&
       (params.anthropicKeylessAuthEnabled === true ||
         params.anthropicWifEnabled === true))
@@ -929,10 +937,14 @@ export function getProvidersWithOptionalApiKey(params?: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  geminiVertexAiEnabled?: boolean;
 }): SupportedProvider[] {
   const providers = [...PROVIDERS_WITH_OPTIONAL_API_KEY];
   if (params?.azureEntraIdEnabled === true) {
     providers.push("azure");
+  }
+  if (params?.geminiVertexAiEnabled === true) {
+    providers.push("gemini");
   }
   if (
     params?.anthropicKeylessAuthEnabled === true ||
@@ -1183,6 +1195,15 @@ export const PROVIDER_FAST_MODEL_PATTERNS: Partial<
   openrouter: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
   gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
 };
+
+/**
+ * Jev's versioned decision models. Jev publishes no model-listing endpoint, so
+ * this static list is its catalog. Pinned versions, not the moving
+ * `jev-latest` / `jev-preview` aliases: a stored scorer spec must keep meaning
+ * the same model.
+ */
+export const JEV_MODEL_IDS = ["jev-1.13.0", "jev-1.16.0"] as const;
+export type JevModelId = (typeof JEV_MODEL_IDS)[number];
 
 /**
  * The default trio per provider: what runs when no agent, organization or

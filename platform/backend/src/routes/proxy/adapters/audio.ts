@@ -30,7 +30,11 @@ import {
   type MediaMultipartFile,
   mediaUploadType,
 } from "../utils/media-multipart";
-import { azureAdapterFactory, getAzureClientForRequest } from "./azure";
+import {
+  azureAdapterFactory,
+  getAzureBackingModel,
+  getAzureClientForRequest,
+} from "./azure";
 import { openaiAdapterFactory } from "./openai";
 
 type AudioChunk = {
@@ -129,7 +133,12 @@ export function makeAudioAdapterFactory(params: {
       const audioClient = client as AudioClient;
       const sdk =
         provider === "azure"
-          ? getAzureClientForRequest(audioClient.client, request.model)
+          ? getAzureClientForRequest(audioClient.client, request.model, {
+              // Whisper is served only on the classic deployment routes.
+              classicDeployment: /^whisper(?:-|$)/i.test(
+                getAzureBackingModel(audioClient.client) ?? "",
+              ),
+            })
           : (audioClient.client as OpenAI);
       const options = {
         signal: audioClient.signal,

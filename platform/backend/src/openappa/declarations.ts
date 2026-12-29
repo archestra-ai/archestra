@@ -46,6 +46,7 @@ import {
   withHostToolRules,
 } from "./host-tool-rules";
 import { parsePolicyToml } from "./policy-text";
+import type { RepositoryBatteries } from "./repository-batteries";
 
 /** How each resolved entry deploys here, by its `include` spelling. */
 export type DeployedEntries = ReadonlyMap<string, DeployedBattery>;
@@ -100,6 +101,8 @@ type BoundPolicy = {
   included?: ExpandedRoot["included"];
   /** Why they could not be folded in; `content` then leaves them out. */
   foldErrors?: string[];
+  /** The policy repository's own batteries the root includes, by content hash. */
+  repositoryBatteries: RepositoryBatteries;
 };
 
 /**
@@ -146,8 +149,8 @@ export function packageContentHash(files: BatteryPackageFile[]): string {
  * Resolution is exact. A bundled spelling resolves to the bundled battery of that
  * name at the current pin and to nothing else; a hashed spelling resolves to the
  * organization's stored package with exactly that content hash, whose manifest must
- * name the same battery. There is no by-name fallback and an upload never shadows a
- * bundled battery.
+ * name the same battery, or to a battery of the policy repository's own the caller
+ * read. There is no by-name fallback and an upload never shadows a bundled battery.
  */
 class OpenAppaDeclarations {
   /** Presented by the runtime on every helper consult; minted at boot, never stored. */
@@ -181,6 +184,7 @@ class OpenAppaDeclarations {
    */
   publishBridgeToken(): string {
     process.env[OPENAPPA_BRIDGE_TOKEN_ENV] = this.bridgeToken;
+    process.env.APPA_ARCHESTRA_HELPERS_URL = helpersUrl();
     process.env[OPENAPPA_ARCHESTRA_ANNOTATOR_URL_ENV] =
       `http://127.0.0.1:${config.api.port}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`;
     // Default for an omitted `externals.max_body_bytes`. An explicit policy
@@ -203,7 +207,10 @@ class OpenAppaDeclarations {
   async resolve(params: {
     organizationId: string;
     content: string;
+    /** The policy repository's batteries `content` spells by their hash. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<PolicyResolution> {
+    const { repositoryBatteries } = params;
     const native = await loadNative();
     const declarations = await native.parseOpenappaDeclarations(params.content);
     const errors = [...declarations.errors];
@@ -223,6 +230,11 @@ class OpenAppaDeclarations {
         );
         continue;
       }
+      if (
+        spelling.packageHash !== null &&
+        repositoryBatteries?.has(spelling.packageHash)
+      )
+        spelling.source = "repository";
       declared.push({ entry: include.entry, line: include.line, spelling });
     }
     // Entries resolve against the bundle and the package store independently,
@@ -235,6 +247,7 @@ class OpenAppaDeclarations {
         this.resolveSpelling({
           organizationId: params.organizationId,
           ...spelling,
+          repositoryBatteries,
         }),
     );
     const batteries = settled.map((result) => {
@@ -303,6 +316,8 @@ class OpenAppaDeclarations {
   async resolveWithBindings(params: {
     organizationId: string;
     content: string;
+    /** Batteries read elsewhere than the accepted commit, for a text already expanded. */
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<BoundPolicy> {
     const { organizationId } = params;
     // The repository files the root includes are folded in first: everything
@@ -314,13 +329,20 @@ class OpenAppaDeclarations {
     const content = failed
       ? openappaRepositoryIncludes.withoutFiles(params.content)
       : expanded.content;
-    const included = failed
-      ? { foldErrors: expanded.errors }
-      : expanded.included.length > 0
-        ? { included: expanded.included }
-        : {};
+    const repositoryBatteries = new Map([
+      ...(params.repositoryBatteries ?? []),
+      ...expanded.batteries,
+    ]);
+    const included = {
+      repositoryBatteries,
+      ...(failed
+        ? { foldErrors: expanded.errors }
+        : expanded.included.length > 0
+          ? { included: expanded.included }
+          : {}),
+    };
     const [resolution, bindings] = await Promise.all([
-      this.resolve({ organizationId, content }),
+      this.resolve({ organizationId, content, repositoryBatteries }),
       OpenAppaCredentialBindingModel.list(organizationId),
     ]);
     const credentialSource: Record<string, CredentialSource> =
@@ -681,22 +703,24 @@ class OpenAppaDeclarations {
   }
 
   /**
-   * The batteries bundled with the pinned OpenAPPA checkout. One whose helpers
-   * the platform answers itself reads no credential and needs no setup.
+   * The batteries bundled with the pinned OpenAPPA checkout. A helper the
+   * platform answers itself uses this host's setup and credential requirements.
    */
   async bundledBatteries(): Promise<NativeBatteryPackage[]> {
     const native = await loadNative();
     this.bundled ??= native
       .listBundledOpenappaBatteries()
       .then((batteries) =>
-        batteries.map((battery) =>
-          archestraAudience.servesBattery({
-            batteryName: battery.name,
-            packageHash: null,
-          })
-            ? { ...battery, credentials: [], setup: undefined }
-            : battery,
-        ),
+        batteries.map((battery) => {
+          if (
+            archestraAudience.servesBattery({
+              batteryName: battery.name,
+              packageHash: null,
+            })
+          )
+            return { ...battery, credentials: [], setup: undefined };
+          return battery;
+        }),
       )
       .catch((error) => {
         this.bundled = null;
@@ -721,6 +745,7 @@ class OpenAppaDeclarations {
     name: string;
     source: BatterySource;
     packageHash: string | null;
+    repositoryBatteries?: RepositoryBatteries;
   }): Promise<NativeBatteryPackage | null> {
     const { organizationId, name, source, packageHash } = params;
     if (source === "bundled")
@@ -730,6 +755,10 @@ class OpenAppaDeclarations {
         ) ?? null
       );
     if (packageHash === null) return null;
+    if (source === "repository") {
+      const battery = params.repositoryBatteries?.get(packageHash);
+      return battery?.name === name ? battery : null;
+    }
     // Bytes under a hash never change, so an inspected package is reusable; the
     // files column is only read when nothing inspected them yet.
     const cached = this.inspected.get(packageHash);
@@ -781,9 +810,13 @@ class OpenAppaDeclarations {
 
 export const openappaDeclarations = new OpenAppaDeclarations();
 
+function helpersUrl(): string {
+  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}`;
+}
+
 /** The endpoint a battery's `command` helpers are served under, by owning row. */
 export function helperUrlBase(installId: string): string {
-  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}/${installId}`;
+  return `${helpersUrl()}/${installId}`;
 }
 
 /** The battery an entry that resolves to nothing composes as, under its own name. */

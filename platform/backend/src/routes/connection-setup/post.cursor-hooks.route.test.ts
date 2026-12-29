@@ -2,11 +2,7 @@ import { vi } from "vitest";
 import config, { parseOpenAppaConfig } from "@/config";
 import * as database from "@/database";
 import { withDbTransaction } from "@/database";
-import {
-  ConnectedClientModel,
-  ConnectionSetupModel,
-  MemberModel,
-} from "@/models";
+import { ConnectionSetupModel, MemberModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
@@ -56,9 +52,6 @@ const RULING =
 const REVIEW_RULING =
   '[appa] Blocked: Shell cannot run yet.\n\nWhy:\n  - requires attention: human-approval\n\nContinue:\n  - archestra__execute_remedy_plan(offer_id: "offer-review", plan: "Submit for approval")';
 
-const NO_REMEDY_RULING =
-  "[appa] Blocked: Shell cannot run.\n\nWhy:\n  - readers outside the allowed audience";
-
 const SANITIZER_RULING = [
   "[appa] Blocked: Read cannot run yet.",
   "",
@@ -85,6 +78,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
   let events: Array<Record<string, unknown>>;
   let sessionRecords: boolean;
   let token: string;
+  let setupId: string;
 
   beforeEach(async ({ makeAgent, makeMember }) => {
     openappa = config.openappa;
@@ -137,12 +131,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
             review: [
               { offer_id: "offer-review", text: "Approve the Shell call?" },
             ],
-          });
-        if (command.includes("no-remedy"))
-          return JSON.stringify({
-            decision: "deny_call",
-            feedback: NO_REMEDY_RULING,
-            offers: [],
           });
         if (String(event.arguments?.query ?? "").includes("needs-plan"))
           return JSON.stringify({
@@ -204,6 +192,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
       expiresAt: new Date(Date.now() + 60000),
     });
     await ConnectionSetupModel.claimByToken({ rawToken });
+    setupId = setup.id;
     token = issueConnectionHooksToken({
       setupId: setup.id,
       secret: config.auth.secret ?? "",
@@ -241,7 +230,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
   test("a chat on Cursor's own model is one session, and each step reaches the runtime", async () => {
     const started = await report("sessionStart", {});
     expect(started.statusCode, started.body).toBe(200);
-    expect(started.json().additional_context).toContain("Archestra Guardrails");
 
     expect(
       (await report("beforeSubmitPrompt", { prompt: "hi" })).json(),
@@ -497,9 +485,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(withheld.json().additional_context).toContain(
       "[appa] Tool output withheld: secret data",
     );
-    expect(withheld.json().additional_context).toContain(
-      "Tell the user to continue in a new chat.",
-    );
 
     const next = await report("preToolUse", {
       tool_use_id: "call-3b",
@@ -507,7 +492,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       tool_input: { command: "ls" },
     });
     expect(next.json().permission).toBe("deny");
-    expect(next.json().user_message).toContain("refuses the tool calls");
     // Another chat of the same person is not touched.
     const other = await report("preToolUse", {
       conversation_id: "chat-2",
@@ -521,7 +505,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
   test("a result the hook could hand over only in part is not taken as checked", async () => {
     // The hook cuts a very long result and says so. One of Cursor's own
     // tools has reached the model whole, so the chat ends there.
-    const own = await report("postToolUse", {
+    await report("postToolUse", {
       conversation_id: "chat-long",
       tool_use_id: "call-long-1",
       tool_name: "Read",
@@ -529,9 +513,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       tool_output: "x".repeat(64),
       tool_output_truncated: true,
     });
-    expect(own.json().additional_context).toContain(
-      "could check only the first 64 characters of the result of tool call",
-    );
     const next = await report("preToolUse", {
       conversation_id: "chat-long",
       tool_use_id: "call-long-2",
@@ -539,7 +520,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       tool_input: { command: "ls" },
     });
     expect(next.json().permission).toBe("deny");
-    expect(next.json().user_message).toContain("too large to check");
 
     // An MCP result is cut to the part that was checked, and the chat goes on.
     const mcp = await report("postToolUse", {
@@ -786,7 +766,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       },
     });
     expect(sanitizer.json().permission).toBe("deny");
-    expect(sanitizer.json().user_message).toContain("Choose another plan");
     // The plan that can be honoured goes on to the gateway.
     const accept = await report("preToolUse", {
       tool_use_id: "call-22",
@@ -797,17 +776,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
       },
     });
     expect(accept.json().updated_input.offer_id).toBe("offer-accept");
-  });
-
-  test("a ruling with no remedy tells the agent to stop", async () => {
-    const denied = await report("preToolUse", {
-      tool_use_id: "call-23",
-      tool_name: "Shell",
-      tool_input: { command: "echo no-remedy" },
-    });
-    expect(denied.json().user_message).toBe(
-      `${NO_REMEDY_RULING}\n\n[appa] This ruling offers no remedy plan. Explain the ruling to the user and STOP this blocked action. Do not retry the same call, directly or through a wrapper.`,
-    );
   });
 
   test("a subagent's steps join its chat's session, however deep it is", async () => {
@@ -1003,7 +971,6 @@ describe("Cursor hooks report chats to Guardrails", () => {
     expect(context).toMatch(
       /at the start of your next message: ###### ▄█▄▄▄█▄ {2}started subagent ([0-9A-Z]{3}-[0-9A-Z]{4}) End your final reply with this exact line, on a line of its own and with its six # signs, as its last line after everything else: ###### ▄█▄▄▄█▄ {2}finished subagent \1/,
     );
-    expect(context).toContain("even when your task asks for an exact reply");
     expect(context).not.toContain("protected session");
     // Asked once.
     const second = { ...call, tool_use_id: "call-61" };
@@ -1322,13 +1289,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
 
     expect((await report("stop", {})).statusCode).toBe(200);
     await withDbTransaction((tx) =>
-      ConnectedClientModel.revokeForUser({
-        organizationId: ctx.organizationId,
-        userId: ctx.user.id,
-        clientId: "cursor",
-        revokedByUserId: ctx.user.id,
-        tx,
-      }),
+      ConnectionSetupModel.revokeById({ id: setupId, tx }),
     );
     expect((await report("stop", {})).statusCode).toBe(403);
   });

@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { KnowledgeFileVisibility } from "@/types/knowledge-file";
 import type { SkillSandboxFileStorageProvider } from "@/types/skill-sandbox";
+import blobProvidersTable from "./blob-provider";
 import kbDirectoriesTable from "./kb-directory";
 import serviceAccountsTable from "./service-account";
 import usersTable from "./user";
@@ -31,10 +32,10 @@ const bytea = customType<{ data: Buffer; driverParam: Buffer }>({
  * silently delete an organization's knowledge asset; its per-scope partial
  * unique indexes and CHECK would also all need reworking for a fourth scope.
  * What is worth sharing is the storage LAYER, not the row semantics: the
- * `storage_provider` / `data` / `object_key` triple matches `files` exactly, so
- * `skills-sandbox/file-storage.ts`'s structural `readRowBytes` / `deleteRowBytes`
- * work on these rows unchanged, and an external backend later needs no
- * migration here.
+ * `storage_provider` / `data` / `object_key` / `blob_provider_id` columns match
+ * `files` exactly, so `skills-sandbox/file-storage.ts`'s structural
+ * `readRowBytes` / `deleteRowBytes` work on these rows unchanged. New bytes go
+ * where the organization's file storage setting says, like uploaded files.
  */
 const kbFilesTable = pgTable(
   "kb_files",
@@ -65,7 +66,17 @@ const kbFilesTable = pgTable(
       .default("db"),
     /** Bytes when storage_provider = 'db'; null when object_key is set. */
     data: bytea("data"),
+    /** Object key relative to the blob provider's key prefix. */
     objectKey: text("object_key"),
+    /**
+     * The blob provider holding the bytes. NO ACTION, not cascade or set
+     * null: deleting a provider must not leave rows whose bytes can no longer
+     * be found, so the delete is refused while files are stored in it.
+     */
+    blobProviderId: uuid("blob_provider_id").references(
+      () => blobProvidersTable.id,
+      { onDelete: "no action" },
+    ),
     /** Uploader. Nulled rather than cascaded — the org owns the file. */
     uploadedBy: text("uploaded_by").references(() => usersTable.id, {
       onDelete: "set null",
@@ -80,6 +91,9 @@ const kbFilesTable = pgTable(
   (table) => [
     index("kb_files_organization_id_idx").on(table.organizationId),
     index("kb_files_directory_id_idx").on(table.directoryId),
+    index("kb_files_blob_provider_id_idx")
+      .on(table.blobProviderId)
+      .where(sql`${table.blobProviderId} IS NOT NULL`),
     // Two partial indexes rather than one three-column index: Postgres treats
     // NULLs as distinct, so a single index would let unlimited same-named files
     // pile up at the root while appearing to forbid duplicates.
@@ -95,6 +109,16 @@ const kbFilesTable = pgTable(
       sql`(
         (${table.storageProvider} =  'db' AND ${table.data} IS NOT NULL AND ${table.objectKey} IS NULL)
         OR (${table.storageProvider} <> 'db' AND ${table.objectKey} IS NOT NULL AND ${table.data} IS NULL)
+      )`,
+    ),
+    // Mirrors `files_blob_provider_chk`: a `blob_provider` row names its
+    // provider, a `db` row names none.
+    check(
+      "kb_files_blob_provider_chk",
+      sql`(
+        (${table.storageProvider} = 'db' AND ${table.blobProviderId} IS NULL)
+        OR (${table.storageProvider} = 'blob_provider' AND ${table.blobProviderId} IS NOT NULL)
+        OR ${table.storageProvider} IN ('filesystem', 's3')
       )`,
     ),
   ],

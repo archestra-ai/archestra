@@ -3,7 +3,7 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 
 export function OpenAppaGithubAppRequirements() {
   return (
-    <InlineNotice variant="warning" className="items-start">
+    <InlineNotice variant="warning">
       <TriangleAlert aria-hidden />
       <span className="font-medium">GitHub App access</span>
       <InlineNoticeText>

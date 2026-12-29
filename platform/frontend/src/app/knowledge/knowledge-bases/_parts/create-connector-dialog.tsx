@@ -241,6 +241,11 @@ export function CreateConnectorDialog({
               ...(values.adminApiKey && { adminApiKey: values.adminApiKey }),
             },
           }),
+      // Web Crawler basic auth is optional: send it only when a username is set.
+      ...(values.connectorType === "web_crawler" &&
+        values.email && {
+          credentials: { email: values.email, apiToken: values.apiToken },
+        }),
       schedule: values.schedule,
       ftsLanguage: values.ftsLanguage,
       ...(syncPermissionsFromSource && {

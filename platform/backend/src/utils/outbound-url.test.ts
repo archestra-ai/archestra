@@ -1,6 +1,18 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { lookup } from "node:dns/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { request } from "undici";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import config from "@/config";
-import { isAllowedOutboundAddress, validateOutboundUrl } from "./outbound-url";
+import {
+  createPinnedOutboundDispatcher,
+  isAllowedOutboundAddress,
+  validateOutboundUrl,
+} from "./outbound-url";
+
+// DNS is a network boundary: every test host resolves to the loopback
+// address where the test's own servers listen.
+vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
 
 beforeEach(() => {
   config.production = true;
@@ -88,5 +100,94 @@ describe("validateOutboundUrl outside production", () => {
       ok: false,
       reason: "private_or_loopback_host",
     });
+  });
+});
+
+describe("createPinnedOutboundDispatcher behind an environment proxy", () => {
+  const servers: Server[] = [];
+  /** Hosts the proxy was asked to reach, CONNECT or absolute-form. */
+  let proxied: string[];
+  let proxyUrl: string;
+  /** Port of a server on the pinned address that answers directly. */
+  let directPort: number;
+
+  async function listen(server: Server): Promise<number> {
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    return (server.address() as AddressInfo).port;
+  }
+
+  beforeEach(async () => {
+    vi.mocked(lookup).mockResolvedValue([
+      { address: "127.0.0.1", family: 4 },
+    ] as never);
+    proxied = [];
+    const proxy = createServer((req, res) => {
+      if (!req.url?.startsWith("/")) proxied.push(new URL(req.url ?? "").host);
+      res.end("via proxy");
+    });
+    proxy.on("connect", (req, socket) => {
+      proxied.push(req.url ?? "");
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      // Answer the tunnelled request from the proxy itself.
+      proxy.emit("connection", socket);
+    });
+    proxyUrl = `http://127.0.0.1:${await listen(proxy)}`;
+    directPort = await listen(createServer((_req, res) => res.end("direct")));
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const server of servers.splice(0)) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  async function fetchThroughPinned(hostname: string): Promise<string> {
+    const pinned = await createPinnedOutboundDispatcher({
+      hostname,
+      allowLoopback: true,
+    });
+    if (!pinned.ok) throw new Error(pinned.reason);
+    try {
+      const response = await request(`http://${hostname}:${directPort}/`, {
+        dispatcher: pinned.dispatcher,
+        signal: AbortSignal.timeout(5_000),
+      });
+      return await response.body.text();
+    } finally {
+      await pinned.dispatcher.destroy();
+    }
+  }
+
+  test("sends the request through the proxy Node is configured to use", async () => {
+    vi.stubEnv("NODE_USE_ENV_PROXY", "1");
+    vi.stubEnv("HTTP_PROXY", proxyUrl);
+    vi.stubEnv("NO_PROXY", "internal.example.test");
+
+    expect(await fetchThroughPinned("docs.example.test")).toBe("via proxy");
+    expect(proxied).toEqual([`docs.example.test:${directPort}`]);
+  });
+
+  test("dials the checked address for hosts listed in NO_PROXY", async () => {
+    vi.stubEnv("NODE_USE_ENV_PROXY", "1");
+    vi.stubEnv("HTTP_PROXY", proxyUrl);
+    vi.stubEnv("NO_PROXY", "internal.example.test");
+
+    expect(await fetchThroughPinned("api.internal.example.test")).toBe(
+      "direct",
+    );
+    expect(proxied).toEqual([]);
+  });
+
+  test("dials directly when Node does not use the environment proxy", async () => {
+    vi.stubEnv("NODE_USE_ENV_PROXY", "");
+    vi.stubEnv("HTTP_PROXY", proxyUrl);
+
+    expect(await fetchThroughPinned("docs.example.test")).toBe("direct");
+    expect(proxied).toEqual([]);
   });
 });

@@ -110,6 +110,7 @@ import {
 } from "@/components/agent-runtime-fields";
 import { AgentRuntimeHowItWorks } from "@/components/agent-runtime-how-it-works";
 import { AgentRuntimePicker } from "@/components/agent-runtime-picker";
+import { AgentRuntimePlacementField } from "@/components/agent-runtime-placement-field";
 import { AgentRuntimeToolSources } from "@/components/agent-runtime-tool-sources";
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -205,11 +206,7 @@ import {
 } from "@/components/ui/collapsible";
 import { ExpandableText } from "@/components/ui/expandable-text";
 import { FieldDescription } from "@/components/ui/field-description";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -1726,6 +1723,10 @@ export function AgentForm({
   const [networkPolicy, setNetworkPolicy] = useState<AgentNetworkPolicy | null>(
     null,
   );
+  // The agent's own namespace and node pool for its runs; null follows its
+  // environment.
+  const [runtimeNamespace, setRuntimeNamespace] = useState<string | null>(null);
+  const [runtimePlacement, setRuntimePlacement] = useState<string | null>(null);
 
   // One definition of "in this record's environment", used by the Custom
   // picker's disabled state below and by the set of sources Auto mode offers
@@ -2272,6 +2273,8 @@ export function AgentForm({
           identityProviderId: agentData.identityProviderId ?? undefined,
           environmentId: agentData.environmentId ?? undefined,
           networkPolicy: agentData.networkPolicy ?? null,
+          runtimeNamespace: agentData.runtimeNamespace ?? null,
+          runtimePlacement: agentData.runtimePlacement ?? null,
           knowledgeBaseIds: agentData.knowledgeBaseIds,
           connectorIds: agentData.connectorIds,
           scope: agentData.scope,
@@ -2313,6 +2316,8 @@ export function AgentForm({
           identityProviderId: undefined,
           environmentId: undefined,
           networkPolicy: null,
+          runtimeNamespace: null,
+          runtimePlacement: null,
           knowledgeBaseIds: [],
           connectorIds: [],
           scope: "personal",
@@ -2347,6 +2352,8 @@ export function AgentForm({
     setIdentityBindingDrafts(null);
     setEnvironmentId(nextValues.environmentId);
     setNetworkPolicy(nextValues.networkPolicy);
+    setRuntimeNamespace(nextValues.runtimeNamespace);
+    setRuntimePlacement(nextValues.runtimePlacement);
     setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
     setConnectorIds(nextValues.connectorIds);
     setScope(nextValues.scope);
@@ -3079,6 +3086,13 @@ export function AgentForm({
   const networkPolicyChanged =
     !!persistedAgent &&
     hasUnsavedChanges(persistedAgent.networkPolicy ?? null, networkPolicy);
+  // Like the network policy: sent only when changed.
+  const runtimeNamespaceChanged =
+    !!persistedAgent &&
+    (persistedAgent.runtimeNamespace ?? null) !== runtimeNamespace;
+  const runtimePlacementChanged =
+    !!persistedAgent &&
+    (persistedAgent.runtimePlacement ?? null) !== runtimePlacement;
   // Saving it asks whether the editor may use its GitHub App, so it is sent
   // only when it changed.
   const identityBindingsToSave = agentIdentityBindingsToSave(identityBindings);
@@ -3157,6 +3171,12 @@ export function AgentForm({
   // to pick.
   const hasCompleteLlmSelection =
     runtimeCards || Boolean(llmApiKeyId) === Boolean(llmModel);
+  // A saved agent can hold half a pair: a copy keeps its source's model but
+  // not the source's key. An edit that leaves the pair alone does not send it,
+  // and the backend keeps it, so only a new agent or a moved pair must be
+  // complete. The model control still asks for the missing half.
+  const llmSelectionBlocksSave =
+    !hasCompleteLlmSelection && (!persistedAgent || llmSelectionChanged);
   // Nothing provides a default command any more, so a new runtime or a new
   // image names its own. A saved runtime without one keeps its image's command.
   const needsRuntimeContainer =
@@ -3380,6 +3400,10 @@ export function AgentForm({
                   environmentId: environmentId ?? null,
                 }),
               ...(isInternalAgent && networkPolicyChanged && { networkPolicy }),
+              ...(isInternalAgent &&
+                runtimeNamespaceChanged && { runtimeNamespace }),
+              ...(isInternalAgent &&
+                runtimePlacementChanged && { runtimePlacement }),
               ...(supportsIdentityProvider && {
                 identityProviderId: identityProviderId || null,
               }),
@@ -3450,6 +3474,8 @@ export function AgentForm({
           ...(supportsEnvironment &&
             environmentId !== undefined && { environmentId }),
           ...(isInternalAgent && networkPolicy && { networkPolicy }),
+          ...(isInternalAgent && runtimeNamespace && { runtimeNamespace }),
+          ...(isInternalAgent && runtimePlacement && { runtimePlacement }),
           ...(supportsIdentityProvider && {
             identityProviderId: identityProviderId || null,
           }),
@@ -3770,6 +3796,10 @@ export function AgentForm({
     subagentLoadBalancingChanged,
     networkPolicy,
     networkPolicyChanged,
+    runtimeNamespace,
+    runtimeNamespaceChanged,
+    runtimePlacement,
+    runtimePlacementChanged,
     toolExposureMode,
     missingCredentialBehavior,
     accessAllTools,
@@ -3808,7 +3838,7 @@ export function AgentForm({
       toast.error("Complete the runtime setup before saving");
       return;
     }
-    if (!hasCompleteLlmSelection) {
+    if (llmSelectionBlocksSave) {
       toast.error(
         companyKeyId
           ? "Select a model for the selected API key"
@@ -3837,7 +3867,7 @@ export function AgentForm({
   }, [
     agent,
     name,
-    hasCompleteLlmSelection,
+    llmSelectionBlocksSave,
     requiredSubscriptionSatisfied,
     needsRuntimeContainer,
     runtimeModelIncompatibility,
@@ -3887,6 +3917,8 @@ export function AgentForm({
     identityProviderId,
     environmentId,
     networkPolicy,
+    runtimeNamespace,
+    runtimePlacement,
     knowledgeBaseIds,
     connectorIds,
     scope,
@@ -3969,7 +4001,7 @@ export function AgentForm({
     !updateAgent.isPending &&
     (!showActivationSkills || readOnly || activationSkillsReady) &&
     requiredSubscriptionSatisfied &&
-    hasCompleteLlmSelection &&
+    !llmSelectionBlocksSave &&
     !needsRuntimeContainer &&
     !runtimeModelIncompatibility &&
     !accountLockProblem &&
@@ -4364,7 +4396,7 @@ export function AgentForm({
       />
       {defaultModelCannotRun && (
         <InlineNotice role="status" aria-live="polite" variant="warning" plain>
-          <InfoIcon className="mt-0.5" aria-hidden="true" />
+          <InfoIcon aria-hidden="true" />
           <InlineNoticeText>
             The organization&apos;s default model,{" "}
             {organizationDefaultModel.model?.displayName}, cannot run on this
@@ -5578,16 +5610,14 @@ export function AgentForm({
               >
                 {canConfigureRuntime === false && (
                   <InlineNotice variant="info">
-                    <InfoIcon className="size-4 shrink-0" />
-                    <InlineNoticeBody>
-                      <span className="font-medium">
-                        Runtime settings are read-only
-                      </span>
-                      <InlineNoticeText>
-                        You don't have permission to use this agent's runtime.
-                        Existing settings are preserved.
-                      </InlineNoticeText>
-                    </InlineNoticeBody>
+                    <InfoIcon />
+                    <span className="font-medium">
+                      Runtime settings are read-only
+                    </span>
+                    <InlineNoticeText>
+                      You don't have permission to use this agent's runtime.
+                      Existing settings are preserved.
+                    </InlineNoticeText>
                   </InlineNotice>
                 )}
                 {canConfigureRuntime && runtimeSettingsReadOnlyBy && (
@@ -6067,6 +6097,15 @@ export function AgentForm({
                       description="Outbound network access for this agent's runtime and sandbox. Inherits its environment's policy unless the agent sets its own."
                     />
                   )}
+                  {isInternalAgent && (
+                    <AgentRuntimePlacementField
+                      namespace={runtimeNamespace}
+                      placement={runtimePlacement}
+                      onNamespaceChange={setRuntimeNamespace}
+                      onPlacementChange={setRuntimePlacement}
+                      disabled={!!readOnly}
+                    />
+                  )}
                 </SettingsSection>
               )}
 
@@ -6091,78 +6130,80 @@ export function AgentForm({
       {/* Environment warnings appear above the form, below the page tabs. */}
       <PageHeaderBanner>
         {!readOnly && environmentConflicts.conflicts.length > 0 && (
-          <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-            <AlertTriangle className="mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="block font-medium">
-                {environmentConflicts.conflicts.length} MCP server
-                {environmentConflicts.conflicts.length === 1 ? null : (
-                  <span>s</span>
-                )}{" "}
-                not in this environment
-              </span>
-              <InlineNoticeText className="mt-1 block">
-                Tools from{" "}
-                <McpConflictServerList
-                  names={environmentConflicts.conflicts.map((c) => c.name)}
-                />{" "}
-                stop working once it moves.
-              </InlineNoticeText>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="shrink-0 self-center bg-background/80"
-              disabled={environmentConflicts.isRemoving || isSaving}
-              onClick={() => void handleRemoveEnvironmentConflicts()}
-            >
-              <span>{removeConflictingToolsLabel}</span>
-            </Button>
+          <InlineNotice
+            floating
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="bg-background/80"
+                disabled={environmentConflicts.isRemoving || isSaving}
+                onClick={() => void handleRemoveEnvironmentConflicts()}
+              >
+                <span>{removeConflictingToolsLabel}</span>
+              </Button>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">
+              {environmentConflicts.conflicts.length} MCP server
+              {environmentConflicts.conflicts.length === 1 ? null : (
+                <span>s</span>
+              )}{" "}
+              not in this environment
+            </span>
+            <InlineNoticeText>
+              Tools from{" "}
+              <McpConflictServerList
+                names={environmentConflicts.conflicts.map((c) => c.name)}
+              />{" "}
+              stop working once it moves.
+            </InlineNoticeText>
           </InlineNotice>
         )}
         {!readOnly &&
           environmentConflicts.blocksSave &&
           environmentConflicts.conflicts.length === 0 && (
-            <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-              <AlertTriangle className="mt-0.5" />
-              <div className="min-w-0 flex-1">
-                <InlineNoticeText>
-                  {environmentConflicts.isVerifying
-                    ? "Checking which of this agent's tools work in the new environment…"
-                    : "Could not check which of this agent's tools work in the new environment, so the change cannot be saved yet."}
-                </InlineNoticeText>
-              </div>
+            <InlineNotice floating>
+              <AlertTriangle />
+              <InlineNoticeText>
+                {environmentConflicts.isVerifying
+                  ? "Checking which of this agent's tools work in the new environment…"
+                  : "Could not check which of this agent's tools work in the new environment, so the change cannot be saved yet."}
+              </InlineNoticeText>
             </InlineNotice>
           )}
         {!readOnly && mcpEnvConflicts.length > 0 && (
-          <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-            <AlertTriangle className="mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="block font-medium">
-                {mcpEnvConflicts.length} MCP server
-                {mcpEnvConflicts.length === 1 ? null : <span>s</span>} not in
-                this environment
-              </span>
-              <InlineNoticeText className="mt-1 block">
-                Remove {mcpEnvConflicts.length === 1 ? "it" : "them"} or change
-                the environment before saving:{" "}
-                <McpConflictServerList
-                  names={mcpEnvConflicts.map((c) => c.name)}
-                />
-              </InlineNoticeText>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="shrink-0 self-center bg-background/80"
-              onClick={() =>
-                agentToolsEditorRef.current?.removeIncompatibleTools()
-              }
-            >
-              Remove incompatible
-            </Button>
+          <InlineNotice
+            floating
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="bg-background/80"
+                onClick={() =>
+                  agentToolsEditorRef.current?.removeIncompatibleTools()
+                }
+              >
+                Remove incompatible
+              </Button>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">
+              {mcpEnvConflicts.length} MCP server
+              {mcpEnvConflicts.length === 1 ? null : <span>s</span>} not in this
+              environment
+            </span>
+            <InlineNoticeText>
+              Remove {mcpEnvConflicts.length === 1 ? "it" : "them"} or change
+              the environment before saving:{" "}
+              <McpConflictServerList
+                names={mcpEnvConflicts.map((c) => c.name)}
+              />
+            </InlineNoticeText>
           </InlineNotice>
         )}
       </PageHeaderBanner>
@@ -6199,6 +6240,8 @@ type AgentFormFields = {
   identityProviderId: string | null | undefined;
   environmentId: string | null | undefined;
   networkPolicy: AgentNetworkPolicy | null;
+  runtimeNamespace: string | null;
+  runtimePlacement: string | null;
   knowledgeBaseIds: string[];
   connectorIds: string[];
   scope: AgentScope;

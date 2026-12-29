@@ -4,11 +4,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogStickyFooter } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { WizardFooter } from "@/components/wizard-footer";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -168,13 +164,11 @@ export function ReinstallConfirmBar({
   const notice = (
     <InlineNotice ref={barRef} variant="warning">
       <AlertTriangle />
-      <InlineNoticeBody>
-        <span className="font-medium">{title}</span>
-        <InlineNoticeText>
-          {body}
-          {renameNote}
-        </InlineNoticeText>
-      </InlineNoticeBody>
+      <span className="font-medium">{title}</span>
+      <InlineNoticeText>
+        {body}
+        {renameNote}
+      </InlineNoticeText>
     </InlineNotice>
   );
 

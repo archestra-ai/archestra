@@ -346,9 +346,12 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
         ExternalOutcome::Answered => "answered",
         ExternalOutcome::NoAnswer(class) => match class {
             NoAnswerClass::Unregistered => "unregistered",
+            NoAnswerClass::NoPrincipal => "no_principal",
+            NoAnswerClass::PrincipalCredentialMissing => "principal_credential_missing",
             NoAnswerClass::Unreachable => "unreachable",
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
+            NoAnswerClass::Refused { .. } => "refused",
             NoAnswerClass::Timeout => "timeout",
             NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
@@ -479,6 +482,9 @@ mod tests {
             NoAnswerClass::Unreachable,
             NoAnswerClass::Dismissed,
             NoAnswerClass::NonSuccess { status: 503 },
+            NoAnswerClass::Refused {
+                retry: appa_runtime_api::RetryHint::Later,
+            },
             NoAnswerClass::Timeout,
             NoAnswerClass::Saturated,
             NoAnswerClass::Transport,

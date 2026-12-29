@@ -77,7 +77,7 @@ import {
   type ReviewScopeItem,
 } from "@/openappa/review-scope";
 import { startedUnenforced } from "@/openappa/unenforced";
-import { captureYellReport } from "@/openappa/yell-receiver";
+import { captureYellReport, REPORT_DSN } from "@/openappa/yell-receiver";
 import { readYellResult, type YellArguments } from "@/openappa/yell-session";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import {
@@ -109,6 +109,7 @@ import {
   archestraAnnotatorMissingFactNotice,
   MissingFactSchema,
   NoRefusalOutcomeFields,
+  ownConnectionGuidance,
   type RefusalAction,
   type RefusalOutcome,
   RefusalOutcomeFields,
@@ -726,7 +727,7 @@ async function binding() {
       config.openappa.postgresMaxConnections,
       openappaYellEnabled()
         ? {
-            endpoint: "https://appa-yell-wkjbuewj5a-ew.a.run.app",
+            dsn: REPORT_DSN,
             hostname: new URL(config.frontendBaseUrl).hostname,
           }
         : undefined,
@@ -1194,6 +1195,111 @@ async function startSession(params: {
 }
 // SPDX-SnippetEnd
 
+const NO_PREPARED_FORK =
+  "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.";
+
+/**
+ * Releases, on the parent, a spawn the host started without a spawn call, so
+ * that the child it already started can bind to it. The parent's policy rules
+ * it as an ordinary call of `tool`, and the child joins it as the one member
+ * of a fan-out keyed by `callId`: it inherits the parent's label and its
+ * return crosses as a spawned child's does. Replaying the same `callId`
+ * returns the recorded decision.
+ */
+export async function releaseHostLaunchedSpawn(params: {
+  parent: OpenAppaSession;
+  callId: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}): Promise<
+  { released: true } | { released: false; reason: string; retryLater?: true }
+> {
+  const [policy, principal] = await Promise.all([
+    effectivePolicy(params.parent.organization_id, { source: "dispatch" }),
+    sessionPrincipal(params.parent),
+  ]);
+  await startSession({ session: params.parent, policy, principal });
+  const decision = await dispatchWithPrincipal({
+    session: params.parent,
+    event: {
+      event: "tool_call",
+      operation_id: `call:${params.callId}`,
+      tool: params.tool,
+      presentation: nativePresentation(undefined, undefined),
+      arguments: policyArguments(params.tool, params.arguments),
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: spawnReturnDeclares({ kind: "as_spoken" }),
+    },
+    policy,
+    principal,
+  });
+  if (decision.decision === "allow_call" && decision.spawn_binding) {
+    return { released: true };
+  }
+  // A spawn released without a fork (no context control) or handed to the
+  // control tool starts no child: it is withdrawn, as an unforked spawn call is.
+  if (
+    decision.decision === "allow_call" ||
+    decision.decision === "pass_control"
+  ) {
+    await dispatchWithPrincipal({
+      session: params.parent,
+      event: { event: "cancel_call", tool_call_id: params.callId },
+      policy,
+      principal,
+    });
+    return { released: false, reason: NO_PREPARED_FORK };
+  }
+  // A fact the check could not obtain decided nothing and left no record of
+  // the call, so asking again later can release it.
+  const outcome = refusalOutcomeOf(decision);
+  return {
+    released: false,
+    reason: decisionMessage(decision),
+    ...(outcome?.kind === "missing_fact" && outcome.retry === "later"
+      ? { retryLater: true as const }
+      : {}),
+  };
+}
+
+/**
+ * Closes, on the parent, a spawn the host started without a spawn call, once
+ * its child has ended. The client shows the parent no result for it, so its
+ * result is reported here, empty, and its fan-out settles with it. A spawn
+ * already closed is left as it is.
+ */
+export async function closeHostLaunchedSpawn(params: {
+  parent: OpenAppaSession;
+  callId: string;
+}): Promise<void> {
+  const [policy, principal] = await Promise.all([
+    effectivePolicy(params.parent.organization_id, { source: "dispatch" }),
+    sessionPrincipal(params.parent),
+  ]);
+  const decision = await dispatchWithPrincipal({
+    session: params.parent,
+    event: {
+      event: "tool_result",
+      tool_call_id: params.callId,
+      output: "",
+      outcome: "success",
+      settle_fan_out: true,
+    },
+    policy,
+    principal,
+  });
+  if (decision.decision === "block" && decision.reason === "no open dispatch")
+    return;
+  if (
+    decision.decision !== "ack" &&
+    decision.decision !== "replace_output" &&
+    decision.decision !== "deliver_value"
+  )
+    throw openappaFailure(new Error(decisionMessage(decision)));
+}
+
 /** Binds the prepared fork before a runtime receives any prompt or file. */
 export async function startRuntimeChild(params: {
   session: OpenAppaSession;
@@ -1390,8 +1496,14 @@ function processedResult(
     decision.decision === "mcp_result"
       ? refusalGuidance
       : withheldOutputGuidance;
+  const ownConnection = ownConnectionGuidance({
+    missingFact: "missing_fact" in decision ? decision.missing_fact : undefined,
+    executed: decision.decision !== "mcp_result",
+  });
   return {
-    content: unjudged ? content + guidance(unjudged) : content,
+    content: unjudged
+      ? content + (ownConnection ?? guidance(unjudged))
+      : content,
     outputSource,
     ...((!unknownControl || outcome?.kind === "hard_block") &&
     (decision.decision === "block" ||
@@ -2066,8 +2178,7 @@ export async function evaluateToolCalls(
               });
             return {
               kind: "deny" as const,
-              feedback:
-                "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
+              feedback: NO_PREPARED_FORK,
               outcome: INTEGRITY,
             };
           }
@@ -2099,13 +2210,20 @@ export async function evaluateToolCalls(
               : null;
           const unjudged =
             isUnjudgedMissingFact && archestraAnnotatorNotice === null
-              ? (options.executed ? withheldOutputGuidance : refusalGuidance)(
+              ? (ownConnectionGuidance({
+                  missingFact:
+                    "missing_fact" in decision
+                      ? decision.missing_fact
+                      : undefined,
+                  executed: options.executed === true,
+                }) ??
+                (options.executed ? withheldOutputGuidance : refusalGuidance)(
                   refusalAction({
                     outcome,
                     offers: undefined,
                     review: undefined,
                   }),
-                )
+                ))
               : undefined;
           return {
             kind: "deny" as const,

@@ -20,7 +20,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_UPDATE_LLM_MODEL_SHORT_NAME,
     title: "Update LLM Model",
-    description: `Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, generation parameters (Ollama only), labels, or whether it is hidden. Find its ID with ${TOOL_LIST_LLM_MODELS_SHORT_NAME}. Fields left out keep their value; null clears a custom value. Requires update access to the model.`,
+    description: `Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, default reasoning effort (configuredParameters.reasoning_effort, sent when a request sets none), other generation parameters (Ollama only), labels, or whether it is hidden. Find its ID with ${TOOL_LIST_LLM_MODELS_SHORT_NAME}. Fields left out keep their value; null clears a custom value. Requires update access to the model.`,
     schema: z
       .object({
         id: z.string().uuid(),

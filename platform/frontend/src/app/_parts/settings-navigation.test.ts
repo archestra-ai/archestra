@@ -9,16 +9,11 @@ import { useSettingsTabs } from "@/app/settings/settings-tabs";
 import { hasPagePermissions } from "@/lib/auth/auth.utils";
 import {
   canSeeSettingsArea,
-  getSettingsNavigationUrl,
   needsOrganizationCredentials,
   SETTINGS_MANAGE_PERMISSIONS,
   SETTINGS_TAB_HREFS,
   settingsAreaFallbackUrl,
 } from "./settings-navigation";
-
-const allPermitted = Object.fromEntries(
-  SETTINGS_TAB_HREFS.map((href) => [href, true]),
-);
 
 vi.mock("@/lib/auth/auth.query", () => ({
   usePermissionMap: () =>
@@ -37,6 +32,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
         "/settings/apps",
         "/settings/skills",
         "/settings/knowledge",
+        "/settings/files",
         "/settings/environments",
         "/settings/users",
         "/settings/teams",
@@ -70,38 +66,13 @@ describe("settings navigation", () => {
       openappaEnabled = openappa;
       const { result } = renderHook(() => useSettingsTabs());
 
-      // The sidebar picks the first entry of this list; if a tab is added to
-      // the rendered tabs but not here, the sidebar would skip past it and open
-      // a page further down than the one the user actually lands on via
-      // /settings.
+      // `canSeeSettingsArea` reads this list; a tab added to the rendered
+      // tabs but not here would not open the Settings area on its own.
       expect(result.current.map((tab) => tab.href)).toEqual(
         SETTINGS_TAB_HREFS.filter((href) => href !== hidden),
       );
     },
   );
-
-  it("sends the sidebar to the first tab the reader may open", () => {
-    expect(getSettingsNavigationUrl(allPermitted)).toBe("/settings/appearance");
-
-    expect(
-      getSettingsNavigationUrl({
-        "/settings/appearance": false,
-        "/settings/auth": false,
-        "/settings/llm": true,
-      }),
-    ).toBe("/settings/llm");
-  });
-
-  it("falls back to the stub when it cannot decide", () => {
-    // Nothing readable yet: permissions are still loading.
-    expect(getSettingsNavigationUrl(undefined)).toBe("/settings");
-
-    // Secrets is the one tab that needs more than the permission map, so a
-    // reader with only that one goes through the stub, which resolves it.
-    expect(getSettingsNavigationUrl({ "/settings/secrets": true })).toBe(
-      "/settings",
-    );
-  });
 });
 
 describe("canSeeSettingsArea", () => {

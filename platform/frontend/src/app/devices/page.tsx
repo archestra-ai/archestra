@@ -1,9 +1,9 @@
 import { ClientRedirect } from "@/components/client-redirect";
 
 /**
- * The devices moved to Personal Settings. This address stays for the links
- * that an installed MCP bridge still opens.
+ * The devices are on the Connect page. This address stays for the links
+ * that an installed app still opens.
  */
 export default function DevicesPageRedirect() {
-  return <ClientRedirect to="/account/devices" />;
+  return <ClientRedirect to="/connection" />;
 }

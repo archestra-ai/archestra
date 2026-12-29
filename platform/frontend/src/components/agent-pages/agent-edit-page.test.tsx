@@ -72,21 +72,26 @@ vi.mock("@/components/agent-form", async () => {
     },
   };
 });
-vi.mock("@/components/resource-permissions", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/components/resource-permissions")>();
-  return {
-    ...actual,
-    ResourcePermissions: (
-      props: React.ComponentProps<typeof actual.ResourcePermissions>,
-    ) =>
-      realPermissions ? (
-        <actual.ResourcePermissions {...props} />
-      ) : (
-        <div data-testid="resource-permissions" />
-      ),
-  };
-});
+vi.mock(
+  "@/components/kit/access/resource-permissions",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/components/kit/access/resource-permissions")
+      >();
+    return {
+      ...actual,
+      ResourcePermissions: (
+        props: React.ComponentProps<typeof actual.ResourcePermissions>,
+      ) =>
+        realPermissions ? (
+          <actual.ResourcePermissions {...props} />
+        ) : (
+          <div data-testid="resource-permissions" />
+        ),
+    };
+  },
+);
 
 let access = {
   resource: "agent",
@@ -397,7 +402,7 @@ describe("AgentEditPage", () => {
           name: "Permission for Partner Team",
         }),
       );
-      await user.click(await screen.findByRole("option", { name: "Can use" }));
+      await user.click(await screen.findByRole("option", { name: /^Can use/ }));
       await user.click(
         await screen.findByRole("button", {
           name: "Save changes",

@@ -13,8 +13,8 @@ import { welcomeDocument } from "./welcome";
  * Public: an agent reads them before it has any credential. Every URL they
  * print uses the origin the deployment is published at, never the request's
  * raw headers (see `getPublicRequestOrigin`). For an app the deployment sets
- * up with the `archestra` program (`programConnectApps`), they give the
- * program's commands.
+ * up with the `archestra` program (`programConnectApps`), `/disconnect.md`
+ * gives the program's command.
  */
 export function registerSetupDocuments(fastify: FastifyInstance): void {
   const documents: Record<
@@ -54,7 +54,7 @@ export function registerSetupDocuments(fastify: FastifyInstance): void {
 // === Internal helpers
 
 function llmsDocument(origin: string): string {
-  return `# Client Connection\n\nConnect your coding client to this deployment.\n\n## Setup\n\n- [Connect this client](${origin}/connect.md): Where to start setup, and the steps for agents without an installer.\n- [Welcome](${origin}/welcome.md): A guided tour of what a connected client can do.\n`;
+  return `# Client Connection\n\nConnect your coding client to this deployment.\n\n## Setup\n\n- [Connect this client](${origin}/connect.md): Where to start setup.\n- [Welcome](${origin}/welcome.md): A guided tour of what a connected client can do.\n`;
 }
 
 function searchParamsOf(request: FastifyRequest): URLSearchParams {

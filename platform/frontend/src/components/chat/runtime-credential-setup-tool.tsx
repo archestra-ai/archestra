@@ -35,21 +35,21 @@ export function RuntimeCredentialSetupTool({
 
   return (
     <>
-      <InlineNotice variant="neutral" className="my-2 w-full">
+      <InlineNotice
+        variant="neutral"
+        className="my-2 w-full"
+        action={
+          <Button size="xs" variant="outline" onClick={() => setStep("define")}>
+            <span>Connect GitHub App</span>
+          </Button>
+        }
+      >
         <GithubIcon aria-hidden />
         <span className="font-medium">Git sync</span>
-        <InlineNoticeText className="flex-1">
+        <InlineNoticeText>
           Install an App on the policy repository with Contents and Pull
           requests Read &amp; write.
         </InlineNoticeText>
-        <Button
-          size="xs"
-          variant="outline"
-          className="ml-auto"
-          onClick={() => setStep("define")}
-        >
-          <span>Connect GitHub App</span>
-        </Button>
       </InlineNotice>
       {step === "define" && (
         <RuntimeCredentialDefinitionDialog

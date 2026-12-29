@@ -20,10 +20,11 @@
 //    package's package.json or code names a path inside it (pdf-parse reads
 //    a file from its test folder). Workspace packages are left whole.
 //
-// Fails, leaving the tree untouched, when the bundle in dist imports a package
-// this script cuts.
+// The image prepares dependencies and compiles the server independently.
+// Run --check-bundle against the compiled server before copying its dist.
+// A combined tree still gets the import check before any files are removed.
 //
-// Usage: node prune-backend-deploy.mjs <deploy-dir>
+// Usage: node prune-backend-deploy.mjs <deploy-dir> [--check-bundle]
 
 import {
   existsSync,
@@ -61,15 +62,21 @@ const READER_FOLDERS = [
 const WORKSPACE_ENTRY = /^@archestra\+/;
 
 const deployDir = process.argv[2];
-if (!deployDir) {
-  console.error("usage: prune-backend-deploy.mjs <deploy-dir>");
+const checkOnly = process.argv[3] === "--check-bundle";
+if (!deployDir || (process.argv[3] && !checkOnly)) {
+  console.error("usage: prune-backend-deploy.mjs <deploy-dir> [--check-bundle]");
   process.exit(2);
 }
 
 const nodeModules = path.join(deployDir, "node_modules");
 const store = path.join(nodeModules, ".pnpm");
 
-const importer = findBundleImport(path.join(deployDir, "dist"));
+const dist = path.join(deployDir, "dist");
+if (checkOnly && !existsSync(path.join(dist, "server.mjs"))) {
+  console.error("Missing compiled backend dist/server.mjs");
+  process.exit(1);
+}
+const importer = findBundleImport(dist);
 if (importer) {
   console.error(
     `${importer.file} imports ${importer.name}, which this script removes. ` +
@@ -77,6 +84,7 @@ if (importer) {
   );
   process.exit(1);
 }
+if (checkOnly) process.exit(0);
 
 const before = reachableStoreEntries();
 let cutLinks = 0;

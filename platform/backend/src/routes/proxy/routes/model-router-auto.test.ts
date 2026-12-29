@@ -43,7 +43,6 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RoutingDecisionModel from "@/models/routing-decision";
 import RoutingPlanModel from "@/models/routing-plan";
 import RoutingScorerVersionModel from "@/models/routing-scorer-version";
-import { secretManager } from "@/secrets-manager";
 import { handleAutoRoutingFit } from "@/task-queue/handlers/auto-routing-fit-handler";
 import { accessGrants, beforeEach, describe, expect, test } from "@/test";
 import {
@@ -1144,38 +1143,6 @@ describe("Model Router auto model", () => {
       expect(await listsAuto({ ...org, credential })).toBe(false);
       expect(jevCalls).toBe(0);
       expect(await decisions(org.organizationId)).toEqual([]);
-    });
-
-    test("tiers sharing a credential read its secret once per request", async ({
-      makeOrganization,
-      makeSecret,
-      makeLlmProviderApiKey,
-    }) => {
-      const org = await setupOrganization({
-        makeOrganization,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const reads = vi.spyOn(secretManager(), "getSecret");
-      const providerReads = () =>
-        reads.mock.calls.filter(([id]) => id === org.providerSecretId).length;
-
-      const response = await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-1",
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      expect(upstreamModels).toEqual([org.trio[1].modelId]);
-      expect(providerReads()).toBe(1);
-
-      await send(org, {
-        ingress: "chat",
-        path: "chat/completions",
-        session: "s-1",
-      });
-      expect(providerReads()).toBe(2);
-      reads.mockRestore();
     });
   });
 

@@ -777,11 +777,11 @@ describe("ArchestraPromptInput", () => {
       expect(tooltip).toHaveTextContent("Enable in settings");
       expect(screen.getByRole("link")).toHaveAttribute(
         "href",
-        "/settings/agents",
+        "/settings/files",
       );
       expect(screen.getByRole("link")).toHaveAttribute(
         "aria-label",
-        "Enable file uploads in Chat settings",
+        "Enable file uploads in File settings",
       );
     });
 

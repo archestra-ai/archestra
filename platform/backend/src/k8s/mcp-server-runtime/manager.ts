@@ -2,25 +2,12 @@ import {
   type McpDeploymentState,
   PLAYWRIGHT_MCP_CATALOG_ID,
 } from "@archestra/shared";
-import type * as k8s from "@kubernetes/client-node";
-import { Watch } from "@kubernetes/client-node";
-import config from "@/config";
-import { getK8sCapabilitiesFromApi } from "@/k8s/capabilities";
-import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
+import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
-  checkNamespaceDeployAccess,
-  createK8sClients,
-  isK8sNotFoundError,
-  isKubeconfigFilePending,
-  loadKubeConfig,
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  MCP_HIBERNATED_ANNOTATION,
-  // SPDX-SnippetEnd
-  namespaceAccessMessage,
-  sanitizeLabelValue,
-} from "@/k8s/shared";
+  type AgentRuntimeEgressBundle,
+  holdSshKeys,
+  hostPlaceholder,
+} from "@/k8s/agent-runtime/egress-sidecar";
 import logger from "@/logging";
 import {
   type ClusterLeaseGuard,
@@ -30,6 +17,7 @@ import {
   McpDeploymentLeaseModel,
   McpHttpSessionModel,
   McpServerModel,
+  McpSharedEnvironmentReplicaModel,
   OrganizationModel,
 } from "@/models";
 import PlaywrightRuntimeModel from "@/models/playwright-runtime";
@@ -41,11 +29,7 @@ import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-p
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
-import type {
-  EffectiveNetworkPolicy,
-  K8sNetworkPolicyCapabilities,
-  McpServer,
-} from "@/types";
+import type { EffectiveNetworkPolicy, McpServer } from "@/types";
 // SPDX-SnippetEnd
 import { ApiError } from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
@@ -54,7 +38,6 @@ import {
   MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
   MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
 } from "./deployment-transition";
-import { ensureEgressBaselineNetworkPolicy } from "./egress-baseline";
 import {
   createHardResetStatusMarker,
   HARD_RESET_STATUS_MARKER_PREFIX,
@@ -80,19 +63,15 @@ import {
   withDeadline,
 } from "./hibernation.ee";
 // SPDX-SnippetEnd
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-// oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
-import { McpImagePrepuller } from "./image-prepuller.ee";
-// SPDX-SnippetEnd
-import K8sDeployment, {
-  fetchPlatformPodNodeSelector,
-  fetchPlatformPodTolerations,
-  type RunningMcpImage,
-} from "./k8s-deployment";
-import { constructManagedNetworkPolicyName } from "./network-policy";
-import { resolveRuntimeOwnerReferences } from "./runtime-owner";
+import K8sDeployment, { type McpServerEgress } from "./k8s-deployment";
+import { KubernetesRuntimeBackend } from "./kubernetes-backend";
+import type { PlatformCredentials } from "./platform-credential-guard";
+import type {
+  CatalogItem,
+  McpRuntimeBackend,
+  PlacementRows,
+  WorkloadTermination,
+} from "./runtime-backend";
 import type {
   AvailableTool,
   K8sRuntimeStatus,
@@ -107,20 +86,8 @@ import {
   McpServerWakeError,
   McpServerWakePendingError,
 } from "./wake-errors.ee";
-
 // SPDX-SnippetEnd
-
-type CatalogItem = Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>;
-type EnvironmentRow = Awaited<ReturnType<typeof EnvironmentModel.findById>>;
-type OrganizationRow = Awaited<ReturnType<typeof OrganizationModel.getById>>;
-type NetworkPolicyResolutionCache = {
-  environmentsById: Map<string, EnvironmentRow>;
-  organizationsById: Map<string, OrganizationRow>;
-};
-type DockerRegistrySecretSummary = {
-  name: string;
-  registryServers: string[];
-};
+import type { ExecSession, McpWorkload, RunningMcpImage } from "./workload";
 
 /**
  * What a hard reset actually did, reported back to the administrator who asked
@@ -138,10 +105,7 @@ type McpServerHardResetResult = {
    * every sibling sharing the physical deployment on a multitenant catalog.
    */
   resetServerIds: string[];
-  teardown:
-    | { outcome: "terminated" }
-    | { outcome: "force-killed"; pods: string[] }
-    | { outcome: "unverified"; reason: string };
+  teardown: WorkloadTermination;
   recreated:
     | false
     | { target: "shared-catalog-deployment"; catalogId: string }
@@ -234,33 +198,16 @@ export class McpServerHardResetHeldElsewhereError extends Error {
 }
 
 /**
- * McpServerRuntimeManager manages MCP servers running in Kubernetes.
+ * Manages local MCP servers: which should run, with what secrets, and when
+ * they restart. Where they run is the backend's.
  * @public — exported for testability
  */
 export class McpServerRuntimeManager {
   private credentialRefreshTimer?: NodeJS.Timeout;
   private credentialRefreshInFlight = false;
-  private k8sApi?: k8s.CoreV1Api;
-  private k8sAppsApi?: k8s.AppsV1Api;
-  private k8sAuthApi?: k8s.AuthorizationV1Api;
-  private k8sRbacApi?: k8s.RbacAuthorizationV1Api;
-  private k8sNetworkingApi?: k8s.NetworkingV1Api;
-  private k8sCustomObjectsApi?: k8s.CustomObjectsApi;
-  private k8sAttach?: k8s.Attach;
-  private k8sLog?: k8s.Log;
-  private k8sExec?: k8s.Exec;
-  private namespace: string = "default";
-  private kubeConfig?: k8s.KubeConfig;
-  private mcpServerIdToDeploymentMap: Map<string, K8sDeployment> = new Map();
-  // Per-namespace in-flight ensure of the egress default-deny baseline, so
-  // concurrent deploys share one call; cleared on start() to re-assert on re-init.
-  private egressBaselineByNamespace: Map<string, Promise<void>> = new Map();
+  private readonly backend: McpRuntimeBackend;
+  private mcpServerIdToDeploymentMap: Map<string, McpWorkload> = new Map();
   private status: K8sRuntimeStatus = "not_initialized";
-  // Periodic sweep of Failed/Evicted MCP pods (DiskPressure eviction cascades
-  // can leave hundreds of Failed pod corpses that nothing else cleans up).
-  private failedPodReapTimer?: NodeJS.Timeout;
-  // Periodic removal of MCP server objects whose server row is gone.
-  private orphanedServerSweepTimer?: NodeJS.Timeout;
 
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -272,10 +219,6 @@ export class McpServerRuntimeManager {
   // In-flight guard: a slow sweep (DB reads + K8s patches fan-out) must not
   // overlap the next tick.
   private idleHibernationSweepInFlight?: Promise<void>;
-  // Keeps every node's image cache warm so a hibernated deployment can wake
-  // without the registry. Owns its own timers, gating and failure handling in
-  // ./image-prepuller.ee; nothing here ever awaits it.
-  private imagePrepuller?: McpImagePrepuller;
   // Single-flight wakes keyed by physical deployment (`namespace/name`), so
   // every sibling install and every concurrent caller of a shared deployment
   // awaits ONE wake instead of racing scale-up patches.
@@ -316,20 +259,9 @@ export class McpServerRuntimeManager {
   >();
   // SPDX-SnippetEnd
 
-  // === Deployment-state watch streams ===
-  // Event-driven state refresh: long-lived K8s watch streams on the pods and
-  // deployments this runtime creates (label app=mcp-server) trigger a
-  // debounced refreshAllStates() sweep, so deployment states update when the
-  // cluster changes instead of relying on a fixed-interval poll. Streams are
-  // keyed `${namespace}|${kind}`.
-  private deploymentStateWatchersStarted = false;
-  private deploymentStateWatchersStopped = false;
-  private watchedNamespaces = new Set<string>();
-  private expectedWatchStreams = new Set<string>();
-  private liveWatchStreams = new Set<string>();
-  private watchStreamAborts = new Map<string, AbortController>();
-  private watchStreamRestartTimers = new Map<string, NodeJS.Timeout>();
-  private watchStreamFailureLogged = new Set<string>();
+  // A change reported by the backend triggers a debounced refreshAllStates()
+  // sweep, so states update when the platform changes instead of relying on a
+  // fixed-interval poll.
   private watchRefreshDebounceTimer?: NodeJS.Timeout;
   private stateRefreshListeners = new Set<() => void>();
   private refreshAllStatesInFlight?: Promise<void>;
@@ -348,12 +280,6 @@ export class McpServerRuntimeManager {
   private resolveDeploymentNamesAdopted!: () => void;
   private rejectDeploymentNamesAdopted!: (error: Error) => void;
 
-  // Set when the kubeconfig did not exist yet at construction; settled once
-  // start() has loaded the clients, failed to, or given up.
-  private clientsDeferred = false;
-  private clientsSettled: Promise<void> = Promise.resolve();
-  private settleClients: () => void = () => {};
-
   // Callbacks for initialization events
   onRuntimeStartupSuccess: () => void = () => {};
   onRuntimeStartupError: (error: Error) => void = () => {};
@@ -367,89 +293,78 @@ export class McpServerRuntimeManager {
     // surface as an unhandled rejection.
     this.deploymentNamesAdopted.catch(() => {});
 
-    // A kubeconfig that another process writes once its cluster answers (the
-    // Docker quickstart's embedded KinD cluster) may not exist yet. The runtime
-    // stays enabled, and start() waits for the file.
-    if (isKubeconfigFilePending()) {
-      this.clientsDeferred = true;
-      this.clientsSettled = new Promise((resolve) => {
-        this.settleClients = resolve;
-      });
-      return;
-    }
-    this.loadClients();
+    this.backend = new KubernetesRuntimeBackend({
+      onWorkloadsChanged: () => this.scheduleWatchTriggeredRefresh(),
+      removeFromPlacement: async (mcpServerId, placement) => {
+        await this.removeFromPlacement(mcpServerId, placement);
+      },
+    });
+    if (this.backend.load() === "failed") this.markBackendUnavailable();
   }
 
   /**
-   * Check if the orchestrator K8s runtime is enabled
-   * Returns true if the K8s config loaded successfully (constructor didn't fail)
+   * Whether local MCP servers can run here: the backend's configuration loaded
    * and the runtime hasn't been stopped
    */
   get isEnabled(): boolean {
     return this.status !== "error" && this.status !== "stopped";
   }
 
-  get platformNamespace(): string {
-    return process.env.POD_NAMESPACE || this.namespace;
+  /**
+   * The platform's own service account, Secrets, and volume claims, which MCP
+   * server deployment settings may not reference. Null when the runtime is
+   * off or the platform pod cannot be read.
+   */
+  async getPlatformCredentials(): Promise<PlatformCredentials | null> {
+    return (await this.kubernetes?.getPlatformCredentials()) ?? null;
   }
 
   async validateNamespace(namespaceName: string): Promise<void> {
-    await this.waitForClients();
-    if (!this.k8sAuthApi) {
-      throw new Error("Kubernetes API client not initialized");
+    if (!this.kubernetes) {
+      throw new Error("Namespaces need the Kubernetes runtime");
     }
-    const result = await checkNamespaceDeployAccess(
-      namespaceName,
-      this.k8sAuthApi,
-    );
-    if (!result.ok) {
-      throw new Error(namespaceAccessMessage(namespaceName, result.reason));
-    }
+    await this.kubernetes.validateNamespace(namespaceName);
+  }
+
+  /** Archestra-managed registry secrets the caller may reuse. */
+  async listDockerRegistrySecrets(
+    options?: Parameters<
+      KubernetesRuntimeBackend["listDockerRegistrySecrets"]
+    >[0],
+  ): ReturnType<KubernetesRuntimeBackend["listDockerRegistrySecrets"]> {
+    return this.kubernetes?.listDockerRegistrySecrets(options) ?? [];
   }
 
   /**
    * Initialize the runtime and start all installed MCP servers
    */
   async start(): Promise<void> {
-    if (!this.k8sApi && this.status === "not_initialized") {
-      try {
-        if (
-          isKubeconfigFilePending() &&
-          !(await this.waitForKubeconfigFile())
-        ) {
-          return;
-        }
-        if (!this.loadClients()) return;
-      } finally {
-        this.settleClients();
-      }
+    if (!this.backend.isReady && this.status === "not_initialized") {
+      const outcome = await this.backend.loadWhenAvailable(
+        () => this.status === "stopped",
+      );
+      if (outcome === "failed") this.markBackendUnavailable();
+      if (outcome !== "loaded") return;
     }
-    if (
-      !this.k8sApi ||
-      !this.k8sAppsApi ||
-      !this.k8sNetworkingApi ||
-      !this.k8sCustomObjectsApi
-    ) {
+    if (!this.backend.isReady) {
       throw new Error("Kubernetes API client not initialized");
     }
 
     try {
       this.status = "initializing";
-      this.egressBaselineByNamespace.clear();
-      logger.debug("Initializing Kubernetes MCP Server Runtime...");
-
-      // Verify K8s connectivity
-      await this.verifyK8sConnection();
-
-      // Fetch the platform pod's nodeSelector and tolerations to inherit for MCP server deployments
-      // This allows MCP servers to be scheduled on the same node pool as the platform
-      await fetchPlatformPodNodeSelector(this.k8sApi, this.platformNamespace);
-      await fetchPlatformPodTolerations(this.k8sApi, this.platformNamespace);
+      await this.backend.connect();
 
       this.status = "running";
 
       // Get all installed local MCP servers from database
-      const installedServers = await McpServerModel.findAll();
+      const installedServers = await McpServerModel.findAll(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { includeReplicas: true },
+      );
 
       // Filter for local servers only (remote servers don't need deployments)
       const localServers: McpServer[] = [];
@@ -484,14 +399,8 @@ export class McpServerRuntimeManager {
         throw error;
       }
 
-      const networkPolicyCapabilities = (
-        await getK8sCapabilitiesFromApi(
-          this.k8sCustomObjectsApi,
-          this.networkPolicyProbeSource(),
-        )
-      ).networkPolicy;
       const networkPolicyResolutionCache =
-        await this.buildNetworkPolicyResolutionCache(localCatalogItems);
+        await this.buildPlacementRows(localCatalogItems);
 
       // Start all local servers with bounded parallelism: each startServer
       // fires a burst of K8s API calls, and reconciling every install at
@@ -502,7 +411,6 @@ export class McpServerRuntimeManager {
         K8S_API_FANOUT_CONCURRENCY,
         (mcpServer) =>
           this.startServer(mcpServer, undefined, undefined, {
-            networkPolicyCapabilities,
             networkPolicyResolutionCache,
           }),
       );
@@ -533,54 +441,35 @@ export class McpServerRuntimeManager {
       await this.reconcileEgressPolicies({
         localServers,
         localCatalogItems,
-        capabilities: networkPolicyCapabilities,
         cache: networkPolicyResolutionCache,
       });
 
       logger.debug("MCP Server Runtime initialization complete");
+      // The lite dev stack reads this line to know that e2e specs that need
+      // Kubernetes can run (scripts/dev-lite.sh kubernetes_state).
+      logger.info("MCP Server Runtime is running");
       this.onRuntimeStartupSuccess();
 
-      // Fire-and-forget: backfill team-id labels on existing regcred secrets
-      this.backfillRegcredTeamLabels(installedServers).catch((err) => {
-        logger.warn(
-          { err },
-          "Failed to backfill team-id labels on regcred secrets",
-        );
-      });
-
-      this.cleanupOrphanedDeployments(installedServers).catch((err) => {
-        logger.warn({ err }, "Failed to cleanup orphaned MCP deployments");
-      });
-
-      this.startFailedPodReaper();
-      this.startOrphanedServerSweeper();
+      this.backend.startMaintenance(installedServers);
       this.startCredentialRefresh();
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       this.startIdleHibernationSweeper();
-      this.imagePrepuller = new McpImagePrepuller({
-        coreApi: this.k8sApi,
-        appsApi: this.k8sAppsApi,
-        rbacApi: this.k8sRbacApi,
-        namespace: this.namespace,
-        platformNamespace: this.platformNamespace,
-      });
-      this.imagePrepuller.start();
       // SPDX-SnippetEnd
 
       // Start watch streams only after the reconcile above settles: the mass
       // startServer pass generates a storm of pod/deployment events that
       // would just trigger redundant refresh sweeps mid-startup.
-      this.startDeploymentStateWatchers();
+      this.startWatchingWorkloads();
       this.startHardResetStatusReconciler();
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : "Unknown error";
       logger.error(`Failed to initialize MCP Server Runtime: ${errorMsg}`);
       this.status = "error";
       // Guarantee the adopt gate is always settled. A throw BEFORE the adopt
-      // block (verifyK8sConnection, node-selector/tolerations fetch, findAll,
-      // the per-server catalog lookup) would otherwise leave this promise
+      // block (the backend's connect, findAll, the per-server catalog
+      // lookup) would otherwise leave this promise
       // pending forever, and the rename route awaits it with no timeout —
       // hanging the request for the process lifetime. Safe to call
       // unconditionally: a promise ignores repeated settles, so an
@@ -592,36 +481,6 @@ export class McpServerRuntimeManager {
       this.onRuntimeStartupError(new Error(errorMsg));
       throw error;
     }
-  }
-
-  private async ensureEgressBaseline(
-    namespace: string,
-    capabilities: K8sNetworkPolicyCapabilities,
-  ): Promise<void> {
-    let ensured = this.egressBaselineByNamespace.get(namespace);
-    if (!ensured) {
-      const networkingApi = this.k8sNetworkingApi;
-      const customObjectsApi = this.k8sCustomObjectsApi;
-      if (!networkingApi || !customObjectsApi) return Promise.resolve();
-      const ownerReferences = this.k8sRbacApi
-        ? await resolveRuntimeOwnerReferences(this.k8sRbacApi, namespace).catch(
-            () => undefined,
-          )
-        : undefined;
-      ensured = ensureEgressBaselineNetworkPolicy({
-        networkingApi,
-        customObjectsApi,
-        namespace,
-        capabilities,
-        ownerReferences,
-      }).then((succeeded) => {
-        // Don't cache a failed attempt as done — drop it so the next deploy in
-        // this namespace retries rather than leaving pods without the baseline.
-        if (!succeeded) this.egressBaselineByNamespace.delete(namespace);
-      });
-      this.egressBaselineByNamespace.set(namespace, ensured);
-    }
-    return ensured;
   }
 
   /**
@@ -636,31 +495,8 @@ export class McpServerRuntimeManager {
   private async reconcileEgressPolicies(params: {
     localServers: McpServer[];
     localCatalogItems: CatalogItem[];
-    capabilities: K8sNetworkPolicyCapabilities;
-    cache: NetworkPolicyResolutionCache;
+    cache: PlacementRows;
   }): Promise<void> {
-    const {
-      k8sApi,
-      k8sAppsApi,
-      k8sRbacApi,
-      k8sNetworkingApi,
-      k8sCustomObjectsApi,
-      k8sAttach,
-      k8sLog,
-      k8sExec,
-    } = this;
-    if (
-      !k8sApi ||
-      !k8sAppsApi ||
-      !k8sNetworkingApi ||
-      !k8sCustomObjectsApi ||
-      !k8sAttach ||
-      !k8sLog ||
-      !k8sExec
-    ) {
-      return;
-    }
-
     logger.debug(
       `Reconciling egress policies for ${params.localServers.length} MCP server(s)`,
     );
@@ -669,45 +505,32 @@ export class McpServerRuntimeManager {
       const mcpServer = params.localServers[i];
       const catalogItem = params.localCatalogItems[i];
       try {
-        const namespace = await this.resolveNamespaceForCatalog(
-          catalogItem,
-          params.cache,
-        );
-        const k8sDeployment = new K8sDeployment({
+        const workload = await this.backend.createWorkload({
           mcpServer,
-          k8sApi,
-          k8sAppsApi,
-          k8sRbacApi,
-          k8sNetworkingApi,
-          k8sCustomObjectsApi,
-          k8sAttach,
-          k8sLog,
-          k8sExec,
-          namespace,
           catalogItem,
+          placement: await this.backend.resolvePlacement(
+            catalogItem,
+            params.cache,
+          ),
+          known: params.cache,
           effectiveNetworkPolicy: null,
-          networkPolicyCapabilities: params.capabilities,
         });
         await McpDeploymentLeaseModel.withLeaseWhenAvailable(
           {
             scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-            key: McpServerRuntimeManager.physicalDeploymentKey(k8sDeployment),
+            key: this.backend.physicalKey(workload),
             timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
           },
           async (lease) => {
             await lease.assertOwned();
-            k8sDeployment.setEffectiveNetworkPolicy(
+            workload.setEffectiveNetworkPolicy(
               await this.resolveNetworkPolicyForDeployment({
                 mcpServer,
                 catalogItem,
               }),
             );
             await lease.assertOwned();
-            await this.ensureEgressBaseline(namespace, params.capabilities);
-            await lease.assertOwned();
-            await lease.runFencedMutation(() =>
-              k8sDeployment.applyK8sNetworkPolicy(),
-            );
+            await this.backend.applyNetworkPolicy(workload, lease);
           },
         );
       } catch (err) {
@@ -719,36 +542,13 @@ export class McpServerRuntimeManager {
     }
   }
 
-  private async resolveNamespaceForCatalog(
-    catalogItem:
-      | Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
-      | null
-      | undefined,
-    cache?: NetworkPolicyResolutionCache,
-  ): Promise<string> {
-    if (!catalogItem) return this.namespace;
-    if (!catalogItem.environmentId) {
-      // Default-environment catalog (environment_id = NULL): its namespace
-      // lives on the organization row, not in `environments`.
-      const organization = catalogItem.organizationId
-        ? (cache?.organizationsById.get(catalogItem.organizationId) ??
-          (await OrganizationModel.getById(catalogItem.organizationId)))
-        : await OrganizationModel.getFirst();
-      return organization?.defaultEnvironmentNamespace ?? this.namespace;
-    }
-    const env =
-      cache?.environmentsById.get(catalogItem.environmentId) ??
-      (await EnvironmentModel.findById(catalogItem.environmentId));
-    return env?.namespace ?? this.namespace;
-  }
-
   private async resolveNetworkPolicyForDeployment(params: {
     mcpServer: McpServer;
     catalogItem:
       | Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
       | null
       | undefined;
-    cache?: NetworkPolicyResolutionCache;
+    cache?: PlacementRows;
   }): Promise<EffectiveNetworkPolicy> {
     const environment =
       params.catalogItem?.environmentId && params.cache
@@ -775,9 +575,9 @@ export class McpServerRuntimeManager {
     });
   }
 
-  private async buildNetworkPolicyResolutionCache(
+  private async buildPlacementRows(
     catalogItems: CatalogItem[],
-  ): Promise<NetworkPolicyResolutionCache> {
+  ): Promise<PlacementRows> {
     const environmentIds = uniqueStrings(
       catalogItems
         .map((catalogItem) => catalogItem?.environmentId)
@@ -786,7 +586,7 @@ export class McpServerRuntimeManager {
     const environments = await Promise.all(
       environmentIds.map((id) => EnvironmentModel.findById(id)),
     );
-    const environmentsById = new Map<string, EnvironmentRow>();
+    const environmentsById: PlacementRows["environmentsById"] = new Map();
     for (const environment of environments) {
       if (environment) environmentsById.set(environment.id, environment);
     }
@@ -802,7 +602,7 @@ export class McpServerRuntimeManager {
     const organizations = await Promise.all(
       organizationIds.map((id) => OrganizationModel.getById(id)),
     );
-    const organizationsById = new Map<string, OrganizationRow>();
+    const organizationsById: PlacementRows["organizationsById"] = new Map();
     for (const organization of organizations) {
       if (!organization) continue;
       organizationsById.set(organization.id, organization);
@@ -815,28 +615,6 @@ export class McpServerRuntimeManager {
   }
 
   /**
-   * Verify that we can connect to Kubernetes
-   */
-  private async verifyK8sConnection(): Promise<void> {
-    if (!this.k8sApi) {
-      throw new Error("Kubernetes API client not initialized");
-    }
-
-    try {
-      logger.debug(`Verifying K8s connection to namespace: ${this.namespace}`);
-
-      // Try to list pods in the namespace to verify K8s API connectivity
-      await this.k8sApi.listNamespacedPod({ namespace: this.namespace });
-
-      logger.info("K8s connection verified successfully");
-    } catch (error: unknown) {
-      const errorMsg = error instanceof Error ? error.message : "Unknown error";
-      logger.error(`Failed to connect to Kubernetes: ${errorMsg}`);
-      throw new Error(errorMsg);
-    }
-  }
-
-  /**
    * Start a single MCP server deployment
    */
   async startServer(
@@ -844,8 +622,7 @@ export class McpServerRuntimeManager {
     userConfigValues?: Record<string, string>,
     environmentValues?: Record<string, string>,
     options?: {
-      networkPolicyCapabilities?: K8sNetworkPolicyCapabilities;
-      networkPolicyResolutionCache?: NetworkPolicyResolutionCache;
+      networkPolicyResolutionCache?: PlacementRows;
       /** Pull the current image on this rollout (refresh-image flow). */
       freshImagePull?: boolean;
       /** Existing transition owner for restart/reset/reinstall call chains. */
@@ -854,19 +631,14 @@ export class McpServerRuntimeManager {
       resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
     },
   ): Promise<void> {
-    await this.waitForClients();
+    await this.backend.waitUntilReady();
     if (
       mcpServer.catalogId === PLAYWRIGHT_MCP_CATALOG_ID &&
       !(await PlaywrightRuntimeModel.isEnabled())
     ) {
       throw new Error("The built-in browser MCP is disabled");
     }
-    if (
-      !this.k8sApi ||
-      !this.k8sAppsApi ||
-      !this.k8sNetworkingApi ||
-      !this.k8sCustomObjectsApi
-    ) {
+    if (!this.backend.isReady) {
       throw new Error("Kubernetes API client not initialized");
     }
 
@@ -880,10 +652,6 @@ export class McpServerRuntimeManager {
         catalogItem = await InternalMcpCatalogModel.findById(
           mcpServer.catalogId,
         );
-      }
-
-      if (!this.k8sAttach || !this.k8sLog || !this.k8sExec) {
-        throw new Error("Kubernetes clients not initialized");
       }
 
       // If environmentValues not provided but server has a secretId,
@@ -972,6 +740,7 @@ export class McpServerRuntimeManager {
         catalogItem?.localConfig?.environment ?? []
       ).filter((entry) => entry.credentialId);
       let credentialExpiresAt: number | null = null;
+      let egress: McpServerEgress | null = null;
       if (credentialBindings.length) {
         // Bound values come only from the selected credential owner, including
         // when an optional connection is missing. Discard inline/stale values.
@@ -994,7 +763,18 @@ export class McpServerRuntimeManager {
             installationScope: mcpServer.scope,
             environment: credentialBindings,
           }));
-        const credentials = resolvedCredentials.values;
+        const { credentials, egressBundle } = holdCredentialsInSidecar(
+          // One pod serves every install of a multitenant catalog.
+          catalogItem?.multitenant && mcpServer.catalogId
+            ? mcpServer.catalogId
+            : mcpServer.id,
+          resolvedCredentials,
+        );
+        if (egressBundle)
+          egress = {
+            image: resolveAgentRunEgress().image,
+            bundle: egressBundle,
+          };
         credentialExpiresAt = resolvedCredentials.expiresAt;
         secretData = { ...secretData, ...credentials };
         effectiveEnvironmentValues = {
@@ -1003,61 +783,40 @@ export class McpServerRuntimeManager {
         };
       }
 
-      const deploymentNamespace = await this.resolveNamespaceForCatalog(
-        catalogItem,
-        options?.networkPolicyResolutionCache,
-      );
-      // A server can land in a namespace (new environment) the state
-      // watchers aren't covering yet.
-      this.ensureWatchedNamespace(deploymentNamespace);
-      const networkPolicyCapabilities =
-        options?.networkPolicyCapabilities ??
-        (
-          await getK8sCapabilitiesFromApi(
-            this.k8sCustomObjectsApi,
-            this.networkPolicyProbeSource(),
-          )
-        ).networkPolicy;
-
-      const k8sDeployment = new K8sDeployment({
+      const workload = await this.backend.createWorkload({
         mcpServer,
-        k8sApi: this.k8sApi,
-        k8sAppsApi: this.k8sAppsApi,
-        k8sRbacApi: this.k8sRbacApi,
-        k8sNetworkingApi: this.k8sNetworkingApi,
-        k8sCustomObjectsApi: this.k8sCustomObjectsApi,
-        k8sAttach: this.k8sAttach,
-        k8sLog: this.k8sLog,
-        namespace: deploymentNamespace,
         catalogItem,
+        placement: await this.backend.resolvePlacement(
+          catalogItem,
+          options?.networkPolicyResolutionCache,
+        ),
+        known: options?.networkPolicyResolutionCache,
         userConfigValues,
         environmentValues: effectiveEnvironmentValues,
         credentialExpiresAt,
+        egress,
         effectiveNetworkPolicy: null,
-        networkPolicyCapabilities,
-        k8sExec: this.k8sExec,
       });
+      this.backend.watch(workload);
 
       if (options?.freshImagePull) {
-        k8sDeployment.requestFreshImagePull();
+        workload.requestFreshImagePull();
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-        // The rollout this arms pulls fresh only on the node the pod lands
-        // on; every other node's pre-pull cache still holds the old digest,
-        // and a later reschedule under `IfNotPresent` would happily run it.
-        this.imagePrepuller?.noteImageRefreshed(
+        this.kubernetes?.noteImageRefreshed(
           catalogItem?.localConfig?.dockerImage,
         );
         // SPDX-SnippetEnd
       }
 
       // Register the deployment BEFORE starting it
-      this.mcpServerIdToDeploymentMap.set(id, k8sDeployment);
+      this.mcpServerIdToDeploymentMap.set(id, workload);
       logger.debug(`Registered MCP server deployment ${id} in map`);
 
       const imagePullSecrets = catalogItem?.localConfig?.imagePullSecrets;
-      const regcredSecretData: Record<string, string> = {};
+      // Registry passwords live on the catalog secret, not the install.
+      const registryPasswords: Record<string, string> = {};
       if (catalogItem?.localConfigSecretId && imagePullSecrets?.length) {
         const catalogSecret = await secretManager().getSecret(
           catalogItem.localConfigSecretId,
@@ -1065,7 +824,7 @@ export class McpServerRuntimeManager {
         if (catalogSecret?.secret && typeof catalogSecret.secret === "object") {
           for (const [key, value] of Object.entries(catalogSecret.secret)) {
             if (key.startsWith("__regcred_password:")) {
-              regcredSecretData[key] = String(value);
+              registryPasswords[key] = String(value);
             }
           }
         }
@@ -1085,50 +844,19 @@ export class McpServerRuntimeManager {
         // Resolve after lease acquisition. A policy fetched while waiting can
         // be older than a concurrent settings change and must never overwrite
         // that newer restrictive policy once this holder finally runs.
-        k8sDeployment.setEffectiveNetworkPolicy(
+        workload.setEffectiveNetworkPolicy(
           await this.resolveNetworkPolicyForDeployment({
             mcpServer,
             catalogItem,
           }),
         );
         await lease.assertOwned();
-        // Declarative prerequisites can span several API calls. Keep them out
-        // of the DB row-lock transaction; ownership is rechecked between each
-        // convergent phase, while destructive/final writes fence themselves.
-        await this.ensureEgressBaseline(
-          deploymentNamespace,
-          networkPolicyCapabilities,
-        );
-        await lease.assertOwned();
-
-        if (secretData && Object.keys(secretData).length > 0) {
-          await k8sDeployment.createK8sSecret(secretData);
-          logger.info(
-            { mcpServerId: id, secretId: mcpServer.secretId },
-            "Created K8s Secret from secret manager",
-          );
-          await lease.assertOwned();
-        }
-
-        // Regcred passwords live on the catalog secret, not the install.
-        const generatedRegcredNames =
-          await k8sDeployment.createDockerRegistrySecrets(
-            regcredSecretData,
-            imagePullSecrets,
-          );
-        await lease.assertOwned();
-        const resolvedImagePullSecretNames =
-          K8sDeployment.collectImagePullSecretNames(
-            imagePullSecrets,
-            generatedRegcredNames,
-          );
-        await k8sDeployment.startOrCreateDeployment(
-          resolvedImagePullSecretNames,
-          {
-            assertOwned: lease.assertOwned,
-            runFencedMutation: lease.runFencedMutation,
-          },
-        );
+        await this.backend.startWorkload(workload, {
+          secretData,
+          registryPasswords,
+          catalogItem,
+          lease,
+        });
         await lease.assertOwned();
       };
       if (options?.transitionLease) {
@@ -1137,7 +865,7 @@ export class McpServerRuntimeManager {
         await McpDeploymentLeaseModel.withLeaseWhenAvailable(
           {
             scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-            key: McpServerRuntimeManager.physicalDeploymentKey(k8sDeployment),
+            key: this.backend.physicalKey(workload),
             timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
           },
           start,
@@ -1161,7 +889,7 @@ export class McpServerRuntimeManager {
 
       // An install, a restart, or a refresh-image rollout can change which
       // images the fleet runs. Debounced and never awaited.
-      this.imagePrepuller?.requestReconcile();
+      this.kubernetes?.noteImagesChanged();
       // SPDX-SnippetEnd
     } catch (error) {
       logger.error(
@@ -1185,17 +913,16 @@ export class McpServerRuntimeManager {
     options?: { strictCleanup?: boolean; requirePlaywrightDisabled?: boolean },
   ): Promise<void> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
+    const workload = await this.getOrLoadDeployment(mcpServerId);
 
-    if (!k8sDeployment) {
+    if (!workload) {
       if (options?.strictCleanup)
         throw new Error(
           "Cannot verify browser runtime teardown: Kubernetes deployment is unavailable",
         );
       return;
     }
-    const physicalKey =
-      McpServerRuntimeManager.physicalDeploymentKey(k8sDeployment);
+    const physicalKey = this.backend.physicalKey(workload);
 
     await McpDeploymentLeaseModel.withLeaseWhenAvailable(
       {
@@ -1222,17 +949,10 @@ export class McpServerRuntimeManager {
           );
 
         if (!sharedWithOthers) {
-          await lease.runFencedMutation(() =>
-            k8sDeployment.stopDeployment({ uidPrecondition: true }),
-          );
-          await lease.runFencedMutation(() => k8sDeployment.deleteK8sService());
-          await lease.runFencedMutation(() => k8sDeployment.deleteK8sSecret());
-          await lease.runFencedMutation(() =>
-            k8sDeployment.deleteDockerRegistrySecrets(),
-          );
-          await lease.runFencedMutation(() =>
-            k8sDeployment.deleteK8sNetworkPolicy(),
-          );
+          await workload.removeDeployment({
+            runFencedMutation: lease.runFencedMutation,
+            uidPrecondition: true,
+          });
         } else {
           logger.info(
             { mcpServerId },
@@ -1278,7 +998,7 @@ export class McpServerRuntimeManager {
   async getOrLoadDeployment(
     mcpServerId: string,
     opts?: { namespaceOverride?: string },
-  ): Promise<K8sDeployment | undefined> {
+  ): Promise<McpWorkload | undefined> {
     // An explicit namespace override (relocation teardown) bypasses the cache: a
     // cached entry can hold a stale namespace, the one value we must not trust
     // here. Build fresh, pinned to the given namespace; don't touch the cache.
@@ -1292,17 +1012,9 @@ export class McpServerRuntimeManager {
     }
 
     // Not in memory - try to load from database
-    if (
-      !this.k8sApi ||
-      !this.k8sAppsApi ||
-      !this.k8sNetworkingApi ||
-      !this.k8sCustomObjectsApi ||
-      !this.k8sAttach ||
-      !this.k8sLog ||
-      !this.k8sExec
-    ) {
+    if (!this.backend.isReady) {
       logger.warn(
-        `Cannot load deployment for ${mcpServerId}: K8s clients not initialized`,
+        `Cannot load deployment for ${mcpServerId}: the runtime is not ready`,
       );
       return undefined;
     }
@@ -1330,54 +1042,39 @@ export class McpServerRuntimeManager {
         return undefined;
       }
 
-      // Create the K8sDeployment object and register it
-      // Note: We don't call startOrCreateDeployment() because the deployment
-      // should already exist in K8s (created by another replica)
-      const k8sDeployment = new K8sDeployment({
+      // Create the handle and register it. Nothing is started: the workload
+      // should already exist (created by another replica).
+      const workload = await this.backend.createWorkload({
         mcpServer,
-        k8sApi: this.k8sApi,
-        k8sAppsApi: this.k8sAppsApi,
-        k8sRbacApi: this.k8sRbacApi,
-        k8sNetworkingApi: this.k8sNetworkingApi,
-        k8sCustomObjectsApi: this.k8sCustomObjectsApi,
-        k8sAttach: this.k8sAttach,
-        k8sLog: this.k8sLog,
-        namespace:
-          namespaceOverride ??
-          (await this.resolveNamespaceForCatalog(catalogItem)),
         catalogItem,
+        placement:
+          namespaceOverride ??
+          (await this.backend.resolvePlacement(catalogItem)),
         effectiveNetworkPolicy: await this.resolveNetworkPolicyForDeployment({
           mcpServer,
           catalogItem,
         }),
-        networkPolicyCapabilities: (
-          await getK8sCapabilitiesFromApi(
-            this.k8sCustomObjectsApi,
-            this.networkPolicyProbeSource(),
-          )
-        ).networkPolicy,
-        k8sExec: this.k8sExec,
       });
 
       // Teardown path (explicit namespace): skip endpoint resolution and the
       // cache so a torn-down deployment never overwrites a live cache entry.
       if (namespaceOverride) {
-        return k8sDeployment;
+        return workload;
       }
 
       // Resolve HTTP endpoint URL (for streamable-http servers started by another replica)
-      await k8sDeployment.resolveHttpEndpoint();
+      await workload.resolveHttpEndpoint();
 
-      this.mcpServerIdToDeploymentMap.set(mcpServerId, k8sDeployment);
+      this.mcpServerIdToDeploymentMap.set(mcpServerId, workload);
       // A lazy load is how a deployment enters THIS process (the worker never
       // runs startServer), so its namespace joins the watch set here or not at
       // all — set-guarded, and a no-op until the watchers are started.
-      this.ensureWatchedNamespace(k8sDeployment.k8sNamespace);
+      this.backend.watch(workload);
       logger.info(
         `Lazy-loaded MCP server deployment ${mcpServerId} into memory`,
       );
 
-      return k8sDeployment;
+      return workload;
     } catch (error) {
       logger.error(
         { err: error, mcpServerId },
@@ -1400,25 +1097,18 @@ export class McpServerRuntimeManager {
    * @public — invoked from the internal-mcp-catalog PUT route
    */
   async tearDownOldNamespaceDeployments(
-    catalogSnapshot:
-      | Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
-      | null
-      | undefined,
+    catalogSnapshot: CatalogItem | undefined,
   ): Promise<void> {
     if (!this.isEnabled || !catalogSnapshot) {
       return;
     }
-    const namespace = await this.resolveNamespaceForCatalog(catalogSnapshot);
+    const placement = await this.backend.resolvePlacement(catalogSnapshot);
     const installs = await McpServerModel.findByCatalogId(catalogSnapshot.id);
     await Promise.all(
       installs.map(async (mcpServer) => {
-        const deployment = await this.getOrLoadDeployment(mcpServer.id, {
-          namespaceOverride: namespace,
-        });
-        if (!deployment) {
-          return;
-        }
-        await this.removeDeploymentWithTransitionLease(deployment);
+        const removed = await this.removeFromPlacement(mcpServer.id, placement);
+        // A cached entry is the only handle left on the old workload.
+        if (!removed) return;
         // Drop any cached entry so the recreate path rebuilds against the new
         // namespace instead of returning this torn-down, old-namespace object.
         this.mcpServerIdToDeploymentMap.delete(mcpServer.id);
@@ -1454,7 +1144,7 @@ export class McpServerRuntimeManager {
       // keep a reinstalled successor's sibling group looking active.
       mcpActiveUseTracker.remove(mcpServerId);
       // The uninstalled server may have been the last user of its image.
-      this.imagePrepuller?.requestReconcile();
+      this.kubernetes?.noteImagesChanged();
       // SPDX-SnippetEnd
     }
   }
@@ -1490,6 +1180,48 @@ export class McpServerRuntimeManager {
       resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
     },
   ): Promise<void> {
+    await this.reinstallOneSharedDeployment(catalogId, options);
+    // The server's environment variants run the same configuration in the
+    // environments it is shared with: a catalog-level rollout covers them. A
+    // hard reset (which passes its lease) rebuilds only the deployment it holds.
+    if (options?.transitionLease) return;
+    const variants =
+      await McpSharedEnvironmentReplicaModel.findVariants(catalogId);
+    for (const variant of variants) {
+      if ((await McpServerModel.findByCatalogId(variant.id)).length === 0)
+        continue;
+      try {
+        await this.reinstallOneSharedDeployment(variant.id, {
+          freshImagePull: options?.freshImagePull,
+          awaitDeletion: options?.awaitDeletion,
+          awaitReady: options?.awaitReady,
+        });
+      } catch (error) {
+        logger.error(
+          { err: error, catalogId, variantCatalogId: variant.id },
+          "Failed to reinstall an environment variant of a shared deployment",
+        );
+      }
+    }
+  }
+
+  private async reinstallOneSharedDeployment(
+    catalogId: string,
+    options?: {
+      freshImagePull?: boolean;
+      awaitDeletion?: boolean;
+      /**
+       * Wait for the recreated deployment to actually serve before returning.
+       * On by default. A caller that confirms readiness itself turns it off, so
+       * one rebuild is never budgeted for two consecutive ready-waits.
+       */
+      awaitReady?: boolean;
+      /** Existing transition owner, used only by the hard-reset rebuild. */
+      transitionLease?: ClusterLeaseGuard;
+      /** Reuse the successful renewal preflight after tearing down the old process. */
+      resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
+    },
+  ): Promise<void> {
     logger.info(`Reinstalling shared deployment for catalog: ${catalogId}`);
 
     const installs = await McpServerModel.findByCatalogId(catalogId);
@@ -1504,8 +1236,8 @@ export class McpServerRuntimeManager {
     // Pick any install as the representative — they all alias the same
     // shared Deployment.
     const representative = installs[0];
-    const k8sDeployment = await this.getOrLoadDeployment(representative.id);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(representative.id);
+    if (!workload) {
       throw new Error(
         `Shared catalog ${catalogId} has no Kubernetes deployment to reinstall`,
       );
@@ -1529,7 +1261,7 @@ export class McpServerRuntimeManager {
       // Unconditional teardown — explicitly bypasses the per-install sibling
       // guard. Declarative Service/Secret/policy objects remain and are
       // reconciled by startServer; only the Deployment needs replacement.
-      await k8sDeployment.stopDeployment({
+      await workload.stopDeployment({
         uidPrecondition: true,
         awaitDeletion: options?.awaitDeletion,
         assertOwned: () => lease.assertOwned(),
@@ -1581,7 +1313,7 @@ export class McpServerRuntimeManager {
     await McpDeploymentLeaseModel.withLeaseWhenAvailable(
       {
         scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-        key: McpServerRuntimeManager.physicalDeploymentKey(k8sDeployment),
+        key: this.backend.physicalKey(workload),
         timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
       },
       reinstall,
@@ -1596,7 +1328,9 @@ export class McpServerRuntimeManager {
     mcpServerId: string,
     run: () => Promise<T>,
   ): Promise<T> {
-    const deployment = await this.getOrLoadDeployment(mcpServerId);
+    const deployment = this.kubernetesDeployment(
+      await this.getOrLoadDeployment(mcpServerId),
+    );
     if (
       !deployment?.hasCredentialBindings ||
       !(await deployment.usesRenewableCredentials())
@@ -1623,6 +1357,35 @@ export class McpServerRuntimeManager {
    * Restart a single MCP server deployment
    */
   async restartServer(
+    mcpServerId: string,
+    options?: { freshImagePull?: boolean },
+  ): Promise<void> {
+    await this.restartOneServer(mcpServerId, options);
+    // An install's environment replicas run its configuration and credentials
+    // in the environments its server is shared with, so they restart with it.
+    // A replica that fails to come back is recorded on the replica; the
+    // install itself restarted.
+    const replicas =
+      await McpSharedEnvironmentReplicaModel.findReplicasOf(mcpServerId);
+    for (const replica of replicas) {
+      try {
+        await this.restartOneServer(replica.id, options);
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "success",
+          error: null,
+        });
+      } catch (error) {
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  private async restartOneServer(
     mcpServerId: string,
     options?: { freshImagePull?: boolean },
   ): Promise<void> {
@@ -1665,8 +1428,8 @@ export class McpServerRuntimeManager {
         return;
       }
 
-      const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-      if (!k8sDeployment) {
+      const workload = await this.getOrLoadDeployment(mcpServerId);
+      if (!workload) {
         throw new Error(
           `MCP server ${mcpServerId} has no Kubernetes deployment to restart`,
         );
@@ -1674,7 +1437,7 @@ export class McpServerRuntimeManager {
       await McpDeploymentLeaseModel.withLeaseWhenAvailable(
         {
           scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-          key: McpServerRuntimeManager.physicalDeploymentKey(k8sDeployment),
+          key: this.backend.physicalKey(workload),
           timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
         },
         async (lease) => {
@@ -1686,7 +1449,7 @@ export class McpServerRuntimeManager {
           await this.notifyHibernationListeners([mcpServerId]);
           // SPDX-SnippetEnd
           await lease.runFencedMutation(() =>
-            k8sDeployment.stopDeployment({ uidPrecondition: true }),
+            workload.stopDeployment({ uidPrecondition: true }),
           );
           this.mcpServerIdToDeploymentMap.delete(mcpServerId);
 
@@ -1780,8 +1543,7 @@ export class McpServerRuntimeManager {
       );
     }
 
-    const physicalKey =
-      McpServerRuntimeManager.physicalDeploymentKey(deployment);
+    const physicalKey = this.backend.physicalKey(deployment);
     let inFlight = this.hardResetInFlightByPhysicalKey.get(physicalKey);
     const reportsOutcome = !inFlight;
     if (!inFlight) {
@@ -1866,12 +1628,12 @@ export class McpServerRuntimeManager {
                 // transition lease excludes restart/wake/reinstall writers.
                 // Reconciliation can then require a different UID before it
                 // calls an interrupted reset successful.
-                const originalDeployment =
-                  await deployment.readLiveDeployment();
+                const originalInstance =
+                  await this.backend.readInstance(deployment);
                 const statusMarker = createHardResetStatusMarker({
                   physicalDeployment: physicalKey,
-                  originalDeploymentUid: originalDeployment
-                    ? originalDeployment.metadata?.uid
+                  originalDeploymentUid: originalInstance
+                    ? originalInstance.id
                     : null,
                 });
                 currentStatusMarker = statusMarker;
@@ -2046,11 +1808,18 @@ export class McpServerRuntimeManager {
       );
     }
 
+    const loadedWorkload = this.mcpServerIdToDeploymentMap.get(mcpServerId);
+    if (!this.kubernetes) {
+      // Only Kubernetes puts servers to sleep.
+      if (loadedWorkload) this.assertNotHardResetting(loadedWorkload);
+      return;
+    }
+
     // During a rolling config change, another replica may still be sweeping.
     // Unknown is therefore conservative: the sync accessor starts hydration,
     // and only a known-false org toggle plus local-off config (kill switch
     // set, or no enterprise licence) restores the zero-cost cache fast path.
-    const loaded = this.mcpServerIdToDeploymentMap.get(mcpServerId);
+    const loaded = this.kubernetesDeployment(loadedWorkload);
     let hibernationMayExist =
       isIdleHibernationLicensedAndOffered() ||
       Boolean(
@@ -2064,7 +1833,7 @@ export class McpServerRuntimeManager {
       // A wake already in flight for this physical deployment: join it even
       // though beginWake has moved the cached state past "hibernated".
       const inFlight = this.wakeInFlightByPhysicalKey.get(
-        McpServerRuntimeManager.physicalDeploymentKey(loaded),
+        this.backend.physicalKey(loaded),
       );
       if (inFlight) return inFlight;
       const cachedState = loaded.statusSummary.state;
@@ -2096,7 +1865,9 @@ export class McpServerRuntimeManager {
     // Cached "hibernated"/"waking"/"not_created", or state unknown (deployment
     // not loaded — e.g. hibernated by another replica): resolve the deployment
     // and share one wake per physical deployment.
-    const deployment = loaded ?? (await this.getOrLoadDeployment(mcpServerId));
+    const deployment =
+      loaded ??
+      this.kubernetesDeployment(await this.getOrLoadDeployment(mcpServerId));
     if (!deployment) return; // remote/unknown server, or runtime can't load it
     hibernationMayExist ||=
       deployment.hasCredentialBindings &&
@@ -2107,7 +1878,7 @@ export class McpServerRuntimeManager {
     // ever having passed the check at the top.
     this.assertNotHardResetting(deployment);
 
-    const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+    const key = this.backend.physicalKey(deployment);
     // Explicit demand means this deployment is ours to wake again. If another
     // controller still owns replicas, repeated external resumes will prove it
     // again after the next sleep; stale process-local suppression must not
@@ -2212,7 +1983,9 @@ export class McpServerRuntimeManager {
     operation: () => Promise<T>,
   ): Promise<{ ran: false } | { ran: true; value: T }> {
     if (!this.isEnabled) return { ran: true, value: await operation() };
-    const deployment = await this.getOrLoadDeployment(mcpServerId);
+    const deployment = this.kubernetesDeployment(
+      await this.getOrLoadDeployment(mcpServerId),
+    );
     if (!deployment) return { ran: true, value: await operation() };
 
     const hibernationMayExist =
@@ -2224,7 +1997,7 @@ export class McpServerRuntimeManager {
       return { ran: true, value: await operation() };
     }
 
-    const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+    const key = this.backend.physicalKey(deployment);
     try {
       return await McpDeploymentLeaseModel.withLease(
         { scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE, key },
@@ -2330,11 +2103,11 @@ export class McpServerRuntimeManager {
    */
   async usesStreamableHttp(mcpServerId: string): Promise<boolean> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       return false;
     }
-    return await k8sDeployment.usesStreamableHttp();
+    return await workload.usesStreamableHttp();
   }
 
   /**
@@ -2342,11 +2115,11 @@ export class McpServerRuntimeManager {
    */
   async getHttpEndpointUrl(mcpServerId: string): Promise<string | undefined> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       return undefined;
     }
-    return k8sDeployment.getHttpEndpointUrl();
+    return workload.getHttpEndpointUrl();
   }
 
   /**
@@ -2356,11 +2129,11 @@ export class McpServerRuntimeManager {
   async getRunningPodHttpEndpoint(
     mcpServerId: string,
   ): Promise<{ endpointUrl: string; podName: string } | undefined> {
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       return undefined;
     }
-    return k8sDeployment.getRunningPodHttpEndpoint();
+    return this.kubernetesDeployment(workload)?.getRunningPodHttpEndpoint();
   }
 
   /**
@@ -2371,20 +2144,23 @@ export class McpServerRuntimeManager {
     lines: number = 100,
   ): Promise<McpServerContainerLogs> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       throw new Error(`MCP server not found`);
     }
 
-    const containerName = k8sDeployment.containerName;
+    const containerName = workload.containerName;
     return {
-      logs: await k8sDeployment.getRecentLogs(lines),
+      logs: await workload.getRecentLogs(lines),
       containerName,
-      // Construct the kubectl command for the user to manually get the logs if they'd like.
-      // Use the catalog-stable deployment name as a label so multi-tenant aliasing works
-      // (per-row mcp-server-id label only matches the first caller's pod).
-      command: `kubectl logs -n ${k8sDeployment.k8sNamespace} deployment/${k8sDeployment.k8sDeploymentName} --tail=${lines}`,
-      namespace: k8sDeployment.k8sNamespace,
+      // The command for the user to manually get the logs if they'd like.
+      command: this.backend.logsCommand({
+        mcpServerId,
+        workload,
+        lines,
+        follow: false,
+      }),
+      namespace: workload.statusSummary.namespace,
     };
   }
 
@@ -2402,44 +2178,37 @@ export class McpServerRuntimeManager {
     abortSignal?: AbortSignal,
   ): Promise<void> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       await this.writeLogsUnavailableMessage(responseStream, mcpServerId);
       return;
     }
 
-    await k8sDeployment.streamLogs(responseStream, lines, abortSignal);
+    await workload.streamLogs(responseStream, lines, abortSignal);
   }
 
   /**
-   * Get the kubectl command for streaming logs from an MCP server
+   * Get the command for streaming logs from an MCP server
    */
   async getMcpServerLogsCommand(
     mcpServerId: string,
     lines: number = 100,
   ): Promise<string> {
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    const deploymentName = k8sDeployment?.k8sDeploymentName;
-    const ns = k8sDeployment?.k8sNamespace ?? this.namespace;
-    if (deploymentName) {
-      return `kubectl logs -n ${ns} deployment/${deploymentName} --tail=${lines} -f`;
-    }
-    const sanitizedId = sanitizeLabelValue(mcpServerId);
-    return `kubectl logs -n ${ns} -l mcp-server-id=${sanitizedId} --tail=${lines} -f`;
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    return this.backend.logsCommand({
+      mcpServerId,
+      workload,
+      lines,
+      follow: true,
+    });
   }
 
   /**
-   * Get the kubectl command for describing pods for an MCP server
+   * Get the command for describing pods for an MCP server
    */
   async getMcpServerDescribeCommand(mcpServerId: string): Promise<string> {
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    const deploymentName = k8sDeployment?.k8sDeploymentName;
-    const ns = k8sDeployment?.k8sNamespace ?? this.namespace;
-    if (deploymentName) {
-      return `kubectl describe deployment -n ${ns} ${deploymentName}`;
-    }
-    const sanitizedId = sanitizeLabelValue(mcpServerId);
-    return `kubectl describe pods -n ${ns} -l mcp-server-id=${sanitizedId}`;
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    return this.backend.describeCommand({ mcpServerId, workload });
   }
 
   /**
@@ -2447,15 +2216,15 @@ export class McpServerRuntimeManager {
    */
   async hasRunningPod(mcpServerId: string): Promise<boolean> {
     // Try to get from memory first, or lazy-load from database
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       return false;
     }
-    return k8sDeployment.hasRunningPod();
+    return workload.hasRunningPod();
   }
 
   /**
-   * Get the appropriate kubectl command based on pod status
+   * Get the appropriate command based on pod status
    * Returns logs command if pod is running, describe command otherwise
    */
   async getAppropriateCommand(
@@ -2470,32 +2239,29 @@ export class McpServerRuntimeManager {
   }
 
   /**
-   * Exec into an MCP server pod, spawning an interactive shell.
-   * Returns the K8s WebSocket for bridging to a browser WebSocket.
+   * Exec into an MCP server's container, spawning an interactive shell.
    */
   async execIntoMcpServer(
     mcpServerId: string,
     stdin: import("node:stream").Readable,
     stdout: import("node:stream").Writable,
     stderr: import("node:stream").Writable,
-    onStatus?: (status: k8s.V1Status) => void,
-  ) {
-    const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
-    if (!k8sDeployment) {
+  ): Promise<ExecSession> {
+    const workload = await this.getOrLoadDeployment(mcpServerId);
+    if (!workload) {
       throw new Error("MCP server not found");
     }
-    return k8sDeployment.execIntoContainer(stdin, stdout, stderr, { onStatus });
+    return workload.execIntoContainer(stdin, stdout, stderr);
   }
 
   /**
-   * Get the kubectl exec command for an MCP server
+   * Get the shell command for an MCP server
    */
   getExecCommand(mcpServerId: string): string {
-    const ns =
-      this.mcpServerIdToDeploymentMap.get(mcpServerId)?.k8sNamespace ??
-      this.namespace;
-    const sanitizedId = sanitizeLabelValue(mcpServerId);
-    return `kubectl exec -it -n ${ns} $(kubectl get pods -n ${ns} -l mcp-server-id=${sanitizedId} -o jsonpath='{.items[0].metadata.name}') -c mcp-server -- /bin/sh`;
+    return this.backend.execCommand({
+      mcpServerId,
+      workload: this.mcpServerIdToDeploymentMap.get(mcpServerId),
+    });
   }
 
   /**
@@ -2558,7 +2324,7 @@ export class McpServerRuntimeManager {
               (before.state === "running" && after.state !== "running")
             ) {
               replacedPhysicalDeployments.add(
-                McpServerRuntimeManager.physicalDeploymentKey(deployment),
+                this.backend.physicalKey(deployment),
               );
             }
             // SPDX-SnippetEnd
@@ -2571,7 +2337,7 @@ export class McpServerRuntimeManager {
           const invalidatedServerIds = deployments
             .filter(([, deployment]) =>
               replacedPhysicalDeployments.has(
-                McpServerRuntimeManager.physicalDeploymentKey(deployment),
+                this.backend.physicalKey(deployment),
               ),
             )
             .map(([mcpServerId]) => mcpServerId);
@@ -2611,12 +2377,7 @@ export class McpServerRuntimeManager {
    * pollers should fall back to their fast interval.
    */
   get deploymentStateWatchersActive(): boolean {
-    if (!this.deploymentStateWatchersStarted) return false;
-    if (this.expectedWatchStreams.size === 0) return false;
-    for (const key of this.expectedWatchStreams) {
-      if (!this.liveWatchStreams.has(key)) return false;
-    }
-    return true;
+    return this.backend.isWatching;
   }
 
   /**
@@ -2627,10 +2388,7 @@ export class McpServerRuntimeManager {
       status: this.status,
       mcpServers: Object.fromEntries(
         Array.from(this.mcpServerIdToDeploymentMap.entries()).map(
-          ([mcpServerId, k8sDeployment]) => [
-            mcpServerId,
-            k8sDeployment.statusSummary,
-          ],
+          ([mcpServerId, workload]) => [mcpServerId, workload.statusSummary],
         ),
       ),
     };
@@ -2643,18 +2401,10 @@ export class McpServerRuntimeManager {
     logger.info("Shutting down MCP Server Runtime...");
     this.status = "stopped";
 
-    this.stopDeploymentStateWatchers();
+    this.stopWatchingWorkloads();
+    this.backend.stopMaintenance();
     if (this.credentialRefreshTimer) clearInterval(this.credentialRefreshTimer);
     this.credentialRefreshTimer = undefined;
-
-    if (this.failedPodReapTimer) {
-      clearInterval(this.failedPodReapTimer);
-      this.failedPodReapTimer = undefined;
-    }
-    if (this.orphanedServerSweepTimer) {
-      clearInterval(this.orphanedServerSweepTimer);
-      this.orphanedServerSweepTimer = undefined;
-    }
 
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -2664,8 +2414,6 @@ export class McpServerRuntimeManager {
       this.idleHibernationSweepTimer = undefined;
     }
     mcpActiveUseTracker.stop();
-    this.imagePrepuller?.stop();
-    this.imagePrepuller = undefined;
     this.wakeInFlightByPhysicalKey.clear();
     // SPDX-SnippetEnd
     this.hardResetInFlightByPhysicalKey.clear();
@@ -2701,129 +2449,6 @@ export class McpServerRuntimeManager {
   }
 
   /**
-   * List Archestra-managed docker-registry secrets in the namespace.
-   * Filters by `app=mcp-server,type=regcred` labels to exclude pre-existing secrets.
-   * For non-admin users, further filters by `team-id` label matching the user's team IDs.
-   *
-   * Returns empty array when called without options to prevent accidental unscoped access.
-   */
-  async listDockerRegistrySecrets(options?: {
-    isAdmin?: boolean;
-    teamIds?: string[];
-  }): Promise<DockerRegistrySecretSummary[]> {
-    if (!this.k8sApi) {
-      return [];
-    }
-
-    // Default to restrictive: require explicit isAdmin or teamIds
-    if (!options?.isAdmin && !options?.teamIds) {
-      return [];
-    }
-
-    try {
-      const secrets = await this.k8sApi.listNamespacedSecret({
-        namespace: this.namespace,
-        fieldSelector: "type=kubernetes.io/dockerconfigjson",
-        labelSelector: "app=mcp-server,type=regcred",
-      });
-
-      let filtered = secrets.items;
-
-      // For non-admin users, filter by team-id label
-      if (!options.isAdmin && options.teamIds) {
-        const teamIdSet = new Set(options.teamIds);
-        filtered = filtered.filter((s) => {
-          const teamId = s.metadata?.labels?.["team-id"];
-          return teamId != null && teamIdSet.has(teamId);
-        });
-      }
-
-      return filtered
-        .map((s) => ({
-          name: s.metadata?.name ?? "",
-          registryServers: getDockerConfigRegistryServers(s),
-        }))
-        .filter((s) => s.name.length > 0);
-    } catch (error) {
-      logger.warn(
-        { err: error },
-        "Failed to list docker-registry secrets in namespace",
-      );
-      return [];
-    }
-  }
-
-  /**
-   * Backfill `team-id` labels on existing regcred secrets that were created
-   * before this label was introduced. Uses the installed servers list to map
-   * mcp-server-id → teamId.
-   */
-  private async backfillRegcredTeamLabels(
-    installedServers: McpServer[],
-  ): Promise<void> {
-    if (!this.k8sApi) return;
-
-    const serverIdToTeamId = new Map<string, string>();
-    for (const server of installedServers) {
-      if (server.teamId) {
-        serverIdToTeamId.set(server.id, server.teamId);
-      }
-    }
-
-    if (serverIdToTeamId.size === 0) return;
-
-    try {
-      const secrets = await this.k8sApi.listNamespacedSecret({
-        namespace: this.namespace,
-        labelSelector: "app=mcp-server,type=regcred",
-        fieldSelector: "type=kubernetes.io/dockerconfigjson",
-      });
-
-      for (const secret of secrets.items) {
-        const labels = secret.metadata?.labels;
-        if (!labels || labels["team-id"]) continue; // already has team-id
-
-        const serverId = labels["mcp-server-id"];
-        if (!serverId) continue;
-
-        const teamId = serverIdToTeamId.get(serverId);
-        if (!teamId) continue;
-
-        const secretName = secret.metadata?.name;
-        if (!secretName) continue;
-
-        try {
-          await this.k8sApi.patchNamespacedSecret({
-            name: secretName,
-            namespace: this.namespace,
-            body: {
-              metadata: {
-                labels: {
-                  "team-id": sanitizeLabelValue(teamId),
-                },
-              },
-            },
-          });
-          logger.info(
-            { secretName, teamId },
-            "Backfilled team-id label on regcred secret",
-          );
-        } catch (patchError) {
-          logger.warn(
-            { err: patchError, secretName },
-            "Failed to backfill team-id label on regcred secret",
-          );
-        }
-      }
-    } catch (error) {
-      logger.warn(
-        { err: error },
-        "Failed to list secrets for team-id backfill",
-      );
-    }
-  }
-
-  /**
    * One-shot startup pass that freezes each local install's K8s deployment
    * name into the DB. The live cluster is the source of truth: a row whose
    * DB name diverged from its running deployment (renamed via API before the
@@ -2843,16 +2468,8 @@ export class McpServerRuntimeManager {
     localCatalogItems: CatalogItem[];
   }): Promise<void> {
     const { localServers, localCatalogItems } = params;
-    if (!this.k8sAppsApi) {
-      throw new Error("Kubernetes API client not initialized");
-    }
-
-    // List every namespace local catalogs deploy into (platform + per-environment),
-    // then group live deployments by their selector identity label (server id
-    // single-tenant, catalog id multitenant).
-    const namespaces = await this.namespacesForLocalCatalogs(localCatalogItems);
     const deploymentsBySelectorId =
-      await this.listMcpDeploymentsGroupedBySelectorId(namespaces);
+      await this.backend.listWorkloads(localCatalogItems);
 
     // Duplicate deployments for one id are the historical orphan bug itself.
     // Prefer the one matching the legacy recompute (the row's current name
@@ -2866,15 +2483,13 @@ export class McpServerRuntimeManager {
       const candidates = deploymentsBySelectorId.get(selectorId);
       if (!candidates || candidates.length === 0) return null;
       const legacyMatch = candidates.find(
-        (d) => d.metadata?.name === legacyRecompute,
+        (candidate) => candidate.name === legacyRecompute,
       );
-      if (legacyMatch) return legacyMatch.metadata?.name ?? null;
+      if (legacyMatch) return legacyMatch.name;
       const newest = [...candidates].sort(
-        (a, b) =>
-          (b.metadata?.creationTimestamp?.getTime() ?? 0) -
-          (a.metadata?.creationTimestamp?.getTime() ?? 0),
+        (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0),
       )[0];
-      return newest.metadata?.name ?? null;
+      return newest.name;
     };
 
     let adopted = 0;
@@ -2945,360 +2560,6 @@ export class McpServerRuntimeManager {
     }
   }
 
-  private async cleanupOrphanedDeployments(
-    installedServers: McpServer[],
-  ): Promise<void> {
-    if (!this.k8sApi || !this.k8sAppsApi) return;
-
-    const serverById = new Map<string, McpServer>();
-    for (const server of installedServers) {
-      serverById.set(server.id, server);
-    }
-
-    const catalogCache = new Map<
-      string,
-      Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
-    >();
-    const getCatalog = async (catalogId: string | null | undefined) => {
-      if (!catalogId) return null;
-      if (catalogCache.has(catalogId)) {
-        return catalogCache.get(catalogId) ?? null;
-      }
-      const catalog = await InternalMcpCatalogModel.findById(catalogId);
-      catalogCache.set(catalogId, catalog);
-      return catalog;
-    };
-
-    try {
-      const namespaces = await this.namespacesForInstalledLocalServers(
-        installedServers,
-        getCatalog,
-      );
-
-      for (const deploymentNamespace of namespaces) {
-        const deployments = await this.k8sAppsApi.listNamespacedDeployment({
-          namespace: deploymentNamespace,
-          labelSelector: "app=mcp-server",
-        });
-
-        for (const deployment of deployments.items) {
-          const labels = deployment.metadata?.labels;
-          const deploymentName = deployment.metadata?.name;
-          if (!labels || !deploymentName) continue;
-
-          const serverId = labels["mcp-server-id"];
-          if (!serverId) continue;
-
-          const server = serverById.get(serverId);
-          if (!server) continue;
-
-          const catalog = await getCatalog(server.catalogId);
-
-          // Relocation sweep: the deployment lives in a namespace the catalog
-          // no longer resolves to (e.g. an upgrade taught the resolver about
-          // the default environment's namespace, or a namespace change landed
-          // while the platform was down). The startup startServer pass has
-          // already (re)created the deployment in the resolved namespace, so
-          // this copy is a stale duplicate — tear it down fully (deployment,
-          // service, secrets, network policy) in its own namespace.
-          const expectedNamespace =
-            await this.resolveNamespaceForCatalog(catalog);
-          if (deploymentNamespace !== expectedNamespace) {
-            logger.info(
-              {
-                deploymentName,
-                serverId,
-                deploymentNamespace,
-                expectedNamespace,
-              },
-              "Removing MCP deployment left behind in a stale namespace",
-            );
-            try {
-              // Full teardown (deployment, service, secrets, network policy)
-              // of the row's constructed-name resources in the stale namespace.
-              const staleDeployment = await this.getOrLoadDeployment(
-                server.id,
-                { namespaceOverride: deploymentNamespace },
-              );
-              if (staleDeployment) {
-                await this.removeDeploymentWithTransitionLease(staleDeployment);
-              }
-              // The live object can carry a diverged (legacy) name the
-              // constructed-name teardown above missed. In a non-resolved
-              // namespace ANY deployment labeled with this server id is stale
-              // by definition, so deleting by its live name is safe.
-              if (
-                deploymentName !==
-                K8sDeployment.constructDeploymentName(server, catalog)
-              ) {
-                await this.k8sAppsApi.deleteNamespacedDeployment({
-                  name: deploymentName,
-                  namespace: deploymentNamespace,
-                });
-                await this.k8sApi
-                  .deleteNamespacedService({
-                    name: `${deploymentName}-service`,
-                    namespace: deploymentNamespace,
-                  })
-                  .catch(() => {});
-              }
-            } catch (err) {
-              logger.warn(
-                { err, deploymentName, deploymentNamespace },
-                "Failed to remove MCP deployment from stale namespace",
-              );
-            }
-            continue;
-          }
-
-          // Only ever compare against a FROZEN name. The adopt pass runs
-          // before this sweep and freezes every local single-tenant row, so
-          // NULL here means the expected name can't be proven — never delete
-          // on a recomputed guess.
-          if (!server.deploymentName) continue;
-
-          const expectedName = K8sDeployment.constructDeploymentName(
-            server,
-            catalog,
-          );
-
-          if (deploymentName === expectedName) continue;
-
-          logger.info(
-            { deploymentName, expectedName, serverId, deploymentNamespace },
-            "Deleting orphaned MCP deployment with stale name",
-          );
-
-          try {
-            await this.k8sAppsApi.deleteNamespacedDeployment({
-              name: deploymentName,
-              namespace: deploymentNamespace,
-            });
-          } catch (err) {
-            logger.warn(
-              { err, deploymentName, deploymentNamespace },
-              "Failed to delete orphaned MCP deployment",
-            );
-          }
-
-          try {
-            await this.k8sApi.deleteNamespacedService({
-              name: `${deploymentName}-service`,
-              namespace: deploymentNamespace,
-            });
-          } catch (err) {
-            logger.debug(
-              { err, deploymentName, deploymentNamespace },
-              "No orphaned service to delete (or already gone)",
-            );
-          }
-        }
-      }
-    } catch (error) {
-      logger.warn({ err: error }, "Failed to sweep orphaned MCP deployments");
-    }
-  }
-
-  private startOrphanedServerSweeper(): void {
-    if (this.orphanedServerSweepTimer) {
-      clearInterval(this.orphanedServerSweepTimer);
-    }
-    const sweep = () => {
-      this.removeObjectsOfMissingServers().catch((err) => {
-        logger.warn(
-          { err },
-          "Failed to sweep MCP deployments whose server no longer exists",
-        );
-      });
-    };
-    sweep();
-    this.orphanedServerSweepTimer = setInterval(
-      sweep,
-      ORPHANED_SERVER_SWEEP_INTERVAL_MS,
-    );
-    this.orphanedServerSweepTimer.unref?.();
-  }
-
-  /**
-   * Remove MCP server objects (Deployment, Service, Secrets, NetworkPolicy)
-   * whose server has no live row: the server was deleted, or never finished
-   * being created, and the Kubernetes delete failed or was skipped. Nothing
-   * else manages them, so they would keep running with old credentials
-   * mounted.
-   *
-   * Only this install's objects are touched: each carries an ownerReference
-   * to the release's runtime owner Role in its namespace, so another install
-   * sharing the namespace keeps its servers. Without that Role nothing proves
-   * ownership and the sweep does nothing. A grace period leaves servers that
-   * are still being created alone.
-   */
-  private async removeObjectsOfMissingServers(): Promise<void> {
-    const { k8sAppsApi, k8sRbacApi } = this;
-    if (!k8sAppsApi || !k8sRbacApi) return;
-    if (!config.orchestrator.kubernetes.runtimeOwnerRoleName) return;
-
-    // Every server in a retired namespace runs again where it moved to.
-    const retired = new Set(retiredWorkloadNamespaces());
-    const namespaces = uniqueStrings([
-      this.namespace,
-      ...config.orchestrator.kubernetes.environmentNamespaces,
-      ...retired,
-    ]);
-    for (const namespace of namespaces) {
-      const isRetired = retired.has(namespace);
-      try {
-        const ownerUid = (
-          await resolveRuntimeOwnerReferences(k8sRbacApi, namespace).catch(
-            () => undefined,
-          )
-        )?.[0]?.uid;
-        if (!ownerUid) continue;
-        const ownedBy = (object: k8s.KubernetesObject) =>
-          object.metadata?.ownerReferences?.some(
-            (owner) => owner.uid === ownerUid,
-          ) ?? false;
-
-        const createdBefore = Date.now() - ORPHANED_SERVER_GRACE_MS;
-        const deployments = (
-          await k8sAppsApi.listNamespacedDeployment({
-            namespace,
-            labelSelector: "app=mcp-server",
-          })
-        ).items.filter((deployment) => {
-          const createdAt = deployment.metadata?.creationTimestamp;
-          return (
-            Boolean(deployment.metadata?.labels?.["mcp-server-id"]) &&
-            ownedBy(deployment) &&
-            (isRetired ||
-              (createdAt !== undefined &&
-                new Date(createdAt).getTime() < createdBefore))
-          );
-        });
-        const serverIds = deployments.map(
-          (deployment) =>
-            deployment.metadata?.labels?.["mcp-server-id"] as string,
-        );
-        const missing = isRetired
-          ? new Set(serverIds)
-          : await this.findMissingServerIds(serverIds);
-        for (const deployment of deployments) {
-          const serverId = deployment.metadata?.labels?.[
-            "mcp-server-id"
-          ] as string;
-          if (!missing.has(serverId)) continue;
-          await this.removeObjectsOfMissingServer({
-            namespace,
-            deployment,
-            serverId,
-            ownedBy,
-            reason: isRetired ? "retired-namespace" : "missing-server",
-          });
-        }
-      } catch (err) {
-        logger.warn(
-          { err, namespace },
-          "Failed to sweep MCP deployments whose server no longer exists",
-        );
-      }
-    }
-  }
-
-  /**
-   * The ids in `ids` with neither a live MCP server row nor a catalog item.
-   * A multitenant catalog's shared deployment is labeled with the catalog id.
-   */
-  private async findMissingServerIds(ids: string[]): Promise<Set<string>> {
-    const unique = uniqueStrings(ids);
-    if (unique.length === 0) return new Set();
-    const live = new Set(
-      (await McpServerModel.findByIdsBasic(unique)).map((server) => server.id),
-    );
-    const missing = new Set<string>();
-    for (const id of unique) {
-      if (live.has(id)) continue;
-      if (await InternalMcpCatalogModel.findById(id)) continue;
-      missing.add(id);
-    }
-    return missing;
-  }
-
-  private async removeObjectsOfMissingServer(params: {
-    namespace: string;
-    deployment: k8s.V1Deployment;
-    serverId: string;
-    ownedBy: (object: k8s.KubernetesObject) => boolean;
-    reason: "missing-server" | "retired-namespace";
-  }): Promise<void> {
-    const { k8sApi, k8sAppsApi, k8sNetworkingApi } = this;
-    if (!k8sApi || !k8sAppsApi) return;
-    const { namespace, deployment, serverId, ownedBy } = params;
-    const deploymentName = deployment.metadata?.name as string;
-    const ignoreNotFound = (error: unknown) => {
-      if (!isK8sNotFoundError(error)) throw error;
-    };
-    logger.info(
-      {
-        namespace,
-        deploymentName,
-        serverId,
-        createdAt: deployment.metadata?.creationTimestamp,
-      },
-      params.reason === "retired-namespace"
-        ? "Deleting MCP deployment left in a retired workload namespace"
-        : "Deleting MCP deployment whose server no longer exists",
-    );
-    // The uid precondition keeps a deployment recreated under the same name
-    // since the list from being deleted.
-    await k8sAppsApi
-      .deleteNamespacedDeployment({
-        name: deploymentName,
-        namespace,
-        body: { preconditions: { uid: deployment.metadata?.uid } },
-      })
-      .catch(ignoreNotFound);
-
-    const selector = `mcp-server-id=${sanitizeLabelValue(serverId)}`;
-    const services = await k8sApi.listNamespacedService({
-      namespace,
-      labelSelector: `app=mcp-server,${selector}`,
-    });
-    for (const service of services.items.filter(ownedBy)) {
-      await k8sApi
-        .deleteNamespacedService({
-          name: service.metadata?.name as string,
-          namespace,
-        })
-        .catch(ignoreNotFound);
-    }
-    // The server's own Secret and its registry pull Secrets.
-    const secrets = await k8sApi.listNamespacedSecret({
-      namespace,
-      labelSelector: selector,
-    });
-    for (const secret of secrets.items.filter(ownedBy)) {
-      await k8sApi
-        .deleteNamespacedSecret({
-          name: secret.metadata?.name as string,
-          namespace,
-        })
-        .catch(ignoreNotFound);
-    }
-    if (k8sNetworkingApi) {
-      const policyName = constructManagedNetworkPolicyName(deploymentName);
-      const policy = await k8sNetworkingApi
-        .readNamespacedNetworkPolicy({ name: policyName, namespace })
-        .catch((error) => {
-          ignoreNotFound(error);
-          return null;
-        });
-      if (policy && ownedBy(policy)) {
-        await k8sNetworkingApi
-          .deleteNamespacedNetworkPolicy({ name: policyName, namespace })
-          .catch(ignoreNotFound);
-      }
-    }
-  }
-
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -3309,13 +2570,14 @@ export class McpServerRuntimeManager {
       this.credentialRefreshInFlight = true;
       const refresh = async () => {
         const seen = new Set<string>();
-        for (const [id, deployment] of this.mcpServerIdToDeploymentMap) {
+        for (const [id, workload] of this.mcpServerIdToDeploymentMap) {
+          const deployment = this.kubernetesDeployment(workload);
           if (
-            !deployment.hasCredentialBindings ||
+            !deployment?.hasCredentialBindings ||
             !(await deployment.usesRenewableCredentials())
           )
             continue;
-          const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+          const key = this.backend.physicalKey(deployment);
           if (seen.has(key)) continue;
           seen.add(key);
           try {
@@ -3342,14 +2604,16 @@ export class McpServerRuntimeManager {
     includeSleeping = false,
   ): Promise<void> {
     if (!this.isEnabled) return;
-    const deployment = await this.getOrLoadDeployment(mcpServerId);
+    const deployment = this.kubernetesDeployment(
+      await this.getOrLoadDeployment(mcpServerId),
+    );
     if (!deployment?.hasCredentialBindings) return;
     const renewal = await deployment.getCredentialRenewal({ includeSleeping });
     if (!renewal || renewal.refreshAt > Date.now()) return;
     await McpDeploymentLeaseModel.withLeaseWhenAvailable(
       {
         scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-        key: McpServerRuntimeManager.physicalDeploymentKey(deployment),
+        key: this.backend.physicalKey(deployment),
         timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
       },
       async (lease) => {
@@ -3423,91 +2687,6 @@ export class McpServerRuntimeManager {
     );
   }
   // SPDX-SnippetEnd
-
-  /**
-   * Start the periodic sweep of Failed/Evicted MCP server pods.
-   *
-   * A node under DiskPressure evicts MCP pods and then rejects their
-   * replacements, leaving a `Failed` pod corpse behind on every attempt.
-   * Nothing in Kubernetes cleans these up for Deployment-owned pods, so a
-   * single transient DiskPressure event can accumulate hundreds of dead pods.
-   * This reaper deletes Failed pods carrying the `app=mcp-server` label in
-   * every namespace the platform deploys MCP servers into.
-   */
-  private startFailedPodReaper(): void {
-    if (this.failedPodReapTimer) {
-      clearInterval(this.failedPodReapTimer);
-      this.failedPodReapTimer = undefined;
-    }
-
-    const intervalSeconds = config.orchestrator.failedPodReapIntervalSeconds;
-    if (intervalSeconds <= 0) {
-      logger.info("Failed MCP pod reaper is disabled");
-      return;
-    }
-
-    const sweep = () => {
-      this.reapFailedMcpPods().catch((err) => {
-        logger.warn({ err }, "Failed to reap Failed/Evicted MCP pods");
-      });
-    };
-
-    // Sweep once at startup to clear any backlog, then periodically.
-    sweep();
-    this.failedPodReapTimer = setInterval(sweep, intervalSeconds * 1000);
-    // Don't keep the process alive just for the reaper
-    this.failedPodReapTimer.unref?.();
-  }
-
-  private async reapFailedMcpPods(): Promise<void> {
-    if (!this.k8sApi) return;
-
-    const namespaces = uniqueStrings([
-      this.namespace,
-      ...config.orchestrator.kubernetes.environmentNamespaces,
-    ]);
-
-    for (const namespace of namespaces) {
-      try {
-        const pods = await this.k8sApi.listNamespacedPod({
-          namespace,
-          labelSelector: "app=mcp-server",
-          fieldSelector: "status.phase=Failed",
-        });
-
-        let deletedCount = 0;
-        for (const pod of pods.items) {
-          const podName = pod.metadata?.name;
-          if (!podName) continue;
-
-          try {
-            await this.k8sApi.deleteNamespacedPod({
-              name: podName,
-              namespace,
-            });
-            deletedCount++;
-          } catch (err) {
-            logger.debug(
-              { err, podName, namespace },
-              "Failed to delete Failed MCP pod (may already be gone)",
-            );
-          }
-        }
-
-        if (deletedCount > 0) {
-          logger.info(
-            { namespace, deletedCount },
-            "Reaped Failed/Evicted MCP server pods",
-          );
-        }
-      } catch (err) {
-        logger.warn(
-          { err, namespace },
-          "Failed to list Failed MCP pods for reaping",
-        );
-      }
-    }
-  }
 
   // === Idle hibernation ===
 
@@ -3588,7 +2767,7 @@ export class McpServerRuntimeManager {
    */
   private async runHardReset(params: {
     mcpServer: McpServer;
-    deployment: K8sDeployment;
+    deployment: McpWorkload;
     leases: ClusterLeaseGuard[];
     physicalKey: string;
     resetServerIds: string[];
@@ -3613,9 +2792,7 @@ export class McpServerRuntimeManager {
       for (const lease of leases) await lease.assertOwned();
     };
     const mcpServerId = mcpServer.id;
-    const namespace = deployment.k8sNamespace;
-    const deploymentName = deployment.k8sDeploymentName;
-    const podSelectorServerId =
+    const selectorId =
       await McpServerRuntimeManager.resolvePodSelectorServerId(mcpServer);
 
     logger.info(
@@ -3643,13 +2820,13 @@ export class McpServerRuntimeManager {
       deployment.stopDeployment({ uidPrecondition: true }),
     );
     await assertLeases();
-    const teardown = await this.awaitPodTermination({
-      namespace,
-      deploymentName,
-      podSelectorServerId,
+    const teardown = await this.backend.awaitTermination(deployment, {
+      selectorId,
       mcpServerId,
-      assertOwned: assertLeases,
-      runFencedMutation: transitionLease.runFencedMutation,
+      lease: {
+        assertOwned: assertLeases,
+        runFencedMutation: transitionLease.runFencedMutation,
+      },
     });
     await assertLeases();
 
@@ -3791,18 +2968,16 @@ export class McpServerRuntimeManager {
               let error: string | null = null;
 
               if (deployment) {
-                const liveDeployment = await deployment.readLiveDeployment();
-                const liveUid = liveDeployment?.metadata?.uid;
+                const live = await this.backend.readInstance(deployment);
                 const originalUid = group.marker.originalDeploymentUid;
-                const legacyCreationTime =
-                  liveDeployment?.metadata?.creationTimestamp?.getTime();
+                const legacyCreationTime = live?.createdAt?.getTime();
                 const replacementObserved =
                   group.marker.phase === "teardown-complete" &&
-                  !!liveDeployment &&
+                  !!live &&
                   (originalUid === null ||
                     (typeof originalUid === "string" &&
-                      typeof liveUid === "string" &&
-                      liveUid !== originalUid) ||
+                      typeof live.id === "string" &&
+                      live.id !== originalUid) ||
                     (originalUid === undefined &&
                       legacyCreationTime !== undefined &&
                       legacyCreationTime >= group.marker.startedAtMs));
@@ -3815,19 +2990,8 @@ export class McpServerRuntimeManager {
                   }
                 ).refreshState({ skipWakeCompletion: true });
                 const summary = deployment.statusSummary;
-                let deploymentRecovered =
-                  replacementObserved &&
-                  (liveDeployment?.status?.availableReplicas ?? 0) > 0;
-                // SPDX-SnippetBegin
-                // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-                // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-                deploymentRecovered ||=
-                  replacementObserved &&
-                  liveDeployment?.metadata?.annotations?.[
-                    MCP_HIBERNATED_ANNOTATION
-                  ] === "true" &&
-                  (liveDeployment?.spec?.replicas ?? 0) === 0;
-                // SPDX-SnippetEnd
+                const deploymentRecovered =
+                  replacementObserved && live.recovered;
                 if (deploymentRecovered) {
                   finalStatus = "success";
                 } else if (summary.state === "failed") {
@@ -3960,183 +3124,6 @@ export class McpServerRuntimeManager {
   }
 
   /**
-   * Wait for the pods behind a just-deleted Deployment to actually disappear,
-   * force-deleting the ones that outlive the grace window.
-   *
-   * A hard reset exists because the ordinary path is stuck, so it cannot assume
-   * the cascade completes: a stuck finalizer or a container that ignores
-   * SIGTERM keeps a pod — and its ports, volumes and Service endpoints — alive
-   * indefinitely, and the rebuilt Deployment would come up alongside it.
-   * `gracePeriodSeconds: 0` is the only escalation Kubernetes offers.
-   */
-  private async awaitPodTermination(params: {
-    namespace: string;
-    deploymentName: string;
-    podSelectorServerId: string;
-    mcpServerId: string;
-    assertOwned: () => Promise<void>;
-    runFencedMutation: <T>(fn: () => Promise<T>) => Promise<T>;
-  }): Promise<McpServerHardResetResult["teardown"]> {
-    const {
-      namespace,
-      deploymentName,
-      podSelectorServerId,
-      mcpServerId,
-      assertOwned,
-      runFencedMutation,
-    } = params;
-
-    let stragglers: Array<{ name: string; uid: string }>;
-    try {
-      stragglers = await this.awaitPodsGone({
-        namespace,
-        podSelectorServerId,
-        assertOwned,
-      });
-    } catch (error) {
-      // Never claim a clean teardown after a failed pod read. Rebuilding while
-      // an old pod may still match the Service selector creates split-brain.
-      logger.warn(
-        { err: error, mcpServerId, namespace, deploymentName },
-        "Could not confirm MCP server pod termination during a hard reset",
-      );
-      return {
-        outcome: "unverified",
-        reason: error instanceof Error ? error.message : String(error),
-      };
-    }
-
-    if (stragglers.length === 0) {
-      return { outcome: "terminated" };
-    }
-
-    logger.warn(
-      {
-        mcpServerId,
-        namespace,
-        deploymentName,
-        pods: stragglers.map(({ name }) => name),
-      },
-      "MCP server pods outlived the hard-reset grace window; force-deleting them",
-    );
-    for (const { name: podName, uid } of stragglers) {
-      try {
-        if (!uid) {
-          logger.warn(
-            { podName, namespace },
-            "Refusing to force-delete a pod without a UID precondition",
-          );
-          continue;
-        }
-        await runFencedMutation(async () => {
-          await this.k8sApi?.deleteNamespacedPod({
-            name: podName,
-            namespace,
-            gracePeriodSeconds: 0,
-            body: { preconditions: { uid } },
-          });
-        });
-      } catch (error) {
-        // A pod that vanished between the list and the delete is the outcome
-        // this call was asking for. Anything else — a 403, a 429, a 5xx —
-        // means the pod may still be alive; the re-observation below is what
-        // decides, so the failure is only logged here.
-        if (isK8sNotFoundError(error)) {
-          logger.debug(
-            { err: error, podName, namespace },
-            "A straggling MCP server pod vanished before its force-delete",
-          );
-        } else {
-          logger.warn(
-            { err: error, podName, namespace },
-            "Force-delete of a straggling MCP server pod failed",
-          );
-        }
-      }
-    }
-
-    // `gracePeriodSeconds: 0` is a request, not a fact — and some deletes may
-    // have failed outright. Only an empty re-listing is evidence the teardown
-    // is clean: a survivor here matches the rebuilt Deployment's reused
-    // Service selector, and old and new pods would both take traffic while
-    // the reset reports success.
-    let remaining: Array<{ name: string; uid: string }>;
-    try {
-      remaining = await this.awaitPodsGone({
-        namespace,
-        podSelectorServerId,
-        assertOwned,
-      });
-    } catch (error) {
-      return {
-        outcome: "unverified",
-        reason: error instanceof Error ? error.message : String(error),
-      };
-    }
-    if (remaining.length > 0) {
-      return {
-        outcome: "unverified",
-        reason: `pods survived the force-delete: ${remaining
-          .map(({ name }) => name)
-          .join(", ")}`,
-      };
-    }
-    return {
-      outcome: "force-killed",
-      pods: stragglers.map(({ name }) => name),
-    };
-  }
-
-  /** Poll until no pods remain for the deployment; returns those still there. */
-  private async awaitPodsGone(params: {
-    namespace: string;
-    podSelectorServerId: string;
-    assertOwned: () => Promise<void>;
-  }): Promise<Array<{ name: string; uid: string }>> {
-    let remaining = await this.listPodsForDeployment(params);
-    for (
-      let attempt = 0;
-      remaining.length > 0 && attempt < HARD_RESET_POD_GRACE_ATTEMPTS;
-      attempt++
-    ) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, HARD_RESET_POD_POLL_INTERVAL_MS),
-      );
-      remaining = await this.listPodsForDeployment(params);
-    }
-    return remaining;
-  }
-
-  private async listPodsForDeployment(params: {
-    namespace: string;
-    podSelectorServerId: string;
-    assertOwned: () => Promise<void>;
-  }): Promise<Array<{ name: string; uid: string }>> {
-    if (!this.k8sApi) return [];
-    const { namespace, podSelectorServerId, assertOwned } = params;
-    await assertOwned();
-    const pods = await this.k8sApi.listNamespacedPod({
-      namespace,
-      // The pod selector of exactly one Deployment, and the same selector every
-      // other pod lookup in this runtime uses. These names are handed to a
-      // `gracePeriodSeconds: 0` delete, so a match must be an identity, never a
-      // resemblance: two Deployments whose names share a prefix ("notion" and
-      // "notion-eu") are different servers, and one's reset must not kill the
-      // other's live pods.
-      labelSelector: `app=mcp-server,mcp-server-id=${sanitizeLabelValue(
-        podSelectorServerId,
-      )}`,
-    });
-    await assertOwned();
-    return pods.items
-      .map((pod) => ({
-        name: pod.metadata?.name ?? "",
-        uid: pod.metadata?.uid ?? "",
-      }))
-      .filter(({ name }) => name.length > 0);
-  }
-
-  /**
    * The `mcp-server-id` label value stamped on a deployment's pods: the catalog
    * id for a multitenant catalog (one Deployment serves every install on it),
    * the install id otherwise — the identity K8sDeployment writes into the pod
@@ -4186,8 +3173,8 @@ export class McpServerRuntimeManager {
    * call's patience — so demand is told now, in the terms the demand lane
    * already understands: retryable, and not the caller's fault.
    */
-  private assertNotHardResetting(deployment: K8sDeployment): void {
-    const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+  private assertNotHardResetting(deployment: McpWorkload): void {
+    const key = this.backend.physicalKey(deployment);
     if (!this.hardResetInFlightByPhysicalKey.has(key)) return;
     throw new McpServerHardResetInProgressError(
       deployment.statusSummary.serverName,
@@ -4195,13 +3182,22 @@ export class McpServerRuntimeManager {
   }
   // SPDX-SnippetEnd
 
-  private async removeDeploymentWithTransitionLease(
-    deployment: K8sDeployment,
-  ): Promise<void> {
+  /**
+   * Tears down a server's workload where it no longer belongs. False when the
+   * workload could not be looked up, so nothing was removed.
+   */
+  private async removeFromPlacement(
+    mcpServerId: string,
+    placement: string,
+  ): Promise<boolean> {
+    const deployment = await this.getOrLoadDeployment(mcpServerId, {
+      namespaceOverride: placement,
+    });
+    if (!deployment) return false;
     await McpDeploymentLeaseModel.withLeaseWhenAvailable(
       {
         scope: MCP_DEPLOYMENT_TRANSITION_LEASE_SCOPE,
-        key: McpServerRuntimeManager.physicalDeploymentKey(deployment),
+        key: this.backend.physicalKey(deployment),
         timeoutMs: MCP_DEPLOYMENT_TRANSITION_DEADLINE_MS,
       },
       (lease) =>
@@ -4210,6 +3206,7 @@ export class McpServerRuntimeManager {
           uidPrecondition: true,
         }),
     );
+    return true;
   }
 
   // SPDX-SnippetBegin
@@ -4224,7 +3221,7 @@ export class McpServerRuntimeManager {
     return {
       loadedDeployments: this.hibernatableDeployments,
       physicalDeploymentKey: (deployment) =>
-        McpServerRuntimeManager.physicalDeploymentKey(deployment),
+        this.backend.physicalKey(deployment),
       resolveSiblingServerIds: (mcpServerId) =>
         this.resolveSiblingServerIds(mcpServerId),
       resolveSiblingServerIdsSafe: (mcpServerId) =>
@@ -4236,7 +3233,7 @@ export class McpServerRuntimeManager {
         this.notifyHibernationListeners(mcpServerIds),
       noteHibernatedByUs: (deployment) => {
         this.hibernatedByUsAtByPhysicalKey.set(
-          McpServerRuntimeManager.physicalDeploymentKey(deployment),
+          this.backend.physicalKey(deployment),
           Date.now(),
         );
       },
@@ -4266,7 +3263,7 @@ export class McpServerRuntimeManager {
     latestUsageAt: Date,
     runFencedMutation: ClusterLeaseGuard["runFencedMutation"],
   ): Promise<boolean> {
-    const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+    const key = this.backend.physicalKey(deployment);
     if (this.foreignReplicaOwners.has(key)) return true;
 
     // Serving out a cooldown from an earlier resume.
@@ -4326,11 +3323,13 @@ export class McpServerRuntimeManager {
    */
   private get hibernatableDeployments(): ReadonlyMap<string, K8sDeployment> {
     if (this.hardResetInFlightByPhysicalKey.size === 0) {
-      return this.mcpServerIdToDeploymentMap;
+      return this.mcpServerIdToDeploymentMap as Map<string, K8sDeployment>;
     }
     const visible = new Map<string, K8sDeployment>();
-    for (const [mcpServerId, deployment] of this.mcpServerIdToDeploymentMap) {
-      const key = McpServerRuntimeManager.physicalDeploymentKey(deployment);
+    for (const [mcpServerId, workload] of this.mcpServerIdToDeploymentMap) {
+      const deployment = this.kubernetesDeployment(workload);
+      if (!deployment) continue;
+      const key = this.backend.physicalKey(deployment);
       if (this.hardResetInFlightByPhysicalKey.has(key)) continue;
       visible.set(mcpServerId, deployment);
     }
@@ -4420,16 +3419,12 @@ export class McpServerRuntimeManager {
     state: McpDeploymentState,
   ): void {
     for (const siblingId of siblingIds) {
-      this.mcpServerIdToDeploymentMap
-        .get(siblingId)
-        ?.syncStateFromSibling(state);
+      this.kubernetesDeployment(
+        this.mcpServerIdToDeploymentMap.get(siblingId),
+      )?.syncStateFromSibling(state);
     }
   }
   // SPDX-SnippetEnd
-
-  private static physicalDeploymentKey(deployment: K8sDeployment): string {
-    return `${deployment.k8sNamespace}/${deployment.k8sDeploymentName}`;
-  }
 
   private async writeLogsUnavailableMessage(
     responseStream: NodeJS.WritableStream,
@@ -4439,7 +3434,7 @@ export class McpServerRuntimeManager {
       return;
     }
 
-    const reason = this.k8sApi
+    const reason = this.backend.isReady
       ? "Deployment not loaded in runtime."
       : "Kubernetes runtime is not configured on this instance.";
     const command = await this.getMcpServerDescribeCommand(mcpServerId);
@@ -4454,8 +3449,6 @@ export class McpServerRuntimeManager {
     responseStream.write(message);
     responseStream.end();
   }
-
-  // === Deployment-state watch streams ===
 
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -4473,125 +3466,43 @@ export class McpServerRuntimeManager {
    * runtime is not configured.
    */
   startStateWatchersOnly(): void {
-    if (!this.isEnabled || this.deploymentStateWatchersStarted) return;
-    this.startDeploymentStateWatchers();
+    if (!this.isEnabled || this.backend.watchStarted) return;
+    this.startWatchingWorkloads();
   }
   // SPDX-SnippetEnd
 
-  /**
-   * Open watch streams for every namespace the runtime currently deploys
-   * into. Later namespaces (a server installed into a new environment) are
-   * picked up via ensureWatchedNamespace from startServer, and lazy loads
-   * register theirs in getOrLoadDeployment.
-   */
-  private startDeploymentStateWatchers(): void {
-    if (!this.kubeConfig) return;
-    this.deploymentStateWatchersStarted = true;
-    this.deploymentStateWatchersStopped = false;
+  private startWatchingWorkloads(): void {
+    this.backend.startWatching(this.mcpServerIdToDeploymentMap.values());
+  }
 
-    const namespaces = new Set<string>([this.namespace]);
-    for (const deployment of this.mcpServerIdToDeploymentMap.values()) {
-      namespaces.add(deployment.k8sNamespace);
-    }
-    for (const namespace of namespaces) {
-      this.watchNamespaceForStateChanges(namespace);
+  private stopWatchingWorkloads(): void {
+    this.backend.stopWatching();
+    if (this.watchRefreshDebounceTimer) {
+      clearTimeout(this.watchRefreshDebounceTimer);
+      this.watchRefreshDebounceTimer = undefined;
     }
   }
 
-  private ensureWatchedNamespace(namespace: string): void {
-    if (
-      !this.deploymentStateWatchersStarted ||
-      this.deploymentStateWatchersStopped ||
-      this.watchedNamespaces.has(namespace)
-    ) {
-      return;
-    }
-    this.watchNamespaceForStateChanges(namespace);
-  }
-
-  private watchNamespaceForStateChanges(namespace: string): void {
-    this.watchedNamespaces.add(namespace);
-    for (const kind of ["pods", "deployments"] as const) {
-      this.expectedWatchStreams.add(watchStreamKey(namespace, kind));
-      void this.openWatchStream(namespace, kind);
-    }
-  }
-
-  private async openWatchStream(
-    namespace: string,
-    kind: WatchStreamKind,
-  ): Promise<void> {
-    if (!this.kubeConfig || this.deploymentStateWatchersStopped) return;
-    const key = watchStreamKey(namespace, kind);
-    const path =
-      kind === "pods"
-        ? `/api/v1/namespaces/${namespace}/pods`
-        : `/apis/apps/v1/namespaces/${namespace}/deployments`;
-    try {
-      const watch = new Watch(this.kubeConfig);
-      const controller = await watch.watch(
-        path,
-        // Only objects this runtime creates — every MCP deployment and pod
-        // carries app=mcp-server.
-        { labelSelector: "app=mcp-server", allowWatchBookmarks: true },
-        (phase) => {
-          if (phase === "BOOKMARK") return;
-          this.scheduleWatchTriggeredRefresh();
-        },
-        (err) => this.onWatchStreamClosed(namespace, kind, err),
-      );
-      if (this.deploymentStateWatchersStopped) {
-        controller.abort();
-        return;
-      }
-      this.watchStreamAborts.set(key, controller);
-      this.liveWatchStreams.add(key);
-      this.watchStreamFailureLogged.delete(key);
-      // The stream may have (re)opened after missing events — resync once.
-      this.scheduleWatchTriggeredRefresh();
-    } catch (error) {
-      this.onWatchStreamClosed(namespace, kind, error);
-    }
-  }
-
-  private onWatchStreamClosed(
-    namespace: string,
-    kind: WatchStreamKind,
-    error: unknown,
-  ): void {
-    const key = watchStreamKey(namespace, kind);
-    this.liveWatchStreams.delete(key);
-    this.watchStreamAborts.delete(key);
-    if (this.deploymentStateWatchersStopped) return;
-
-    // The API server routinely closes watch streams (timeouts, resource
-    // version expiry) — that's a debug-level reopen, not a problem. Real
-    // errors (missing `watch` RBAC, connectivity) get one warn per outage;
-    // pollers fall back to their fast interval while the stream is down.
-    if (error && !this.watchStreamFailureLogged.has(key)) {
-      this.watchStreamFailureLogged.add(key);
-      logger.warn(
-        { err: error, namespace, kind },
-        "MCP deployment-state watch stream failed; falling back to polling until it reopens",
-      );
-    } else {
-      logger.debug(
-        { namespace, kind },
-        "MCP deployment-state watch stream closed; reopening",
-      );
-    }
-
-    if (this.watchStreamRestartTimers.has(key)) return;
-    const timer = setTimeout(
-      () => {
-        this.watchStreamRestartTimers.delete(key);
-        void this.openWatchStream(namespace, kind);
-      },
-      WATCH_STREAM_RECONNECT_DELAY_MS +
-        Math.floor(Math.random() * WATCH_STREAM_RECONNECT_JITTER_MS),
+  private markBackendUnavailable(): void {
+    this.status = "error";
+    this.rejectDeploymentNamesAdopted(
+      new Error(
+        "Kubernetes runtime failed to initialize; deployment names were not adopted",
+      ),
     );
-    timer.unref?.();
-    this.watchStreamRestartTimers.set(key, timer);
+  }
+
+  /** Hibernation and credential renewal exist only on Kubernetes. */
+  private get kubernetes(): KubernetesRuntimeBackend | undefined {
+    return this.backend instanceof KubernetesRuntimeBackend
+      ? this.backend
+      : undefined;
+  }
+
+  private kubernetesDeployment(
+    workload: McpWorkload | undefined,
+  ): K8sDeployment | undefined {
+    return this.kubernetes ? (workload as K8sDeployment) : undefined;
   }
 
   /**
@@ -4602,7 +3513,7 @@ export class McpServerRuntimeManager {
    */
   private async reloadIfReplacedByAnotherProcess(
     mcpServerId: string,
-    deployment: K8sDeployment,
+    deployment: McpWorkload,
   ): Promise<void> {
     if (
       !deployment.wasReplacedByAnotherProcess ||
@@ -4644,215 +3555,10 @@ export class McpServerRuntimeManager {
     }, WATCH_REFRESH_DEBOUNCE_MS);
     this.watchRefreshDebounceTimer.unref?.();
   }
-
-  private stopDeploymentStateWatchers(): void {
-    this.deploymentStateWatchersStopped = true;
-    this.deploymentStateWatchersStarted = false;
-    for (const timer of this.watchStreamRestartTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.watchStreamRestartTimers.clear();
-    if (this.watchRefreshDebounceTimer) {
-      clearTimeout(this.watchRefreshDebounceTimer);
-      this.watchRefreshDebounceTimer = undefined;
-    }
-    for (const controller of this.watchStreamAborts.values()) {
-      try {
-        controller.abort();
-      } catch {
-        // stream already gone
-      }
-    }
-    this.watchStreamAborts.clear();
-    this.liveWatchStreams.clear();
-    this.expectedWatchStreams.clear();
-    this.watchedNamespaces.clear();
-    this.watchStreamFailureLogged.clear();
-  }
-
-  private async namespacesForLocalCatalogs(
-    localCatalogItems: CatalogItem[],
-  ): Promise<string[]> {
-    const namespaces = new Set<string>([this.namespace]);
-    for (const catalog of localCatalogItems) {
-      if (!catalog) continue;
-      namespaces.add(await this.resolveNamespaceForCatalog(catalog));
-    }
-    return [...namespaces];
-  }
-
-  private async namespacesForInstalledLocalServers(
-    installedServers: McpServer[],
-    getCatalog: (
-      catalogId: string | null | undefined,
-    ) => Promise<CatalogItem | null>,
-  ): Promise<string[]> {
-    const namespaces = new Set<string>([this.namespace]);
-    for (const server of installedServers) {
-      const catalog = await getCatalog(server.catalogId);
-      if (catalog?.serverType !== "local") continue;
-      namespaces.add(await this.resolveNamespaceForCatalog(catalog));
-    }
-    return [...namespaces];
-  }
-
-  private async listMcpDeploymentsGroupedBySelectorId(
-    namespaces: string[],
-  ): Promise<Map<string, k8s.V1Deployment[]>> {
-    if (!this.k8sAppsApi) {
-      throw new Error("Kubernetes API client not initialized");
-    }
-
-    const deploymentsBySelectorId = new Map<string, k8s.V1Deployment[]>();
-    for (const namespace of namespaces) {
-      const deployments = await this.k8sAppsApi.listNamespacedDeployment({
-        namespace,
-        labelSelector: "app=mcp-server",
-      });
-      for (const deployment of deployments.items) {
-        const selectorId = deployment.metadata?.labels?.["mcp-server-id"];
-        if (!selectorId || !deployment.metadata?.name) continue;
-        const group = deploymentsBySelectorId.get(selectorId) ?? [];
-        group.push(deployment);
-        deploymentsBySelectorId.set(selectorId, group);
-      }
-    }
-    return deploymentsBySelectorId;
-  }
-
-  /**
-   * Where the chart's enforcement probe left its verdict. Threading it through
-   * here keeps the policies this runtime applies and the capabilities the UI
-   * reports based on the same answer about the same cluster.
-   */
-  private networkPolicyProbeSource():
-    | { coreApi: k8s.CoreV1Api; namespace: string }
-    | undefined {
-    return this.k8sApi
-      ? { coreApi: this.k8sApi, namespace: this.namespace }
-      : undefined;
-  }
-
-  /**
-   * Builds the Kubernetes clients from the configured kubeconfig. On failure
-   * the runtime is disabled (status `error`) and the method returns false.
-   */
-  private loadClients(): boolean {
-    try {
-      const { kubeConfig, namespace } = loadKubeConfig();
-      const clients = createK8sClients(kubeConfig, namespace);
-
-      // Retained for the deployment-state watch streams (k8s.Watch takes the
-      // config, not a generated API client).
-      this.kubeConfig = kubeConfig;
-      this.k8sApi = clients.coreApi;
-      this.k8sAppsApi = clients.appsApi;
-      this.k8sAuthApi = clients.authApi;
-      this.k8sRbacApi = clients.rbacApi;
-      this.k8sNetworkingApi = clients.networkingApi;
-      this.k8sCustomObjectsApi = clients.customObjectsApi;
-      this.k8sAttach = clients.attach;
-      this.k8sExec = clients.exec;
-      this.k8sLog = clients.log;
-      this.namespace = clients.namespace;
-      return true;
-    } catch (error) {
-      if (config.orchestrator.enabled !== false) {
-        logger.error({ err: error }, "Failed to load Kubernetes config");
-      } else {
-        logger.info(
-          "Kubernetes orchestrator is disabled (ARCHESTRA_ORCHESTRATOR_ENABLED=false)",
-        );
-      }
-      this.rejectDeploymentNamesAdopted(
-        new Error(
-          "Kubernetes runtime failed to initialize; deployment names were not adopted",
-        ),
-      );
-      this.status = "error";
-      this.k8sApi = undefined;
-      this.k8sAppsApi = undefined;
-      this.k8sAuthApi = undefined;
-      this.k8sRbacApi = undefined;
-      this.k8sNetworkingApi = undefined;
-      this.k8sCustomObjectsApi = undefined;
-      this.k8sAttach = undefined;
-      this.k8sLog = undefined;
-      this.namespace = "";
-      return false; // graceful fallback: the runtime stays disabled
-    }
-  }
-
-  /**
-   * Waits until the configured kubeconfig file exists, at most
-   * KUBECONFIG_WAIT_TIMEOUT_MS. Returns false when the runtime is stopped
-   * meanwhile.
-   */
-  private async waitForKubeconfigFile(): Promise<boolean> {
-    logger.info(
-      { kubeconfig: config.orchestrator.kubernetes.kubeconfig },
-      "Waiting for the Kubernetes config; the MCP Server Runtime starts when it exists",
-    );
-    const deadline = Date.now() + KUBECONFIG_WAIT_TIMEOUT_MS;
-    while (isKubeconfigFilePending() && Date.now() < deadline) {
-      if (this.status === "stopped") return false;
-      await new Promise((resolve) =>
-        setTimeout(resolve, KUBECONFIG_WAIT_POLL_MS),
-      );
-    }
-    return this.status !== "stopped";
-  }
-
-  /**
-   * While the kubeconfig is still being written (the Docker quickstart starts
-   * its cluster after the backend), waits for start() to load the clients
-   * instead of failing a request that needs them. Gives up after
-   * CLIENTS_WAIT_TIMEOUT_MS with an error that says why.
-   */
-  private async waitForClients(): Promise<void> {
-    if (!this.clientsDeferred || this.k8sApi) return;
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), CLIENTS_WAIT_TIMEOUT_MS);
-    });
-    const outcome = await Promise.race([this.clientsSettled, timedOut]);
-    clearTimeout(timer);
-    if (outcome === "timeout" && !this.k8sApi) {
-      throw new Error("Kubernetes is still starting. Try again in a minute.");
-    }
-  }
 }
 
 function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values));
-}
-
-function getDockerConfigRegistryServers(secret: k8s.V1Secret): string[] {
-  const encodedDockerConfig = secret.data?.[".dockerconfigjson"];
-  if (!encodedDockerConfig) {
-    return [];
-  }
-
-  try {
-    const dockerConfig = JSON.parse(
-      Buffer.from(encodedDockerConfig, "base64").toString("utf8"),
-    );
-    if (
-      !dockerConfig ||
-      typeof dockerConfig !== "object" ||
-      !("auths" in dockerConfig) ||
-      !dockerConfig.auths ||
-      typeof dockerConfig.auths !== "object" ||
-      Array.isArray(dockerConfig.auths)
-    ) {
-      return [];
-    }
-
-    return Object.keys(dockerConfig.auths).sort((a, b) => a.localeCompare(b));
-  } catch (error) {
-    logger.warn({ err: error }, "Failed to parse docker-registry secret data");
-    return [];
-  }
 }
 
 // SPDX-SnippetBegin
@@ -4883,14 +3589,6 @@ class McpServerHardResetInProgressError extends McpServerWakeError {
  */
 const K8S_API_FANOUT_CONCURRENCY = 5;
 
-/**
- * How long a hard reset lets a deleted Deployment's pods terminate on their own
- * before escalating to `gracePeriodSeconds: 0`. Sized just past Kubernetes'
- * 30 s default termination grace period, so an orderly shutdown is never
- * force-killed and a hung one is not waited on much longer than that.
- */
-const HARD_RESET_POD_GRACE_ATTEMPTS = 35;
-const HARD_RESET_POD_POLL_INTERVAL_MS = 1_000;
 /** Lease scope serializing hard resets of one physical deployment across replicas. */
 const HARD_RESET_LEASE_SCOPE = "mcp-hard-reset";
 /** Bound pre-handle waiting to the same budget the route gives a running reset. */
@@ -4915,26 +3613,48 @@ const HARD_RESET_STATUS_RECONCILE_INTERVAL_MS = 30_000;
 /** Full reset budget plus room for restart-time image pulls and scheduling. */
 const HARD_RESET_STATUS_RECOVERY_GRACE_MS = 5 * 60_000;
 
-type WatchStreamKind = "pods" | "deployments";
-
-function watchStreamKey(namespace: string, kind: WatchStreamKind): string {
-  return `${namespace}|${kind}`;
-}
-
 /** Coalesce watch-event bursts (rollouts emit many events) into one sweep. */
-// How often MCP objects of deleted servers are removed, and how old a
-// deployment must be before its missing row counts (creation in flight).
-const ORPHANED_SERVER_SWEEP_INTERVAL_MS = 10 * 60_000;
-const ORPHANED_SERVER_GRACE_MS = 30 * 60_000;
 const WATCH_REFRESH_DEBOUNCE_MS = 1_000;
-/** Reopen delay after a watch stream closes (routine or error). */
-const WATCH_STREAM_RECONNECT_DELAY_MS = 15_000;
-const WATCH_STREAM_RECONNECT_JITTER_MS = 5_000;
-
-// Long enough for the quickstart to create its KinD cluster on a slow machine.
-const KUBECONFIG_WAIT_TIMEOUT_MS = 10 * 60_000;
-const KUBECONFIG_WAIT_POLL_MS = 500;
-// How long a request that needs Kubernetes waits for a cluster still starting.
-const CLIENTS_WAIT_TIMEOUT_MS = 2 * 60_000;
-
 export default new McpServerRuntimeManager();
+
+/**
+ * Credentials bound to hosts stay with the server's egress sidecar: the
+ * server's environment and Secret get placeholders, and the sidecar's bundle
+ * the real values, each for the hosts its credential allows. An SSH key
+ * stays there too, and the server gets its public key.
+ *
+ * @public — exported for testability
+ */
+export function holdCredentialsInSidecar(
+  /** The Deployment's server: the install, or a multitenant catalog. */
+  serverId: string,
+  resolved: Awaited<ReturnType<typeof resolveMcpCredentials>>,
+): {
+  credentials: Record<string, string>;
+  egressBundle: AgentRuntimeEgressBundle | null;
+} {
+  const credentials = { ...resolved.values };
+  const hosts: NonNullable<AgentRuntimeEgressBundle["hosts"]> = [];
+  for (const [key, binding] of Object.entries(resolved.hostBindings)) {
+    const value = credentials[key];
+    if (!value) continue;
+    const placeholder = hostPlaceholder(key, serverId);
+    credentials[key] = placeholder;
+    hosts.push([placeholder, value, binding.hosts, binding.headers]);
+  }
+  const sshKeys = holdSshKeys(credentials, resolved.sshKeys);
+  if (hosts.length === 0 && sshKeys.length === 0)
+    return { credentials, egressBundle: null };
+  const { ca } = resolveAgentRunEgress();
+  return {
+    credentials,
+    egressBundle: {
+      taskId: serverId,
+      // An MCP server reaches the platform with its own credentials.
+      replacements: [],
+      hosts,
+      ...(sshKeys.length ? { sshKeys } : {}),
+      ...(ca ? { ca } : {}),
+    },
+  };
+}

@@ -90,6 +90,8 @@ export const TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME =
   "update_integration_settings";
 export const TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME =
   "update_default_environment";
+export const TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME =
+  "update_workload_placement";
 export const TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME =
   "update_security_settings";
 export const TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME = "update_auth_settings";
@@ -100,6 +102,24 @@ export const TOOL_LIST_OAUTH_CLIENTS_SHORT_NAME = "list_oauth_clients";
 export const TOOL_GET_OAUTH_CLIENT_SHORT_NAME = "get_oauth_client";
 export const TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME = "update_oauth_client";
 export const TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME = "delete_oauth_client";
+export const TOOL_LIST_WORKLOAD_IDENTITY_PROVIDERS_SHORT_NAME =
+  "list_workload_identity_providers";
+export const TOOL_CREATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "create_workload_identity_provider";
+export const TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "update_workload_identity_provider";
+export const TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
+  "delete_workload_identity_provider";
+export const TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME =
+  "list_federated_credentials";
+export const TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "create_federated_credential";
+export const TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "update_federated_credential";
+export const TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "delete_federated_credential";
+export const TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME = "list_workload_agents";
+export const TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME = "remove_workload_agent";
 export const TOOL_LIST_MEMBERS_SHORT_NAME = "list_members";
 export const TOOL_GET_MEMBER_SHORT_NAME = "get_member";
 export const TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME =
@@ -253,6 +273,17 @@ export const TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME =
   "disable_schedule_trigger";
 export const TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME =
   "run_schedule_trigger_now";
+// Webhook triggers — signed URLs that start an agent run per verified event.
+export const TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME = "list_webhook_triggers";
+export const TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME = "get_webhook_trigger";
+export const TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME = "create_webhook_trigger";
+export const TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME = "update_webhook_trigger";
+export const TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME = "delete_webhook_trigger";
+export const TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME = "enable_webhook_trigger";
+export const TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME =
+  "disable_webhook_trigger";
+export const TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME =
+  "list_webhook_trigger_deliveries";
 export const TOOL_SEARCH_TOOLS_SHORT_NAME = "search_tools";
 export const TOOL_RUN_TOOL_SHORT_NAME = "run_tool";
 export const TOOL_LIST_SKILLS_SHORT_NAME = "list_skills";
@@ -422,6 +453,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
   TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
   TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
@@ -430,6 +462,16 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_GET_OAUTH_CLIENT_SHORT_NAME,
   TOOL_UPDATE_OAUTH_CLIENT_SHORT_NAME,
   TOOL_DELETE_OAUTH_CLIENT_SHORT_NAME,
+  TOOL_LIST_WORKLOAD_IDENTITY_PROVIDERS_SHORT_NAME,
+  TOOL_CREATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME,
+  TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME,
+  TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME,
   TOOL_LIST_MEMBERS_SHORT_NAME,
   TOOL_GET_MEMBER_SHORT_NAME,
   TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
@@ -533,6 +575,14 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_ENABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME,
+  TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_LIST_SKILLS_SHORT_NAME,
@@ -743,6 +793,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   update_agent_settings: "organization",
   update_integration_settings: "organization",
   update_default_environment: "organization",
+  update_workload_placement: "organization",
   update_security_settings: "organization",
   update_auth_settings: "organization",
   list_identity_providers: "organization",
@@ -751,6 +802,16 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   get_oauth_client: "organization",
   update_oauth_client: "organization",
   delete_oauth_client: "organization",
+  list_workload_identity_providers: "organization",
+  create_workload_identity_provider: "organization",
+  update_workload_identity_provider: "organization",
+  delete_workload_identity_provider: "organization",
+  list_federated_credentials: "organization",
+  create_federated_credential: "organization",
+  update_federated_credential: "organization",
+  delete_federated_credential: "organization",
+  list_workload_agents: "organization",
+  remove_workload_agent: "organization",
   list_members: "organization",
   get_member: "organization",
   get_member_owned_resources: "organization",
@@ -860,6 +921,15 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   enable_schedule_trigger: "projects",
   disable_schedule_trigger: "projects",
   run_schedule_trigger_now: "projects",
+  // Webhook triggers are configured on an agent, so they group with Agents.
+  list_webhook_triggers: "agents",
+  get_webhook_trigger: "agents",
+  create_webhook_trigger: "agents",
+  update_webhook_trigger: "agents",
+  delete_webhook_trigger: "agents",
+  enable_webhook_trigger: "agents",
+  disable_webhook_trigger: "agents",
+  list_webhook_trigger_deliveries: "agents",
 
   search_tools: "meta",
   run_tool: "meta",

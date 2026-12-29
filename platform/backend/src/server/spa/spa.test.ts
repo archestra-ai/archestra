@@ -409,6 +409,18 @@ describe("built files", () => {
       /No frontend build in/,
     );
   });
+
+  test("an index.html the backend cannot fill fails the start, not each page", () => {
+    const dist = writeBuild();
+    fs.writeFileSync(
+      path.join(dist, "index.html"),
+      "<!doctype html><html><head></head><body></body></html>",
+    );
+
+    expect(() => builtFrontend(dist)).toThrow(
+      /is not a frontend build this server can serve/,
+    );
+  });
 });
 
 describe("the favicon", () => {
@@ -469,6 +481,24 @@ describe("with the frontend's dev server", () => {
     expect(response.body).toContain("<!--dev-->");
     expect(response.body).toContain('<html lang="en" class="theme-');
     expect(bootOf(response.body).hasSessionCookie).toBe(false);
+  });
+
+  test("another site's page at the dev server's address is named as a setting to correct", async () => {
+    devServer.removeAllListeners("request");
+    devServer.on("request", (_request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        "<!doctype html><html><head></head><body>other</body></html>",
+      );
+    });
+    await startWithDevServer();
+
+    const response = await app.inject({ method: "GET", url: "/chat" });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json().error.message).toContain(
+      "ARCHESTRA_FRONTEND_DEV_SERVER_URL",
+    );
   });
 
   test("a file the app loads comes from the dev server, asked as itself", async () => {

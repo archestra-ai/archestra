@@ -8,6 +8,7 @@ import {
   SHORTCUT_NEW_ENCRYPTED_CHAT,
   SHORTCUT_SEARCH,
 } from "@/consts";
+import { openNewChat } from "@/lib/chat/new-chat";
 import { useFeature } from "@/lib/config/config.query";
 import { usePlatform } from "@/lib/hooks/use-platform";
 import { useRouter } from "@/lib/navigation";
@@ -49,7 +50,11 @@ export function useConversationSearch() {
         event.stopPropagation();
         suppressDeadKeyComposition();
         setIsOpen(false);
-        router.push("/chat");
+        // On an empty chat already, stay in it rather than open another.
+        openNewChat({
+          pathname: window.location.pathname,
+          navigate: (href) => router.push(href),
+        });
       }
 
       // Alt + I: New EncryptedChat Chat. Same Alt-qualified shape as Alt+N, and

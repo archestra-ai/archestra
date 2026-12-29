@@ -28,6 +28,8 @@ Let agents answer from your GitLab issues and merge request discussions.
 | Include Merge Requests | Toggle to sync merge requests and their comments (default: on)                     |
 | Include Markdown Files | Toggle to sync `.md` and `.mdx` files from the repository (default: off)           |
 
+To tell agents what each Markdown file is for, [label files](/docs/knowledge/connectors#label-files) from the repository.
+
 ## GitLab Auto-Sync Permissions
 
 Create a personal access token under **Edit profile > Access > Personal access tokens**. Grant only the `read_api` scope and set an expiry. The token's user needs **Reporter** or higher on every private project. Use an **Owner** of the configured top-level group for broad project discovery.

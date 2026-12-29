@@ -136,7 +136,7 @@ it("saves one unified policy without adding actions", async () => {
       name: "Remove direct access for OAuth reviewers",
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Save permissions" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toMatchObject({
     resource: "oauthClient",
@@ -164,7 +164,7 @@ it("keeps global permissions read-only for a policy reader", async () => {
   await user.click(screen.getByRole("button", { name: "Permissions" }));
   expect(await screen.findByText("OAuth reviewers")).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "Save permissions" }),
+    screen.queryByRole("button", { name: "Save" }),
   ).not.toBeInTheDocument();
   expect(writes).toHaveLength(0);
 });

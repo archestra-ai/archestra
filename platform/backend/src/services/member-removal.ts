@@ -139,6 +139,25 @@ export async function cleanupAfterMembershipRemoval(params: {
       userId,
       organizationId,
     });
+  } catch (err) {
+    logger.error(
+      { err, userId, organizationId },
+      "[member-removal] failed to clean up personal resources after membership removal",
+    );
+    return;
+  }
+  // After the handoff, which gives each shared resource's new owner the
+  // departing member's grant on it, and after the personal purges, which tell
+  // personal resources from shared ones by their grants.
+  try {
+    await UserModel.removeGrants({ userId, organizationId });
+  } catch (err) {
+    logger.error(
+      { err, userId, organizationId },
+      "[member-removal] failed to remove the departing member's grants",
+    );
+  }
+  try {
     // Known micro-race, accepted: a membership created between this check and
     // the delete would be cascaded away. The window is a few milliseconds, the
     // failure mode is bounded and recoverable (re-invite the user), and

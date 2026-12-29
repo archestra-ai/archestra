@@ -31,6 +31,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import {
@@ -42,7 +43,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ResourceDeletedStatusFilter,
   useScopeFilterParams,
@@ -821,18 +821,23 @@ function SalesforceAuthMigrationNotice() {
   const { data: hasLegacyConnector } = useHasLegacySalesforceConnector();
   if (!hasLegacyConnector) return null;
   return (
-    <InlineNotice variant="warning" className="mb-4 sm:mb-6">
+    <InlineNotice
+      variant="warning"
+      className="mb-4 sm:mb-6"
+      action={
+        <Link
+          href="/knowledge/connectors?connectorType=salesforce"
+          className="underline underline-offset-4"
+        >
+          Review Salesforce connectors
+        </Link>
+      }
+    >
       <AlertTriangle />
       <InlineNoticeText>
         Salesforce password login retires in Summer ’27. Migrate existing
         connectors to OAuth.
       </InlineNoticeText>
-      <Link
-        href="/knowledge/connectors?connectorType=salesforce"
-        className="underline underline-offset-4"
-      >
-        Review Salesforce connectors
-      </Link>
     </InlineNotice>
   );
 }

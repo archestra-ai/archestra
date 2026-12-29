@@ -10,7 +10,7 @@ import { HttpResponse, http } from "msw";
 export class FakeGitlab {
   readonly projects = new Map<string, FakeProject>();
   readonly groups: { id: number; full_path: string }[] = [];
-  readonly requests: { method: string; path: string }[] = [];
+  readonly requests: { method: string; path: string; folder?: string }[] = [];
   /** Branches a direct commit is refused on, as GitLab does for protected branches. */
   readonly protectedBranches = new Set<string>();
   /** Commit statuses posted, in order. */
@@ -46,6 +46,7 @@ export class FakeGitlab {
       parents: new Map(),
       authors: new Map(),
       symlinks: new Set(params.symlinks ?? []),
+      submodules: new Set(),
       mergeRequests: [],
     };
     this.projects.set(params.path, project);
@@ -154,6 +155,7 @@ export class FakeGitlab {
           this.requests.push({
             method: request.method,
             path: segments.join("/"),
+            folder: url.searchParams.get("path") ?? undefined,
           });
           return this.route({ request, url, segments });
         },
@@ -234,6 +236,7 @@ export class FakeGitlab {
           source_branch: string;
           target_branch: string;
           title: string;
+          description?: string;
         };
         const created: FakeMergeRequest = {
           iid: project.mergeRequests.length + 1,
@@ -241,6 +244,7 @@ export class FakeGitlab {
           targetBranch: body.target_branch,
           baseSha: project.branches.get(body.target_branch) ?? null,
           title: body.title,
+          description: body.description,
           state: "opened",
         };
         project.mergeRequests.push(created);
@@ -362,7 +366,7 @@ export class FakeGitlab {
     if (kind === "tree") {
       const prefix = url.searchParams.get("path");
       const recursive = url.searchParams.get("recursive") === "true";
-      const entries = treeEntries(files, project.symlinks).filter((entry) =>
+      const entries = treeEntries(files, project).filter((entry) =>
         prefix
           ? entry.path.startsWith(`${prefix}/`) &&
             (recursive || !entry.path.slice(prefix.length + 1).includes("/"))
@@ -419,6 +423,8 @@ export interface FakeProject {
   authors: Map<string, string>;
   /** Paths that are symbolic links, in every commit. */
   symlinks: Set<string>;
+  /** Paths among the files that are submodules (mode 160000). */
+  submodules: Set<string>;
   mergeRequests: FakeMergeRequest[];
 }
 
@@ -427,6 +433,7 @@ interface FakeMergeRequest {
   sourceBranch: string;
   targetBranch: string;
   title: string;
+  description?: string;
   state: "opened" | "merged" | "closed";
   /** The target branch's tip when the request was opened. */
   baseSha: string | null;
@@ -447,7 +454,10 @@ function commitSha(files: Record<string, string>, parent?: string | null) {
     .digest("hex");
 }
 
-function treeEntries(files: Map<string, string>, symlinks?: Set<string>) {
+function treeEntries(
+  files: Map<string, string>,
+  { symlinks, submodules }: Pick<FakeProject, "symlinks" | "submodules">,
+) {
   const folders = new Set<string>();
   for (const path of files.keys()) {
     const parts = path.split("/");
@@ -468,8 +478,12 @@ function treeEntries(files: Map<string, string>, symlinks?: Set<string>) {
       id: createHash("sha1").update(`blob ${content}`).digest("hex"),
       name: nameOf(path),
       path,
-      type: "blob",
-      mode: symlinks?.has(path) ? "120000" : "100644",
+      type: submodules.has(path) ? "commit" : "blob",
+      mode: submodules.has(path)
+        ? "160000"
+        : symlinks.has(path)
+          ? "120000"
+          : "100644",
     })),
   ];
 }

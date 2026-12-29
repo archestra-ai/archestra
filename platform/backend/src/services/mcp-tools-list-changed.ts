@@ -43,15 +43,20 @@ class McpToolListChangedSync {
 
   private async coalesce(mcpServerId: string): Promise<void> {
     try {
-      const server = await McpServerModel.findById(mcpServerId);
+      const reporter = await McpServerModel.findById(mcpServerId);
+      // An environment replica reports for its install: the server's tools
+      // live on the server, and are re-read from the install.
+      const server = reporter?.replicaOfId
+        ? await McpServerModel.findById(reporter.replicaOfId)
+        : reporter;
       const catalogId = server?.catalogId;
-      if (!catalogId || this.pendingCatalogIds.has(catalogId)) {
+      if (!server || !catalogId || this.pendingCatalogIds.has(catalogId)) {
         return;
       }
       this.pendingCatalogIds.add(catalogId);
       await sleep(McpToolListChangedSync.COALESCE_WINDOW_MS);
       this.pendingCatalogIds.delete(catalogId);
-      await this.enqueueSync({ catalogId, mcpServerId });
+      await this.enqueueSync({ catalogId, mcpServerId: server.id });
     } catch (error) {
       logger.warn(
         { err: error, mcpServerId },

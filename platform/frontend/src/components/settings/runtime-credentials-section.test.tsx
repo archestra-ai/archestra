@@ -7,6 +7,8 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { RuntimeCredentialsSection } from "./runtime-credentials-section";
 
+vi.mock("@/lib/organization.query");
+
 global.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -69,7 +71,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
 }));
 vi.mock("@/lib/config/config.query", () => ({ useFeature: () => false }));
 // The type-wide Permissions menu and the access section have their own tests.
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 vi.mock("@/components/resource-access-section", () => ({

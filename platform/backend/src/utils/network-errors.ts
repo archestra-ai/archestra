@@ -153,7 +153,11 @@ export function collectErrorCodes(error: unknown, maxDepth = 3): string[] {
 
   const codes: string[] = [];
   const code = (error as Error & { code?: unknown }).code;
-  if (typeof code === "string") codes.push(code);
+  if (typeof code === "string") {
+    codes.push(code);
+    const replaced = codeReplacedByReplyFrom(code, error.message);
+    if (replaced) codes.push(replaced);
+  }
   codes.push(...collectErrorCodes(error.cause, maxDepth - 1));
   if (error instanceof AggregateError) {
     for (const member of error.errors) {
@@ -213,6 +217,28 @@ function parseAttemptedAddress(
   const target = ATTEMPTED_ADDRESS_PATTERN.exec(message)?.[1];
   return target ? parseHostPort(target) : null;
 }
+
+/**
+ * The code of the upstream failure that `@fastify/reply-from`, behind the
+ * passthrough routes, replaced with an error of its own. It keeps no `cause`:
+ * an unresolved host name and a missing answer get their own codes, and any
+ * failure it does not know keeps only its message, where Node renders a
+ * failed syscall as `<syscall> <code>`.
+ */
+function codeReplacedByReplyFrom(code: string, message: string): string | null {
+  if (code === "FST_REPLY_FROM_INTERNAL_SERVER_ERROR") {
+    return RENDERED_SYSCALL_FAILURE_PATTERN.exec(message)?.[1] ?? null;
+  }
+  return REPLY_FROM_REPLACED_CODES[code] ?? null;
+}
+
+const REPLY_FROM_REPLACED_CODES: Readonly<Record<string, string>> = {
+  FST_REPLY_FROM_SERVICE_UNAVAILABLE: "ENOTFOUND",
+  FST_REPLY_FROM_GATEWAY_TIMEOUT: "UND_ERR_HEADERS_TIMEOUT",
+};
+
+const RENDERED_SYSCALL_FAILURE_PATTERN =
+  /^(?:connect|getaddrinfo|read|write) (E[A-Z_]+)\b/;
 
 /** The host and port of a request origin such as `https://example.com`. */
 function parseOrigin(origin: unknown): ConnectionFailureTarget | null {

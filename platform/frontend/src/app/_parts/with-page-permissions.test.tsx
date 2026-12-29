@@ -92,6 +92,9 @@ describe("WithPagePermissions", () => {
     // A page the member could not open at all goes the same way, rather
     // than to the Forbidden page.
     ["/settings/users", "/account"],
+    // The redesigned pages are guarded as their old ones.
+    ["/next/settings", "/account"],
+    ["/next/settings/appearance/branding", "/account"],
   ])(
     "sends a member from %s to %s without showing Settings",
     (pathname, destination) => {
@@ -116,6 +119,14 @@ describe("WithPagePermissions", () => {
     renderAt("/settings/users");
     expect(screen.getByText("Page content")).toBeVisible();
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("shows a redesigned settings page only to readers of its old page", () => {
+    signInAs(predefinedPermissionsMap.editor);
+    renderAt("/next/settings/appearance/branding");
+    expect(screen.queryByText("Page content")).not.toBeInTheDocument();
+    renderAt("/next/settings/users");
+    expect(screen.getByText("Page content")).toBeVisible();
   });
 
   it("shows nothing until permissions load", () => {

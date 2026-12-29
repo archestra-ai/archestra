@@ -6,13 +6,16 @@ import {
   EDITABLE_TEXT_FILE_MAX_BYTES,
   PROJECT_INSTRUCTIONS_FILENAME,
 } from "@archestra/shared";
-import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { FileModel, SkillSandboxModel } from "@/models";
 import { projectService } from "@/services/project";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { shareForTest } from "@/test/sharing";
 import type { User } from "@/types";
 
@@ -93,12 +96,10 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
     // obj_ refs encode base64url(JSON{scope,key}), which runs well past Fastify's
     // default maxParamLength of 100; without raising it the route never matches
     // and the request 403s (unmatched route → auth-hook "deny by default").
-    const savedProvider = config.fileStorage.provider;
-    const savedRoot = config.fileStorage.filesystemRoot;
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "artifact-objref-"));
-    config.fileStorage.provider = "filesystem";
-    config.fileStorage.filesystemRoot = root;
+    const restoreVolume = useFilesystemVolume(root);
     try {
+      await storeFilesOnFilesystem({ organizationId });
       const { ProjectModel } = await import("@/models");
       const project = await ProjectModel.create({
         organizationId,
@@ -106,7 +107,7 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
         name: "Obj Ref Proj",
         description: null,
       });
-      const dir = path.join(root, project.slug);
+      const dir = path.join(root, organizationId, project.slug);
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, "untracked-note.md"), "# hi");
 
@@ -129,8 +130,7 @@ describe("GET /api/skill-sandbox/artifacts/:artifactId", () => {
       expect(response.statusCode).toBe(200);
       expect(response.rawPayload.toString()).toBe("# hi");
     } finally {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     }
   });
@@ -1241,19 +1241,15 @@ describe("PUT /api/skill-sandbox/artifacts/:artifactId/content", () => {
 
   describe("a hand-placed project file (obj_ ref, no row)", () => {
     let root: string;
-    let savedProvider: typeof config.fileStorage.provider;
-    let savedRoot: string;
+    let restoreVolume: () => void;
 
     beforeEach(async () => {
       root = await fs.mkdtemp(path.join(os.tmpdir(), "artifact-put-objref-"));
-      savedProvider = config.fileStorage.provider;
-      savedRoot = config.fileStorage.filesystemRoot;
-      config.fileStorage.provider = "filesystem";
-      config.fileStorage.filesystemRoot = root;
+      restoreVolume = useFilesystemVolume(root);
+      await storeFilesOnFilesystem({ organizationId });
     });
     afterEach(async () => {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     });
 
@@ -1266,7 +1262,7 @@ describe("PUT /api/skill-sandbox/artifacts/:artifactId/content", () => {
       });
       const { ProjectModel } = await import("@/models");
       const slug = (await ProjectModel.findById(project.id))?.slug ?? "";
-      const onDisk = path.join(root, slug, name);
+      const onDisk = path.join(root, organizationId, slug, name);
       await fs.mkdir(path.dirname(onDisk), { recursive: true });
       await fs.writeFile(onDisk, content);
       const listed = await fileStore.search({

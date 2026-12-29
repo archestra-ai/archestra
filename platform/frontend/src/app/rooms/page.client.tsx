@@ -9,9 +9,8 @@ import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { readDocumentBoot } from "@/lib/document-boot";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { notFound, useRouter, useSearchParams } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { RoomCard } from "./_parts/room-card";
 import { RoomCreateDialog } from "./_parts/room-create-dialog";
 import { RoomFeed } from "./_parts/room-feed";
@@ -22,17 +21,13 @@ import {
 import { useRooms, useRoomsWaiting } from "./_parts/rooms.query";
 
 export default function RoomsPage() {
-  // Off unless the deployment turns rooms on: the page then does not exist.
-  const enabled = readDocumentBoot().env.roomsEnabled === true;
-  const rooms = useRooms({ enabled });
+  const rooms = useRooms();
   const [createOpen, setCreateOpen] = useState(false);
   const [help, setHelp] = useState<"works" | "connect" | null>(null);
   const searchParams = useSearchParams();
   const router = useRouter();
   const appName = useAppName();
-  const waiting = useRoomsWaiting({ enabled });
-
-  if (!enabled) notFound();
+  const waiting = useRoomsWaiting();
 
   // The messages of a room that wait for the person, oldest first.
   const waitingIn = (roomId: string) =>

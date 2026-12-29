@@ -1,0 +1,1 @@
+ALTER TABLE "openappa_battery_packages" ADD COLUMN "from_repository" boolean DEFAULT false NOT NULL;

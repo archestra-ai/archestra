@@ -98,6 +98,42 @@ export function KeyStatusBadge({
   );
 }
 
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+export type DelegationStatus = "pending_approval" | "active" | "paused";
+
+const DELEGATION_PRESENTATION: Record<
+  DelegationStatus,
+  { icon: LucideIcon; tone: StatusTone; label: string }
+> = {
+  active: { icon: CircleCheck, tone: "neutral", label: "Approved" },
+  // Waiting on the person, not broken.
+  pending_approval: {
+    icon: CircleDashed,
+    tone: "neutral",
+    label: "Needs approval",
+  },
+  paused: { icon: TriangleAlert, tone: "warning", label: "Paused" },
+};
+
+/** Whether the person approved the account acting on their behalf. */
+export function DelegationStatusBadge({
+  status,
+  className,
+}: {
+  status: DelegationStatus;
+  className?: string;
+}) {
+  const { icon, tone, label } = DELEGATION_PRESENTATION[status];
+  return (
+    <StatusReading icon={icon} tone={tone} className={className}>
+      {label}
+    </StatusReading>
+  );
+}
+// SPDX-SnippetEnd
+
 // === Internal helpers
 
 function StatusReading({

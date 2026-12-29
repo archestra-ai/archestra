@@ -5,6 +5,7 @@ import { Pencil, Plug, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { TableRowActions } from "@/components/table-row-actions";
 import { useScopedCapabilities } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import type { RuntimeCredentialDefinition } from "@/lib/runtime-credentials.query";
 
 /**
@@ -35,6 +36,11 @@ export function RuntimeCredentialActions({
       action,
       id: definition.id,
     });
+  // Managed as code: its edit, sharing and delete are locked; its value is not.
+  const lockedReason = useIacManagedLockReason(definition.labels);
+  const locked = lockedReason
+    ? { disabled: true, disabledTooltip: lockedReason }
+    : {};
   const organizationScope = scope === "organization";
   const connected = organizationScope
     ? definition.organizationConfigured
@@ -66,6 +72,7 @@ export function RuntimeCredentialActions({
             icon: <Pencil className="size-4" />,
             label: "Edit",
             onClick: onEdit,
+            ...locked,
           },
         ]
       : []),
@@ -90,6 +97,7 @@ export function RuntimeCredentialActions({
             icon: <Trash2 className="size-4" />,
             label: "Delete",
             onClick: onDelete,
+            ...locked,
             permissions: { credential: ["delete"] } as Permissions,
             permissionScope: definition.id,
             variant: "destructive" as const,

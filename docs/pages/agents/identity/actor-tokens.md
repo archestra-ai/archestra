@@ -42,7 +42,7 @@ Create one client per Archestra agent at your identity provider. Its client ID i
 
 ## Turn It On in Archestra
 
-1. Go to **Settings → Identity Providers**, click **Edit** on your provider, and open **Tool Access**.
+1. Go to **Settings → Identity Providers → Single Sign-On**, click **Edit** on your provider, and open **Tool Access**.
 2. Under **Agent Identities**, paste the private key into **Agent Private Key** and its key ID into **Key ID**.
 3. To ask for a scope in each agent's own token, set **Actor Token Scope**.
 4. Click **Update Provider**.

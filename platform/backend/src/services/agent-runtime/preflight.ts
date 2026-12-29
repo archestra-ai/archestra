@@ -20,6 +20,7 @@ import {
 } from "@/models";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { modelSyncService } from "@/services/model-sync";
+import { resolveRunAccountUserId } from "@/services/service-account-delegation";
 import type {
   Agent,
   AgentRuntimeAccountLock,
@@ -248,6 +249,10 @@ export async function preflightAgentRuntimeModelReadiness(
   await bindRunProviderKey({
     organizationId: actor.organizationId,
     actor,
+    accountUserId: await resolveRunAccountUserId({
+      actor,
+      agentId: runtime.agentId,
+    }),
     provider: llm.selectedProvider,
     model: llm.selectedModel,
     companyConnectionId,
@@ -268,6 +273,12 @@ export async function preflightAgentRuntimeModelReadiness(
 export async function bindRunProviderKey(params: {
   organizationId: string;
   actor: A2AActor;
+  /**
+   * The person whose own subscription or plan the run uses, from
+   * `resolveRunAccountUserId`: the actor, or the person a service account
+   * acts on behalf of.
+   */
+  accountUserId: string | null;
   provider: SupportedProvider;
   model: string;
   /** See `assertRunHonoursAccountLock`. */
@@ -285,7 +296,7 @@ export async function bindRunProviderKey(params: {
     "subscriptionKind" in account ? account.subscriptionKind : null;
   const requiredSubscription = await requirePersonalSubscriptionKey({
     organizationId: params.organizationId,
-    userId: actorUserId,
+    userId: params.accountUserId,
     kind: subscriptionKind,
     reason: personalSubscriptionReason(params),
   });
@@ -310,16 +321,28 @@ export async function bindRunProviderKey(params: {
       );
     }
   } else {
-    const resolved = await resolveProviderApiKey({
-      organizationId: params.organizationId,
-      userId:
-        params.actor.kind === "serviceAccount"
-          ? serviceAccountUserId(params.actor.id)
-          : (actorUserId ?? undefined),
-      provider: params.provider,
-      agentLlmApiKeyId: params.companyConnectionId ?? undefined,
-      modelName: params.model,
-    });
+    const resolveFor = (userId: string | undefined) =>
+      resolveProviderApiKey({
+        organizationId: params.organizationId,
+        userId,
+        provider: params.provider,
+        agentLlmApiKeyId: params.companyConnectionId ?? undefined,
+        modelName: params.model,
+      });
+    let resolved = await resolveFor(
+      params.actor.kind === "serviceAccount"
+        ? serviceAccountUserId(params.actor.id)
+        : (actorUserId ?? undefined),
+    );
+    // A provider whose credential is per person (a plan or subscription) is
+    // the delegating person's own when a service account acts for them.
+    if (
+      resolved.authRequired &&
+      params.accountUserId &&
+      params.accountUserId !== actorUserId
+    ) {
+      resolved = await resolveFor(params.accountUserId);
+    }
     if (resolved.authRequired) {
       throw new ApiError(
         409,

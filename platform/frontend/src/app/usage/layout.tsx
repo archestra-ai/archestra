@@ -67,7 +67,8 @@ type UsageLayoutContextType = {
   setActionButton: (button: React.ReactNode) => void;
 };
 
-const UsageLayoutContext = createContext<UsageLayoutContextType>({
+/** Where Usage's body puts its header control; `/next/usage` provides it too. */
+export const UsageLayoutContext = createContext<UsageLayoutContextType>({
   setActionButton: () => {},
 });
 

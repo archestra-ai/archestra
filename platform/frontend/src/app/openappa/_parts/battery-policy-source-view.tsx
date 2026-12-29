@@ -60,20 +60,24 @@ export function BatteryPolicySourceView({
       className="overflow-hidden rounded-b-lg border bg-background"
     >
       {file ? (
-        <InlineNotice variant="neutral">
+        <InlineNotice
+          variant="neutral"
+          action={
+            editUrl ? (
+              <Button asChild size="xs" variant="outline">
+                <a href={editUrl} target="_blank" rel="noopener noreferrer">
+                  <span>Edit in repository</span>
+                  <ExternalLink aria-hidden />
+                </a>
+              </Button>
+            ) : null
+          }
+        >
           <LockKeyhole aria-hidden />
           <span className="font-medium">Read-only source</span>
           <InlineNoticeText>
             Change this file in its connected repository.
           </InlineNoticeText>
-          {editUrl ? (
-            <Button asChild size="xs" variant="outline" className="ml-auto">
-              <a href={editUrl} target="_blank" rel="noopener noreferrer">
-                <span>Edit in repository</span>
-                <ExternalLink aria-hidden />
-              </a>
-            </Button>
-          ) : null}
         </InlineNotice>
       ) : null}
       <Editor

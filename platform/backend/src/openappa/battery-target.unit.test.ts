@@ -17,13 +17,18 @@ const external = (command: string): BatteryExternal => ({
   kind: "annotators",
   name: "acme.visibility",
   command: ["python3", command],
-  tokenEnv: TOKEN,
+  tokenEnv: [TOKEN],
+  principalTokenEnv: [],
+  principal: false,
 });
 
 const multiUser: BatteryTargetView = {
   policy: "multi-user policy",
   credentials: [TOKEN, REGION],
   targetCredentials: [TOKEN],
+  optionalCredentials: [],
+  principalCredentials: [],
+  principalFallbacks: {},
   externals: [external("visibility-multi-user.py")],
   annotators: ["acme.visibility"],
   routedAnnotators: ["acme.visibility"],
@@ -41,6 +46,7 @@ const battery = (target?: Partial<BatteryTargetView>): BatteryPackage => ({
   credentials: [REGION],
   externals: [],
   setup: "Set the region.",
+  credentialNotes: [],
   files: [],
   ...(target ? { multiUser: { ...multiUser, ...target } } : {}),
 });
@@ -49,6 +55,9 @@ const baseOnly: DeployedBattery = {
   target: null,
   basePolicy: "base policy",
   credentials: [REGION],
+  optionalCredentials: [],
+  principalCredentials: [],
+  principalFallbacks: {},
   externals: [],
   annotators: [],
   routedAnnotators: [],
@@ -69,11 +78,25 @@ describe("deployBattery", () => {
       target: { name: "multi-user", policy: "multi-user policy" },
       basePolicy: "base policy",
       credentials: [TOKEN, REGION],
+      optionalCredentials: [],
+      principalCredentials: [],
+      principalFallbacks: {},
       externals: [external("visibility-multi-user.py")],
       annotators: ["acme.visibility"],
       routedAnnotators: ["acme.visibility"],
       setup: ["Create an app.", "Set its token."],
     } satisfies DeployedBattery);
+  });
+
+  test("only a credential the battery works without may stay unbound", () => {
+    const deploys = (unbound: string) =>
+      deployBattery({
+        battery: battery({ optionalCredentials: [TOKEN] }),
+        isBound: (variable) => variable !== unbound,
+        sandboxEnabled: true,
+      }).target?.name ?? null;
+    expect(deploys(TOKEN)).toBe("multi-user");
+    expect(deploys(REGION)).toBe(null);
   });
 
   test.each([
@@ -84,8 +107,8 @@ describe("deployBattery", () => {
       sandboxEnabled: true,
     },
     {
-      case: "when its multi-user target reads no credential of its own",
-      battery: battery({ targetCredentials: [] }),
+      case: "when its multi-user target is the base policy itself",
+      battery: battery({ policy: "base policy" }),
       isBound: everyBound,
       sandboxEnabled: true,
     },

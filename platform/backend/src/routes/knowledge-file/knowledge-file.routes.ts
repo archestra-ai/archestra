@@ -42,6 +42,10 @@ import {
   findAccessibleKnowledgeBase,
   findAccessibleKnowledgeBasesForFiles,
 } from "@/services/knowledge-base-access";
+import {
+  createKnowledgeFile,
+  deleteKnowledgeFile,
+} from "@/services/knowledge-file-bytes";
 import { upsertKnowledgeFile } from "@/services/knowledge-file-ingestion";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { readRowBytes } from "@/skills-sandbox/file-storage";
@@ -269,9 +273,9 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         currentIds: [],
         nextLabels: body.labels,
       });
-      let file: Awaited<ReturnType<typeof KbFileModel.create>>;
+      let file: Awaited<ReturnType<typeof createKnowledgeFile>>;
       try {
-        file = await KbFileModel.create({
+        file = await createKnowledgeFile({
           organizationId,
           directoryId: body.directoryId,
           filename: body.filename,
@@ -493,9 +497,9 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
       // SPDX-SnippetEnd
 
-      let file: Awaited<ReturnType<typeof KbFileModel.create>>;
+      let file: Awaited<ReturnType<typeof createKnowledgeFile>>;
       try {
-        file = await KbFileModel.create({
+        file = await createKnowledgeFile({
           organizationId,
           directoryId: body.directoryId,
           filename,
@@ -774,7 +778,7 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
           });
         },
         applyEach: async (_file, id) => {
-          const deleted = await KbFileModel.delete({ id, organizationId });
+          const deleted = await deleteKnowledgeFile({ id, organizationId });
           if (!deleted) throw new ApiError(404, "File not found");
         },
         audit: {
@@ -817,7 +821,7 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         kind: "knowledgeFile",
         ids: [params.fileId],
       });
-      const deleted = await KbFileModel.delete({
+      const deleted = await deleteKnowledgeFile({
         id: params.fileId,
         organizationId,
       });

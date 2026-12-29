@@ -22,6 +22,17 @@ export async function issueManagedOauthClientAccessToken(params: {
     client: ManagedOauthClientForCredentials;
     federatedCredentialId: string;
   };
+  /**
+   * A client whose trusted workload identity provider vouched for an agent
+   * (a Workload Authorization Grant). The token is the agent's: usable at
+   * one gateway, and never valid for longer than `maxLifetimeSeconds`.
+   */
+  workloadGrant?: {
+    client: ManagedOauthClientForCredentials;
+    workloadAgentId: string;
+    boundGatewayId: string;
+    maxLifetimeSeconds: number;
+  };
 }): Promise<{
   ok: boolean;
   statusCode: number;
@@ -33,8 +44,8 @@ export async function issueManagedOauthClientAccessToken(params: {
     body: { error: "invalid_client" },
   };
   let client: ManagedOauthClientForCredentials | null =
-    params.federated?.client ?? null;
-  if (!params.federated) {
+    params.federated?.client ?? params.workloadGrant?.client ?? null;
+  if (!client) {
     if (!params.clientId || !params.clientSecret) return invalidClient;
     client = await ManagedOauthClientModel.findClientForCredentials({
       clientId: params.clientId,
@@ -62,7 +73,10 @@ export async function issueManagedOauthClientAccessToken(params: {
       ? "llm_at_"
       : "oauth_at_";
   const accessToken = `${tokenPrefix}${randomBytes(32).toString("base64url")}`;
-  const expiresIn = LLM_OAUTH_CLIENT_CREDENTIALS_ACCESS_TOKEN_LIFETIME_SECONDS;
+  const expiresIn = Math.min(
+    LLM_OAUTH_CLIENT_CREDENTIALS_ACCESS_TOKEN_LIFETIME_SECONDS,
+    params.workloadGrant?.maxLifetimeSeconds ?? Number.POSITIVE_INFINITY,
+  );
   await OAuthAccessTokenModel.createClientCredentialsToken({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
     clientId: client.clientId,
@@ -70,6 +84,8 @@ export async function issueManagedOauthClientAccessToken(params: {
     scopes,
     referenceId: `${OAUTH_CLIENT_REFERENCE_PREFIX}${client.id}`,
     federatedCredentialId: params.federated?.federatedCredentialId ?? null,
+    workloadAgentId: params.workloadGrant?.workloadAgentId ?? null,
+    boundGatewayId: params.workloadGrant?.boundGatewayId ?? null,
   });
   return {
     ok: true,

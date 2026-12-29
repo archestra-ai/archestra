@@ -4,7 +4,6 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import roomRoutes from "@/routes/room/room.routes";
 import type { User } from "@/types";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
-import { overrideConfig } from "./config";
 import { beforeEach } from "./fixtures";
 
 type PostedMessage = {
@@ -44,7 +43,6 @@ export interface RoomTestApp {
  * at describe level; the fields are (re)populated before each test.
  */
 export function useRoomTestApp(): RoomTestApp {
-  overrideConfig({ rooms: { enabled: true } });
   let requestCount = 0;
 
   // populated by the beforeEach below, before any test body runs

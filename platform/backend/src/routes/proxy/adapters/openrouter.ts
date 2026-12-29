@@ -28,6 +28,7 @@ import type {
   StreamAccumulatorState,
   UsageView,
 } from "@/types";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   OpenAIRequestAdapter,
@@ -342,9 +343,7 @@ export const openrouterAdapterFactory: LLMProvider<
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
-    if (!apiKey) {
-      throw new Error("API key required for OpenRouter");
-    }
+    assertProviderApiKey(apiKey, "openrouter");
 
     // The OpenAI SDK expects a raw key and will construct `Authorization: Bearer <key>`.
     // Some upstream plumbing may already provide a Bearer-prefixed value; strip it to

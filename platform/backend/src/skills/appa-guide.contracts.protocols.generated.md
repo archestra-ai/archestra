@@ -86,10 +86,11 @@ Annotators respond with an `answer` object specifying `delta`, `requires`, and `
 ```
 
 Protocol constraints:
-- `answer` must define `delta`, `requires`, and `emits`, and may include `forwards` and `evidence`. Unrecognized keys are rejected.
+- `answer` must define `delta`, `requires`, and `emits` (see the exception for empty vocabularies below), and may include `forwards` and `evidence`. Unrecognized keys are rejected.
 - `evidence` is an optional opaque string (up to 1,024 bytes) recording provenance (such as a policy version or file hash). It is part of the recorded annotation and is forwarded to configured [recorders](references/contracts/annotators.md#recorders).
 - `forwards` uses the same structure and validation as `delta`.
 - `requires` must include `history` and `attention` arrays (even when empty).
+- If `declaration.effects` is empty, `answer` may omit `emits` and `requires.history`. If `declaration.attention_marks` is empty, `answer` may omit `requires.attention`. An omitted array is equivalent to `[]`.
 - `requires.audience` must contain exactly `contains`.
 - History checks use `{"contains":"<effect>"}` or `{"excludes":"<effect>"}`.
 - Audience arrays use `"public"` or a list of permitted audiences. `"public"` must not be placed inside an audience list.
@@ -97,9 +98,33 @@ Protocol constraints:
 
 OpenAPPA rejects responses containing unknown keys, null values, empty audience objects, duplicate emitted effects, or values outside configured permits. If a response violates permits, OpenAPPA denies the call and logs the violating field and allowed set (e.g. `field=delta.audience allowed=declaration.audiences`) without echoing the unvetted value. Built-in model classifiers return the inner `answer` object directly.
 
+An annotator that uses `command` or `url` MAY return a `refusal` object instead of an `answer` object:
+
+```json
+{
+  "version": 1,
+  "refusal": {
+    "retry": "revise",
+    "arguments": ["network_hosts"]
+  }
+}
+```
+
+Refusal constraints:
+- The response MUST include `"version": 1` and either `answer` or `refusal`. The response MUST NOT include both.
+- `refusal` MUST include `retry`. Its value MUST be `"revise"`, `"later"`, or `"after_repair"`.
+  - `"revise"` indicates that the agent must change the call arguments before retrying.
+  - `"later"` indicates that the same call can succeed later without changes.
+  - `"after_repair"` indicates that an operator must repair the deployment first.
+- `refusal` MAY include `arguments` only when `retry` is `"revise"`. In all other cases, omit `arguments`.
+- When present, `arguments` MUST be a JSON array of 0 to 8 unique strings (not `null`). Each string MUST be 1 to 64 ASCII characters matching `^[A-Za-z_][A-Za-z0-9_-]*$`.
+- `refusal` MUST NOT include unknown keys.
+
+OpenAPPA treats a refusal as no answer. If the route declares `on_no_answer`, OpenAPPA uses that fallback. Otherwise, OpenAPPA refuses the call with `missing_fact` and the retry hint. OpenAPPA builds model feedback from the validated argument names. If any constraint fails, OpenAPPA discards the entire refusal and uses `after_repair` as the retry hint.
+
 Annotations are bound strictly to the specific call evaluated. Any change to call arguments requires a fresh annotation. Replaying a recorded session reuses cached annotations and membership data without re-querying annotators.
 
-If an annotator fails, times out, or returns values outside its permits, the call is denied. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
+Without `on_no_answer`, OpenAPPA denies the call if an annotator fails, times out, or returns values outside its permits. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
 
 ### Test an annotator
 
@@ -276,7 +301,7 @@ Payload structure by component kind:
 | Kind | `declaration` contents | `artifact` contents | Expected `answer` contents |
 |---|---|---|---|
 | `authority` | `hint`, `permits` | `tool`, `arguments`, `requirements` | `ruling`, optional `reason` |
-| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body` | `body` |
+| `sanitizer` | `hint`, `on`, `permits`; `parameters` for input rewrites | `tool` (when known), `body`; `arguments` for the result of a tool call | `body` |
 | `annotation` | `hint`, optional `deployment_hint` and `context_hints`, `inputs`, `trust_ranks`, `audiences`, `attention_marks`, `effects` | `args`, `context` | `delta`, optional `forwards`, `requires`, `emits` |
 | `audience` | `templates` | `selector` or `member` | `members` or `principal` |
 | `context` | Empty | `tool`, `arguments`, optional `cwd` | Arbitrary JSON or `null` |
@@ -286,6 +311,8 @@ In audience requests, `declaration.templates` lists the selector templates decla
 OpenAPPA pins membership responses in the audit record alongside the decision. If an evaluation pauses for approval or remediation, cached membership responses are reused when execution resumes. Fresh decisions execute new membership queries. Replaying recorded decisions reuses saved responses without contacting external services.
 
 Consult requests never expose the agent's full trajectory label, history, or conversation transcript. Components process input data in `artifact` strictly within the bounds specified by `declaration`. Context requests uniquely include `cwd`, and context answers are passed directly to annotators without engine validation.
+
+For the result of a tool call, a sanitizer also gets the `arguments` of that call. It can then compare the result with what the agent asked for. A child agent return has no `arguments`. In a request to rewrite arguments, `body` contains them. OpenAPPA does not send the `arguments` field to a model (`claude-code` or `llm`).
 
 Components must respond with `{"version":1,"answer":{...}}` containing fields corresponding to their component type. Additional top-level fields are rejected.
 

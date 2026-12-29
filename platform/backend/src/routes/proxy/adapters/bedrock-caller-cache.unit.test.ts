@@ -581,12 +581,15 @@ describe("Bedrock gross usage on each translated transport", () => {
       cacheWriteTokens: writes,
     });
     const encoder = createConverseToOpenaiSseEncoder(ctx);
-    const event = encoder.encodeBedrockEvent({
+    encoder.encodeBedrockEvent({
       metadata: { usage: native, metrics: { latencyMs: 1 } },
     });
-    expect(
-      JSON.parse(new TextDecoder().decode(event ?? undefined).slice(6)).usage,
-    ).toEqual(response.usage);
+    // The usage chunk is held for the end of the stream, before [DONE].
+    const [usageEvent] = new TextDecoder()
+      .decode(encoder.formatEnd())
+      .split("\n\n")
+      .filter((frame) => frame.startsWith("data: {"));
+    expect(JSON.parse(usageEvent.slice(6)).usage).toEqual(response.usage);
   });
 });
 

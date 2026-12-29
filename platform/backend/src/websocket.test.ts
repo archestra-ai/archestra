@@ -23,6 +23,10 @@ import McpServerRuntimeManager, {
   McpServerWakeError,
   McpServerWakePendingError,
 } from "@/k8s/mcp-server-runtime/manager";
+import type {
+  ExecSession,
+  ExecStatus,
+} from "@/k8s/mcp-server-runtime/workload";
 import {
   A2AContextModel,
   A2ATaskModel,
@@ -59,12 +63,7 @@ interface McpExecSubscription {
   stdin: PassThrough;
   stdout: PassThrough;
   stderr: PassThrough;
-  k8sWs: {
-    readyState: number;
-    close: () => void;
-    on: (event: string, listener: (...args: unknown[]) => void) => void;
-    send: (data: Buffer | string) => void;
-  };
+  session: ExecSession;
 }
 
 interface AgentRunAttachSubscription {
@@ -3289,39 +3288,27 @@ describe("websocket MCP exec", () => {
       sub.stdin.destroy();
       sub.stdout.destroy();
       sub.stderr.destroy();
-      if (sub.k8sWs.readyState <= 1) {
-        sub.k8sWs.close();
-      }
+      sub.session.close();
     }
     service.mcpExecSubscriptions.clear();
   });
 
-  function makeMockK8sWs() {
-    let readyState = 1;
-    const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+  function makeMockExecSession(targetName: string) {
+    let onClose: (status: ExecStatus | undefined) => void = () => {};
+    let onError: (error: unknown) => void = () => {};
     return {
-      get readyState() {
-        return readyState;
+      targetName,
+      resize: vi.fn(),
+      close: vi.fn(),
+      onClose: (listener: typeof onClose) => {
+        onClose = listener;
       },
-      close: vi.fn(() => {
-        readyState = 3;
-      }),
-      on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
-        if (!listeners.has(event)) listeners.set(event, []);
-        listeners.get(event)?.push(listener);
-      }),
-      send: vi.fn(),
-      emit(event: string, ...args: unknown[]) {
-        for (const listener of listeners.get(event) ?? []) {
-          listener(...args);
-        }
+      onError: (listener: typeof onError) => {
+        onError = listener;
       },
-    } as unknown as WS & {
-      send: ReturnType<typeof vi.fn>;
-      close: ReturnType<typeof vi.fn>;
-      on: ReturnType<typeof vi.fn>;
-      emit: (event: string, ...args: unknown[]) => void;
-    };
+      end: (status?: ExecStatus) => onClose(status),
+      fail: (error: unknown) => onError(error),
+    } satisfies ExecSession & Record<string, unknown>;
   }
 
   test("rejects exec subscription for MCP server the user does not have access to", async ({
@@ -3445,10 +3432,7 @@ describe("websocket MCP exec", () => {
     });
     const execIntoMcpServer = vi
       .spyOn(McpServerRuntimeManager, "execIntoMcpServer")
-      .mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      .mockResolvedValue(makeMockExecSession("mcp-test-pod-abc123"));
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec -it ...",
     );
@@ -3544,10 +3528,7 @@ describe("websocket MCP exec", () => {
         );
       const execIntoMcpServer = vi
         .spyOn(McpServerRuntimeManager, "execIntoMcpServer")
-        .mockResolvedValue({
-          k8sWs: makeMockK8sWs(),
-          podName: "mcp-test-pod-abc123",
-        });
+        .mockResolvedValue(makeMockExecSession("mcp-test-pod-abc123"));
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -3590,10 +3571,9 @@ describe("websocket MCP exec", () => {
         ownerId: user.id,
       });
       vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
-      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+        makeMockExecSession("mcp-test-pod-abc123"),
+      );
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -3813,11 +3793,11 @@ describe("websocket MCP exec", () => {
         ownerId: user.id,
       });
       vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
-      const firstSocket = makeMockK8sWs();
-      const secondSocket = makeMockK8sWs();
+      const first = makeMockExecSession("pod-a");
+      const second = makeMockExecSession("pod-a");
       vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer")
-        .mockResolvedValueOnce({ k8sWs: firstSocket, podName: "pod-a" })
-        .mockResolvedValueOnce({ k8sWs: secondSocket, podName: "pod-a" });
+        .mockResolvedValueOnce(first)
+        .mockResolvedValueOnce(second);
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -3830,10 +3810,10 @@ describe("websocket MCP exec", () => {
 
       await open();
       await open();
-      firstSocket.emit("close");
-      firstSocket.emit("error", new Error("socket reset"));
+      first.end();
+      first.fail(new Error("socket reset"));
 
-      expect(service.mcpExecSubscriptions.get(ws)?.k8sWs).toBe(secondSocket);
+      expect(service.mcpExecSubscriptions.get(ws)?.session).toBe(second);
       expect(types(ws)).toEqual(["mcp_exec_started", "mcp_exec_started"]);
     });
 
@@ -3876,10 +3856,9 @@ describe("websocket MCP exec", () => {
       vi.spyOn(McpServerRuntimeManager, "ensureAwake")
         .mockRejectedValueOnce(new McpServerWakeError("orbit-tracker"))
         .mockResolvedValue();
-      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+        makeMockExecSession("mcp-test-pod-abc123"),
+      );
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -3908,10 +3887,9 @@ describe("websocket MCP exec", () => {
         ownerId: user.id,
       });
       vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
-      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+        makeMockExecSession("mcp-test-pod-abc123"),
+      );
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -4008,10 +3986,9 @@ describe("websocket MCP exec", () => {
           }),
         )
         .mockResolvedValue();
-      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+        makeMockExecSession("mcp-test-pod-abc123"),
+      );
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -4104,10 +4081,9 @@ describe("websocket MCP exec", () => {
         "withFreshCredentials",
       ).mockImplementation(async (_id, run) => run());
       vi.spyOn(McpServerRuntimeManager, "ensureAwake").mockResolvedValue();
-      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-        k8sWs: makeMockK8sWs(),
-        podName: "mcp-test-pod-abc123",
-      });
+      vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+        makeMockExecSession("mcp-test-pod-abc123"),
+      );
       vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
         "kubectl exec -it ...",
       );
@@ -4189,12 +4165,11 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs = makeMockK8sWs();
+    const mockSession = makeMockExecSession("mcp-test-pod-abc123");
 
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-      k8sWs: mockK8sWs,
-      podName: "mcp-test-pod-abc123",
-    });
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
+    );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec -it ...",
     );
@@ -4308,12 +4283,11 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs = makeMockK8sWs();
+    const mockSession = makeMockExecSession("mcp-test-pod");
 
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-      k8sWs: mockK8sWs,
-      podName: "mcp-test-pod",
-    });
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
+    );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
     );
@@ -4356,22 +4330,16 @@ describe("websocket MCP exec", () => {
     });
   });
 
-  // Shared harness for the close-reason tests: wires a mock K8s exec that lets
-  // the test drive both exec channels (status + output) and then close.
+  // Shared harness for the close-reason tests: wires a mock exec session that lets
+  // the test drive its output and then end it with a status.
   async function startExecSession(ctx: {
     org: { id: string };
     user: { id: string };
     serverId: string;
   }) {
-    const mockK8sWs = makeMockK8sWs();
-    let capturedOnStatus:
-      | ((status: { status?: string; message?: string }) => void)
-      | undefined;
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockImplementation(
-      async (_id, _stdin, _stdout, _stderr, onStatus) => {
-        capturedOnStatus = onStatus;
-        return { k8sWs: mockK8sWs, podName: "mcp-test-pod" };
-      },
+    const mockSession = makeMockExecSession("mcp-test-pod");
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
     );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
@@ -4405,8 +4373,7 @@ describe("websocket MCP exec", () => {
       return closed?.payload?.reason;
     };
     return {
-      mockK8sWs,
-      setStatus: () => capturedOnStatus,
+      end: mockSession.end,
       writeOutput,
       closedReason,
     };
@@ -4441,11 +4408,10 @@ describe("websocket MCP exec", () => {
     await session.writeOutput(
       'OCI runtime exec failed: exec failed: unable to start container process: exec: "/bin/sh": stat /bin/sh: no such file or directory',
     );
-    session.setStatus()?.({
-      status: "Failure",
+    session.end({
+      failed: true,
       message: "command terminated with non-zero exit code: exit code 127",
     });
-    session.mockK8sWs.emit("close");
 
     expect(session.closedReason()).toEqual(
       expect.stringContaining("No shell found"),
@@ -4476,12 +4442,11 @@ describe("websocket MCP exec", () => {
       serverId: mcpServer.id,
     });
 
-    session.setStatus()?.({
-      status: "Failure",
+    session.end({
+      failed: true,
       message:
         'OCI runtime exec failed: exec: "/bin/sh": stat /bin/sh: no such file or directory',
     });
-    session.mockK8sWs.emit("close");
 
     expect(session.closedReason()).toEqual(
       expect.stringContaining("No shell found"),
@@ -4512,8 +4477,7 @@ describe("websocket MCP exec", () => {
       serverId: mcpServer.id,
     });
 
-    session.setStatus()?.({ status: "Success" });
-    session.mockK8sWs.emit("close");
+    session.end({ failed: false });
 
     expect(session.closedReason()).toBeUndefined();
   });
@@ -4545,8 +4509,7 @@ describe("websocket MCP exec", () => {
     // A working shell where a command happens to fail — must NOT be mistaken
     // for a missing shell.
     await session.writeOutput("cat: /nope: No such file or directory\n");
-    session.setStatus()?.({ status: "Success" });
-    session.mockK8sWs.emit("close");
+    session.end({ failed: false });
 
     expect(session.closedReason()).toBeUndefined();
   });
@@ -4569,12 +4532,11 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs = makeMockK8sWs();
+    const mockSession = makeMockExecSession("mcp-test-pod");
 
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-      k8sWs: mockK8sWs,
-      podName: "mcp-test-pod",
-    });
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
+    );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
     );
@@ -4622,7 +4584,7 @@ describe("websocket MCP exec", () => {
     expect(stdinData).toContain("ls -la\n");
   });
 
-  test("sends resize command to K8s WebSocket", async ({
+  test("forwards a resize to the shell", async ({
     makeOrganization,
     makeUser,
     makeMcpServer,
@@ -4640,12 +4602,11 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs = makeMockK8sWs();
+    const mockSession = makeMockExecSession("mcp-test-pod");
 
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-      k8sWs: mockK8sWs,
-      podName: "mcp-test-pod",
-    });
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
+    );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
     );
@@ -4680,12 +4641,7 @@ describe("websocket MCP exec", () => {
       ws,
     );
 
-    // Verify resize was sent to K8s WS with SPDY channel 4 prefix
-    expect(mockK8sWs.send).toHaveBeenCalled();
-    const sentBuf = mockK8sWs.send.mock.calls[0][0] as Buffer;
-    expect(sentBuf[0]).toBe(4); // SPDY channel 4 = resize
-    const resizeJson = sentBuf.subarray(1).toString();
-    expect(JSON.parse(resizeJson)).toEqual({ Width: 120, Height: 40 });
+    expect(mockSession.resize).toHaveBeenCalledWith({ cols: 120, rows: 40 });
   });
 
   test("cleans up on unsubscribe", async ({
@@ -4706,12 +4662,11 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs = makeMockK8sWs();
+    const mockSession = makeMockExecSession("mcp-test-pod");
 
-    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue({
-      k8sWs: mockK8sWs,
-      podName: "mcp-test-pod",
-    });
+    vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer").mockResolvedValue(
+      mockSession,
+    );
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
     );
@@ -4749,7 +4704,7 @@ describe("websocket MCP exec", () => {
     );
 
     expect(service.mcpExecSubscriptions.has(ws)).toBe(false);
-    expect(mockK8sWs.close).toHaveBeenCalled();
+    expect(mockSession.close).toHaveBeenCalled();
   });
 
   test("unsubscribes previous exec when subscribing to new server", async ({
@@ -4776,18 +4731,12 @@ describe("websocket MCP exec", () => {
       teamId: team.id,
     });
 
-    const mockK8sWs1 = makeMockK8sWs();
-    const mockK8sWs2 = makeMockK8sWs();
+    const mockSession1 = makeMockExecSession("pod-1");
+    const mockSession2 = makeMockExecSession("pod-2");
 
     const execSpy = vi.spyOn(McpServerRuntimeManager, "execIntoMcpServer");
-    execSpy.mockResolvedValueOnce({
-      k8sWs: mockK8sWs1,
-      podName: "pod-1",
-    });
-    execSpy.mockResolvedValueOnce({
-      k8sWs: mockK8sWs2,
-      podName: "pod-2",
-    });
+    execSpy.mockResolvedValueOnce(mockSession1);
+    execSpy.mockResolvedValueOnce(mockSession2);
     vi.spyOn(McpServerRuntimeManager, "getExecCommand").mockReturnValue(
       "kubectl exec ...",
     );
@@ -4825,7 +4774,7 @@ describe("websocket MCP exec", () => {
       ws,
     );
 
-    expect(mockK8sWs1.close).toHaveBeenCalled();
+    expect(mockSession1.close).toHaveBeenCalled();
     expect(service.mcpExecSubscriptions.get(ws)?.serverId).toBe(mcpServer2.id);
   });
 });

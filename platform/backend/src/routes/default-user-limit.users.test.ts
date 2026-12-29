@@ -142,7 +142,75 @@ describe("user limit usage routes", () => {
       custom: 1,
       none: 0,
       organizationDefault: 3,
+      organizationDefaultAt: 1,
+      organizationDefaultNear: 1,
       flaggedCustom: 0,
+    });
+  });
+
+  test("lists only the users on the organization default, idle ones included", async ({
+    makeUser,
+    makeMember,
+    makeInteraction,
+  }) => {
+    const production = await EnvironmentModel.create({
+      organizationId,
+      name: "Production",
+    });
+    await EnvironmentDefaultUserLimitModel.create({
+      organizationId,
+      environmentId: null,
+      limitValue: 10,
+      cleanupInterval: "calendar_month",
+    });
+    await EnvironmentDefaultUserLimitModel.create({
+      organizationId,
+      environmentId: production.id,
+      limitValue: 5,
+    });
+    const blocked = await member({ makeUser, makeMember }, "Blocked Bea");
+    await makeInteraction(agentId, { userId: blocked.id, cost: "12" });
+    await member({ makeUser, makeMember }, "Idle Ida");
+    const custom = await member({ makeUser, makeMember }, "Custom Cy");
+    await LimitModel.create({
+      entityType: "user",
+      entityId: custom.id,
+      limitType: "token_cost",
+      limitValue: 100,
+      cleanupInterval: "calendar_month",
+    });
+    const prod = await member({ makeUser, makeMember }, "Prod Pat");
+    const interaction = await makeInteraction(agentId, {
+      userId: prod.id,
+      cost: "4",
+    });
+    await db
+      .update(schema.interactionsTable)
+      .set({ environmentId: production.id })
+      .where(eq(schema.interactionsTable.id, interaction.id));
+
+    const first = await list("?status=default&limit=2&offset=0");
+    const second = await list("?status=default&limit=2&offset=2");
+
+    expect(
+      [...first.data, ...second.data].map((row) => [row.name, row.spent]),
+    ).toEqual([
+      ["Blocked Bea", 12],
+      ["Admin", 0],
+      ["Idle Ida", 0],
+    ]);
+    expect(
+      [...first.data, ...second.data].every(
+        (row) => row.source === "organization_default",
+      ),
+    ).toBe(true);
+    expect(first.pagination).toMatchObject({ total: 3, hasNext: true });
+    expect(first.summary).toMatchObject({
+      organizationDefault: 3,
+      organizationDefaultAt: 1,
+      organizationDefaultNear: 0,
+      environmentDefault: 1,
+      custom: 1,
     });
   });
 

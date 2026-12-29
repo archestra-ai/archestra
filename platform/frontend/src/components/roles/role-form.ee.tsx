@@ -2,7 +2,13 @@
 "use client";
 
 import type { Permissions } from "@archestra/shared";
+import { forwardRef } from "react";
 import type { UseFormReturn } from "react-hook-form";
+import {
+  type ProfileLabel,
+  ProfileLabels,
+  type ProfileLabelsRef,
+} from "@/components/agent-labels";
 import { SettingsSection } from "@/components/settings-section";
 import {
   FormControl,
@@ -23,6 +29,7 @@ export type RoleFormValues = {
   name: string;
   description: string;
   permission: Permissions;
+  labels: ProfileLabel[];
 };
 
 /** The name and description of a role, as the create and edit pages ask. */
@@ -79,6 +86,25 @@ export function RoleIdentitySection({
     </SettingsSection>
   );
 }
+
+/** Key-value labels on a role, such as the one that marks it managed as code. */
+export const RoleLabelsSection = forwardRef<
+  ProfileLabelsRef,
+  { form: UseFormReturn<RoleFormValues> }
+>(function RoleLabelsSection({ form }, ref) {
+  return (
+    <SettingsSection title="Labels">
+      <ProfileLabels
+        ref={ref}
+        showLabel={false}
+        labels={form.watch("labels")}
+        onLabelsChange={(labels) =>
+          form.setValue("labels", labels, { shouldDirty: true })
+        }
+      />
+    </SettingsSection>
+  );
+});
 
 /**
  * The permissions a role grants, with the one sentence that keeps a role's

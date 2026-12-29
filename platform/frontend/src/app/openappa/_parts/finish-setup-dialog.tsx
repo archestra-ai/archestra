@@ -287,24 +287,26 @@ export function FinishSetupNotice({ pieces }: { pieces: FinishSetupPieces }) {
     organizationSettings: ["update"],
   });
   return (
-    <InlineNotice variant="info">
+    <InlineNotice
+      variant="info"
+      action={
+        canManage ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => openWizard.set(pieces)}
+          >
+            <span>Finish setup</span>
+          </Button>
+        ) : null
+      }
+    >
       <ListChecks aria-hidden />
       <span className="font-medium">Finish the Git sync setup</span>
-      <InlineNoticeText className="flex-1">
+      <InlineNoticeText>
         {finishSetupSummary(pieces, git.changeRequestShort)}
       </InlineNoticeText>
-      {canManage ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto"
-          data-slot="inline-notice-action"
-          onClick={() => openWizard.set(pieces)}
-        >
-          <span>Finish setup</span>
-        </Button>
-      ) : null}
     </InlineNotice>
   );
 }
@@ -331,6 +333,11 @@ export function FinishSetupHost() {
       }}
     />
   ) : null;
+}
+
+/** Opens the Finish setup wizard on `pieces`, in the page's `FinishSetupHost`. */
+export function openFinishSetup(pieces: FinishSetupPieces) {
+  openWizard.set(pieces);
 }
 
 /** The open wizard's pieces as they were when it opened; null while closed. */
@@ -776,16 +783,14 @@ function PullRequestsStep({
           <span className="font-medium">
             {`Could not open the ${changeRequestShort} for the servers' folder`}
           </span>
-          <InlineNoticeText className="flex-1">
-            {include.error}
-          </InlineNoticeText>
+          <InlineNoticeText>{include.error}</InlineNoticeText>
         </InlineNotice>
       ) : null}
       {syncFailure ? (
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
           <span className="font-medium">Could not sync</span>
-          <InlineNoticeText className="flex-1">{syncFailure}</InlineNoticeText>
+          <InlineNoticeText>{syncFailure}</InlineNoticeText>
         </InlineNotice>
       ) : null}
     </>

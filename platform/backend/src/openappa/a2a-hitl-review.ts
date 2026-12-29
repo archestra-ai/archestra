@@ -171,6 +171,7 @@ export async function decideChatHitlReview(params: {
     row: recorded,
     ruling,
     userId: params.clickerUserId,
+    answeredBy: "person",
   });
   return { status: "recorded", ruling };
 }
@@ -234,6 +235,7 @@ export async function decideCallerHitlReviews(params: {
       row: recorded,
       ruling,
       userId: params.userId,
+      answeredBy: "client",
     });
     decisions.push({ approvalId: decision.approvalId, approved: true });
   }
@@ -250,6 +252,7 @@ async function handRulingToRemedyCall(params: {
   ruling: "approve" | "deny";
   /** The resumed run's actor. */
   userId: string;
+  answeredBy: "person" | "client";
 }): Promise<void> {
   const { row, ruling } = params;
   const offer = reviewedOffer(row.remedyArguments);
@@ -280,7 +283,14 @@ async function handRulingToRemedyCall(params: {
   if (staged.status !== "staged") {
     throw new Error("Could not record the OpenAPPA ruling");
   }
-  if (!(await recordHitlRuling({ session, offerId: offer.offerId, ruling }))) {
+  if (
+    !(await recordHitlRuling({
+      session,
+      offerId: offer.offerId,
+      ruling,
+      answeredBy: params.answeredBy,
+    }))
+  ) {
     throw new Error("Could not record the OpenAPPA ruling");
   }
   logger.info(

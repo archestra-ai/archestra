@@ -49,7 +49,7 @@ jobs:
         run: python3 .github/scripts/platform-byte-scan-inputs.py select
 
       - name: Log in to Docker Hub
-        uses: $/.github/actions/docker-login
+        uses: archestra-ai/.github/actions/docker-login@v2.2.0
         with:
           username: archestra
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}

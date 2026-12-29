@@ -57,6 +57,7 @@ import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpHttpSessionModel from "./mcp-http-session";
 import McpServerUserModel from "./mcp-server-user";
+import McpSharedEnvironmentReplicaModel from "./mcp-shared-environment-replica";
 import { port } from "./ports";
 import TeamModel from "./team";
 import { toolUiResourceUriSql } from "./tool";
@@ -520,6 +521,9 @@ class McpServerModel {
           // Active installs only — a soft-deleted install must not drive a tool
           // refresh (its tools are gone with the uninstall).
           notDeleted(schema.mcpServersTable),
+          // A server's tools come from its own installs; environment replicas
+          // run the same configuration and would only repeat them.
+          isNull(schema.mcpServersTable.replicaOfId),
         ),
       )
       .orderBy(
@@ -612,6 +616,11 @@ class McpServerModel {
        */
       includeAssignedAgents?: boolean;
       excludeServerTypes?: InternalMcpCatalogServerType[];
+      /**
+       * Include environment replicas (see `replicaOfId`). Only the runtime,
+       * which deploys them, asks: everywhere else an install is listed once.
+       */
+      includeReplicas?: boolean;
     },
   ): Promise<McpServer[]> {
     // One row per server: the joins below are all many-to-one, so the result
@@ -652,6 +661,9 @@ class McpServerModel {
       notDeleted(schema.mcpServersTable),
     ];
 
+    if (!filters?.includeReplicas) {
+      conditions.push(isNull(schema.mcpServersTable.replicaOfId));
+    }
     if (filters?.catalogId) {
       conditions.push(eq(schema.mcpServersTable.catalogId, filters.catalogId));
     }
@@ -1473,11 +1485,20 @@ class McpServerModel {
     return null;
   }
 
+  /**
+   * Whether an install holds the secret. Environment replicas are left out:
+   * they borrow their install's secret, and follow it when it changes.
+   */
   static async hasSecretReference(secretId: string): Promise<boolean> {
     const [reference] = await db
       .select({ id: schema.mcpServersTable.id })
       .from(schema.mcpServersTable)
-      .where(eq(schema.mcpServersTable.secretId, secretId))
+      .where(
+        and(
+          eq(schema.mcpServersTable.secretId, secretId),
+          isNull(schema.mcpServersTable.replicaOfId),
+        ),
+      )
       .limit(1);
     return reference !== undefined;
   }
@@ -1493,6 +1514,7 @@ class McpServerModel {
         and(
           eq(schema.mcpServersTable.secretId, params.secretId),
           ne(schema.mcpServersTable.id, params.mcpServerId),
+          isNull(schema.mcpServersTable.replicaOfId),
         ),
       )
       .limit(1);
@@ -1702,6 +1724,7 @@ class McpServerModel {
       if (!updatedServer) {
         return null;
       }
+      await syncReplicasOf(updatedServer, tx ?? db);
     } else {
       // No fields to update, fetch the existing server
       const [existingServer] = await (tx ?? db)
@@ -2012,6 +2035,14 @@ class McpServerModel {
       if (opts?.strictCleanup) throw error;
       // Continue with deletion even if session cleanup fails
     }
+
+    // The install's environment replicas go with it, deployments and rows: a
+    // removed install leaves nothing running in any environment. A restore
+    // brings them back (services/mcp-shared-environment-replicas.ts).
+    await McpSharedEnvironmentReplicaModel.remove(
+      await McpSharedEnvironmentReplicaModel.findReplicasOf(id),
+      { strictCleanup: opts?.strictCleanup ?? false },
+    );
 
     // Uninstall retains the catalog's tools, their policies, and the agent ↔ tool
     // assignments so reconnecting the catalog item restores them. The soft delete
@@ -2432,7 +2463,19 @@ class McpServerModel {
     userId: string,
     catalogId: string,
   ): Promise<McpServer | null> {
-    const [result] = await db
+    const [result] = await this.getUserPersonalServersForCatalog(
+      userId,
+      catalogId,
+    );
+    return result ?? null;
+  }
+
+  /** A caller binding an account must distinguish one grant from several. */
+  static async getUserPersonalServersForCatalog(
+    userId: string,
+    catalogId: string,
+  ): Promise<McpServer[]> {
+    return db
       .select()
       .from(schema.mcpServersTable)
       .where(
@@ -2442,10 +2485,7 @@ class McpServerModel {
           eq(schema.mcpServersTable.scope, "personal"),
           notDeleted(schema.mcpServersTable),
         ),
-      )
-      .limit(1);
-
-    return result || null;
+      );
   }
 
   /** A user's personal servers of one server type, across all catalogs. */
@@ -2835,3 +2875,30 @@ class McpServerModel {
 }
 
 export default McpServerModel;
+
+// ===== Internal helpers =====
+
+/**
+ * Brings an install's environment replicas in line with it: they deploy with
+ * its credentials, configuration and owner. Restarting them is the runtime's
+ * part (`restartServer` follows an install with its replicas).
+ */
+async function syncReplicasOf(
+  install: McpServer,
+  executor: typeof db | Transaction,
+): Promise<void> {
+  if (install.replicaOfId !== null) return;
+  await executor
+    .update(schema.mcpServersTable)
+    .set({
+      name: install.name,
+      secretId: install.secretId,
+      environmentValues: install.environmentValues,
+      createdByServiceAccountId: install.createdByServiceAccountId,
+      ownerId: install.ownerId,
+      teamId: install.teamId,
+      scope: install.scope,
+      hibernationMode: install.hibernationMode,
+    })
+    .where(eq(schema.mcpServersTable.replicaOfId, install.id));
+}

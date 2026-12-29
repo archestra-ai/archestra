@@ -61,6 +61,7 @@ import AuditLogModel from "@/models/audit-log";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import OrganizationRoleModel from "@/models/organization-role";
 import { port } from "@/models/ports";
 import SessionModel from "@/models/session";
@@ -70,6 +71,7 @@ import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { purgePersonalAppsForUser } from "@/services/apps/app-mcp-backing";
 import { cleanupAfterMembershipRemoval } from "@/services/member-removal";
+import { purgeOrganizationBlobProviderFiles } from "@/services/organization-stored-files";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 import type { AuditEventName } from "@/types/audit-log";
@@ -273,6 +275,9 @@ export const auth = betterAuth({
             });
           }
         },
+        beforeDeleteOrganization: async ({ organization }) => {
+          await purgeOrganizationBlobProviderFiles(organization.id);
+        },
         // Once the row is gone, concurrent template saves cannot recreate its settings.
         afterDeleteOrganization: async ({ organization }) => {
           await AgentRuntimeTemplateModel.deleteForOrganization(
@@ -404,6 +409,11 @@ export const auth = betterAuth({
   user: {
     deleteUser: {
       enabled: true,
+      // Before better-auth deletes anything: a failure leaves the account
+      // whole. The user hook below takes the evidence again with the row.
+      beforeDelete: async (user) => {
+        await nocturneEvidence.retractUser(user.id);
+      },
     },
   },
 
@@ -614,10 +624,30 @@ export const auth = betterAuth({
               "[databaseHooks:user] Failed to purge personal MCP credentials",
             );
           }
+          // Mirrors UserModel.delete: grants are JSON in the permission
+          // policies, so no foreign key takes them with the user.
+          try {
+            await UserModel.removeGrants({ userId: user.id });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to remove permission grants",
+            );
+          }
           organizationsOfDeletedUser.set(
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),
           );
+          // Their nocturne evidence leaves every proposal and label in the
+          // transaction that deletes the row, as `UserModel.delete` does;
+          // better-auth's own delete then finds no row. Not swallowed: a
+          // failure stops the deletion.
+          try {
+            await UserModel.deleteRowWithNocturneEvidence(user.id);
+          } catch (error) {
+            organizationsOfDeletedUser.delete(user.id);
+            throw error;
+          }
         },
         // The deleted member leaves the member rosters of their organizations.
         after: async (user: { id: string }) => {
@@ -662,6 +692,19 @@ export const auth = betterAuth({
             }
           }
           return { data: session };
+        },
+      },
+    },
+    account: {
+      update: {
+        // Better Auth leaves out of the update any value the token response
+        // lacks. A new refresh token without an expiry (Keycloak names the
+        // field `refresh_expires_in`, which Better Auth does not read) would
+        // keep the expiry of the token it replaces and never be used.
+        before: async (data) => {
+          if (data.refreshToken && !data.refreshTokenExpiresAt) {
+            return { data: { ...data, refreshTokenExpiresAt: null } };
+          }
         },
       },
     },
@@ -2579,12 +2622,12 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
           await openappaBatteriesService.recompileOrganizations([
             pendingInvitation.organizationId,
           ]);
-          return;
+        } else {
+          logger.debug(
+            { email: user.email },
+            "[auth:afterHook] No pending invitation found for user",
+          );
         }
-        logger.debug(
-          { email: user.email },
-          "[auth:afterHook] No pending invitation found for user",
-        );
       } catch (error) {
         logger.error({ err: error }, "❌ Failed to auto-accept invitation:");
       }

@@ -32,7 +32,7 @@ What to know:
 
 Your identity provider needs to know where Archestra publishes its keys. Every value is on the provider's **Tool Access** tab in Archestra once you pick SPIFFE.
 
-1. Go to **Settings → Identity Providers**, click **Edit** on your provider, and open **Tool Access**.
+1. Go to **Settings → Identity Providers → Single Sign-On**, click **Edit** on your provider, and open **Tool Access**.
 2. Under **Agent Identities**, set **Agent Identity** to **SPIFFE ID (JWT-SVID)**.
 3. At your identity provider, trust the **Issuer** shown there for actor tokens. A provider that takes an OIDC issuer finds the keys through its discovery document. One that takes a key set URL uses **JWKS URL**.
 4. To address each JWT-SVID to another audience than your provider's issuer, set **JWT-SVID Audience** to the value your provider expects.

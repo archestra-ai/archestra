@@ -39,8 +39,8 @@ function StatusIcon({ badge }: { badge?: boolean }) {
 
 /**
  * A desktop MCP server the user linked that waits for their device: the MCP
- * bridge has not reported the server in operation yet. The Device tab says
- * why, so the status links there.
+ * bridge has not reported the server in operation yet. The devices of the
+ * Connect page say why, so the status links there.
  */
 export function DesktopMcpWaitingStatus(props: StatusProps) {
   return (

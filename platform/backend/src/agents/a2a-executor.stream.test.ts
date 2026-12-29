@@ -7,6 +7,8 @@
 // the A2A `messages` path — none of which the mocked-streamText suite in
 // a2a-executor.test.ts can prove.
 
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { ChatErrorCode } from "@archestra/shared";
 import type { LanguageModel, ModelMessage, UIMessageChunk } from "ai";
@@ -32,6 +34,10 @@ import {
 import { useMswServer } from "@/test/msw";
 import { THINKING_ONLY_NOTICE } from "@/utils/strip-thinking-blocks";
 import { executeA2AMessage } from "./a2a-executor";
+import {
+  chatOpsRunRegistry,
+  wasRunSuperseded,
+} from "./chatops/chatops-run-registry";
 
 const {
   mockGetChatMcpTools,
@@ -1436,6 +1442,99 @@ describe("executeA2AMessage Anthropic tool-loop prompt caching", () => {
     }
   });
 });
+
+describe("executeA2AMessage superseded by a chat follow-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test("ends as a cancellation when the follow-up arrives while the answer streams", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    // A real server and fetch: the abort has to reach the response body, which
+    // rejects with the abort's reason.
+    const upstream = await startUnfinishedAnthropicAnswer("Looking into");
+    primePromptCacheAgent({
+      provider: "anthropic",
+      selectedModel: ANTHROPIC_MODEL,
+      anthropicNativeEndpoint: true,
+      model: createAnthropic({
+        apiKey: "test-key",
+        baseURL: upstream.baseUrl,
+      })(ANTHROPIC_MODEL),
+    });
+
+    const thread = {
+      provider: "slack",
+      channelId: "C1",
+      threadId: "1",
+    } as const;
+    const first = chatOpsRunRegistry.register(thread, {
+      supersede: { senderId: "U1", sequence: 1 },
+    });
+    let followUp: ReturnType<typeof chatOpsRunRegistry.register> | undefined;
+
+    try {
+      const run = executeA2AMessage({
+        agentId: agent.id,
+        message: "first message",
+        organizationId: org.id,
+        userId: user.id,
+        abortSignal: first.signal,
+        onTextDelta: () => {
+          followUp ??= chatOpsRunRegistry.register(thread, {
+            supersede: { senderId: "U1", sequence: 2 },
+          });
+        },
+      });
+
+      await expect(run).rejects.toMatchObject({
+        name: "ProviderError",
+        chatErrorResponse: { code: ChatErrorCode.Aborted },
+      });
+      expect(wasRunSuperseded(first.signal)).toBe(true);
+    } finally {
+      first.unregister();
+      followUp?.unregister();
+      await upstream.close();
+    }
+  });
+});
+
+/** An Anthropic server that streams the start of an answer and never ends it. */
+async function startUnfinishedAnthropicAnswer(text: string) {
+  const complete = await anthropicStreamResponse({
+    model: ANTHROPIC_MODEL,
+    block: { type: "text", text },
+  }).text();
+  const unfinished = complete.slice(
+    0,
+    complete.indexOf("event: content_block_stop"),
+  );
+  const upstream = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(unfinished);
+  });
+  await new Promise<void>((resolve) =>
+    upstream.listen(0, "127.0.0.1", resolve),
+  );
+  const { port } = upstream.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    close: () =>
+      new Promise((resolve) => {
+        upstream.close(resolve);
+        upstream.closeAllConnections();
+      }),
+  };
+}
 
 const ANTHROPIC_BASE_URL = "https://anthropic.test/v1";
 const ANTHROPIC_MODEL = "claude-haiku-4-5";

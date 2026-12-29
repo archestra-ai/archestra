@@ -45,7 +45,7 @@ has_override = subprocess.run(
 # This negation re-includes one path only, so it cannot bring back a path the
 # other patterns exclude. The lock file is never omitted here, whatever the
 # order of the two lines in the ignore file.
-CLI_LOCK = b"archestra-cli/release.lock.json"
+CLI_LOCK = b"desktop/release.lock.json"
 CLI_LOCK_NEGATION = "!" + CLI_LOCK.decode()
 negations = [p for p in patterns if p.lstrip().startswith("!")]
 can_exclude = not has_override and all(p == CLI_LOCK_NEGATION for p in negations)
@@ -59,7 +59,7 @@ for entry in git("ls-tree", "-rz", "HEAD:platform").split(b"\0"):
         or ("tools/docs-screenshots" in patterns and path.startswith(b"tools/docs-screenshots/"))
         or ("**/*.test.ts" in patterns and path.endswith(b".test.ts"))
         or ("**/*.test.tsx" in patterns and path.endswith(b".test.tsx"))
-        or ("archestra-cli/*" in patterns and path.startswith(b"archestra-cli/"))
+        or ("desktop/*" in patterns and path.startswith(b"desktop/"))
     )
     if not (can_exclude and excluded):
         sys.stdout.buffer.write(entry + b"\0")

@@ -65,7 +65,7 @@ export async function fetchOpenrouterModels(
       }),
       // The default listing is text-output models only; decision models
       // (Jev, Microsoft-Decision, Gemini Decision, ...) answer at
-      // /alpha/decisions and are listed by their `decisions` output modality.
+      // /v1/decisions and are listed by their `decisions` output modality.
       fetchModelsWithBearerAuth({
         url: joinBaseUrl(baseUrl, "/models?output_modalities=decisions"),
         apiKey,

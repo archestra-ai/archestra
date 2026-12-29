@@ -3,28 +3,35 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
-import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
-import { assertPublicIssuer } from "@/services/workload-identity/federated-token";
-import { ApiError, constructResponseSchema } from "@/types";
+import {
+  createOauthClientFederatedCredential,
+  deleteOauthClientFederatedCredential,
+  deleteOauthClientWorkloadAgent,
+  listOauthClientFederatedCredentials,
+  listOauthClientWorkloadAgents,
+  updateOauthClientFederatedCredential,
+} from "@/services/workload-identity/federated-credentials";
+import { constructResponseSchema } from "@/types";
 import {
   CreateOauthClientFederatedCredentialBodySchema,
   OauthClientFederatedCredentialParamsSchema,
   OauthClientFederatedCredentialResponseSchema,
+  OauthClientWorkloadAgentParamsSchema,
   UpdateOauthClientFederatedCredentialBodySchema,
 } from "@/types/oauth-client-federated-credential";
+import { OauthClientWorkloadAgentResponseSchema } from "@/types/workload-identity-provider";
 
 const BASE_PATH = "/api/oauth-clients/:id/federated-credentials";
 const TAGS = ["OAuth Clients"];
 
 /**
- * Federated credentials of an OAuth client: trust policies that let a
- * workload authenticate as the client with its own OIDC token, sent as the
- * client assertion of a client credentials grant, instead of the client
- * secret. Reading them takes read on the client; changing them takes update,
- * as rotating its secret does, since each one lets someone else sign in as
- * the client.
+ * Federated credentials of an OAuth client: which tokens of a workload
+ * identity provider sign in as the client instead of its secret. One admits
+ * a single workload, whose token is sent as the client assertion of a client
+ * credentials grant; one admits any agent the provider vouches for with a
+ * Workload Authorization Grant. Reading them takes read on the client;
+ * changing them takes update, as rotating its secret does. The checks live
+ * in the service, which the built-in tools share.
  */
 const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
   fastify,
@@ -35,7 +42,7 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.GetOauthClientFederatedCredentials,
         description:
-          "List an OAuth client's federated credentials: the OIDC issuers, audiences, subjects and claims whose tokens authenticate as the client",
+          "List an OAuth client's federated credentials: which workload identity provider each trusts, and whether it admits one workload or any agent the provider vouches for",
         tags: TAGS,
         params: z.object({ id: z.string() }),
         response: constructResponseSchema(
@@ -43,21 +50,13 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      await requireOauthClientAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        resource: "oauthClient",
-        id: request.params.id,
-        action: "read",
-      });
-      return reply.send(
-        await OauthClientFederatedCredentialModel.listForOauthClient({
+    async (request, reply) =>
+      reply.send(
+        await listOauthClientFederatedCredentials({
+          caller: callerOf(request),
           oauthClientId: request.params.id,
-          organizationId: request.organizationId,
         }),
-      );
-    },
+      ),
   );
 
   fastify.post(
@@ -66,7 +65,7 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.CreateOauthClientFederatedCredential,
         description:
-          "Add a federated credential to an OAuth client that signs in as itself. A token from the issuer whose audience, subject and listed claims all match exactly can then be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token.",
+          "Add a federated credential to an OAuth client that signs in as itself. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). With admits subject (the default), a token whose audience, subject and listed claims all match exactly can be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token. With admits any_agent, any agent the provider vouches for can exchange a Workload Authorization Grant (a JWT of type oauth-wag+jwt, grant_type urn:ietf:params:oauth:grant-type:jwt-bearer, resource the MCP gateway URL) for an access token to one of the client's allowed gateways.",
         tags: TAGS,
         params: z.object({ id: z.string() }),
         body: CreateOauthClientFederatedCredentialBodySchema,
@@ -75,49 +74,14 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      const oauthClientId = request.params.id;
-      await requireOauthClientAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        resource: "oauthClient",
-        id: oauthClientId,
-        action: "update",
-      });
-      const client = await ManagedOauthClientModel.findById({
-        id: oauthClientId,
-        organizationId: request.organizationId,
-      });
-      if (!client) throw new ApiError(404, "OAuth client not found");
-      if (client.grantType !== "client_credentials")
-        throw new ApiError(
-          400,
-          "Only an OAuth client that signs in as itself can have federated credentials",
-        );
-      assertPublicIssuer(request.body.issuer);
-      if (
-        (await OauthClientFederatedCredentialModel.countForOauthClient(
-          oauthClientId,
-        )) >= OauthClientFederatedCredentialModel.MAX_PER_OAUTH_CLIENT
-      )
-        throw new ApiError(
-          400,
-          `An OAuth client can have at most ${OauthClientFederatedCredentialModel.MAX_PER_OAUTH_CLIENT} federated credentials`,
-        );
-      await assertNameFree({ oauthClientId, name: request.body.name });
-
-      const created = await OauthClientFederatedCredentialModel.create({
-        organizationId: request.organizationId,
-        oauthClientId,
-        name: request.body.name,
-        issuer: request.body.issuer,
-        audience: request.body.audience,
-        subject: request.body.subject,
-        claimConditions: request.body.claimConditions ?? {},
-        createdBy: request.serviceAccount ? null : request.user.id,
-      });
-      return reply.send(created);
-    },
+    async (request, reply) =>
+      reply.send(
+        await createOauthClientFederatedCredential({
+          caller: callerOf(request),
+          oauthClientId: request.params.id,
+          body: request.body,
+        }),
+      ),
   );
 
   fastify.patch(
@@ -126,7 +90,7 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.UpdateOauthClientFederatedCredential,
         description:
-          "Update an OAuth client's federated credential. Changing its issuer, audience, subject or claims revokes the access tokens it already issued.",
+          "Update an OAuth client's federated credential. Changing its provider, who it admits, its audience, subject or claims revokes the access tokens it already issued and forgets the agents it admitted.",
         tags: TAGS,
         params: OauthClientFederatedCredentialParamsSchema,
         body: UpdateOauthClientFederatedCredentialBodySchema,
@@ -135,32 +99,15 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      const { id: oauthClientId, credentialId } = request.params;
-      await requireOauthClientAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        resource: "oauthClient",
-        id: oauthClientId,
-        action: "update",
-      });
-      if (request.body.issuer) assertPublicIssuer(request.body.issuer);
-      if (request.body.name)
-        await assertNameFree({
-          oauthClientId,
-          name: request.body.name,
-          excludeId: credentialId,
-        });
-
-      const updated = await OauthClientFederatedCredentialModel.update({
-        id: credentialId,
-        oauthClientId,
-        organizationId: request.organizationId,
-        data: request.body,
-      });
-      if (!updated) throw new ApiError(404, "Federated credential not found");
-      return reply.send(updated);
-    },
+    async (request, reply) =>
+      reply.send(
+        await updateOauthClientFederatedCredential({
+          caller: callerOf(request),
+          oauthClientId: request.params.id,
+          credentialId: request.params.credentialId,
+          body: request.body,
+        }),
+      ),
   );
 
   fastify.delete(
@@ -175,23 +122,61 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
     },
-    async (request, reply) => {
-      const { id: oauthClientId, credentialId } = request.params;
-      await requireOauthClientAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        resource: "oauthClient",
-        id: oauthClientId,
-        action: "update",
-      });
-      const success = await OauthClientFederatedCredentialModel.delete({
-        id: credentialId,
-        oauthClientId,
-        organizationId: request.organizationId,
-      });
-      if (!success) throw new ApiError(404, "Federated credential not found");
-      return reply.send({ success });
+    async (request, reply) =>
+      reply.send(
+        await deleteOauthClientFederatedCredential({
+          caller: callerOf(request),
+          oauthClientId: request.params.id,
+          credentialId: request.params.credentialId,
+        }),
+      ),
+  );
+
+  fastify.get(
+    `${BASE_PATH}/:credentialId/agents`,
+    {
+      schema: {
+        operationId: RouteId.GetOauthClientWorkloadAgents,
+        description:
+          "List the agents a federated credential that admits any agent has admitted: each subject that exchanged a grant, with the display name its provider gave it",
+        tags: TAGS,
+        params: OauthClientFederatedCredentialParamsSchema,
+        response: constructResponseSchema(
+          OauthClientWorkloadAgentResponseSchema.array(),
+        ),
+      },
     },
+    async (request, reply) =>
+      reply.send(
+        await listOauthClientWorkloadAgents({
+          caller: callerOf(request),
+          oauthClientId: request.params.id,
+          credentialId: request.params.credentialId,
+        }),
+      ),
+  );
+
+  fastify.delete(
+    `${BASE_PATH}/:credentialId/agents/:agentId`,
+    {
+      schema: {
+        operationId: RouteId.DeleteOauthClientWorkloadAgent,
+        description:
+          "Forget an agent a federated credential admitted. Its access tokens stop working at once; it is admitted again the next time it exchanges a grant.",
+        tags: TAGS,
+        params: OauthClientWorkloadAgentParamsSchema,
+        response: constructResponseSchema(z.object({ success: z.boolean() })),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await deleteOauthClientWorkloadAgent({
+          caller: callerOf(request),
+          oauthClientId: request.params.id,
+          credentialId: request.params.credentialId,
+          agentId: request.params.agentId,
+        }),
+      ),
   );
 };
 
@@ -199,14 +184,6 @@ export default oauthClientFederatedCredentialRoutes;
 
 // === Internal helpers
 
-async function assertNameFree(params: {
-  oauthClientId: string;
-  name: string;
-  excludeId?: string;
-}): Promise<void> {
-  if (await OauthClientFederatedCredentialModel.isNameTaken(params))
-    throw new ApiError(
-      409,
-      "This OAuth client already has a federated credential with that name",
-    );
+function callerOf(request: { organizationId: string; user: { id: string } }) {
+  return { organizationId: request.organizationId, userId: request.user.id };
 }

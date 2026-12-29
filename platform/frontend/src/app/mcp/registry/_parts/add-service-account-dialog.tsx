@@ -87,12 +87,12 @@ export function AddServiceAccountDialog({
 
         <DialogBody className="space-y-4">
           {resourceKind === "service-account" && (
-            <InlineNotice className="flex-col items-start gap-y-2">
+            <InlineNotice>
               <span className="font-medium">
                 This connection is shared. Use it with care.
               </span>
               <InlineNoticeText>It gets used in two ways:</InlineNoticeText>
-              <InlineNoticeText className="block">
+              <InlineNoticeText>
                 <ul className="list-disc space-y-1 pl-4">
                   <li>
                     <span className="font-medium">Static key</span> — when it's

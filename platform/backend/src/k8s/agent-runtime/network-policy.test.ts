@@ -17,6 +17,7 @@ const SPEC: KubernetesAgentRunLaunchSpec = {
   resources: null,
   tier: null,
   warmTiers: [],
+  egress: null,
   env: {},
   secretEnv: {},
   activeDeadlineSeconds: 3600,

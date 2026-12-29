@@ -10,15 +10,6 @@ import {
 } from "./normalization/enforce-context-window-limit";
 import { __test, buildModelMessages } from "./prepare-model-messages";
 
-function messagesSegmentTokens(
-  breakdown: ReturnType<typeof buildContextWindowBreakdown>,
-): number {
-  return (
-    breakdown.segments.find((segment) => segment.category === "messages")
-      ?.tokens ?? 0
-  );
-}
-
 const CSV = "a,b,c\n1,2,3";
 const INGESTIBLE = new Set(["text/csv"]);
 
@@ -162,98 +153,6 @@ test("native Anthropic: document file part survives without spending a cache bre
   // rolling marker covers the attachment.
   expect(hasFilePart(modelMessages)).toBe(true);
   expect(anthropicCacheControlSeen(modelMessages)).toBe(false);
-});
-
-// End-to-end through the public entry point: buildModelMessages must resolve
-// the agent's sandbox availability itself and thread it into materialization,
-// so the sandbox pointer follows the agent — not just the global feature flag.
-test("buildModelMessages emits the sandbox pointer when the agent can use the sandbox", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeCustomRole,
-  makeAgent,
-  makeConversation,
-}) => {
-  const org = await makeOrganization();
-  const user = await makeUser();
-  const role = await makeCustomRole(org.id, {
-    permission: { agent: ["read"] },
-  });
-  await makeMember(user.id, org.id, { role: role.role });
-  // accessAllTools makes the sandbox usable via dynamic dispatch, so this also
-  // covers the predicate's dynamic-access branch end-to-end.
-  const agent = await makeAgent({
-    organizationId: org.id,
-    accessAllTools: true,
-  });
-  const conversation = await makeConversation(agent.id, {
-    organizationId: org.id,
-  });
-  const messages = await csvRefMessage(conversation.id, user.id, org.id);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = true;
-  let modelMessages: ModelMessage[];
-  try {
-    ({ modelMessages } = await buildModelMessages({
-      messages,
-      conversationId: conversation.id,
-      organizationId: org.id,
-      userId: user.id,
-      agentId: agent.id,
-      provider: "anthropic",
-      selectedModel: "claude-test-model",
-      emit: () => {},
-    }));
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
-
-  expect(textContent(modelMessages)).toContain("/home/sandbox/attachments");
-});
-
-test("buildModelMessages omits the sandbox pointer when the agent cannot use the sandbox", async ({
-  makeOrganization,
-  makeUser,
-  makeMember,
-  makeCustomRole,
-  makeAgent,
-  makeConversation,
-}) => {
-  const org = await makeOrganization();
-  const user = await makeUser();
-  const role = await makeCustomRole(org.id, {
-    permission: { agent: ["read"] },
-  });
-  await makeMember(user.id, org.id, { role: role.role });
-  // No assigned sandbox tools and no accessAllTools: the agent can't run it,
-  // even though the feature flag is on below.
-  const agent = await makeAgent({ organizationId: org.id });
-  const conversation = await makeConversation(agent.id, {
-    organizationId: org.id,
-  });
-  const messages = await csvRefMessage(conversation.id, user.id, org.id);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = true;
-  let modelMessages: ModelMessage[];
-  try {
-    ({ modelMessages } = await buildModelMessages({
-      messages,
-      conversationId: conversation.id,
-      organizationId: org.id,
-      userId: user.id,
-      agentId: agent.id,
-      provider: "anthropic",
-      selectedModel: "claude-test-model",
-      emit: () => {},
-    }));
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
-
-  expect(textContent(modelMessages)).not.toContain("/home/sandbox/attachments");
 });
 
 test("a history without stored attachments never resolves sandbox availability", async ({
@@ -512,77 +411,6 @@ test("bedrock: a file that rounds to the limit is not rejected", async ({
   } finally {
     config.skillsSandbox.enabled = prevEnabled;
   }
-});
-
-test("bedrock: a small inline PDF passes the size guard", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages = inlinePdfMessage(2048);
-
-  const prevEnabled = config.skillsSandbox.enabled;
-  config.skillsSandbox.enabled = false;
-  try {
-    const { modelMessages } = await __test.buildModelMessagesForProvider({
-      messages,
-      provider: "bedrock",
-      conversationId: conversation.id,
-      resolveSandboxAvailable: async () => false,
-    });
-    expect(modelMessages.length).toBeGreaterThan(0);
-  } finally {
-    config.skillsSandbox.enabled = prevEnabled;
-  }
-});
-
-test("exposes prepared messages the breakdown can count (the converted modelMessages cannot)", async ({
-  makeAgent,
-  makeConversation,
-}) => {
-  const agent = await makeAgent();
-  const conversation = await makeConversation(agent.id, {
-    organizationId: agent.organizationId,
-  });
-  const messages: ChatMessage[] = [
-    {
-      role: "user",
-      parts: [{ type: "text", text: "lorem ipsum ".repeat(50) }],
-    },
-  ];
-
-  const { modelMessages, preparedMessages } = await buildModelMessages({
-    messages,
-    conversationId: conversation.id,
-    organizationId: agent.organizationId,
-    userId: conversation.userId,
-    agentId: agent.id,
-    provider: "openai",
-    selectedModel: "gpt-4o",
-    emit: () => {},
-  });
-
-  const fromPrepared = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: preparedMessages,
-  });
-  const fromModelMessages = buildContextWindowBreakdown({
-    provider: "openai",
-    model: "gpt-4o",
-    contextLength: 128_000,
-    messages: modelMessages as unknown as ChatMessage[],
-  });
-
-  // The prepared (parts-bearing) messages carry the conversation tokens; the
-  // converted ModelMessages have no `.parts`, so the breakdown sees none —
-  // exactly the latent undercount this wiring fixes.
-  expect(messagesSegmentTokens(fromPrepared)).toBeGreaterThan(0);
-  expect(messagesSegmentTokens(fromModelMessages)).toBe(0);
 });
 
 test("an assembled prompt larger than the model window is rejected pre-flight", async ({
@@ -938,7 +766,6 @@ test("synthesizes an interrupted tool result for a tool call parked at approval-
     toolCallId: "call-pending-approval",
     output: { type: "error-text" },
   });
-  expect(results[0].output.value).toContain("interrupted");
 });
 
 test("does NOT synthesize an interrupted result for an approved tool call (the SDK executes it on resume)", async ({

@@ -10,6 +10,8 @@ export type DraftHelperSource = {
   batteryName: string;
   packageHash: string | null;
   target: BatteryTargetName | null;
+  /** The MCP servers a member's own connections are read from. */
+  catalogIds: string[];
   credentialBindings: Record<string, string>;
 };
 

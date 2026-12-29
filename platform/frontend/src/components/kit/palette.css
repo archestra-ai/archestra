@@ -1,0 +1,153 @@
+/*
+ * The kit's colour system: warm, quiet, precise.
+ *
+ * - Warm grey does almost everything: backgrounds, borders, text.
+ * - Brown is the brand: the one primary button per screen, and the logo.
+ * - Blue is interaction: links, focus rings, selected controls, info.
+ * - Green, amber and red mean status only, always with words.
+ * - No gradients. Static cards use borders, not shadows.
+ * - Text pairs pass 4.5:1; control borders 3:1.
+ *
+ * Applied while `html` has `kit-palette` (set by the /next layout). The class
+ * is doubled so it outranks the white-label theme classes in themes.css.
+ */
+
+html.kit-palette.kit-palette {
+  --background: #fbfaf9;
+  --foreground: #383531;
+  --strong: #211d1b;
+  --card: #ffffff;
+  --card-foreground: #383531;
+  --popover: #ffffff;
+  --popover-foreground: #383531;
+  --muted: #f6f4f2;
+  --muted-foreground: #66615e;
+  --placeholder: #7f7b78;
+  --accent: #f6f4f2;
+  --accent-foreground: #211d1b;
+  --secondary: #f6f4f2;
+  --secondary-foreground: #211d1b;
+  --border: #e7e5e3;
+  --input: #95918e;
+  --divider: #f6f4f2;
+  --primary: #472f21;
+  --primary-hover: #654432;
+  --primary-foreground: #ffffff;
+  --link: #0d65ab;
+  --selected: #0d65ab;
+  --selected-foreground: #ffffff;
+  --ring: #317fc8;
+  --destructive: #b6181b;
+  --destructive-foreground: #ffffff;
+  --success: #007739;
+  --success-bg: #f3fef5;
+  --warning: #7b3900;
+  --warning-bg: #fff8ee;
+  --warning-icon: #b46600;
+  --danger: #94000c;
+  --danger-bg: #fff5f2;
+  --danger-icon: #b6181b;
+  --info: #0d65ab;
+  --info-bg: #f2f7fc;
+  --terminal: #110f0d;
+  --terminal-edge: #383531;
+  --sidebar-accent: #e7e5e3;
+  --sidebar-accent-foreground: #211d1b;
+  --sidebar-border: #e7e5e3;
+  --sidebar-ring: #317fc8;
+}
+
+html.dark.kit-palette.kit-palette {
+  --background: #0a0806;
+  --foreground: #e7e5e3;
+  --strong: #fbfaf9;
+  --card: #211d1b;
+  --card-foreground: #e7e5e3;
+  --popover: #2c2825;
+  --popover-foreground: #e7e5e3;
+  --muted: #110f0d;
+  --muted-foreground: #a6a3a0;
+  --placeholder: #a6a3a0;
+  --accent: #383531;
+  --accent-foreground: #fbfaf9;
+  --secondary: #383531;
+  --secondary-foreground: #fbfaf9;
+  --border: #383531;
+  --input: #7f7b78;
+  --divider: #2c2825;
+  --primary: #f5e1d6;
+  --primary-hover: #fdf1eb;
+  --primary-foreground: #160d08;
+  --link: #69a8e8;
+  --selected: #69a8e8;
+  --selected-foreground: #0a0806;
+  --ring: #69a8e8;
+  --destructive: #b6181b;
+  --destructive-foreground: #ffffff;
+  --success: #68b87f;
+  --success-bg: color-mix(in oklab, #68b87f 12%, transparent);
+  --warning: #e19c4b;
+  --warning-bg: color-mix(in oklab, #e19c4b 12%, transparent);
+  --warning-icon: #e19c4b;
+  --danger: #f8766a;
+  --danger-bg: color-mix(in oklab, #f8766a 12%, transparent);
+  --danger-icon: #f8766a;
+  --info: #69a8e8;
+  --info-bg: color-mix(in oklab, #69a8e8 12%, transparent);
+  --terminal: #110f0d;
+  --terminal-edge: #383531;
+  --sidebar-accent: #504c49;
+  --sidebar-accent-foreground: #fbfaf9;
+  --sidebar-border: #383531;
+  --sidebar-ring: #69a8e8;
+}
+
+/*
+ * Chart series, in fixed order: slot 1 for the first series, and so on. A
+ * series keeps its slot whatever else is shown. The order is the dataviz
+ * reference palette, checked for colour-blind separation on these surfaces;
+ * the dark steps are its own, not a flip. "Other" folds the rest, in grey.
+ */
+html.kit-palette.kit-palette {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-other: #b3afab;
+}
+
+html.dark.kit-palette.kit-palette {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-other: #66615e;
+}
+
+@theme inline {
+  --color-strong: var(--strong);
+  --color-placeholder: var(--placeholder);
+  --color-divider: var(--divider);
+  --color-primary-hover: var(--primary-hover);
+  --color-link: var(--link);
+  --color-selected: var(--selected);
+  --color-selected-foreground: var(--selected-foreground);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-icon: var(--warning-icon);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-icon: var(--danger-icon);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+}

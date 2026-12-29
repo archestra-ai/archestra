@@ -36,7 +36,9 @@ Both metered and subscription traffic count toward [token and request limits](/d
 
 Archestra syncs per-million-token prices (input, output, cache read, and cache write) for common models automatically.
 
+- **Sync gaps:** if a later sync has no price for a model that had one, Archestra keeps the last synced price. A model does not fall back to the default price because a provider's catalog briefly left it out.
 - **OpenRouter:** when OpenRouter returns `usage.cost` on a response, Archestra records that exact amount instead of recalculating from the price table.
+- **Router models:** a router such as OpenRouter's `openrouter/auto` picks a model for each request and has no price of its own. When the reply names the model that answered and that model has a price, Archestra prices the request as that model. Limits on the router model still count the request.
 - **Custom or self-hosted models:** go to **Models**, edit the model, and open its **Pricing** tab to view or set rates per million tokens (see [Model Pricing, Limits, and Modalities](/docs/llm-proxy/providers#model-pricing-limits-and-modalities)). Until you set a price, Archestra charges `$50` per million input and output tokens, or `$30` for `mini`, `nano`, and `haiku` models. vLLM and Ollama models cost `$0`.
 - **Prompt caching:** cached input tokens are priced at the model's cache read and cache write rates.
 
@@ -50,6 +52,18 @@ A request runs even when its model lacks a price for some of the tokens it uses.
 - **Limits flagged by an earlier release:** a limit that an earlier release blocked for an unpriced request now blocks only on its spend. It keeps **Includes estimates** until you [reset it](/docs/llm-proxy/cost-controls/limits#reset-a-spend-limit) or its window ends. Those requests did not record which limits they were charged to, so recompute cannot clear it.
 
 Audio calls, and Azure image calls and file uploads, have no price. Archestra does not estimate them: they record no cost and do not count toward spend. Instead, a hard spend limit that covers them refuses the request. A forwarded provider call, such as creating a batch, has no model to match, so any hard spend limit refuses it.
+
+### Block Unpriced Models
+
+To refuse requests instead of estimating, turn on **Settings → LLM → Block unpriced models** (off by default). The LLM proxy then rejects requests to a model with no input or output price with `403 Forbidden`, before they reach the provider. To allow the model again, set its price under **Models**; `0` works for a free model.
+
+Not blocked:
+
+- Ollama models, which are priced at `$0` until you set a price.
+- OpenRouter's routers (`openrouter/` models), charged at the cost OpenRouter reports.
+- Media calls (images, audio, file uploads).
+
+Model pools skip unpriced members. A pool with no priced member is refused.
 
 ## Recompute Past Costs After a Price Change
 

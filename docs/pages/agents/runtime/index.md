@@ -73,7 +73,7 @@ If you change a custom image or the **Privileged mode** setting, which grants ac
 
 ## Models and Credentials
 
-Each run gets a temporary virtual key. Provider keys stay in Archestra.
+Each run gets a temporary virtual key. Provider keys stay in Archestra. The agent's environment holds only placeholders for the virtual key and the MCP Gateway token. A sidecar in the run's pod swaps in the real values on requests to the run's LLM Proxy and MCP Gateway, so a copied placeholder is useless. The sidecar does the same for GitHub and GitLab credentials and for any credential with [allowed hosts](/docs/admin/credentials#allowed-hosts), and signs in with [SSH keys](/docs/admin/credentials#ssh-keys) for the agent.
 
 - **Claude Code:** your Claude Pro or Max subscription, or an API key for Anthropic, Amazon Bedrock, or Anthropic on Vertex AI. A [custom image](/docs/agents/runtime/custom-images) that runs Claude Code can use the subscription too.
 - **Codex:** your ChatGPT subscription, or an OpenAI API key.
@@ -111,7 +111,7 @@ What to know:
 
 - For a token used only by this agent, choose **Resource-specific secret** instead. Secret values are provided after saving; turn on **Required variable** to have Chat prompt for a missing value before a run. Without it, the run starts without the value, and its messages link to where the value is set up when they mention it.
 - **Accept credentials from a connected client** controls [credential transfers during handoff](/docs/agents/runtime/handoff#pass-a-credential). It is not required for secrets configured under **Environment**.
-- The built-in images include Node.js, Python, Rust, and PostgreSQL with pgvector. To compile code with another toolchain, such as Go, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain).
+- The built-in images include Node.js, Python, and C/C++ build tools. For another toolchain, a browser, or a database, [extend the agent image](/docs/agents/runtime/custom-images#add-a-toolchain); an agent can also install tools under its home directory, which persists with the workspace.
 
 ## Run a Task
 
@@ -173,7 +173,7 @@ What to know:
 [Guardrails](/docs/agents/guardrails) check each tool call and tool result inside the run.
 
 - **Delegated runs** get their parent's restrictions before work starts. Follow-up instructions keep them. An answer crosses the guardrail check before another agent gets it.
-- **Review:** a run has no person at hand. By default, a call that needs human approval waits: the review shows in the run's live terminal as the agent's own question card or form, and only the run's owner approves or denies it there. Client permission settings cannot approve it. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
+- **Review:** a run has no person at hand. By default, a call that needs human approval waits up to 10 minutes. The review shows on the run's page, above the live terminal, and the run's owner approves or denies it there, signed in to the platform. Nothing inside the run can approve it: not the terminal, not client permission settings, not an API key. Set **Approvals** to **Automatic in Agent Runtime** under **Settings → Guardrails** to have the platform approve for the agent in runs.
 - **File downloads:** a protected transfer checks the pinned file content before it returns a download command. It refuses a file that needs changes or that passes the protected export limit. The session owner can still download directly.
 - **Old sessions:** turning on Guardrails does not protect work that started before. Start a new session. Guardrails do not replace filesystem or network sandboxing.
 
@@ -183,7 +183,7 @@ What to know:
 - **A coordinator agent:** add the agent as a [subagent](/docs/agents/subagents). The coordinator keeps answering while the run works. This also covers messaging channels: the result returns to the original thread.
 - **Messaging channels:** a message to the agent in [Slack](/docs/agents/triggers-and-channels/slack), [Microsoft Teams](/docs/agents/triggers-and-channels/ms-teams), or [Telegram](/docs/agents/triggers-and-channels/telegram) starts a run. The bot replies with a link to the run, then posts the result in the thread. A follow-up from the same person continues their run.
 - **Email:** an [email](/docs/agents/triggers-and-channels/email) to the agent starts a run. The result returns in the thread when replies are on.
-- **A2A:** A2A clients start runs and continue them with the same `contextId`. Client-credentials OAuth applications cannot use Agent Runtime, even when bound to a service account. Use a permitted service-account API key or a user credential instead. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
+- **A2A:** A2A clients start runs and continue them with the same `contextId`. A client-credentials OAuth application needs the agent's permissions to [name it](/docs/mcp/authentication/applications#agent-runtime-access) first. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
 - **Scripts and CI:** with a permitted service-account API key or user credential, a script starts a run with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run) through an MCP Gateway and polls [`get_agent_run`](/docs/reference/archestra-mcp-server#get_agent_run). The run ends when the agent finishes. A failed run says whether to start again: see [Read Why a Run Failed](#read-why-a-run-failed). Continue the saved workspace with [`steer_agent_run`](/docs/reference/archestra-mcp-server#steer_agent_run).
 
 ### Read Why a Run Failed

@@ -32,6 +32,7 @@ export const ClientTypeSchema = z.enum([
   "copilot-cli",
   "codex",
   "cursor",
+  "antigravity",
 ]);
 export type ClientType = z.infer<typeof ClientTypeSchema>;
 

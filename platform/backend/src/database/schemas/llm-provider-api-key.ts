@@ -14,6 +14,7 @@ import type {
   AzureIdentity,
   LlmProviderCredentialKind,
   ResourceVisibilityScope,
+  VertexAiSettings,
 } from "@/types";
 import secretsTable from "./secret";
 import serviceAccountsTable from "./service-account";
@@ -68,6 +69,8 @@ const llmProviderApiKeysTable = pgTable(
     extraHeaders: jsonb("extra_headers").$type<Record<string, string>>(),
     /** Azure AI Foundry only: the Entra identity a keyless connection signs in as, when not the pod's default. */
     azureIdentity: jsonb("azure_identity").$type<AzureIdentity>(),
+    /** Gemini on Vertex AI only: the project, location and Google Cloud identity a keyless connection uses, when not the deployment's. */
+    vertexAiSettings: jsonb("vertex_ai_settings").$type<VertexAiSettings>(),
     /** System keys are auto-managed for keyless LLM providers (Vertex AI, vLLM, etc.) */
     isSystem: boolean("is_system").notNull().default(false),
     /**

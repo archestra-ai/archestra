@@ -20,6 +20,7 @@ vi.mock("@sentry/node", () => ({
 
 import {
   APICallError,
+  DownloadError,
   NoSuchToolError,
   UnsupportedFunctionalityError,
 } from "ai";
@@ -243,6 +244,42 @@ describe("mapProviderError - context window exceeded", () => {
   });
 });
 
+describe("mapProviderError - attached file that could not be downloaded", () => {
+  it("tells the user why a URL on a loopback address was refused, without reporting it", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "http://127.0.0.1:9000/health",
+        message: "URL with IP address 127.0.0.1 is not allowed",
+      }),
+      "deepseek",
+    );
+
+    expect(result).toEqual({
+      code: ChatErrorCode.InvalidRequest,
+      message:
+        "A file attached to the message could not be downloaded: URL with IP address 127.0.0.1 is not allowed",
+      isRetryable: false,
+    });
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("names the failing response of a URL that answered an error", () => {
+    const result = mapProviderError(
+      new DownloadError({
+        url: "https://files.example.com/report.pdf",
+        statusCode: 404,
+        statusText: "Not Found",
+      }),
+      "openai",
+    );
+
+    expect(result.code).toBe(ChatErrorCode.InvalidRequest);
+    expect(result.message).toContain("https://files.example.com/report.pdf");
+    expect(result.message).toContain("404");
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+});
+
 describe("mapProviderError - request exceeds the provider's token bucket", () => {
   /**
    * The Archestra envelope the chat route receives for a 413 the Groq adapter
@@ -378,17 +415,49 @@ describe("mapProviderError - OpenAI", () => {
     });
   });
 
-  describe("403 - insufficient_quota / permission_denied", () => {
+  describe("403 - permission_denied", () => {
     it("should map to PermissionDenied", () => {
       const error = createOpenAIError(
         403,
-        OpenAIErrorTypes.PERMISSION_DENIED,
-        "You have insufficient quota for this operation",
+        "permission_denied_error",
+        "Your project does not have access to this model",
       );
       const result = mapProviderError(error, "openai");
 
       expect(result.code).toBe(ChatErrorCode.PermissionDenied);
       expect(result.isRetryable).toBe(false);
+    });
+  });
+
+  describe("429 - insufficient_quota", () => {
+    it("says the balance is too low, not that a permission is missing", () => {
+      const error = createOpenAIError(
+        429,
+        OpenAIErrorTypes.INSUFFICIENT_QUOTA,
+        "You exceeded your current quota, please check your plan and billing details.",
+        "insufficient_quota",
+      );
+      const result = mapProviderError(error, "openai");
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
+      expect(result.isRetryable).toBe(false);
+    });
+
+    it("does the same in the middle of a stream, where no status is left", () => {
+      const result = mapProviderError(
+        {
+          type: "error",
+          sequence_number: 4,
+          error: {
+            type: "insufficient_quota",
+            code: "credit_balance_exhausted",
+            message: "You have no credits remaining.",
+          },
+        },
+        "openai",
+      );
+
+      expect(result.code).toBe(ChatErrorCode.ProviderInsufficientBalance);
     });
   });
 

@@ -15,6 +15,7 @@ import config from "@/config";
 import { isEncryptedChatEnabled } from "@/content-encryption/encrypted-chat";
 import { enterpriseTier } from "@/enterprise-tier";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
+import { workloadNamespaces } from "@/k8s/workload-namespaces";
 import {
   getGoogleDriveOAuthRedirectUri,
   isGoogleDriveOAuthConfigured,
@@ -27,12 +28,14 @@ import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
 import { devFeedbackService } from "@/services/dev-feedback";
 import { spiffeIssuer } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
+import { webhookTriggersAvailable } from "@/services/webhook-trigger-availability";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
 import { EmailProviderTypeSchema } from "@/types";
 import {
   PUBLIC_CONFIG_PATH,
   SPIFFE_BUNDLE_PATH,
   SPIFFE_JWKS_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
 } from "./route-paths";
 
 export const publicConfigRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -105,6 +108,14 @@ export const ConfigResponseSchema = z.strictObject({
       jwksUri: z.string(),
       bundleUri: z.string(),
     }),
+    /**
+     * Where organizations' issuers of Workload Authorization Grants live: an
+     * organization's issuer is this URL followed by its ID. An admin gives
+     * it to an authorization server that should trust their agents.
+     */
+    agentIdentityWorkloadGrant: z.strictObject({
+      issuerBase: z.string(),
+    }),
     // SPDX-SnippetEnd
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -165,6 +176,15 @@ export const ConfigResponseSchema = z.strictObject({
     mcpServerBaseImage: z.string(),
     orchestratorK8sNamespace: z.string(),
     environmentNamespaces: z.array(z.string()),
+    /**
+     * Every namespace the deployment lets the platform use: what an Agent's
+     * or the organization's namespace for agent runs may be.
+     */
+    workloadNamespaces: z.array(z.string()),
+    /** Node placements an Environment may choose, without their selectors. */
+    nodePlacements: z.array(
+      z.object({ name: z.string(), allowPrivileged: z.boolean() }),
+    ),
     isQuickstart: z.boolean(),
     ngrokDomain: z.string(),
     virtualKeyDefaultExpirationSeconds: z.number(),
@@ -204,12 +224,8 @@ export const ConfigResponseSchema = z.strictObject({
     }),
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
-    /**
-     * BETA: the Connect page's `archestra` app experience. With it, the
-     * organization's `connectionAppEnabled` setting picks the experience;
-     * without it, the page offers only the per-agent installers.
-     */
-    connectAppEnabled: z.boolean(),
+    /** Enterprise webhook triggers: the license is active. */
+    webhookTriggersEnabled: z.boolean(),
   }),
   providerBaseUrls: z.record(SupportedProvidersSchema, z.string().nullable()),
 });
@@ -241,6 +257,9 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         issuer: spiffeIssuer.issuer,
         jwksUri: `${config.frontendBaseUrl}${SPIFFE_JWKS_PATH}`,
         bundleUri: `${config.frontendBaseUrl}${SPIFFE_BUNDLE_PATH}`,
+      },
+      agentIdentityWorkloadGrant: {
+        issuerBase: `${config.frontendBaseUrl}${WORKLOAD_GRANT_ISSUER_PATH}`,
       },
       // SPDX-SnippetEnd
       // SPDX-SnippetBegin
@@ -275,6 +294,10 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       orchestratorK8sNamespace: config.orchestrator.kubernetes.namespace,
       environmentNamespaces:
         config.orchestrator.kubernetes.environmentNamespaces,
+      workloadNamespaces: workloadNamespaces(),
+      nodePlacements: config.orchestrator.kubernetes.nodePlacements.map(
+        ({ name, allowPrivileged }) => ({ name, allowPrivileged }),
+      ),
       isQuickstart: config.isQuickstart,
       ngrokDomain: ngrokTunnelManager.getPublicDomain(),
       virtualKeyDefaultExpirationSeconds:
@@ -298,7 +321,7 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         redirectUri: getGoogleDriveOAuthRedirectUri(),
       },
       devFeedbackEnabled: devFeedbackService.isAvailable,
-      connectAppEnabled: config.archestraCli.connectAppEnabled,
+      webhookTriggersEnabled: webhookTriggersAvailable(),
     },
     providerBaseUrls: {
       openai: config.llm.openai.baseUrl || null,

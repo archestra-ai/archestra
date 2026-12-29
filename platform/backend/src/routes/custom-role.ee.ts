@@ -18,7 +18,7 @@ import {
 import {
   constructResponseSchema,
   DeleteObjectResponseSchema,
-  SelectOrganizationRoleSchema,
+  OrganizationRoleWithLabelsSchema,
 } from "@/types";
 import { BulkDeleteBodySchema, BulkOutcomeSchema, runBulk } from "./bulk-route";
 
@@ -35,7 +35,7 @@ const customRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description: "Create a new custom role",
         tags: ["Roles"],
         body: CreateRoleInputSchema,
-        response: constructResponseSchema(SelectOrganizationRoleSchema),
+        response: constructResponseSchema(OrganizationRoleWithLabelsSchema),
       },
     },
     async ({ body, user, organizationId }, reply) => {
@@ -59,7 +59,7 @@ const customRoleRoutes: FastifyPluginAsyncZod = async (fastify) => {
           roleId: PredefinedRoleNameOrCustomRoleIdSchema,
         }),
         body: UpdateRoleInputSchema,
-        response: constructResponseSchema(SelectOrganizationRoleSchema),
+        response: constructResponseSchema(OrganizationRoleWithLabelsSchema),
       },
     },
     async ({ params: { roleId }, body, user, organizationId }, reply) => {

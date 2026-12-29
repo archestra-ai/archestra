@@ -169,8 +169,8 @@ function entriesForMessage(message) {
   return entries;
 }
 
-export const ArchestraTranscript = async ({ client, directory }) => ({
-  event: async ({ event }) => {
+export const ArchestraTranscript = async ({ client, directory }) => {
+  const publish = async ({ event }) => {
     const runtimeDir = process.env.ARCHESTRA_AGENT_RUNTIME_DIR ?? "/var/run/archestra";
     const sessionFile = `${runtimeDir}/opencode-main-session`;
     if (event.type === "session.created") {
@@ -245,12 +245,26 @@ export const ArchestraTranscript = async ({ client, directory }) => ({
       .trim();
     if (!answer || existsSync(`${runtimeDir}/turn-complete.failed`)) return;
 
-    // Native run can exit immediately after its idle event. Publish the answer
-    // and completion marker in the same callback tick, without an async gap.
+    // Publish the answer and completion marker in the same callback tick,
+    // without an async gap.
     writeFileSync(`${runtimeDir}/final-answer.txt`, `${answer}\n`, "utf8");
     writeFileSync(`${runtimeDir}/turn-complete`, "", "utf8");
-  },
-});
+  };
+
+  // Native run exits right after its idle event and does not wait for event
+  // hooks, but it does wait for dispose: finish publishing the turn there.
+  let publishing = Promise.resolve();
+  return {
+    event: (input) => {
+      const current = publish(input);
+      publishing = Promise.allSettled([publishing, current]);
+      return current;
+    },
+    dispose: async () => {
+      await publishing;
+    },
+  };
+};
 PLUGIN
 chmod 0600 "${transcript_plugin}"
 

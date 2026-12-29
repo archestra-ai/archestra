@@ -130,6 +130,13 @@ export function unansweredAnnotationNotice(
     }
   }
   const head = `[appa] Not checked: OpenAPPA could not rule on this call because its annotator ${name} ${NO_ANSWER_REASON[refusal.reason] ?? "gave no answer"}. ${ran}`;
+  // The person can repair this one, so the notice sends them there and not to
+  // an administrator.
+  if (refusal.reason === "principal_credential_missing")
+    return {
+      notice: `${head} Tell the user to connect their own account to this MCP server in the MCP registry. ${stage === "executed" ? noRerun : "Then make the same call again. Until they connect it, retrying will not help."} Do not switch to another tool to get around the check.`,
+      retry: "after_repair",
+    };
   if (stage === "executed")
     return {
       notice: `${head} ${refusal.transient ? "The failure is temporary, on the Guardrails side." : `An administrator can check the annotator on the ${POLICY_PAGE} page.`} ${noRerun} Do not switch to another tool or call yell to get around the check. Tell the user that Guardrails could not check this result; with no user to tell, end the task and report that.`,
@@ -565,6 +572,11 @@ function classifyAnnotation(message: string): Failure {
       statusCode: 503,
       detail: `Guardrails could not check this request because ${what} ${why}. Retry the request in a few seconds.`,
     };
+  if (refusal?.reason === "principal_credential_missing")
+    return {
+      statusCode: 400,
+      detail: `Guardrails could not check this request because ${what} ${why}. Connect your own account to this MCP server in the MCP registry, then retry.`,
+    };
   return {
     statusCode: 500,
     detail: `Guardrails could not check this request because ${what} ${why}. An administrator can check the annotator on the ${POLICY_PAGE} page.`,
@@ -847,6 +859,9 @@ const NO_ANSWER_REASON: Record<string, string> = {
   transport: "could not be reached",
   non_success: "returned an error",
   unregistered: "is not set up in this deployment",
+  no_principal: "acts for a signed-in person, and this session has none",
+  principal_credential_missing:
+    "asks with each person's own account, and this person has not connected theirs",
   malformed: "returned an answer OpenAPPA could not read",
   oversized: "returned an answer that was too large",
 };

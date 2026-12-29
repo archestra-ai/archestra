@@ -44,6 +44,8 @@ import {
   peekHitlDecision,
   recordHitlReviewResult,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
+  runtimeWorkspaceOfReview,
   reviewOutcomeFromClosure,
   reviewSessionFromTrajectory,
   sealHitlClosure,
@@ -65,6 +67,7 @@ import {
   reviewedToolLabel,
 } from "@/openappa/review-display";
 import { type RuleTarget, touchedToolMetadata } from "@/openappa/rule-targets";
+import { awaitRuntimeHitlReview } from "@/openappa/runtime-hitl-review";
 import {
   chatOpenAppaSession,
   executeRemedyByOffer,
@@ -1232,7 +1235,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_GET_REMEDY_PLANS_SHORT_NAME,
     title: "Read a blocked call's ruling and remedy plans",
     description:
-      "Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. The platform puts this call in the place of the blocked call. It runs nothing and changes nothing. A plan fits unless the narrower session could no longer do what the user asked for. Apply a fitting plan with execute_remedy_plan. Use the offer_id and plan from the ruling. execute_remedy_plan asks the user for approval when the policy requires it. After the plan is authorized, retry the original call. If the ruling offers no plan, explain the ruling to the user.",
+      "Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. The platform puts this call in the place of the blocked call. It runs nothing and changes nothing. A plan fits unless the narrower session could no longer do what the user asked for. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with execute_remedy_plan. Use the offer_id and plan from the ruling. execute_remedy_plan asks the user for approval when the policy requires it. After the plan is authorized, retry the original call. If the ruling offers no plan, explain the ruling to the user.",
     schema: NoticeArguments,
     async handler({ args }) {
       // The ruling the runtime already made, carried by the call itself. This
@@ -1376,6 +1379,7 @@ const registry = defineArchestraTools([
         if (
           previousOutcome &&
           previousOutcome !== "review_required" &&
+          previousOutcome !== "review_pending" &&
           previousOutcome !== "answer_not_recorded"
         ) {
           const decided = await peekHitlDecision({
@@ -1388,10 +1392,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               previousOutcome,
-              previousOutcome === "review_unavailable" &&
-                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
-                  reviewSession,
-                )),
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                previousOutcome,
+              ),
             );
           }
         }
@@ -1413,7 +1417,6 @@ const registry = defineArchestraTools([
       let ruling: "approve" | "deny" | undefined;
       let reviewOutcome: ClosedHitlReviewOutcome | undefined;
       let precheckRefusal: string | undefined;
-      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1424,6 +1427,8 @@ const registry = defineArchestraTools([
             offerId: remedy.offer_id,
           });
         } else {
+          const runtimeWorkspace =
+            await runtimeWorkspaceOfReview(reviewSession);
           const cached = await peekHitlDecision({
             session: reviewSession,
             offerId: remedy.offer_id,
@@ -1440,12 +1445,14 @@ const registry = defineArchestraTools([
             // That is not a denial, and it must not open another question.
             reviewOutcome = reviewOutcomeFromClosure(cached.closure);
           } else if (
-            await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
+            !runtimeWorkspace &&
+            (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+              reviewSession,
+            ))
           ) {
             // Nobody can answer a review shown to a background subagent.
-            backgroundChild = true;
             reviewOutcome = "review_unavailable";
-          } else if (context.mrtr || context.elicitation) {
+          } else if (runtimeWorkspace || context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
               review,
               context,
@@ -1461,7 +1468,9 @@ const registry = defineArchestraTools([
             };
             const staged = await stageHitlReview({
               session: reviewSession,
-              ...(context.mrtr && callId ? { callId } : {}),
+              ...(!runtimeWorkspace && context.mrtr && callId
+                ? { callId }
+                : {}),
               review: {
                 ...stagedReview,
                 remedyArguments: submittedArguments,
@@ -1476,6 +1485,44 @@ const registry = defineArchestraTools([
               else reviewOutcome = "review_invalid";
             } else if (staged.status === "none") {
               reviewOutcome = reviewOutcomeFromClosure(staged.closure);
+            } else if (runtimeWorkspace) {
+              // Never through the run's own client: it shares a container
+              // with the model's shell.
+              const waited = await awaitRuntimeHitlReview({
+                workspace: runtimeWorkspace,
+                session: reviewSession,
+                offerId: remedy.offer_id,
+                signal: context.abortSignal,
+              });
+              if (waited === "pending") {
+                if (callId)
+                  await recordHitlReviewResult({
+                    session: reviewSession,
+                    callId,
+                    offerId: remedy.offer_id,
+                    outcome: "review_pending",
+                  });
+                return result({
+                  ok: false,
+                  outcome: "review_pending",
+                  offer_id: remedy.offer_id,
+                  instruction: RUNTIME_REVIEW_PENDING_MESSAGE,
+                });
+              }
+              const spent = await consumeHitlRuling({
+                session: reviewSession,
+                offerId: remedy.offer_id,
+              });
+              if (spent === "approve" || spent === "deny") ruling = spent;
+              else
+                reviewOutcome = reviewOutcomeFromClosure(
+                  (
+                    await peekHitlDecision({
+                      session: reviewSession,
+                      offerId: remedy.offer_id,
+                    })
+                  )?.closure,
+                );
             } else if (context.mrtr) {
               // External MCP clients reach their native question tool through
               // ask_user. The review is already staged, so the model cannot
@@ -1594,7 +1641,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               reviewOutcome,
-              backgroundChild,
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                reviewOutcome,
+              ),
             );
           }
         } else {
@@ -1608,7 +1658,7 @@ const registry = defineArchestraTools([
           return unansweredReviewResult(
             remedy.offer_id,
             reviewOutcome,
-            backgroundChild,
+            await isUnavailableToBackgroundChild(reviewSession, reviewOutcome),
           );
         }
       }
@@ -1727,6 +1777,11 @@ async function enforced(
       name: battery.name,
       status: battery.status,
       served: battery.served,
+      // What each person's own connection to the server supplies to its checks.
+      principalCredentials: battery.principalCredentials,
+      // The shared key it needs on several servers and does not have.
+      missingSharedKey: battery.missingSharedKey,
+      servers: battery.servers,
     })),
     credentialBindings: declarations.credentialBindings,
   };
@@ -2096,6 +2151,21 @@ async function claimStagedRuling(params: {
     return { ok: true, ruling: spent };
   }
   return { ok: false, outcome: "review_invalid" };
+}
+
+/**
+ * Whether an unavailable review belongs to a background subagent, read from
+ * the session whatever path closed it: a retry under a new call id reaches the
+ * sealed closure, not the branch that sealed it.
+ */
+async function isUnavailableToBackgroundChild(
+  session: OpenAppaSession,
+  outcome: ClosedHitlReviewOutcome,
+): Promise<boolean> {
+  return (
+    outcome === "review_unavailable" &&
+    (await OpenAppaSpawnCorrelationModel.isBackgroundChild(session))
+  );
 }
 
 function unansweredReviewResult(

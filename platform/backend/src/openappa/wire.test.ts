@@ -1414,8 +1414,10 @@ describe("denial notice restoration", () => {
       expect(body.input[0].arguments).toBe(
         variant === "valid" ? original : argumentsText,
       );
-      expect(prepared.historicalControlToolName).toBe(
-        variant === "valid" ? name : undefined,
+      expect(prepared.historicalControl).toEqual(
+        variant === "valid"
+          ? { toolName: name, callIds: new Set(["call_control"]) }
+          : undefined,
       );
     },
   );

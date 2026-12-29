@@ -45,10 +45,7 @@ export async function withInheritedRoleAuthorization(params: {
 
   // On HTTP requests Better Auth reads members through the request's adapter
   // before falling back to the endpoint context used by direct API calls.
-  if (
-    ctx.path === "/organization/invite-member" ||
-    ctx.path === "/organization/cancel-invitation"
-  ) {
+  if (REQUEST_ADAPTER_PATHS.has(ctx.path)) {
     const scope = (await getCurrentDBAdapterAsyncLocalStorage()).getStore();
     if (scope && !scope.isTransactionActive && scope.adapter === adapter) {
       scope.adapter = composed;
@@ -56,6 +53,13 @@ export async function withInheritedRoleAuthorization(params: {
   }
   return composed;
 }
+
+const REQUEST_ADAPTER_PATHS = new Set([
+  "/organization/invite-member",
+  "/organization/cancel-invitation",
+  "/organization/list-invitations",
+  "/organization/get-full-organization",
+]);
 
 // Include organization endpoints that authorize the caller through a member
 // lookup. Revisit this list when enabling or upgrading Better Auth endpoints;
@@ -66,6 +70,8 @@ const AUTHORIZATION_PATHS = new Set([
   "/organization/invite-member",
   "/organization/remove-member",
   "/organization/cancel-invitation",
+  "/organization/list-invitations",
+  "/organization/get-full-organization",
   "/organization/list-members",
   "/organization/has-permission",
   "/organization/create-role",

@@ -1,10 +1,14 @@
-import config from "@/config";
+import { randomUUID } from "node:crypto";
 import RoomModel from "@/models/room";
 import RoomFileModel from "@/models/room-file";
 import RoomMessageModel, {
   RoomFilesNotAttachableError,
 } from "@/models/room-message";
-import { readRowBytes } from "@/skills-sandbox/file-storage";
+import {
+  insertWithBytes,
+  readRowBytes,
+  removeStoredBytes,
+} from "@/skills-sandbox/file-storage";
 import { ApiError } from "@/types";
 import type {
   CreateRoomBody,
@@ -36,11 +40,6 @@ type RoomMessageRow = NonNullable<
  * room that does not exist.
  */
 class RoomsService {
-  /** Turned on per deployment. */
-  get isAvailable(): boolean {
-    return config.rooms.enabled;
-  }
-
   async create(params: {
     caller: RoomCaller;
     room: CreateRoomBody;
@@ -89,16 +88,23 @@ class RoomsService {
    */
   async delete(params: { caller: RoomCaller; roomId: string }): Promise<void> {
     const room = await this.requireRoom(params);
-    const deleted = await RoomModel.deleteByCreator({
+    // The rows go with the room; their stored bytes are removed after.
+    const files = await RoomModel.deleteByCreator({
       roomId: room.id,
       ...params.caller,
     });
-    if (!deleted) {
+    if (!files) {
       throw new ApiError(
         403,
         "Only the person who made the room can delete it",
       );
     }
+    await removeStoredBytes(
+      files.map((file) => ({
+        ...file,
+        organizationId: params.caller.organizationId,
+      })),
+    );
   }
 
   /** The rooms the caller is in, and who the caller is. */
@@ -302,17 +308,38 @@ class RoomsService {
     data: Buffer;
   }): Promise<RoomFile> {
     const room = await this.requireRoom(params);
-    await RoomFileModel.deleteUnattachedOlderThan({
+    const { organizationId } = params.caller;
+    const stale = await RoomFileModel.deleteUnattachedOlderThan({
       roomId: room.id,
       before: new Date(Date.now() - UNATTACHED_FILE_MAX_AGE_MS),
     });
-    const file = await RoomFileModel.createOrGetExisting({
+    await removeStoredBytes(stale.map((file) => ({ ...file, organizationId })));
+    const request = {
       roomId: room.id,
       uploadedBy: params.caller.userId,
       clientRequestId: params.clientRequestId,
-      name: params.name,
-      data: params.data,
-    });
+    };
+    // A retried upload stores nothing a second time.
+    const file =
+      (await RoomFileModel.findByRequest(request)) ??
+      (await insertWithBytes(
+        {
+          organizationId,
+          folder: "roomFiles",
+          path: [room.id, randomUUID()],
+          data: params.data,
+        },
+        (bytes) =>
+          RoomFileModel.createIfNew({
+            ...request,
+            name: params.name,
+            sizeBytes: params.data.byteLength,
+            bytes,
+          }),
+      )) ??
+      // Another request with the same id won the insert.
+      (await RoomFileModel.findByRequest(request));
+    if (!file) throw new Error("A room file upload stored no row");
     return { id: file.id, name: file.name, size: file.sizeBytes };
   }
 
@@ -336,7 +363,13 @@ class RoomsService {
     ) {
       throw new ApiError(404, "File not found");
     }
-    return { name: file.name, bytes: await readRowBytes(file) };
+    return {
+      name: file.name,
+      bytes: await readRowBytes({
+        ...file,
+        organizationId: params.caller.organizationId,
+      }),
+    };
   }
 
   /**

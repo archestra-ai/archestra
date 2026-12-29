@@ -1,3 +1,4 @@
+import { OPENAPPA_VALIDATIONS_MAX } from "@archestra/shared";
 import { z } from "zod";
 import {
   PolicyTestFileSchema,
@@ -7,7 +8,10 @@ import {
 export const PolicyTestChangesSchema = z
   .strictObject({
     upsert: PolicyTestFilesSchema.default([]),
-    delete: z.array(PolicyTestFileSchema.shape.path).max(32).default([]),
+    delete: z
+      .array(PolicyTestFileSchema.shape.path)
+      .max(OPENAPPA_VALIDATIONS_MAX)
+      .default([]),
   })
   .refine(
     (changes) => new Set(changes.delete).size === changes.delete.length,

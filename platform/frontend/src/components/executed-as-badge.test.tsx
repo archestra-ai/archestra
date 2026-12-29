@@ -28,6 +28,29 @@ describe("ExecutedAsBadge", () => {
     expect(screen.getByText("Grace Hopper")).toBeInTheDocument();
   });
 
+  it("names the person and the service account that acted on their behalf", async () => {
+    render(
+      <ExecutedAsBadge
+        executedAs={{
+          kind: "personal",
+          ownerUserId: "user-2",
+          ownerName: "Grace Hopper",
+          viaServiceAccount: { id: "sa-1", name: "client-calls" },
+        }}
+        meUserId="user-1"
+      />,
+    );
+
+    await userEvent.hover(screen.getByText("Grace Hopper via client-calls"));
+    expect(
+      (
+        await screen.findAllByText(
+          "Sent on Grace Hopper's behalf by client-calls, with their connection to the MCP server.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("says the call ran as me when I own the connection", () => {
     render(
       <ExecutedAsBadge

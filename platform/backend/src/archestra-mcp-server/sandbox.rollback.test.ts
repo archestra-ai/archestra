@@ -46,6 +46,10 @@ import {
   test,
   vi,
 } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { type Agent, asSandboxId } from "@/types";
 import {
   type ArchestraContext,
@@ -3376,24 +3380,21 @@ describe("edit_file / delete_file", () => {
   // and the Files panel deletes them, so delete_file must reach them too.
   describe("hand-placed project files (filesystem provider)", () => {
     let root: string;
-    let savedProvider: typeof config.fileStorage.provider;
-    let savedRoot: string;
+    let restoreVolume: () => void;
 
     beforeEach(async () => {
       root = await fs.mkdtemp(path.join(os.tmpdir(), "delete-file-overlay-"));
-      savedProvider = config.fileStorage.provider;
-      savedRoot = config.fileStorage.filesystemRoot;
-      config.fileStorage.provider = "filesystem";
-      config.fileStorage.filesystemRoot = root;
+      restoreVolume = useFilesystemVolume(root);
+      await storeFilesOnFilesystem({ organizationId });
     });
     afterEach(async () => {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     });
 
     async function drop(folder: string, name: string, content: string) {
-      const dir = path.join(root, folder);
+      // The provider writes in the organization's own directory.
+      const dir = path.join(root, organizationId, folder);
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(path.join(dir, name), content);
       return path.join(dir, name);

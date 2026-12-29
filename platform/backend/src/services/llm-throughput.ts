@@ -1,4 +1,5 @@
 import type { SupportedProvider } from "@archestra/shared/model-constants";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import logger from "@/logging";
 import LlmThroughputModel, {
   type ThroughputReceipt,
@@ -30,6 +31,51 @@ export class ThroughputError extends Error {
   }
 }
 
+/**
+ * The end-user message for a denied quota, in the rule's own unit: dollars for
+ * a spend limit, tokens for a token limit, requests for a request limit.
+ */
+function describeQuotaDenial(denied: {
+  entityType: LimitEntityType;
+  limitType: string;
+  limitValue: number;
+  usage: number;
+  retryAfter: number | null;
+}): string {
+  const kind =
+    denied.limitType === "token_cost"
+      ? "spend"
+      : denied.limitType === "tokens" ||
+          denied.limitType === "tokens_per_minute"
+        ? "token"
+        : "request";
+  const format = (value: number) => {
+    if (kind === "spend") return `$${value.toFixed(2)}`;
+    const count = Math.round(value);
+    return `${count.toLocaleString()} ${kind}${count === 1 ? "" : "s"}`;
+  };
+  const scope = denied.entityType.replace(/_/g, " ");
+  return [
+    `This request was blocked by ${archestraMcpBranding.appName} (not the AI provider): the ${scope}-level ${kind} limit has been reached.`,
+    "",
+    `Current usage: ${format(denied.usage)}`,
+    `Limit: ${format(denied.limitValue)}`,
+    ...(denied.retryAfter != null
+      ? ["", `Try again in ${formatWait(denied.retryAfter)}.`]
+      : []),
+  ].join("\n");
+}
+
+function formatWait(seconds: number): string {
+  const [value, unit] =
+    seconds < 120
+      ? [seconds, "second"]
+      : seconds < 7200
+        ? [Math.ceil(seconds / 60), "minute"]
+        : [Math.ceil(seconds / 3600), "hour"];
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
+}
+
 /** One instance per logical inference, shared by its internal provider retries. */
 export class LlmThroughput {
   private reservation: ThroughputReceipt | null = null;
@@ -54,17 +100,15 @@ export class LlmThroughput {
     try {
       const result = await LlmThroughputModel.admit(this.scope);
       if ("denied" in result) {
+        const { limitValue: _limit, usage: _usage, ...quota } = result.denied;
         throw new ThroughputError({
           status: result.denied.limitType === "token_cost" ? 402 : 429,
           code:
             result.denied.limitType === "token_cost"
               ? "token_cost_limit_exceeded"
               : "archestra_quota_exceeded",
-          message:
-            result.denied.limitType === "token_cost"
-              ? "The gateway's spend limit is reached."
-              : "The gateway's usage allowance is exhausted.",
-          quota: result.denied,
+          message: describeQuotaDenial(result.denied),
+          quota,
         });
       }
       this.reservation = result.reservation;

@@ -8,9 +8,11 @@ import config from "@/config";
 import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
+  ModelModel,
   TeamModel,
 } from "@/models";
 import { CredentialAccess } from "@/services/credential-access";
+import { syncApiKeyModelsOnMiss } from "@/services/model-sync-schedule";
 import type {
   Agent,
   AgentRuntime,
@@ -307,13 +309,30 @@ export async function assertAgentModelSelectionAvailable(params: {
     }
     return { onRuntimeConnection: false };
   }
-  const selectedModelIsLinked = selectedKey
-    ? (
-        await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds([
-          selectedKey.id,
-        ])
-      ).some(({ model }) => model.id === modelId)
+  const isLinked = async (apiKeyId: string) =>
+    (
+      await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds([apiKeyId])
+    ).some(({ model }) => model.id === modelId);
+  let selectedModelIsLinked = selectedKey
+    ? await isLinked(selectedKey.id)
     : false;
+  // A model the provider released since the key's last scheduled sync is
+  // known (another key or models.dev listed it) but not linked yet: sync the
+  // key once and look again, so a new model works without waiting a day.
+  if (selectedKey && !selectedModelIsLinked) {
+    const [model, storedKey] = await Promise.all([
+      ModelModel.findById(modelId),
+      // The stored row: the caller's view of a key may leave settings out.
+      LlmProviderApiKeyModel.findById(selectedKey.id),
+    ]);
+    if (
+      storedKey &&
+      model?.provider === storedKey.provider &&
+      (await syncApiKeyModelsOnMiss(storedKey))
+    ) {
+      selectedModelIsLinked = await isLinked(selectedKey.id);
+    }
+  }
   if (!selectedModelIsLinked) {
     throw new ApiError(
       400,

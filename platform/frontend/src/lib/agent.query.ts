@@ -455,8 +455,8 @@ export function useProfile(
      * resolve on the first render and the rest fetch immediately, rather than
      * one round trip later.
      *
-     * Safe because findCachedAgent excludes compact and tool-free rosters; the
-     * remaining list endpoints serialise whole agents with the same
+     * Safe because findCachedAgent reads only the paginated list and the
+     * catalog fetched with tools, which serialise whole agents with the same
      * `SelectAgentSchema` this route returns. `initialDataUpdatedAt` carries
      * the list's age across, so a stale row still revalidates on its normal
      * schedule instead of being trusted indefinitely.
@@ -1077,25 +1077,18 @@ function findCachedAgent(
   for (const query of queryClient
     .getQueryCache()
     .findAll({ queryKey: ["agents"] })) {
-    // Chat and selector rosters deliberately carry partial Agent data. It is
-    // enough to paint and initialize chat, but must never seed an editing form
-    // as though it came from the full detail endpoint. Gateway tool rows hold
-    // tools, not agents.
-    if (
-      ["chat-roster", "options", "gateway-tool-rows"].includes(
-        String(query.queryKey[1]),
-      )
-    )
-      continue;
+    // Only the two lists that serialise whole agents may seed a detail: the
+    // paginated list (`["agents", filters]`) and the catalog
+    // (`["agents", "catalog", filters]`). Every other `["agents", ...]` cache
+    // holds partial rows on purpose (chat rosters, selector options, pinned
+    // agents' `{ id, icon }`, gateway tool rows, catalog pages fetched
+    // without tools), and any of them would seed an editing form with an
+    // agent that has no tools or no configuration.
+    const params = wholeAgentListParams(query.queryKey);
+    if (!params) continue;
     // A list fetched without tools would seed a detail with no tools, which
-    // reads as "this agent has none" until the seed goes stale. The filters
-    // sit at a different key position per list (`["agents", filters]` for the
-    // paginated list, `["agents", "catalog", filters]` for the catalog).
-    const params = query.queryKey.find(
-      (part): part is { includeTools?: boolean; view?: string } =>
-        typeof part === "object" && part !== null,
-    );
-    if (params?.includeTools === false || params?.view === "chat") continue;
+    // reads as "this agent has none" until the seed goes stale.
+    if (params.includeTools === false || params.view === "chat") continue;
     const cached: unknown = query.state.data;
     const rows = Array.isArray(cached)
       ? cached
@@ -1106,10 +1099,32 @@ function findCachedAgent(
       (row): row is CachedAgent =>
         typeof row === "object" &&
         row !== null &&
-        (row as { id?: unknown }).id === id,
+        (row as { id?: unknown }).id === id &&
+        // The persisted snapshot can outlive a deploy, so a restored list
+        // may hold rows an older release shaped differently. A row without
+        // a tools array is not a whole agent, whatever its key says.
+        Array.isArray((row as { tools?: unknown }).tools),
     );
     if (agent) return { agent, updatedAt: query.state.dataUpdatedAt };
   }
+  return undefined;
+}
+
+type WholeAgentListParams = { includeTools?: boolean; view?: string };
+
+/** The filters of a list that holds whole agents, or undefined for any other key. */
+function wholeAgentListParams(
+  queryKey: readonly unknown[],
+): WholeAgentListParams | undefined {
+  const isParams = (part: unknown): part is WholeAgentListParams =>
+    typeof part === "object" && part !== null && !Array.isArray(part);
+  if (queryKey.length === 2 && isParams(queryKey[1])) return queryKey[1];
+  if (
+    queryKey.length === 3 &&
+    queryKey[1] === "catalog" &&
+    isParams(queryKey[2])
+  )
+    return queryKey[2];
   return undefined;
 }
 

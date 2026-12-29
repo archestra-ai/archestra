@@ -40,7 +40,7 @@ export async function listDesktopDeviceServerConfigs(
   device: Pick<DesktopDevice, "id" | "userId" | "organizationId">,
 ): Promise<DesktopDeviceServerConfig[]> {
   // Starts from the user's own installations, a handful, not from the whole
-  // registry: this runs for each sync of a device and each Devices page read.
+  // registry: this runs for each sync of a device and each read of the devices.
   const installs = await McpServerModel.getUserPersonalServersOfType(
     device.userId,
     "desktop_mcp",

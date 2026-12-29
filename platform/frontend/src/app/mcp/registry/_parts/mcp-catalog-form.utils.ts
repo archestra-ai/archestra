@@ -87,6 +87,9 @@ export function transformFormToApiData(
       serverType: "desktop_mcp",
       labels: values.labels ?? [],
       environmentId: values.environmentId ?? null,
+      // Only a self-hosted or remote server can be shared, so a server that
+      // becomes a desktop one stops being shared.
+      sharedEnvironmentIds: [],
       desktopConfig: desktopMcpTargetToApi({
         kind: values.desktopConfig?.kind ?? "command",
         value: values.desktopConfig?.value ?? "",
@@ -290,7 +293,10 @@ export function transformFormToApiData(
           headerName: values.enterpriseManagedConfig.headerName,
         }
       : null;
-  } else if (values.authMethod === "aws_iam" && values.awsIamConfig) {
+  } else if (
+    (values.authMethod === "aws_iam" && values.awsIamConfig) ||
+    values.authMethod === "workload_grant"
+  ) {
     data.userConfig = buildStaticHeaderUserConfig(values);
     data.oauthConfig = null;
     data.enterpriseManagedConfig = null;
@@ -323,6 +329,10 @@ export function transformFormToApiData(
           }),
         }
       : null;
+  data.workloadGrantConfig =
+    values.serverType === "remote" && values.authMethod === "workload_grant"
+      ? workloadGrantFormToApi(values.workloadGrantConfig)
+      : null;
 
   // Handle labels
   if (values.labels && values.labels.length > 0) {
@@ -333,6 +343,11 @@ export function transformFormToApiData(
 
   // Deployment environment assignment (null = the default environment)
   data.environmentId = values.environmentId ?? null;
+  // A server is always available in its own environment, so that one is
+  // never among the ones it is shared with.
+  data.sharedEnvironmentIds = (values.sharedEnvironmentIds ?? []).filter(
+    (environmentId) => environmentId !== values.environmentId,
+  );
 
   return data;
 }
@@ -378,6 +393,8 @@ export function transformCatalogItemToFormValues(
     authMethod = "none";
   } else if (item.awsIamConfig) {
     authMethod = "aws_iam";
+  } else if (item.workloadGrantConfig) {
+    authMethod = "workload_grant";
   } else if (item.enterpriseManagedConfig) {
     authMethod =
       item.enterpriseManagedConfig.assertionMode === "passthrough"
@@ -590,6 +607,23 @@ export function transformCatalogItemToFormValues(
     additionalHeaders,
     enterpriseManagedConfig: item.enterpriseManagedConfig ?? null,
     awsIamConfig: item.awsIamConfig ?? null,
+    workloadGrantConfig: item.workloadGrantConfig
+      ? {
+          scopes: (item.workloadGrantConfig.scopes ?? []).join(" "),
+          accessTokenScopes: (
+            item.workloadGrantConfig.accessTokenScopes ?? []
+          ).join(" "),
+          authorizationServer:
+            item.workloadGrantConfig.authorizationServer ?? "",
+          audience: item.workloadGrantConfig.audience ?? "",
+          providerTokenEndpoint:
+            item.workloadGrantConfig.workloadIdentityProvider?.tokenEndpoint ??
+            "",
+          subjectTokenAudience:
+            item.workloadGrantConfig.workloadIdentityProvider
+              ?.subjectTokenAudience ?? "",
+        }
+      : null,
     oauthConfig,
     localConfig,
     desktopConfig:
@@ -609,6 +643,7 @@ export function transformCatalogItemToFormValues(
     teams: item.teams?.map((t) => ({ id: t.id, level: t.level })) ?? [],
     // Deployment environment (null = the default environment)
     environmentId: item.environmentId ?? null,
+    sharedEnvironmentIds: item.sharedEnvironmentIds ?? [],
   } as McpCatalogFormValues;
 }
 
@@ -1073,6 +1108,32 @@ function getAuthFieldHeaders(
 
 function isDefaultAuthorizationHeader(headerName: string): boolean {
   return headerName.toLowerCase() === "authorization";
+}
+
+/** The API's Workload Authorization Grant settings, with empty ones left out. */
+function workloadGrantFormToApi(
+  form: McpCatalogFormValues["workloadGrantConfig"],
+): NonNullable<McpCatalogApiData["workloadGrantConfig"]> {
+  const scopeList = (value: string | undefined) =>
+    (value ?? "").split(/[\s,]+/).filter(Boolean);
+  const scopes = scopeList(form?.scopes);
+  const accessTokenScopes = scopeList(form?.accessTokenScopes);
+  const authorizationServer = form?.authorizationServer?.trim();
+  const audience = form?.audience?.trim();
+  const tokenEndpoint = form?.providerTokenEndpoint?.trim();
+  const subjectTokenAudience = form?.subjectTokenAudience?.trim();
+  return {
+    ...(scopes.length > 0 && { scopes }),
+    ...(accessTokenScopes.length > 0 && { accessTokenScopes }),
+    ...(authorizationServer && { authorizationServer }),
+    ...(audience && { audience }),
+    ...(tokenEndpoint && {
+      workloadIdentityProvider: {
+        tokenEndpoint,
+        ...(subjectTokenAudience && { subjectTokenAudience }),
+      },
+    }),
+  };
 }
 
 function getOptionalStringProperty(

@@ -17,6 +17,7 @@ import {
   MCP_PRE_HIBERNATION_REPLICAS_ANNOTATION,
 } from "@/k8s/shared";
 import { describe, expect, test } from "@/test";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import type K8sDeployment from "./k8s-deployment";
 import { McpServerRuntimeManager } from "./manager";
 import type { K8sRuntimeStatus } from "./schemas";
@@ -177,7 +178,7 @@ function makeWorkerManager(cluster: FakeCluster) {
   } as unknown as k8s.CustomObjectsApi;
 
   const manager = new McpServerRuntimeManager();
-  const internals = manager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(manager);
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = appsApi;
   internals.k8sAuthApi = {} as k8s.AuthorizationV1Api;

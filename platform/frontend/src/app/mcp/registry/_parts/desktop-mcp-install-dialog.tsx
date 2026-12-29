@@ -11,11 +11,7 @@ import {
 } from "@/components/mcp-bridge-setup";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   type DesktopDevice,
@@ -552,10 +548,8 @@ function ProgressHint({
   return (
     <InlineNotice variant="neutral">
       {notice.icon}
-      <InlineNoticeBody>
-        <span className="font-medium">{notice.title}</span>
-        <InlineNoticeText>{notice.text}</InlineNoticeText>
-      </InlineNoticeBody>
+      <span className="font-medium">{notice.title}</span>
+      <InlineNoticeText>{notice.text}</InlineNoticeText>
     </InlineNotice>
   );
 }

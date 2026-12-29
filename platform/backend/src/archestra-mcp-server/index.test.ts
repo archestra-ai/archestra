@@ -2,10 +2,13 @@
 import {
   ARCHESTRA_MCP_SERVER_NAME,
   ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME,
+  type ArchestraToolShortName,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   TOOL_CREATE_HOOK_SHORT_NAME,
   TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
+  TOOL_STEER_AGENT_RUN_SHORT_NAME,
+  TOOL_UPLOAD_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
 import config from "@/config";
@@ -55,6 +58,79 @@ describe("getAllArchestraMcpTools", () => {
       expect(all).toContain(shortName);
       expect(served).not.toContain(shortName);
     }
+  });
+
+  test("sandbox and file tools name each other in full, under the deployment's prefix", () => {
+    config.enterpriseFeatures.fullWhiteLabeling = true;
+    archestraMcpBranding.syncFromOrganization({
+      appName: "Acme Copilot",
+      iconLogo: null,
+    });
+    const groups = new Set(["skill_sandbox", "files"]);
+    const tools = getAllArchestraMcpTools().filter((tool) => {
+      const shortName = archestraMcpBranding.getToolShortName(tool.name);
+      return (
+        shortName && groups.has(ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME[shortName])
+      );
+    });
+    const textOf = (name: string) => {
+      const tool = tools.find((candidate) => candidate.name === name);
+      return JSON.stringify([
+        tool?.description,
+        tool?.inputSchema,
+        tool?.outputSchema,
+      ]);
+    };
+
+    expect(textOf("acme_copilot__upload_file")).toContain(
+      "write it with acme_copilot__run_command instead",
+    );
+    // Any other spelling is a tool the model was not given.
+    const shortNames = tools
+      .map((tool) => archestraMcpBranding.getToolShortName(tool.name))
+      .join("|");
+    const wrongName = new RegExp(
+      `archestra__|(?<![A-Za-z_])(?:${shortNames})(?![A-Za-z_])`,
+    );
+    const offenders = tools
+      .filter((tool) => wrongName.test(textOf(tool.name)))
+      .map((tool) => tool.name);
+    expect(offenders).toEqual([]);
+  });
+
+  test("copies each schema once per branding, and again when the brand changes", () => {
+    // The list is rebuilt for every request that needs it, and copying every
+    // schema each time is slow enough to notice.
+    config.enterpriseFeatures.fullWhiteLabeling = true;
+    const propertiesOf = (shortName: ArchestraToolShortName) => {
+      const name = archestraMcpBranding.getToolName(shortName);
+      const tool = getArchestraMcpTools().find((entry) => entry.name === name);
+      return Object.entries(tool?.inputSchema.properties ?? {}).filter(
+        ([key]) => key !== "runtime_proof",
+      );
+    };
+    const setBrand = (appName: string) =>
+      archestraMcpBranding.syncFromOrganization({ appName, iconLogo: null });
+
+    config.skillsSandbox.enabled = true;
+    setBrand("Acme Copilot");
+    for (const shortName of [
+      TOOL_UPLOAD_FILE_SHORT_NAME,
+      // Served with an extra `runtime_proof` argument.
+      TOOL_STEER_AGENT_RUN_SHORT_NAME,
+    ] as const) {
+      const first = propertiesOf(shortName);
+      const second = propertiesOf(shortName);
+      expect(first.length).toBeGreaterThan(0);
+      for (const [index, [, schema]] of first.entries()) {
+        expect(second[index]?.[1]).toBe(schema);
+      }
+    }
+
+    setBrand("Globex");
+    const globex = JSON.stringify(propertiesOf(TOOL_UPLOAD_FILE_SHORT_NAME));
+    expect(globex).toContain("globex__");
+    expect(globex).not.toContain("acme_copilot__");
   });
 
   test("advertises no pattern a provider refuses as a regex", () => {
@@ -113,7 +189,7 @@ describe("executeArchestraTool", () => {
       expect(result.isError).toBe(true);
       const text = JSON.stringify(result.content);
       expect(text).toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // A decorated suffix alone has no platform provenance. It can belong to
@@ -128,7 +204,7 @@ describe("executeArchestraTool", () => {
         mockContext,
       );
       expect(JSON.stringify(decorated.content)).not.toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // OpenCode-style decorations likewise require a persisted platform-tool
@@ -142,7 +218,7 @@ describe("executeArchestraTool", () => {
         mockContext,
       );
       expect(JSON.stringify(opencode.content)).not.toContain(
-        "Call archestra__execute_remedy_plan directly, not through run_tool",
+        "Call archestra__execute_remedy_plan directly, not through archestra__run_tool",
       );
 
       // Another server's tool that shares the short name is not the

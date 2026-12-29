@@ -18,11 +18,11 @@ import { expect, test } from "vitest";
  * each app are in it too: `archestra disconnect` tells an app that is gone
  * from one that is there with no deployment to ask. Rewrite the file
  * with `UPDATE_PLAN_FIXTURES=1` after a deliberate change, and change the
- * program's list (`archestra-cli/src/connect/apps.rs`) with it.
+ * program's list (`desktop/src/connect/apps.rs`) with it.
  */
 const FIXTURE = path.resolve(
   __dirname,
-  "../../../../archestra-cli/tests/fixtures/apps.json",
+  "../../../../desktop/tests/fixtures/apps.json",
 );
 const UPDATE = process.env.UPDATE_PLAN_FIXTURES === "1";
 
@@ -44,6 +44,6 @@ test("apps.json lists the apps as the connect manifest names them", () => {
   ).toBe(true);
   expect(
     readFileSync(FIXTURE, "utf8"),
-    "The apps changed: run this test with UPDATE_PLAN_FIXTURES=1, and change archestra-cli/src/connect/apps.rs to match",
+    "The apps changed: run this test with UPDATE_PLAN_FIXTURES=1, and change desktop/src/connect/apps.rs to match",
   ).toBe(text);
 });

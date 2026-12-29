@@ -356,3 +356,121 @@ test("the A2A trace mode defaults to session, is kept when an update omits it, a
   expect(withoutA2a.statusCode, withoutA2a.body).toBe(400);
   expect(withoutA2a.json().error.message).toContain("requires the a2a scope");
 });
+
+test("a client keeping its model pools may drop its last provider key", async ({
+  makeMember,
+  makeSecret,
+  makeLlmProviderApiKey,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const secret = await makeSecret();
+  const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
+    provider: "openai",
+  });
+  const pool = await ModelPoolModel.create({
+    organizationId: ctx.organizationId,
+    input: {
+      name: "kept-pool",
+      members: [
+        {
+          providerApiKeyId: key.id,
+          modelId: "gpt-4o",
+          priority: 1,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    },
+  });
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Pool client",
+    providerApiKeys: [{ provider: "openai", providerApiKeyId: key.id }],
+    modelPoolIds: [pool.id],
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: { name: oauthClient.name, scopes: ["llm:proxy"], ...payload },
+    });
+
+  // The omitted pools stay on the client, so it still reaches the proxy.
+  const dropped = await update({ providerApiKeys: [] });
+  expect(dropped.statusCode, dropped.body).toBe(200);
+  expect(dropped.json()).toMatchObject({
+    providerApiKeys: [],
+    modelPoolIds: [pool.id],
+  });
+  expect((await update({ modelPoolIds: [] })).statusCode).toBe(400);
+});
+
+test("removing or replacing a bound service account, or rotating its secret, needs the bound account's management", async ({
+  makeMember,
+  makeAgent,
+  makeServiceAccount,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "member" });
+  const agent = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+  });
+  const bound = await makeServiceAccount(ctx.organizationId);
+  const other = await makeServiceAccount(ctx.organizationId);
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Bound client",
+    scopes: ["a2a"],
+    allowedGatewayIds: [agent.id],
+    serviceAccountId: bound.id,
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: {
+        name: "Bound client",
+        scopes: ["a2a"],
+        allowedGatewayIds: [agent.id],
+        ...payload,
+      },
+    });
+  const rotate = () =>
+    ctx.app.inject({
+      method: "POST",
+      url: `/api/oauth-clients/${oauthClient.id}/rotate-secret`,
+    });
+
+  for (const response of [
+    await update({ serviceAccountId: null }),
+    await update({ serviceAccountId: other.id }),
+    await rotate(),
+  ])
+    expect(response.statusCode, response.body).toBe(403);
+  expect(
+    (
+      await ManagedOauthClientModel.findById({
+        id: oauthClient.id,
+        organizationId: ctx.organizationId,
+      })
+    )?.serviceAccountId,
+  ).toBe(bound.id);
+  const renamed = await update({ name: "Renamed bound client" });
+  expect(renamed.statusCode, renamed.body).toBe(200);
+  expect(renamed.json().serviceAccountId).toBe(bound.id);
+
+  await grantRoleEverywhere({
+    organizationId: ctx.organizationId,
+    resource: "serviceAccount",
+    roleId: "member",
+    actions: ["update"],
+  });
+  const rotated = await rotate();
+  expect(rotated.statusCode, rotated.body).toBe(200);
+  expect(rotated.json().clientSecret).toEqual(expect.any(String));
+  const unbound = await update({ serviceAccountId: null });
+  expect(unbound.statusCode, unbound.body).toBe(200);
+  expect(unbound.json().serviceAccountId).toBeNull();
+});

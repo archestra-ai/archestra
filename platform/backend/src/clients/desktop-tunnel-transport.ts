@@ -70,7 +70,7 @@ export class DesktopTunnelTransport implements Transport {
           code: ErrorCode.InternalError,
           message: device
             ? `Device "${device.name}" is offline. Start the MCP bridge on that device and try again.`
-            : "No device is linked. Set up the MCP bridge on your device from the Device tab of Personal Settings and try again.",
+            : "No device is linked. Set up the MCP bridge on your device and try again.",
         });
       }
       return;
@@ -123,7 +123,7 @@ export class DesktopTunnelTransport implements Transport {
     const servers = await DesktopDeviceServerModel.findByDeviceId(device.id);
     const server = servers.find((row) => row.catalogId === this.params.channel);
     if (server?.enabled === false) {
-      return `${this.params.serverName} is stopped on "${device.name}". Start it on the Devices tab in Personal Settings and try again.`;
+      return `${this.params.serverName} is stopped on "${device.name}". Connect it again in the MCP registry and try again.`;
     }
     return null;
   }

@@ -1,4 +1,4 @@
-import { programUpdatesByItself } from "@archestra/shared";
+import { isProgramUpdate, programUpdatesByItself } from "@archestra/shared";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
 import DesktopDeviceModel from "@/models/desktop-device";
@@ -11,6 +11,7 @@ import {
   ApiError,
   type ConnectionSetupPlatform,
   type DesktopDevice,
+  type DesktopDeviceServerView,
   type DesktopMcpServerState,
 } from "@/types";
 import {
@@ -24,24 +25,6 @@ import {
   listDesktopDeviceServerConfigs,
 } from "./desktop-device-config";
 import { desktopTunnelService } from "./desktop-tunnel";
-
-export interface DesktopDeviceServerView {
-  catalogId: string;
-  name: string;
-  /** An emoji icon; an image icon is served from `iconUrl` instead. */
-  icon: string | null;
-  iconUrl: string | null;
-  /**
-   * The state of the MCP server. Null when it is not known: the device is
-   * offline, or its tunnel client did not report yet.
-   */
-  state: DesktopMcpServerState | null;
-  lastError: string | null;
-  command: string | null;
-  url: string | null;
-  enabled: boolean;
-  toolCount: number;
-}
 
 export interface DesktopDeviceView {
   id: string;
@@ -67,12 +50,16 @@ export interface DesktopDeviceView {
   servers: DesktopDeviceServerView[];
 }
 
-/** The devices of a user, as the Devices page shows them. */
+/** The devices of a user, with the state of their MCP servers. */
 export async function listDesktopDevicesForUser(params: {
   userId: string;
+  /** Only a device of this organization. */
+  organizationId?: string;
 }): Promise<DesktopDeviceView[]> {
   const device = await DesktopDeviceModel.findByUserId(params.userId);
   if (!device) return [];
+  if (params.organizationId && device.organizationId !== params.organizationId)
+    return [];
   return [await toView(device)];
 }
 
@@ -111,8 +98,8 @@ export async function updateDesktopDeviceServer(params: {
 /**
  * Removes a device when its own tunnel client asks for that, with the device
  * key and no session. The audit hook covers only `/api/*` routes with a
- * session, so this writes the record the hook writes when the user removes
- * the device on the Devices page: `desktopDevice.deleted`, by the user who
+ * session, so this writes the record the hook writes when the user revokes
+ * the device on the Connect page: `desktopDevice.deleted`, by the user who
  * owns the device.
  */
 export async function removeDesktopDeviceForTunnelClient(params: {
@@ -209,19 +196,32 @@ async function toView(device: DesktopDevice): Promise<DesktopDeviceView> {
 }
 
 /**
- * The program Archestra serves for the device's target when it is not the
- * one the device runs: the two files differ by their SHA-256. Null when the
- * device did not report its target and SHA-256, and when Archestra has no
- * file for the target.
+ * The program Archestra serves for the device's target when the device
+ * would install it as an update ({@link isProgramUpdate}): another file, of
+ * the same version or a newer one. Null when the device did not report its
+ * target and SHA-256, when Archestra has no file for the target, and when
+ * the device runs a newer program than the served one (a deployment that is
+ * behind the device, or a local build).
  */
 async function findProgramUpdate(
-  device: Pick<DesktopDevice, "clientTarget" | "clientSha256">,
+  device: Pick<
+    DesktopDevice,
+    "clientTarget" | "clientSha256" | "clientVersion"
+  >,
 ): Promise<DesktopDeviceView["programUpdate"]> {
   if (!device.clientTarget || !device.clientSha256) return null;
   const served = await servedProgramService.getServedProgram(
     device.clientTarget,
   );
-  if (!served || served.sha256 === device.clientSha256) return null;
+  if (
+    !served ||
+    !isProgramUpdate({
+      served,
+      device: { version: device.clientVersion, sha256: device.clientSha256 },
+    })
+  ) {
+    return null;
+  }
   return { version: served.version };
 }
 

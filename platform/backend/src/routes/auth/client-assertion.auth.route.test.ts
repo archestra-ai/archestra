@@ -13,7 +13,9 @@ import {
 import AuditLogModel from "@/models/audit-log";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
-import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
+import OauthClientFederatedCredentialModel, {
+  type OauthClientFederatedCredentialFields,
+} from "@/models/oauth-client-federated-credential";
 import authRoutes from "@/routes/auth";
 import { oidcIssuerKeys } from "@/services/workload-identity/oidc-issuer-keys";
 import {
@@ -69,38 +71,44 @@ describe("POST /api/auth/oauth2/token with a client assertion", () => {
   let oauthClientId: string;
   let credentialId: string;
 
-  beforeEach(async ({ makeOrganization, makeUser }) => {
-    config.authRateLimitDisabled = true;
-    app = createFastifyInstance();
-    await app.register(formbody);
-    await app.register(authRoutes);
-    oidcIssuerKeys.clear();
-    vi.mocked(lookup).mockResolvedValue([
-      { address: "93.184.216.34", family: 4 },
-    ] as never);
-    organizationId = (await makeOrganization()).id;
-    const author = await makeUser();
-    const created = await ManagedOauthClientModel.create({
-      organizationId,
-      name: "nightly-evals",
-      scopes: ["llm:proxy"],
-      authorId: author.id,
-    });
-    clientId = created.oauthClient.clientId;
-    oauthClientId = created.oauthClient.id;
-    credentialId = (
-      await OauthClientFederatedCredentialModel.create({
+  beforeEach(
+    async ({ makeOrganization, makeUser, makeWorkloadIdentityProvider }) => {
+      config.authRateLimitDisabled = true;
+      app = createFastifyInstance();
+      await app.register(formbody);
+      await app.register(authRoutes);
+      oidcIssuerKeys.clear();
+      vi.mocked(lookup).mockResolvedValue([
+        { address: "93.184.216.34", family: 4 },
+      ] as never);
+      organizationId = (await makeOrganization()).id;
+      const author = await makeUser();
+      const created = await ManagedOauthClientModel.create({
+        organizationId,
+        name: "nightly-evals",
+        scopes: ["llm:proxy"],
+        authorId: author.id,
+      });
+      clientId = created.oauthClient.clientId;
+      oauthClientId = created.oauthClient.id;
+      const provider = await makeWorkloadIdentityProvider(organizationId, {
+        issuer: ISSUER,
+      });
+      const saved = await OauthClientFederatedCredentialModel.create({
         organizationId,
         oauthClientId,
         name: "evals main",
-        issuer: ISSUER,
+        providerId: provider.id,
+        admits: "subject",
         audience: AUDIENCE,
         subject: SUBJECT,
         claimConditions: { repository: "acme/evals" },
         createdBy: null,
-      })
-    ).id;
-  });
+      });
+      if (!saved.ok) throw new Error(saved.conflict);
+      credentialId = saved.credential.id;
+    },
+  );
 
   afterEach(async () => {
     await app.close();
@@ -213,24 +221,32 @@ describe("POST /api/auth/oauth2/token with a client assertion", () => {
       String(issued.json().access_token),
     );
 
-    await OauthClientFederatedCredentialModel.update({
-      id: credentialId,
-      oauthClientId,
-      organizationId,
-      data: { name: "evals on main" },
-    });
+    await updateCredential({ name: "evals on main" });
     expect(await OAuthAccessTokenModel.getByTokenHash(tokenHash)).toBeTruthy();
 
-    await OauthClientFederatedCredentialModel.update({
-      id: credentialId,
-      oauthClientId,
-      organizationId,
-      data: { claimConditions: { repository: "acme/evals", ref: "main" } },
+    await updateCredential({
+      claimConditions: { repository: "acme/evals", ref: "main" },
     });
     expect(await OAuthAccessTokenModel.getByTokenHash(tokenHash)).toBeFalsy();
   });
 
   // === Helpers
+
+  async function updateCredential(
+    changes: Partial<OauthClientFederatedCredentialFields>,
+  ) {
+    const existing = await OauthClientFederatedCredentialModel.findById({
+      id: credentialId,
+      oauthClientId,
+      organizationId,
+    });
+    if (!existing) throw new Error("The credential is gone");
+    const saved = await OauthClientFederatedCredentialModel.update({
+      existing,
+      fields: { ...existing, ...changes },
+    });
+    if (!saved.ok) throw new Error(saved.conflict);
+  }
 
   function assertAs(token: string) {
     return tokenRequest({

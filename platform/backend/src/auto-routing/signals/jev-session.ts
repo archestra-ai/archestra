@@ -1,24 +1,22 @@
-import { randomBytes, scrypt } from "node:crypto";
 import { z } from "zod";
-import { getAzureCognitiveServicesBearerTokenProvider } from "@/clients/azure-openai-credentials";
 import config from "@/config";
-import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
-import { registerProcessLocalCache } from "@/process-local-cache-registry";
-import { ApiError, type AzureIdentity } from "@/types";
-import type { AutoRoutingScorerState } from "@/types/auto-routing-api";
-import { DecisionsResponseSchema } from "@/types/llm-providers/jev/api";
-import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
-import { type CircuitPermit, ScorerCircuitBreaker } from "./circuit-breaker";
+import { scoreDistribution } from "@/decisions/ask";
 import {
   DEFAULT_DECISION_PROVIDER,
   type DecisionProvider,
-  decisionEndpoint,
-  type DecisionEndpoint,
-  decisionRequestBody,
   isDecisionProvider,
   isKeylessDecisionProvider,
-  normalizeDecisionResponse,
-} from "./decision-providers";
+} from "@/decisions/providers";
+import {
+  type AnswersParse,
+  callDecisionModel,
+  type DecisionCredential,
+  type DecisionFailure,
+} from "@/decisions/transport";
+import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+import { ApiError } from "@/types";
+import type { AutoRoutingScorerState } from "@/types/auto-routing-api";
+import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { JEV_SESSION_SPEC, type JevSessionSpec } from "./spec";
 import {
   type PreRunInput,
@@ -49,19 +47,15 @@ const MAX_TOOL_NAMES_BYTES = 64 * 1024;
 const CREDENTIAL =
   /(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._-]{20,})/g;
 const SECRET = new RegExp(`${CREDENTIAL.source}|[A-Za-z0-9+/=_-]{40,}`, "g");
-/** Jev's probabilities are rounded; anything further from 1 is a broken answer. */
-const PROBABILITY_SUM_TOLERANCE = 0.01;
 
-const SessionAnswersSchema = DecisionsResponseSchema.extend({
-  answers: z.object({
-    tier_needed: z.object({
-      type: z.literal("score"),
-      probabilities: z.record(z.string(), z.number().nonnegative()),
-    }),
-    long_context: z.object({
-      type: z.literal("noul"),
-      noul: z.number().min(0).max(1),
-    }),
+const SessionAnswersSchema = z.object({
+  tier_needed: z.object({
+    type: z.literal("score"),
+    probabilities: z.record(z.string(), z.number().nonnegative()),
+  }),
+  long_context: z.object({
+    type: z.literal("noul"),
+    noul: z.number().min(0).max(1),
   }),
 });
 
@@ -202,8 +196,15 @@ export class JevSessionSource implements PreRunSignalSource<
       agentLlmApiKeyId: ctx.apiKeyId,
     });
     const { apiKey, baseUrl, chatApiKeyId, source, azureIdentity } = resolved;
-    const entraId = asksWithoutKey(provider, resolved);
-    if (!apiKey && !entraId) {
+    const credential: DecisionCredential | null = asksWithoutKey(
+      provider,
+      resolved,
+    )
+      ? { kind: "entra_id", identity: azureIdentity }
+      : apiKey
+        ? { kind: "api_key", apiKey }
+        : null;
+    if (!credential) {
       throw new SignalSourceError(
         "no_credentials",
         `No ${provider} API key is configured for the decision model`,
@@ -215,308 +216,84 @@ export class JevSessionSource implements PreRunSignalSource<
         "The decision-model API key this read must use is no longer usable",
       );
     }
-    const timeoutMs = ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs;
-    // Without a key, the breaker keys on the key's id alone: tokens rotate.
-    const normalizedApiKey = apiKey?.replace(/^Bearer\s+/i, "") ?? "";
-    const endpointFor = (credential: string): DecisionEndpoint => {
-      try {
-        return decisionEndpoint({
-          provider,
-          apiKey: credential,
-          entraId,
-          baseUrl: baseUrl ?? null,
-          model: this.spec.model,
-        });
-      } catch (error) {
-        throw new SignalSourceError(
-          "http",
-          "Decision model endpoint URL is invalid",
-          {
-            cause: error,
-          },
-        );
-      }
-    };
-    // A keyless key's token is fetched once the breaker lets the read through.
-    let endpoint = endpointFor(normalizedApiKey);
-    const { url } = endpoint;
-    assertHttpUrl(url);
-    let permit: CircuitPermit | null = null;
-    if (ctx.useCircuitBreaker) {
-      const breakerKey = await hashBreakerKey({
-        credentialScope: chatApiKeyId
-          ? `key:${chatApiKeyId}`
-          : `source:${source}`,
-        apiKey: normalizedApiKey,
-        url,
-        model: this.spec.model,
-      });
-      permit = jevCircuitBreaker.acquire(breakerKey);
-      if (!permit) {
-        throw new SignalSourceError(
-          "circuit_open",
-          "Decision model circuit breaker is open",
-        );
-      }
-    }
-    let request: Record<string, unknown>;
-    try {
-      request = decisionRequestBody({
-        wire: endpoint.wire,
-        model: this.spec.model,
-        state: sessionState(input),
-        questions: this.spec.questions,
-      });
-    } catch (error) {
-      if (permit) jevCircuitBreaker.release(permit);
-      throw error;
-    }
-    try {
-      if (entraId) {
-        // A process's first token can take most of a read's time, so it gets
-        // its own; the token is then cached until shortly before it expires.
-        endpoint = endpointFor(
-          await entraIdToken(AbortSignal.timeout(timeoutMs), azureIdentity),
-        );
-      }
-      const timeout = AbortSignal.timeout(timeoutMs);
-      const body = await postDecisions({
-        url,
-        headers: endpoint.headers,
-        request,
-        signal: timeout,
-      }).catch((error: unknown) => {
-        throw transportFailure(error, timeout);
-      });
-      const parsed = SessionAnswersSchema.safeParse(
-        normalizeDecisionResponse(endpoint.wire, body),
-      );
-      if (!parsed.success) {
-        throw new SignalSourceError(
-          "invalid_response",
-          "Decision model answers do not match",
-          {
-            cause: parsed.error,
-          },
-        );
-      }
-      const { tier_needed, long_context } = parsed.data.answers;
-      const inputTokens = parsed.data.usage?.input_tokens ?? null;
-      const outputTokens = parsed.data.usage?.output_tokens ?? null;
-      // A custom endpoint may charge a different rate. Only a first-party
-      // endpoint uses its published rate when no cost is reported. Output
-      // tokens are free. Keep these rates out of endpoint-agnostic model sync.
-      const { inputPricePerMillion } = endpoint;
-      const calculatedCost =
-        inputTokens !== null && inputPricePerMillion !== null
-          ? (inputTokens * inputPricePerMillion) / 1_000_000
-          : null;
-      const reading: JevSessionReading = {
-        tierNeeded: tierDistribution(tier_needed.probabilities),
-        pLong: long_context.noul,
-        costUsd: parsed.data.usage?.cost ?? calculatedCost,
-        inputTokens,
-        outputTokens,
-      };
-      if (permit) jevCircuitBreaker.recordSuccess(permit);
-      return reading;
-    } catch (error) {
-      if (permit) {
-        if (error instanceof SignalSourceError) {
-          if (isTransientScorerError(error)) {
-            jevCircuitBreaker.recordTransientFailure(
-              permit,
-              error.retryAfterMs !== undefined
-                ? { cooldownMs: error.retryAfterMs }
-                : undefined,
-            );
-          } else {
-            jevCircuitBreaker.recordNeutral(permit);
+    const result = await callDecisionModel({
+      provider,
+      model: this.spec.model,
+      credential,
+      baseUrl: baseUrl ?? null,
+      questions: this.spec.questions,
+      state: () => sessionState(input),
+      parseAnswers: parseSessionAnswers,
+      timeoutMs: ctx.timeoutMs ?? config.autoRouting.scorerTimeoutMs,
+      breaker: ctx.useCircuitBreaker
+        ? {
+            caller: "auto-routing",
+            scope: chatApiKeyId ? `key:${chatApiKeyId}` : `source:${source}`,
           }
-        } else {
-          jevCircuitBreaker.release(permit);
-        }
-      }
-      throw error;
-    }
+        : null,
+    });
+    if (!result.ok) throw signalSourceError(result.failure);
+    return {
+      ...result.value,
+      costUsd: result.costUsd,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+    };
   }
 }
 
 // === Internal ===
 
-const BREAKER_KEY_SALT = randomBytes(32);
-const MAX_RETRY_AFTER_MS = 30_000;
-const jevCircuitBreaker = registerProcessLocalCache(new ScorerCircuitBreaker());
-
-/** A Microsoft Entra ID token for Foundry's decision models, within the read's time. */
-async function entraIdToken(
-  timeout: AbortSignal,
-  identity: AzureIdentity | null | undefined,
-): Promise<string> {
-  try {
-    return await Promise.race([
-      getAzureCognitiveServicesBearerTokenProvider(identity)(),
-      new Promise<never>((_, reject) =>
-        timeout.addEventListener("abort", () => reject(timeout.reason), {
-          once: true,
-        }),
-      ),
-    ]);
-  } catch (error) {
-    throw timeout.aborted
-      ? new SignalSourceError(
-          "timeout",
-          "Microsoft Entra ID did not issue a token in time",
-          { cause: error },
-        )
-      : new SignalSourceError(
-          "no_credentials",
-          "Could not get a Microsoft Entra ID token for the decision model",
-          { cause: error },
-        );
+function parseSessionAnswers(
+  answers: Record<string, unknown>,
+): AnswersParse<Pick<JevSessionReading, "tierNeeded" | "pLong">> {
+  const parsed = SessionAnswersSchema.safeParse(answers);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: "Decision model answers do not match",
+      cause: parsed.error,
+    };
   }
+  const { tier_needed, long_context } = parsed.data;
+  const tierNeeded = tierDistribution(tier_needed.probabilities);
+  return tierNeeded
+    ? { ok: true, value: { tierNeeded, pLong: long_context.noul } }
+    : {
+        ok: false,
+        message:
+          "Decision model tier_needed probabilities are not a distribution over three levels",
+      };
 }
 
-function assertHttpUrl(url: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch (error) {
-    throw new SignalSourceError(
-      "http",
-      "Decision model endpoint URL is invalid",
-      {
-        cause: error,
-      },
-    );
-  }
-  if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.username.length > 0 ||
-    parsed.password.length > 0
-  ) {
-    throw new SignalSourceError(
-      "http",
-      "Decision model endpoint URL is invalid",
-    );
-  }
-}
-
-function parseRetryAfterMs(header: string | null): number | undefined {
-  if (!header) return undefined;
-  const trimmed = header.trim();
-  if (trimmed.length === 0) return undefined;
-  if (/^\d+$/.test(trimmed)) {
-    const seconds = Number(trimmed);
-    if (!Number.isFinite(seconds)) return undefined;
-    return Math.max(0, Math.min(seconds * 1_000, MAX_RETRY_AFTER_MS));
-  }
-  const timestamp = Date.parse(trimmed);
-  if (!Number.isFinite(timestamp)) return undefined;
-  return Math.max(0, Math.min(timestamp - Date.now(), MAX_RETRY_AFTER_MS));
-}
-
-function hashBreakerKey(params: {
-  credentialScope: string;
-  apiKey: string;
-  url: string;
-  model: string;
-}): Promise<string> {
-  const payload = `${params.credentialScope}\u0000${params.apiKey}\u0000${params.url}\u0000${params.model}`;
-  return new Promise((resolve, reject) => {
-    scrypt(payload, BREAKER_KEY_SALT, 16, (error, derived) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve(derived.toString("hex"));
-    });
-  });
-}
-
-function isTransientScorerError(error: SignalSourceError): boolean {
-  return (
-    error.reason === "timeout" ||
-    (error.reason === "http" &&
-      (error.status === undefined ||
-        error.status === 429 ||
-        error.status >= 500))
-  );
-}
-
-async function postDecisions(params: {
-  url: string;
-  headers: Record<string, string>;
-  request: Record<string, unknown>;
-  signal: AbortSignal;
-}): Promise<unknown> {
-  const response = await fetch(params.url, {
-    method: "POST",
-    headers: {
-      ...params.headers,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(params.request),
-    signal: params.signal,
-  });
-  if (!response.ok) {
-    const retryAfterMs =
-      response.status === 429
-        ? parseRetryAfterMs(response.headers.get("retry-after"))
-        : undefined;
-    throw new SignalSourceError(
-      "http",
-      `Decision model answered HTTP ${response.status}`,
-      {
-        status: response.status,
-        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-      },
-    );
-  }
-  return response.json();
-}
-
-function transportFailure(error: unknown, timeout: AbortSignal): unknown {
-  switch (true) {
-    case error instanceof SignalSourceError:
-      return error;
-    case timeout.aborted:
-      return new SignalSourceError(
-        "timeout",
-        "Decision model did not answer in time",
-        {
-          cause: error,
-        },
-      );
-    case error instanceof SyntaxError:
-      return new SignalSourceError(
-        "invalid_response",
-        "Decision model answered non-JSON",
-        {
-          cause: error,
-        },
-      );
-    default:
-      return new SignalSourceError("http", "Decision model request failed", {
-        cause: error,
+function signalSourceError(failure: DecisionFailure): SignalSourceError {
+  switch (failure.reason) {
+    case "http":
+      return new SignalSourceError("http", failure.message, {
+        cause: failure.cause,
+        status: failure.status ?? undefined,
+        retryAfterMs: failure.retryAfterMs ?? undefined,
+      });
+    // Auto-routing passes no signal of its own, so only its deadline aborts.
+    case "aborted":
+    case "timeout":
+      return new SignalSourceError("timeout", failure.message, {
+        cause: failure.cause,
+      });
+    case "invalid_response":
+    case "no_credentials":
+    case "circuit_open":
+      return new SignalSourceError(failure.reason, failure.message, {
+        cause: failure.cause,
       });
   }
 }
 
 function tierDistribution(
   probabilities: Record<string, number>,
-): [number, number, number] {
-  const level = (key: string) => probabilities[key] ?? Number.NaN;
-  const [fast, normal, smart] = [level("0"), level("1"), level("2")];
-  const sum = fast + normal + smart;
-  // NaN (a missing level) fails this comparison too.
-  if (!(Math.abs(sum - 1) <= PROBABILITY_SUM_TOLERANCE)) {
-    throw new SignalSourceError(
-      "invalid_response",
-      "Decision model tier_needed probabilities are not a distribution over three levels",
-    );
-  }
-  return [fast / sum, normal / sum, smart / sum];
+): [number, number, number] | null {
+  const levels = scoreDistribution(probabilities, 3);
+  return levels ? [levels[0], levels[1], levels[2]] : null;
 }
 
 function sessionState(input: PreRunInput): Record<string, string> {

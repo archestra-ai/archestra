@@ -1,6 +1,7 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import { AUTO_RUN_SESSIONS } from "@/services/nocturne";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
@@ -77,6 +78,94 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId/files", () => {
       token: stranger.token,
     });
     expect(response.statusCode, response.body).toBe(404);
+  });
+
+  describe("starting a nocturne run", () => {
+    test("queues a run over all sessions when the person's 50th session since the last run arrives", async () => {
+      await earlierSessions(AUTO_RUN_SESSIONS - 2);
+      await upload("s1");
+      expect(await runs()).toEqual([]);
+
+      await upload("s2");
+      expect(await runs()).toMatchObject([
+        { status: "queued", sessionsLimit: null },
+      ]);
+      // It waits for the rest of the upload before it starts.
+      const [task] = await db.select().from(schema.tasksTable);
+      expect(task.scheduledFor.getTime()).toBeGreaterThan(Date.now());
+
+      // The count starts again from that run.
+      await upload("s3");
+      expect(await runs()).toHaveLength(1);
+    });
+
+    test("does not count sessions other people uploaded", async ({
+      makeUser,
+    }) => {
+      await earlierSessions(AUTO_RUN_SESSIONS, (await makeUser()).id);
+      await upload("s1");
+      expect(await runs()).toEqual([]);
+    });
+
+    /** Sessions the person (or `userId`) uploaded before, each with its transcript. */
+    async function earlierSessions(count: number, userId?: string) {
+      const [mine] = await db.select().from(schema.codingSessionsTable);
+      const rows = await db
+        .insert(schema.codingSessionsTable)
+        .values(
+          Array.from({ length: count }, (_, n) => ({
+            organizationId: mine.organizationId,
+            userId: userId ?? mine.userId,
+            clientId: mine.clientId,
+            sessionId: `earlier-${n}`,
+            repo: "",
+            project: "demo",
+            title: "",
+            files: [],
+          })),
+        )
+        .returning();
+      await db.insert(schema.codingSessionFilesTable).values(
+        rows.map((row) => ({
+          codingSessionId: row.id,
+          path: `${row.sessionId}.jsonl`,
+          size: transcript.entry.size,
+          sha256: transcript.entry.sha256,
+          data: transcript.gzip,
+        })),
+      );
+    }
+
+    /** Announce a session and send its transcript. */
+    async function upload(sessionId: string) {
+      const file = sessionFile(`${sessionId}.jsonl`, '{"type":"user"}\n');
+      for (const [suffix, extra] of [
+        ["", { payload: sessionBody([file.entry]) }],
+        [
+          `/files?path=${sessionId}.jsonl`,
+          {
+            payload: file.gzip,
+            headers: {
+              ...bearer(token),
+              "content-type": "application/gzip",
+              "x-archestra-sha256": file.entry.sha256,
+            },
+          },
+        ],
+      ] as const) {
+        const response = await app.inject({
+          method: "PUT",
+          url: `/api/session-uploads/sessions/claude-code/${sessionId}${suffix}`,
+          headers: bearer(token),
+          ...extra,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+      }
+    }
+
+    function runs() {
+      return db.select().from(schema.nocturneRunsTable);
+    }
   });
 
   function put(params: {

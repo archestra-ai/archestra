@@ -8,6 +8,7 @@ import {
   carriedServed,
   compositionView,
   enforcedBattery,
+  enforcedOn,
   servedHelperSource,
 } from "./composition-view";
 
@@ -72,6 +73,7 @@ describe("carriedServed", () => {
           target: null,
           installId: "install-a",
           credentialBindings: { APPA_PROVIDER_ACME_KEY: "acme-key" },
+          catalogIds: ["catalog-a"],
         },
       ],
     });
@@ -168,9 +170,86 @@ describe("servedHelperSource", () => {
       credentialBindings: { APPA_PROVIDER_ACME_KEY: "acme-key" },
     });
     expect(servedHelperSource(refused, "install-b")).toBeNull();
+    const governing = (catalogIds: string[]) => {
+      const served = composition({});
+      if (served.kind !== "composition" || !served.batteries) throw new Error();
+      return servedHelperSource(
+        row({
+          lastError: "policy refused: x",
+          served: {
+            ...served,
+            batteries: served.batteries.map((battery) => ({
+              ...battery,
+              catalogIds,
+            })),
+          },
+        }),
+        "install-a",
+      )?.catalogIds;
+    };
+    expect(governing(["catalog-a", "catalog-b"])).toEqual([
+      "catalog-a",
+      "catalog-b",
+    ]);
     expect(
       servedHelperSource(row({ served: composition({}) }), "install-a"),
     ).toBeNull();
+  });
+});
+
+describe("enforcedOn", () => {
+  const names = (
+    stored: EffectivePolicy | null,
+    installs: BatteryInstall[],
+    catalogId = "catalog-a",
+  ) => enforcedOn({ stored, installs, catalogId }).map(({ name }) => name);
+  const refused = (served: ServedComposition) =>
+    row({ lastError: "policy refused: x", served });
+  const governing = (catalogIds?: string[]) => {
+    const served = composition({});
+    if (served.kind !== "composition" || !served.batteries) throw new Error();
+    return refused({
+      ...served,
+      batteries: served.batteries.map((battery) => ({
+        ...battery,
+        catalogIds,
+      })),
+    });
+  };
+
+  test("the install rows answer while nothing is refused", () => {
+    expect(names(null, [install()])).toEqual(["acme"]);
+    expect(names(row({ served: composition({}) }), [])).toEqual([]);
+    expect(names(null, [install()], "catalog-b")).toEqual([]);
+  });
+
+  test("a refused plan neither detaches a battery nor adds one", () => {
+    const stored = governing(["catalog-a"]);
+    expect(names(stored, [])).toEqual(["acme"]);
+    const moved = [install({ catalogId: "catalog-b" })];
+    expect(names(stored, moved)).toEqual(["acme"]);
+    expect(names(stored, moved, "catalog-b")).toEqual([]);
+  });
+
+  test("a record of an earlier build leaves the servers to the rows, and names every server without them", () => {
+    const stored = governing();
+    expect(names(stored, [install()])).toEqual(["acme"]);
+    expect(names(stored, [install()], "catalog-b")).toEqual([]);
+    expect(names(stored, [], "catalog-b")).toEqual(["acme"]);
+  });
+
+  test("a root text alone enforces no battery", () => {
+    expect(
+      names(
+        refused({
+          v: 1,
+          kind: "root_only",
+          contentHash: HASH,
+          rootRevision: 1,
+        }),
+        [install()],
+      ),
+    ).toEqual([]);
   });
 });
 

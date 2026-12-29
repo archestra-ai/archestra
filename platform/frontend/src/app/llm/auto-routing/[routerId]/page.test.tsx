@@ -1256,23 +1256,33 @@ describe("past sessions", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers no scoring from the evaluating notice without a key to pay for it", async () => {
-    serveBackfill({
-      backfill: scanned(),
-      scoreOffer: offer,
-      payer: "no_jev_key",
-      pastSessionsNeeded: 0,
-      history: [],
-    });
-    renderPage();
+  it.each([
+    [
+      "without a key to pay for it",
+      { backfill: scanned(), scoreOffer: offer, payer: "no_jev_key" },
+    ],
+    [
+      "once the sample is scored",
+      {
+        backfill: scanned({ status: "done", phase: "score" }),
+        scoreOffer: { ...offer, remaining: 0 },
+        payer: "ready",
+      },
+    ],
+  ] as const)(
+    "offers no scoring from the evaluating notice %s",
+    async (_name, state) => {
+      serveBackfill({ ...state, pastSessionsNeeded: 0, history: [] });
+      renderPage();
 
-    await screen.findByTestId("auto-routing-past-sessions");
-    expect(
-      within(screen.getByTestId("auto-routing-evaluating")).queryByRole(
-        "button",
-      ),
-    ).not.toBeInTheDocument();
-  });
+      await screen.findByTestId("auto-routing-past-sessions");
+      expect(
+        within(screen.getByTestId("auto-routing-evaluating")).queryByRole(
+          "button",
+        ),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("follows the count the dialog started even when the read right after it fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1331,24 +1341,6 @@ describe("past sessions", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("offers no scoring from the evaluating notice once the sample is scored", async () => {
-    serveBackfill({
-      backfill: scanned({ status: "done", phase: "score" }),
-      scoreOffer: { ...offer, remaining: 0 },
-      payer: "ready",
-      pastSessionsNeeded: 0,
-      history: [],
-    });
-    renderPage();
-
-    await screen.findByTestId("auto-routing-past-sessions");
-    expect(
-      within(screen.getByTestId("auto-routing-evaluating")).queryByRole(
-        "button",
-      ),
-    ).not.toBeInTheDocument();
   });
 
   it("drops a fit-blocked notice once a save refits", async () => {

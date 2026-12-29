@@ -20,6 +20,7 @@ import {
   TOOL_START_AGENT_RUN_SHORT_NAME,
   truncateCharsWithEllipsis,
 } from "@archestra/shared";
+import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/ask-user-schema";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import {
@@ -82,8 +83,10 @@ import {
   peekHitlDecision,
   recordHitlAnswerNotRecorded,
   recordHitlRuling,
+  RUNTIME_REVIEW_PENDING_MESSAGE,
   renewHitlReview,
   resolveHitlInspectableAnswer,
+  runtimeWorkspaceOfReview,
   sealHitlClosure,
 } from "@/openappa/hitl-review";
 import {
@@ -119,6 +122,7 @@ import {
   admitPeerMessage,
   approveSpawnReturn,
   ChildReturnLookupExceeded,
+  closeHostLaunchedSpawn,
   cancelCalls,
   endChild,
   endChildTurn,
@@ -126,6 +130,7 @@ import {
   enterCapturedGuardrailsActivation,
   evaluateHostedToolCalls,
   evaluateToolCalls,
+  isWellFormedAppaId,
   loadChildAddresses,
   loadChildRejections,
   loadChildReturns,
@@ -134,6 +139,7 @@ import {
   notePrompt,
   type OpenAppaSession,
   processProxyResults,
+  releaseHostLaunchedSpawn,
   returnSubagentValue,
   type SpawnReturnDeclaration,
   SpawnReturnNotReported,
@@ -248,6 +254,7 @@ import {
   APPA_WITHDRAWN_CHILD_RETURN,
   type AppaChildTrajectory,
   type AppaClientAdapter,
+  type AppaMatchContext,
   type AppaPreflightRunToolArgs,
   type AppaRelayArrival,
   type AppaRelayMessage,
@@ -529,6 +536,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           trajectory.adapter?.nativeConversationId(trajectory.matchContext);
       }
       binding.child = trajectory.child;
+      await releaseHostLaunchedChildSpawn({
+        binding,
+        child: trajectory.child,
+        matchContext: trajectory.matchContext,
+        canonicalize: (call) => this.canonicalize(binding, call),
+      });
       issueChildTrajectoryReceipt(
         context,
         binding.session,
@@ -787,7 +800,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           .map(([id]) => id),
         controlToolName:
           binding.request.tools?.control.name ??
-          binding.request.historicalControlToolName,
+          binding.request.historicalControl?.toolName,
       })),
       ...nativeDeferredReturns,
     ]);
@@ -927,7 +940,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ) === true,
       controlToolName:
         binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
+        binding.request.historicalControl?.toolName,
       isVerifiedChildReturn: (answer) =>
         Object.hasOwn(childReturns.updates, answer.id),
       isControlResult: (answer) => isOwnControlResult(binding, answer),
@@ -1584,6 +1597,16 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         askedInForm =
           offerIds.length > 0 &&
           (await hitlReviewAskedInForm({ session: binding.session, offerIds }));
+        if (
+          offerIds.length > 0 &&
+          (await runtimeWorkspaceOfReview(binding.session))
+        ) {
+          // A run's review is answered on its run page, never through its
+          // client. The gateway tells the model so.
+          toolCalls.push(prepared);
+          changed ||= prepared !== call;
+          continue;
+        }
         const canonical = await canonicalizeHitlAskUserCall({
           binding,
           call: prepared,
@@ -2749,6 +2772,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         logHeldStop(binding, "child turn", stop.running);
         return { decision: "release" };
       }
+      await closeHostLaunch(binding, spawnCallId);
     } else {
       const outcome = await endChild({
         session: this.governedSession(binding),
@@ -2769,6 +2793,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       if (outcome.decision === "deferred") {
         return { decision: "replace", responseText: DEFERRED_CHILD_REPLY };
       }
+      await closeHostLaunch(binding, spawnCallId);
       admitted =
         outcome.decision === "release" ? context.responseText : outcome.content;
       if (!outcome.crossed) {
@@ -3209,6 +3234,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     ) {
       return call;
     }
+    // A question the gateway would refuse stays its call, so the gateway
+    // refuses it rather than the client showing it.
+    if (
+      !review &&
+      !direct &&
+      !isOrdinaryAskUserQuestion(argumentRecordOf(call.arguments))
+    )
+      return call;
     const parsed = direct ?? parseAskUserArguments(call.arguments);
     if (!parsed) return call;
     if (parsed.allowMultiple && native.supportsMultiple === false) return call;
@@ -3562,7 +3595,7 @@ async function recoverCompactedChildTranscriptReads(params: {
         session,
         controlToolName:
           binding.request.tools?.control.name ??
-          binding.request.historicalControlToolName,
+          binding.request.historicalControl?.toolName,
       });
     } catch {
       deferredReturns = [];
@@ -4313,7 +4346,7 @@ async function deferredNativeSpawnReturns(params: {
   }
   const controlToolName =
     params.binding.request.tools?.control.name ??
-    params.binding.request.historicalControlToolName;
+    params.binding.request.historicalControl?.toolName;
   const [singleSpawns, fanOutSpawns] = await Promise.all([
     singleIds.length > 0
       ? loadDeferredReturns({
@@ -4716,7 +4749,7 @@ async function approveChildReturnCarriers(params: {
         session: params.binding.session,
         controlToolName:
           params.binding.request.tools?.control.name ??
-          params.binding.request.historicalControlToolName,
+          params.binding.request.historicalControl?.toolName,
       }),
     );
     return parentDeferred;
@@ -5648,7 +5681,7 @@ async function rewriteCodexListAgentsDeferrals(params: {
       session: params.session,
       controlToolName:
         params.binding.request.tools?.control.name ??
-        params.binding.request.historicalControlToolName,
+        params.binding.request.historicalControl?.toolName,
     }),
     OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
       organizationId: params.session.organization_id,
@@ -7178,7 +7211,7 @@ async function deferredRelayNotice(params: {
     session: params.session,
     controlToolName:
       params.binding.request.tools?.control.name ??
-      params.binding.request.historicalControlToolName,
+      params.binding.request.historicalControl?.toolName,
   });
   return deferred.find((record) => record.childSessionId === senderSessionId)
     ?.notice;
@@ -7996,6 +8029,154 @@ function withDelegationMarker(params: {
       appended,
     },
   };
+}
+
+/**
+ * Gives a child the host started without a spawn call the checked spawn it
+ * binds to. Claude Code runs a skill whose frontmatter sets `context: fork` in
+ * a subagent of its own, also when the user types the skill's command or a
+ * background `Skill` call returns before the subagent starts: no fork is
+ * prepared for that child. The parent's policy rules the launch as the call
+ * the adapter names, and the child joins it keyed by its own native id, so it
+ * forks from the parent's label and its return crosses as a spawned child's.
+ * A child that names its spawn, or a request that is not such a launch, is
+ * left as it is.
+ */
+async function releaseHostLaunchedChildSpawn(params: {
+  binding: AppaPluginBinding;
+  child: AppaChildTrajectory;
+  matchContext: AppaMatchContext;
+  canonicalize: (call: { name: string; namespace?: string }) => string;
+}): Promise<void> {
+  const { binding, child } = params;
+  const lineage = child.lineage;
+  if (
+    !lineage ||
+    lineage.source !== "native" ||
+    lineage.spawnCallId !== undefined ||
+    !lineage.childNativeId
+  ) {
+    return;
+  }
+  const rootId = binding.session.parent_id;
+  if (!rootId) return;
+  const launch = binding.adapter?.hostLaunchedSpawn?.(params.matchContext);
+  if (!launch) return;
+  const organizationId = binding.session.organization_id;
+  let parentId = rootId;
+  let grandparentId: string | null;
+  if (launch.spawnerNativeId) {
+    // A subagent launched the child: the child is that subagent's, and forks
+    // from its label rather than the root's.
+    const spawners = await OpenAppaSessionModel.familyMembersByNativeId({
+      organizationId,
+      rootSessionId: rootId,
+      nativeId: launch.spawnerNativeId,
+    });
+    const sessionId =
+      spawners.length === 1
+        ? childSessionId(spawners[0].sessionId, lineage.childNativeId)
+        : undefined;
+    if (!sessionId || !isWellFormedAppaId(sessionId)) {
+      const refusal = new ApiError(
+        409,
+        "Guardrails cannot find the subagent that started this subagent, so it cannot check it under that subagent's policy. Start it again from that subagent.",
+      );
+      refusal.shouldRetry = false;
+      throw refusal;
+    }
+    parentId = spawners[0].sessionId;
+    grandparentId = spawners[0].parentId;
+    binding.session = {
+      ...binding.session,
+      session_id: sessionId,
+      parent_id: parentId,
+    };
+    child.sessionId = withoutCallerScope(binding.session, sessionId);
+    child.parentId = withoutCallerScope(binding.session, parentId);
+  } else {
+    grandparentId = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId: rootId,
+    });
+  }
+  const parent = parentSessionOf(binding, parentId, grandparentId);
+  const callId = hostLaunchCallId(lineage.childNativeId);
+  const released = await releaseHostLaunchedSpawn({
+    parent,
+    callId,
+    tool: params.canonicalize({ name: launch.tool }),
+    arguments: launch.arguments,
+  });
+  if (!released.released) {
+    // A ruling stands, so asking again gets the same one; a fact the check
+    // could not obtain may be obtained on a later attempt.
+    const refusal = new ApiError(
+      released.retryLater ? 503 : 409,
+      released.reason,
+    );
+    refusal.shouldRetry = released.retryLater === true;
+    throw refusal;
+  }
+  child.lineage = { ...lineage, spawnCallId: callId, fanOut: true };
+}
+
+/** The call id a host-launched child's spawn is recorded under on its parent. */
+function hostLaunchCallId(childNativeId: string): string {
+  return `${HOST_LAUNCH_CALL_PREFIX}${childNativeId}`;
+}
+
+const HOST_LAUNCH_CALL_PREFIX = "host-launch-";
+
+/** The session `parentId` as the runtime knows it, beside the child's binding. */
+function parentSessionOf(
+  binding: AppaPluginBinding,
+  parentId: string,
+  grandparentId: string | null,
+): OpenAppaSession {
+  return {
+    organization_id: binding.session.organization_id,
+    ...(binding.session.caller_id
+      ? { caller_id: binding.session.caller_id }
+      : {}),
+    ...(binding.session.agent_id ? { agent_id: binding.session.agent_id } : {}),
+    ...(binding.session.presenter
+      ? { presenter: binding.session.presenter }
+      : {}),
+    session_id: parentId,
+    ...(grandparentId ? { parent_id: grandparentId } : {}),
+  };
+}
+
+/**
+ * Closes the launch a host-launched child joined once that child has ended.
+ * The client never shows the parent a result for that launch, so nothing
+ * else closes it, and a call left open holds the parent's own stop.
+ */
+async function closeHostLaunch(
+  binding: AppaPluginBinding,
+  spawnCallId: string,
+): Promise<void> {
+  const parentId = binding.session.parent_id;
+  if (!spawnCallId.startsWith(HOST_LAUNCH_CALL_PREFIX) || !parentId) return;
+  const organizationId = binding.session.organization_id;
+  try {
+    const grandparentId = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId: parentId,
+    });
+    await closeHostLaunchedSpawn({
+      parent: parentSessionOf(binding, parentId, grandparentId),
+      callId: spawnCallId,
+    });
+  } catch (error) {
+    // The child's own answer already crossed; a launch left open only holds
+    // its parent's stop, which the parent reports when it stops.
+    logger.warn(
+      { err: error, sessionId: binding.session.session_id, spawnCallId },
+      "OpenAPPA could not close a host-launched subagent's launch",
+    );
+  }
 }
 
 /** The prompt of a spawn call that a delegation marker can close, if any. */
@@ -9044,6 +9225,7 @@ const EXTERNAL_REMEDY_WORKFLOW_GUIDANCE = [
   "The organization's guardrails policy can block a tool call and offer remedy plans in its ruling.",
   "A remedy plan is the policy's own way to continue, and execute_remedy_plan applies the plan through the policy.",
   "A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next.",
+  "If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call.",
   "Apply a fitting plan with execute_remedy_plan.",
   "Use the offer_id and plan from the ruling.",
   "Multiple Continue bullets for the same blocked call are mutually exclusive alternatives: executing one invalidates the others, so call execute_remedy_plan at most once per blocked call with only the single offer_id that fits.",
@@ -9912,14 +10094,19 @@ async function renewContinuationLease(
 /**
  * Whether a result answers this request's declared remedy call: the same tool
  * in the same namespace, as the request's identity resolves it. A request that
- * declares no tools has only the control call its history restored.
+ * declares no tools has only the control calls its history restored, each
+ * bound to its call id by its receipt.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string },
+  result: { id: string; name: string; namespace?: string },
 ): boolean {
   if (!binding.request.tools)
-    return result.name === binding.request.historicalControlToolName;
+    return (
+      binding.request.historicalControl?.callIds.has(
+        recordedCallId(result.id),
+      ) === true
+    );
   const namespace =
     result.namespace ?? binding.request.tools.namespaces?.get(result.name);
   return isSpecialToolMember(
@@ -9933,18 +10120,12 @@ async function pendingReviewResult(
   binding: AppaPluginBinding,
   result: LlmProxyToolResultsContext["toolResults"][number],
 ): Promise<string | undefined> {
-  const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    result.isError ||
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return undefined;
+  if (result.isError || !isOwnControlResult(binding, result)) return undefined;
   const status = reviewResultStatus(result.content, 0);
   if (!status) return undefined;
   const { offerId, outcome } = status;
   const pending =
-    outcome === "review_required"
+    outcome === "review_required" || outcome === "review_pending"
       ? await getHitlReview({ session: binding.session, offerId })
       : undefined;
   const recorded = await getHitlReviewResult({
@@ -10254,6 +10435,7 @@ function reviewStatusInstruction(
   const instructions = {
     review_required:
       "Ask the user with the declared ask_user tool and this offer ID in remedy_offer_ids. The platform shows the exact review with Approve and Deny choices. Call execute_remedy_plan again only after the user approves.",
+    review_pending: RUNTIME_REVIEW_PENDING_MESSAGE,
     review_declined:
       "The client declined the approval review. That is not a human denial. The protected call remains blocked; no ruling was granted. Do not reopen this review.",
     review_unanswered:

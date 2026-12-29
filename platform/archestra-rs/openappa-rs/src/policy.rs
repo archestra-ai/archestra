@@ -8,9 +8,10 @@ use appa_engine::analysis::PolicyAnalysis;
 use appa_eventlog::LogStore;
 use appa_package::PackageName;
 use appa_runtime::{
-    api::{OpenError, Runtime},
+    api::{ExternalRole, OpenError, Runtime},
     config::{
-        ArchestraEndpoint, Config, ConfigError, HostDefaults, HostedBattery, IncludeResolution,
+        ArchestraEndpoint, AudienceImplementation, Config, ConfigError, HostDefaults,
+        HostedBattery, Implementation, IncludeResolution, Transport,
     },
 };
 use std::{
@@ -21,9 +22,10 @@ use std::{
 
 use crate::errors::{BindingFailure, Fault};
 
-/// The consult budget every external of a hosted policy gets. Fixed for v0: the
-/// helper bridge derives its own deadline from it.
-pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(5000);
+/// The consult budget of every external of a hosted policy that states none. Longer than
+/// `HELPER_DEADLINE_MS` of the backend's helper bridge, so that a slow battery script surfaces
+/// there as a timeout.
+pub(crate) const CONSULT_TIMEOUT: Duration = Duration::from_millis(12_000);
 
 pub(crate) fn defaults() -> HostDefaults {
     HostDefaults {
@@ -70,13 +72,113 @@ fn archestra_endpoint() -> Option<ArchestraEndpoint> {
 const ARCHESTRA_ANNOTATOR_URL_ENV: &str = "APPA_ARCHESTRA_ANNOTATOR_URL";
 const BRIDGE_TOKEN_ENV: &str = "APPA_ARCHESTRA_BRIDGE_TOKEN";
 
+/// Where the host serves every battery's scripts, under the same bearer.
+pub(crate) const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
+
 /// Compile a hosted document, resolving every `token_env` it names through `lookup`.
 pub(crate) fn compile(
     content: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Config, Fault> {
-    Config::hosted(content, defaults(), lookup)
-        .map_err(|error| Fault::binding(config_failure(&error), error))
+    let mut config = Config::hosted(content, defaults(), lookup)
+        .map_err(|error| Fault::binding(config_failure(&error), error))?;
+    if let Ok(base) = std::env::var(HELPERS_URL_ENV) {
+        enable_acting_helpers(&mut config, &base);
+    }
+    Ok(config)
+}
+
+/// What the host appends to a helper's URL when its command acts for the session
+/// principal. The composed text holds no other trace of it.
+const ACTS_FOR_PRINCIPAL: &str = "?principal";
+
+/// The variables `field` of a binding names, as one name or a list.
+pub(crate) fn variables(binding: &toml::Table, field: &str) -> Vec<String> {
+    let named = match binding.get(field) {
+        Some(toml::Value::Array(names)) => names.as_slice(),
+        Some(name) => std::slice::from_ref(name),
+        None => &[],
+    };
+    named
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a battery's binding asks to act for the person of the session.
+pub(crate) fn acts_for_principal(binding: &toml::Table) -> bool {
+    binding.contains_key("principal_token_env")
+        || binding.get("principal").and_then(toml::Value::as_bool) == Some(true)
+}
+
+/// Name the session principal to the helpers that act for one, and to no other: the
+/// address goes only to this process's own helper endpoint, under the binding's own name.
+/// Returns whether any helper does.
+pub(crate) fn enable_acting_helpers(config: &mut Config, base: &str) -> bool {
+    fn implementation(binding: &Implementation) -> Option<&Transport> {
+        match binding {
+            Implementation::Transport(transport) => Some(transport),
+            Implementation::Builtin(_) => None,
+        }
+    }
+    let externals = &config.externals;
+    let bindings =
+        externals
+            .annotators
+            .iter()
+            .map(|(name, transport)| (ExternalRole::Annotator, name, Some(transport)))
+            .chain(
+                externals.context.iter().map(|(name, transport)| {
+                    (ExternalRole::ContextProvider, name, Some(transport))
+                }),
+            )
+            .chain(
+                externals.authorities.iter().map(|(name, binding)| {
+                    (ExternalRole::Authority, name, implementation(binding))
+                }),
+            )
+            .chain(
+                externals.sanitizers.iter().map(|(name, binding)| {
+                    (ExternalRole::Sanitizer, name, implementation(binding))
+                }),
+            )
+            .chain(externals.audience.iter().map(|(name, binding)| {
+                let transport = match &binding.implementation {
+                    AudienceImplementation::Transport(transport) => Some(transport),
+                    AudienceImplementation::Readers(_) => None,
+                };
+                (ExternalRole::AudienceSource, name, transport)
+            }));
+    let acting: Vec<(ExternalRole, String, String)> = bindings
+        .filter_map(|(role, name, transport)| {
+            let Some(Transport::Url(endpoint)) = transport else {
+                return None;
+            };
+            let helper = endpoint.url.strip_suffix(ACTS_FOR_PRINCIPAL)?;
+            let url = helper_url(base, name, helper)?;
+            Some((role, name.clone(), format!("{url}{ACTS_FOR_PRINCIPAL}")))
+        })
+        .collect();
+    let mut enabled = false;
+    for (role, name, url) in acting {
+        enabled |= config.enable_consult_principal(role, &name, &url);
+    }
+    enabled
+}
+
+/// `url` when it is this host's endpoint for the helper `name` of some install. Only the
+/// install id comes from the document. The process chooses the entire destination,
+/// including the port. A lookalike URL never receives a principal.
+fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
+    let id = url
+        .strip_prefix(base)?
+        .strip_prefix('/')?
+        .split('/')
+        .next()?;
+    let install = uuid::Uuid::parse_str(id).ok()?;
+    let expected = format!("{base}/{install}/{name}");
+    (expected == url).then_some(expected)
 }
 
 /// Open a runtime over `store` under the Archestra adapter.
@@ -178,6 +280,7 @@ fn config_failure(error: &ConfigError) -> BindingFailure {
         | ConfigError::RootField { .. }
         | ConfigError::FileRootField { .. }
         | ConfigError::CredentialVariable { .. }
+        | ConfigError::PrincipalBinding { .. }
         | ConfigError::CredentialValue { .. }
         | ConfigError::UneditableDocument { .. }
         | ConfigError::UngrantedBatteryCredential { .. }
@@ -451,12 +554,13 @@ struct BoundBattery {
 /// `[externals.jev]` profile names inside the battery's own credential prefix: the
 /// runtime sends that key to the jev endpoint alone.
 fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
-    let base = battery_document(battery, &battery.policy)?;
-    let target = battery
+    let (base, asks_base) = hosted_annotators(battery_document(battery, &battery.policy)?);
+    let (target, asks_target) = battery
         .target
         .as_deref()
-        .map(|target| battery_document(battery, target))
-        .transpose()?;
+        .map(|target| battery_document(battery, target).map(hosted_annotators))
+        .transpose()?
+        .unzip();
     let jev_key = target
         .iter()
         .chain([&base])
@@ -466,9 +570,20 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
                 .is_ok_and(|name| name.credential_prefix().owns(variable))
         });
     let Some(binding) = &battery.helpers else {
+        // The author's own text, unless a model annotator was rebound.
+        let text = |document: toml::Table, rebound: bool, written: &str| {
+            if rebound {
+                toml::to_string(&document).map_err(|error| error.to_string())
+            } else {
+                Ok(written.to_owned())
+            }
+        };
         return Ok(BoundBattery {
-            base: battery.policy.clone(),
-            target: battery.target.clone(),
+            base: text(base, asks_base, &battery.policy)?,
+            target: target
+                .zip(battery.target.as_deref())
+                .map(|(target, written)| text(target, asks_target == Some(true), written))
+                .transpose()?,
             token_env: jev_key.into_iter().collect(),
         });
     };
@@ -481,6 +596,26 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
             .chain(jev_key)
             .collect(),
     })
+}
+
+/// A battery names `builtin = "claude-code"` for an annotator a model answers: a
+/// person's own Claude Code answers it with a local process. No such process runs
+/// here, so the deployment's annotator model answers in its place. Whether any was.
+fn hosted_annotators(mut document: toml::Table) -> (toml::Table, bool) {
+    let mut rebound = false;
+    let annotators = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("annotator"))
+        .and_then(toml::Value::as_array_mut);
+    for annotator in annotators.into_iter().flatten() {
+        if let Some(builtin) = annotator.get_mut("builtin")
+            && builtin.as_str() == Some("claude-code")
+        {
+            *builtin = toml::Value::String("archestra".to_owned());
+            rebound = true;
+        }
+    }
+    (document, rebound)
 }
 
 fn battery_document(battery: &ResolvedBattery, text: &str) -> Result<toml::Table, String> {
@@ -509,6 +644,10 @@ fn bind_document(
                 if entry.remove("command").is_none() {
                     continue;
                 }
+                let acts = acts_for_principal(entry);
+                entry.remove("principal");
+                entry.remove("principal_token_env");
+                entry.remove("principal_token_fallback");
                 if !is_url_segment(name) {
                     return Err(format!(
                         "battery {}: external {name:?} cannot be addressed over the helper bridge",
@@ -517,7 +656,11 @@ fn bind_document(
                 }
                 entry.insert(
                     "url".to_owned(),
-                    toml::Value::String(format!("{}/{name}", binding.url_base)),
+                    toml::Value::String(format!(
+                        "{}/{name}{}",
+                        binding.url_base,
+                        if acts { ACTS_FOR_PRINCIPAL } else { "" }
+                    )),
                 );
                 entry.insert(
                     "token_env".to_owned(),
@@ -544,12 +687,15 @@ pub(crate) fn refuse_url_externals(document: &toml::Table) -> Result<(), String>
 
 pub(crate) fn refuse_host_variables(document: &toml::Table) -> Result<(), String> {
     for (section, name, binding) in external_bindings(document) {
-        if let Some(toml::Value::String(var)) = binding.get("token_env")
-            && var.starts_with(HOST_VARIABLE_PREFIX)
-        {
-            return Err(format!(
-                "externals.{section}.{name:?}: token_env may not name a {HOST_VARIABLE_PREFIX} variable, which the host keeps for itself"
-            ));
+        for field in ["token_env", "principal_token_env"] {
+            if variables(binding, field)
+                .iter()
+                .any(|var| var.starts_with(HOST_VARIABLE_PREFIX))
+            {
+                return Err(format!(
+                    "externals.{section}.{name:?}: {field} may not name a {HOST_VARIABLE_PREFIX} variable, which the host keeps for itself"
+                ));
+            }
         }
     }
     Ok(())
@@ -791,7 +937,7 @@ mod tests {
         let request = || embedded::Request {
             actor: actor.clone(),
             harness: crate::adapter::harness(),
-            endpoint: "http://127.0.0.1:1".into(),
+            dsn: "http://key@127.0.0.1:1/1".into(),
             hostname: None,
             message: "Agents are unhappy.".into(),
             with_trajectory: false,
@@ -1244,6 +1390,31 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     }
 
     #[test]
+    fn a_batterys_model_annotator_asks_the_hosts_annotator_model() {
+        let judged = |name: &str| {
+            format!(
+                "[policy]\nversion = 2\n[[policy.annotator]]\nname = '{name}'\nbuiltin = 'claude-code'\nhint = 'Judge the statement.'\nranks = ['suspicious', 'trusted']\naudiences = []\nmarks = []\neffects = []\n[[policy.tool]]\nname = 'mcp/shop/{tool}'\nannotator = '{name}'\n",
+                tool = name.replace("shop.", "")
+            )
+        };
+        let battery = ResolvedBattery {
+            entry: format!("batteries/shop@sha256-{}/appa.toml", "0".repeat(64)),
+            name: "shop".into(),
+            policy: judged("shop.report"),
+            target: Some(judged("shop.search")),
+            helpers: None,
+        };
+        let bound = bind_helpers(&battery).unwrap();
+        for text in [bound.base, bound.target.unwrap()] {
+            let document: toml::Table = toml::from_str(&text).unwrap();
+            assert_eq!(
+                policy_entries(&document, "annotator")[0]["builtin"].as_str(),
+                Some("archestra")
+            );
+        }
+    }
+
+    #[test]
     fn the_host_declares_the_member_roster_a_deployed_target_looks_people_up_in() {
         // SAFETY: as above.
         unsafe { std::env::set_var(BRIDGE_TOKEN_ENV, "bridge-token") };
@@ -1325,6 +1496,109 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
         ] {
             assert!(compose(&text, &[battery(Some(target.policy.clone()))]).is_err());
         }
+    }
+
+    #[test]
+    fn principal_destination_must_be_the_process_bridge_and_one_install() {
+        let base = "http://127.0.0.1:9000/api/openappa/helpers";
+        let id = "240ece03-3b57-4199-843b-333431a808a5";
+        let check = "google-workspace.drive-account";
+        let readers = "google-workspace.drive-readers";
+        let url = format!("{base}/{id}/{check}");
+        assert_eq!(helper_url(base, check, &url).as_deref(), Some(url.as_str()));
+        assert_eq!(helper_url(base, readers, &url), None);
+        for other in [
+            url.replace(":9000", ":9001"),
+            url.replace("127.0.0.1", "example.com"),
+            url.replace(id, "checked"),
+            format!("{url}/other"),
+            format!("{url}?other=true"),
+            format!("{base}/{id}/another-helper"),
+        ] {
+            assert_eq!(helper_url(base, check, &other), None);
+        }
+    }
+
+    #[test]
+    fn a_root_configures_the_workspace_battery_like_any_other() {
+        let workspace = crate::batteries::bundled()
+            .unwrap()
+            .iter()
+            .find(|b| b.name == "google-workspace")
+            .unwrap();
+        let url_base =
+            "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
+        let entry = "batteries/google-workspace/appa.toml";
+        let batteries = [ResolvedBattery {
+            entry: entry.into(),
+            name: workspace.name.clone(),
+            policy: workspace.base.clone(),
+            target: Some(workspace.multi_user.as_ref().unwrap().policy.clone()),
+            helpers: Some(HelperBinding {
+                url_base: url_base.into(),
+                token_env: BRIDGE_TOKEN_ENV.into(),
+            }),
+        }];
+        let root = format!(
+            r#"include = ["{entry}"]
+[aliases.mcp]
+google-workspace = ["drive"]
+[policy]
+version = 2
+"#
+        );
+        let composed = |extra: &str| -> toml::Table {
+            let content = compose(&format!("{root}{extra}"), &batteries)
+                .unwrap()
+                .content;
+            toml::from_str(&content).unwrap()
+        };
+        let annotator = |document: &toml::Table, name: &str| -> Vec<toml::Value> {
+            policy_entries(document, "annotator")
+                .iter()
+                .filter(|entry| entry["name"].as_str() == Some(name))
+                .cloned()
+                .collect()
+        };
+        let (accounts, sheets) = (
+            "google-workspace.drive-account",
+            "google-workspace.spreadsheet-readers",
+        );
+
+        // The battery's checks run on the bridge, and its rules get no tag of the host's.
+        let shipped = composed("");
+        assert_eq!(
+            shipped["externals"]["annotators"][sheets]["url"].as_str(),
+            Some(format!("{url_base}/{sheets}?principal").as_str())
+        );
+        assert!(policy_entries(&shipped, "tool").iter().all(|tool| {
+            tool.get("tags")
+                .and_then(toml::Value::as_array)
+                .is_none_or(|tags| tags.iter().all(|tag| tag.as_str() != Some("enforced")))
+        }));
+
+        // An annotator of the root replaces the battery's, with its hint, and no other one.
+        let hinted = composed(&format!(
+            "[[policy.annotator]]\nname = \"{sheets}\"\nranks = [\"trusted\"]\naudiences = [\"self\"]\nmarks = [\"blocked\"]\nhint = \"Sheets of the finance team.\"\n"
+        ));
+        let own = annotator(&hinted, sheets);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["hint"].as_str(), Some("Sheets of the finance team."));
+        assert_eq!(annotator(&hinted, accounts), annotator(&shipped, accounts));
+
+        // A rule of the root comes before the battery's, so it decides.
+        let ruled = composed(&format!(
+            "[[policy.tool]]\nname = \"mcp/drive/update_values\"\nannotator = \"{sheets}\"\ntags = [\"never-approve\"]\n"
+        ));
+        let first = policy_entries(&ruled, "tool")
+            .iter()
+            .find(|tool| {
+                tool["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with("/update_values"))
+            })
+            .unwrap();
+        assert_eq!(first["tags"][0].as_str(), Some("never-approve"));
     }
 
     #[test]

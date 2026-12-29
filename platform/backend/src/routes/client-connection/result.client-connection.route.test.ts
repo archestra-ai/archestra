@@ -109,7 +109,9 @@ describe("POST /api/client-connections/result: disconnected on this computer", (
     ).toHaveLength(1);
 
     // Signed in to the gateway or not, the client is not connected.
-    const [client] = await listConnectedClients({
+    const {
+      clients: [client],
+    } = await listConnectedClients({
       organizationId,
       userId: user.id,
     });
@@ -144,7 +146,9 @@ describe("POST /api/client-connections/result: disconnected on this computer", (
       signIn,
       reportedAt: expect.any(String),
     });
-    const [client] = await listConnectedClients({
+    const {
+      clients: [client],
+    } = await listConnectedClients({
       organizationId,
       userId: user.id,
     });

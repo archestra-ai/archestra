@@ -29,12 +29,15 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils/tailwind";
 import type { McpServerCardVariant } from "./mcp-server-card";
 import { mcpServerTypeLabel } from "./mcp-server-type";
+import { SharedEnvironmentsCount } from "./shared-environments-badge";
 
 /** Everything the connection panel states about a server; absent fields are omitted. */
 export type McpServerSpec = {
   serverType: McpServerCardVariant;
   hosting: string;
   environment: string | null;
+  /** Names of the further environments the server is shared with. */
+  sharedEnvironments: string[];
   serverUrl?: string;
   /** A local server's launch command and its arguments, as passed to the process. */
   command?: string[];
@@ -274,8 +277,21 @@ function factsOf(spec: McpServerSpec, target: Target) {
   if (!target.statesHosting) {
     facts.push({ label: "Hosting", value: spec.hosting });
   }
-  if (spec.environment) {
-    facts.push({ label: "Environment", value: spec.environment });
+  if (spec.environment || spec.sharedEnvironments.length > 0) {
+    // A server homed in Default is named only once it is shared out.
+    const home = spec.environment ?? "Default";
+    facts.push({
+      label: "Environment",
+      value: (
+        <>
+          {home}
+          <SharedEnvironmentsCount
+            home={home}
+            names={spec.sharedEnvironments}
+          />
+        </>
+      ),
+    });
   }
   if (spec.deployment) {
     facts.push({

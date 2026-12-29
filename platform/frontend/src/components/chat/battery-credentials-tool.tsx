@@ -69,7 +69,11 @@ export function BatteryCredentialsTool({
   useEffect(() => setSent(sessionStorage.getItem(sentKey)), [sentKey]);
   const all = credentials.data ?? [];
   const options = all.filter(
-    (entry) => entry.allowOrganization && entry.organizationConfigured,
+    (entry) =>
+      entry.allowOrganization &&
+      entry.organizationConfigured &&
+      // Only agents and MCP servers can use an SSH key.
+      entry.kind !== "ssh_key",
   );
   // A new token is an organization secret named for its variable, kept to
   // its creator as the Settings form would keep it, and made only once its
@@ -149,13 +153,23 @@ export function BatteryCredentialsTool({
           ) : null}
         </div>
         {battery.setup.length > 0 ? <SetupSteps steps={battery.setup} /> : null}
+        {battery.principalCredentials.length > 0 ? (
+          <p className="text-sm leading-6 text-muted-foreground">
+            Each person also connects their own account to this server.
+          </p>
+        ) : null}
         {battery.credentials.map((variable) => {
           const choice = choices[choiceId(battery, variable)];
           const id = `battery-credential-${toolCallId}-${choiceId(battery, variable)}`;
           return (
             <div key={variable} className="space-y-1">
-              <Label htmlFor={id} className="font-mono text-xs">
-                {variable}
+              <Label htmlFor={id} className="text-xs">
+                <span className="font-mono">{variable}</span>
+                {battery.optionalCredentials.includes(variable) ? (
+                  <span className="font-normal text-muted-foreground">
+                    Optional
+                  </span>
+                ) : null}
               </Label>
               <div className="flex items-center gap-2">
                 <Select

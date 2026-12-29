@@ -1,0 +1,172 @@
+{
+  "format": 1,
+  "clientId": "claude-code",
+  "setupId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "baseUrl": "https://archestra.example.com",
+  "deploymentId": "deployment-1",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "claude-code.marketplace",
+      "say": "Installing the \"acme-skills\" marketplace",
+      "part": "skills",
+      "type": "claudeCodeMarketplace",
+      "name": "acme-skills",
+      "cloneUrl": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git",
+      "autoUpdate": true
+    },
+    {
+      "id": "claude-code.skills",
+      "part": "skills",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "acme-skills@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install the skills automatically — run 'claude plugin install acme-skills@acme-skills' or open /plugin inside Claude Code."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "acme-skills@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "acme-skills@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "acme-skills@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.plugin.acme-tools",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "acme-tools@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'claude plugin install acme-tools@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "acme-tools@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "acme-tools@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "acme-tools@acme-skills"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.plugin.acme-review",
+      "part": "plugins",
+      "type": "command",
+      "argv": [
+        "claude",
+        "plugin",
+        "install",
+        "Acme Review@acme-skills"
+      ],
+      "onFailure": {
+        "warn": "Could not install plugin — run 'claude plugin install Acme Review@acme-skills'."
+      },
+      "undo": {
+        "argv": [
+          "claude",
+          "plugin",
+          "uninstall",
+          "Acme Review@acme-skills"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "claudeConfigDir",
+              "rel": "settings.json"
+            },
+            "at": [
+              "enabledPlugins",
+              "Acme Review@acme-skills"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "claudeConfigDir",
+          "rel": "settings.json"
+        },
+        "at": [
+          "enabledPlugins",
+          "Acme Review@acme-skills"
+        ]
+      }
+    }
+  ],
+  "ending": {
+    "parts": [
+      {
+        "name": "Skills, plugins",
+        "detail": "Installed from \"acme-skills\""
+      }
+    ],
+    "signIn": null,
+    "launch": [
+      "claude",
+      "What did Archestra set up for you?"
+    ],
+    "notes": [
+      "2 plugins are installed and load on their own."
+    ]
+  },
+  "revokeToken": "archestra_cst_fixture_revoke_token"
+}

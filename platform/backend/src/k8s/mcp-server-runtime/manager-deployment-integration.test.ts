@@ -35,6 +35,10 @@ import { secretManager } from "@/secrets-manager";
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE service import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import { describe, expect, test } from "@/test";
+import {
+  loadK8sDeployment,
+  mcpRuntimeInternals,
+} from "@/test/mcp-runtime-internals";
 import type K8sDeployment from "./k8s-deployment";
 import { McpServerDeploymentFailedError } from "./k8s-deployment";
 import { McpServerRuntimeManager, McpServerWakeError } from "./manager";
@@ -313,7 +317,7 @@ function makeManager(cluster: FakeK8sCluster) {
   } as unknown as k8s.CustomObjectsApi;
 
   const manager = new McpServerRuntimeManager();
-  const internals = manager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(manager);
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = appsApi;
   internals.k8sAuthApi = {} as k8s.AuthorizationV1Api;
@@ -394,7 +398,7 @@ describe("McpServerRuntimeManager ↔ K8sDeployment hibernation seam", () => {
       makeInternalMcpCatalog,
       makeMcpServer,
     });
-    const deployment = await manager.getOrLoadDeployment(mcpServer.id);
+    const deployment = await loadK8sDeployment(manager, mcpServer.id);
     if (!deployment) throw new Error("deployment did not load");
     vi.spyOn(deployment, "getRecentLogs").mockResolvedValue("recent log line");
 
@@ -472,7 +476,7 @@ describe("McpServerRuntimeManager ↔ K8sDeployment hibernation seam", () => {
       makeMcpServer,
     });
 
-    const deployment = await manager.getOrLoadDeployment(mcpServer.id);
+    const deployment = await loadK8sDeployment(manager, mcpServer.id);
     expect(deployment).toBeDefined();
     if (!deployment) return;
     // Seed the pre-refresh state a started deployment would carry, then let
@@ -669,7 +673,7 @@ describe("McpServerRuntimeManager ↔ K8sDeployment hibernation seam", () => {
       makeMcpServer,
     });
 
-    const deployment = await manager.getOrLoadDeployment(mcpServer.id);
+    const deployment = await loadK8sDeployment(manager, mcpServer.id);
     expect(deployment).toBeDefined();
     if (!deployment) return;
     deployment.syncStateFromSibling("pending");
@@ -738,7 +742,7 @@ describe("McpServerRuntimeManager ↔ K8sDeployment hibernation seam", () => {
       const mcpServer = mcpServerId
         ? { id: mcpServerId }
         : (await makeLocalInstall(fixtures)).mcpServer;
-      const deployment = await manager.getOrLoadDeployment(mcpServer.id);
+      const deployment = await loadK8sDeployment(manager, mcpServer.id);
       if (!deployment) throw new Error("deployment did not load");
       deployment.syncStateFromSibling("pending");
       await deployment.refreshState();

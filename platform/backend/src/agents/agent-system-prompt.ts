@@ -61,7 +61,9 @@ export const TOOL_DENIAL_INSTRUCTION =
  * tool is blocked. Rulings name audiences but count readers, so the model
  * must not guess reader identities. A plan fits unless the narrower session
  * could no longer serve the user's request; the model never sees the policy,
- * so that is the only judgment it makes. execute_remedy_plan routes plans the
+ * so that is the only judgment it makes. An unknown recipient does not make a
+ * plan unfit: asking about it hands the user a question that the policy answers
+ * when the model sends. execute_remedy_plan routes plans the
  * policy gates to review, so a fitting plan needs no separate question, in
  * interactive and headless runs alike. The wording states who decides (the
  * policy, then the user) instead of telling the model to skip the user:
@@ -83,7 +85,7 @@ export function buildAppaRemedyInstruction(params: {
     ? `If no plan fits, ask the user with ${askUser}, pass the offer ids, and say in the question which part of their request the plan would prevent.`
     : "If no plan fits, or the plan is not authorized, describe the block and the available plans, and stop.";
   const report = params.canYell ? ` ${buildYellInstruction()}` : "";
-  return `The organization's guardrails policy can block a tool call. The call then returns a ruling as its result. The ruling explains the block and can offer remedy plans, each with an offer id. In your questions and replies, describe the block and each plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. A ruling is a policy decision, not a user decision, so the rule above about unapproved tools does not apply to it. A plan that narrows who may read this session's results, or lowers its trust, is one the policy already permits. It fits unless the narrower session could no longer do what the user asked for or will clearly ask next, for example post, share, or send to people outside the audiences the ruling names. Apply a fitting plan with ${executeRemedyPlan}, using the plan's offer id and plan. ${executeRemedyPlan} routes the plan to review when the policy requires approval. ${noFit} After the plan is authorized, make the exact retry your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. In your reply, name the plan that was applied and who chose it. If the plan is denied or dismissed, tell the user briefly that the action stays blocked, and stop that action. Do not offer the same plan again, ask the same question again, or invite the user to reconsider. If the ruling offers no plan, explain the block to the user. A subagent's answer held for your review is not a block: decide on it as its notice says, and tell the user only what the notice suggests.${report}`;
+  return `The organization's guardrails policy can block a tool call. The call then returns a ruling as its result. The ruling explains the block and can offer remedy plans, each with an offer id. In your questions and replies, describe the block and each plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. A ruling is a policy decision, not a user decision, so the rule above about unapproved tools does not apply to it. A plan that narrows who may read this session's results, or lowers its trust, is one the policy already permits. It fits unless the narrower session could no longer do what the user asked for or will clearly ask next, for example post publicly, or send to someone you know is outside the audiences the ruling names. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with ${executeRemedyPlan}, using the plan's offer id and plan. ${executeRemedyPlan} routes the plan to review when the policy requires approval. ${noFit} After the plan is authorized, make the exact retry your next call: until it runs, the session keeps its current label and calls that need the plan stay blocked. In your reply, name the plan that was applied and who chose it. If a person denies or dismisses the plan, tell the user briefly that the action stays blocked, and stop that action. Do not offer the same plan again, ask the same question again, or invite the user to reconsider. If an automatic check denies the plan and the ruling still offers another one that fits, apply that one. If the ruling offers no plan, explain the block to the user. A subagent's answer held for your review is not a block: decide on it as its notice says, and tell the user only what the notice suggests.${report}`;
 }
 
 /** @public — when to report, shared with external clients' guidance. */
@@ -173,6 +175,13 @@ const SUBAGENT_LOAD_BALANCING_DELEGATION_FALLBACK_INSTRUCTION =
  * by the interactive chat path and the autonomous A2A path so both produce the
  * same prompt from the same inputs.
  */
+/**
+ * Where a file the agent saves reaches the user: the web chat's Files panel, a
+ * chat thread it is attached to under the reply (Slack), or nowhere the user
+ * sees from this conversation (chat platforms that cannot take files).
+ */
+export type FileDelivery = "files-panel" | "chat-thread" | "unavailable";
+
 export async function buildAgentSystemPrompt(params: {
   agent: {
     systemPrompt: string | null;
@@ -226,6 +235,8 @@ export async function buildAgentSystemPrompt(params: {
   isFork?: boolean;
   /** Encrypted chat: runtime launches and delegations are disabled, so omit starter/router instructions. */
   suppressContentLogging?: boolean;
+  /** Where a saved file reaches the user. Defaults to the Files panel. */
+  fileDelivery?: FileDelivery;
 }): Promise<string | undefined> {
   const {
     agent,
@@ -243,6 +254,7 @@ export async function buildAgentSystemPrompt(params: {
     canAskChoiceQuestions = false,
     isFork = false,
     suppressContentLogging = false,
+    fileDelivery = "files-panel",
   } = params;
 
   const renderedPrompt = await renderAgentPrompt({
@@ -293,7 +305,10 @@ export async function buildAgentSystemPrompt(params: {
   // when the sandbox and/or persistent-file tools are in its tool set, and word
   // it from the tools actually present. Keyed off mcpTools (already RBAC- and
   // availability-filtered upstream), not a separate availability probe.
-  const fileHandlingInstruction = buildFileHandlingInstruction(mcpTools);
+  const fileHandlingInstruction = buildFileHandlingInstruction(
+    mcpTools,
+    fileDelivery,
+  );
   const knowledgeSearchInstruction = await buildKnowledgeSearchInstruction({
     agentId,
     userId,
@@ -717,9 +732,12 @@ async function renderAgentPrompt(params: {
  *    conversation's Files panel, the only place the user sees a file.
  * Every referenced tool is guarded by its presence, so the block never names a
  * tool the agent can't call. Tool names are branded via `archestraMcpBranding`.
+ * `fileDelivery` words where a saved file reaches the user: only the web chat
+ * has a Files panel.
  */
 function buildFileHandlingInstruction(
   mcpTools: Record<string, Tool>,
+  fileDelivery: FileDelivery = "files-panel",
 ): string | null {
   const has = (shortName: ArchestraToolShortName): boolean =>
     archestraMcpBranding.getToolName(shortName) in mcpTools;
@@ -756,19 +774,33 @@ function buildFileHandlingInstruction(
     );
   }
 
+  // How a delivered file reaches the user, per surface.
+  const reaches = {
+    "files-panel": "it then appears in their Files panel",
+    "chat-thread": "it is then attached to the chat thread under your reply",
+    unavailable:
+      "it is then kept in their files in the web app, but this chat cannot show it: it is not attached to your reply",
+  }[fileDelivery];
+
   if (hasPersistentFiles) {
     const deliver = hasSandbox
-      ? `To hand a file to the user it must land there: compose inline content with \`${saveFile}\`, or export something already on the sandbox disk (a script's output, an attachment) with \`${downloadFile}\` by its path. Never read a file's bytes back and paste them into your reply or \`${saveFile}\` — export by path so the bytes never pass through your context. Use \`${uploadFile}\` to pull a persistent or inline file into the sandbox to process it.`
-      : `To hand a file to the user, write it to the persistent files with \`${saveFile}\`; it then appears in their Files panel.`;
+      ? `To hand a file to the user it must land there: compose inline content with \`${saveFile}\`, or export something already on the sandbox disk (a script's output, an attachment) with \`${downloadFile}\` by its path${fileDelivery === "files-panel" ? "" : `; ${reaches}`}. Never read a file's bytes back and paste them into your reply or \`${saveFile}\` — export by path so the bytes never pass through your context. Use \`${uploadFile}\` to pull a persistent or inline file into the sandbox to process it.`
+      : `To hand a file to the user, write it to the persistent files with \`${saveFile}\`; ${reaches}.`;
+    const seen =
+      fileDelivery === "files-panel"
+        ? "The files the user can see live in the conversation's persistent files (their Files panel)"
+        : "The files the user can see live in their persistent files";
     const where = hasSandbox
-      ? "The files the user can see live in the conversation's persistent files (their Files panel), not in the sandbox workspace."
-      : "The files the user can see live in the conversation's persistent files (their Files panel).";
+      ? `${seen}, not in the sandbox workspace.`
+      : `${seen}.`;
     paragraphs.push(`${where} ${deliver}`);
   } else if (hasSandbox) {
     // Sandbox runtime without the persistent-file tools (not assigned): the
     // only way to surface a file to the user is to export it from the sandbox.
     paragraphs.push(
-      `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes are recorded for the user's Files panel without passing through your reply.`,
+      fileDelivery === "files-panel"
+        ? `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes are recorded for the user's Files panel without passing through your reply.`
+        : `To hand a file to the user, export it from the sandbox with \`${downloadFile}\` by its path; its bytes never pass through your reply, and ${reaches}.`,
     );
   }
 
@@ -791,7 +823,9 @@ function buildFileHandlingInstruction(
   }
 
   paragraphs.push(
-    `When a request implies a deliverable — "write/create/save a report, doc, script, dataset", or output longer than a short snippet — produce a file rather than only printing it in chat. A saved file appears in the user's Files panel automatically; reference it by name with a one-line summary rather than restating its contents. For a quick answer, just reply.`,
+    fileDelivery === "unavailable"
+      ? `This chat cannot show files, so put a deliverable in your reply when it fits. When the user asks for a file, or the output is too long for a reply, still produce the file, and say by name that it is kept in their files in the web app and not attached here. For a quick answer, just reply.`
+      : `When a request implies a deliverable — "write/create/save a report, doc, script, dataset", or output longer than a short snippet — produce a file rather than only printing it in chat. A saved file ${fileDelivery === "chat-thread" ? "is attached to the thread under your reply" : "appears in the user's Files panel"} automatically; reference it by name with a one-line summary rather than restating its contents. For a quick answer, just reply.`,
   );
 
   if (hasPersistentFiles) {
@@ -799,7 +833,7 @@ function buildFileHandlingInstruction(
       ? ` For other binary types (PDF, docx, xlsx, archives), \`${uploadFile}\` it into the sandbox and inspect with \`${runCommand}\`.`
       : "";
     const notOnDisk = hasSandbox
-      ? `, not on the sandbox disk. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns; don't \`ls ${SKILL_SANDBOX_HOME}\` for it, since files the user dropped into the Files panel never appear there.`
+      ? `, not on the sandbox disk. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns; don't \`ls ${SKILL_SANDBOX_HOME}\` for it, since ${fileDelivery === "files-panel" ? "files the user dropped into the Files panel" : "the persistent files"} never appear there.`
       : `. Call \`${searchFiles}\` first (omit the query to list them; matching is on filename only, so list and scan when the description isn't a filename), then act on the \`ref\` it returns.`;
     paragraphs.push(
       `If the user points at a file they did not attach this turn — "my report", "the doc from earlier", "update the spreadsheet" — it is in the persistent files${notOnDisk} To read it, \`${readFile}\` returns text as numbered lines and PNG/JPEG/WebP/GIF inline, straight from the persistent store.${readBinary} If a text or image attachment is already visible to you inline, use it as-is rather than re-fetching it.`,

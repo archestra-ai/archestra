@@ -1877,6 +1877,55 @@ describe("knowledge base routes", () => {
       }
     });
 
+    test("stores optional web crawler basic auth as a connector secret", async () => {
+      const config = {
+        type: "web_crawler",
+        startUrl: "http://127.0.0.1:1/",
+        allowPrivateNetwork: true,
+      };
+      const anonymous = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: { name: "Public site", connectorType: "web_crawler", config },
+      });
+      expect(anonymous.statusCode).toBe(200);
+      expect(anonymous.json().secretId).toBeNull();
+
+      const withAuth = await app.inject({
+        method: "POST",
+        url: "/api/connectors",
+        payload: {
+          name: "Protected site",
+          connectorType: "web_crawler",
+          config,
+          credentials: { email: "crawler", apiToken: "site-password" },
+        },
+      });
+      expect(withAuth.statusCode).toBe(200);
+      expect(JSON.stringify(withAuth.json())).not.toContain("site-password");
+      expect(withAuth.json().config).not.toHaveProperty("username");
+      expect(
+        (await secretManager().getSecret(withAuth.json().secretId))?.secret,
+      ).toEqual({ email: "crawler", apiToken: "site-password" });
+
+      for (const credentials of [
+        { apiToken: "password-without-username" },
+        { email: "user:name", apiToken: "password" },
+      ]) {
+        const rejected = await app.inject({
+          method: "POST",
+          url: "/api/connectors",
+          payload: {
+            name: "Invalid auth",
+            connectorType: "web_crawler",
+            config,
+            credentials,
+          },
+        });
+        expect(rejected.statusCode).toBe(400);
+      }
+    });
+
     test("rejects auto-sync-permissions for a connector type that does not support it", async () => {
       // A crawled site has no upstream ACL to mirror, so web_crawler is the
       // stable stand-in here: connectors gaining permission sync one by one
@@ -2380,6 +2429,77 @@ describe("knowledge base routes", () => {
   });
 
   describe("PUT /api/connectors/:id", () => {
+    test("adds, rotates, and removes web crawler basic auth", async () => {
+      const connector = await KnowledgeBaseConnectorModel.create({
+        organizationId,
+        name: "Crawled site",
+        connectorType: "web_crawler",
+        config: {
+          type: "web_crawler",
+          startUrl: "http://127.0.0.1:1/",
+          allowPrivateNetwork: true,
+        },
+        secretId: null,
+      });
+      const update = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: "PUT",
+          url: `/api/connectors/${connector.id}`,
+          payload,
+        });
+
+      const added = await update({
+        credentials: { email: "crawler", apiToken: "first-password" },
+      });
+      expect(added.statusCode).toBe(200);
+      const secretId = added.json().secretId as string;
+      expect((await secretManager().getSecret(secretId))?.secret).toEqual({
+        email: "crawler",
+        apiToken: "first-password",
+      });
+
+      // Only the re-entered field changes; the username is kept.
+      const rotated = await update({
+        credentials: { apiToken: "second-password" },
+      });
+      expect(rotated.statusCode).toBe(200);
+      expect(rotated.json().secretId).toBe(secretId);
+      expect((await secretManager().getSecret(secretId))?.secret).toEqual({
+        email: "crawler",
+        apiToken: "second-password",
+      });
+
+      // An unrelated edit keeps the credentials.
+      const renamed = await update({ name: "Renamed site" });
+      expect(renamed.json().secretId).toBe(secretId);
+
+      const removed = await update({ credentials: null });
+      expect(removed.statusCode).toBe(200);
+      expect(removed.json().secretId).toBeNull();
+      expect(await secretManager().getSecret(secretId)).toBeNull();
+    });
+
+    test("only web crawler connectors can remove their credentials", async () => {
+      const secret = await secretManager().createSecret(
+        { apiToken: "token" },
+        "linear-token",
+      );
+      const connector = await KnowledgeBaseConnectorModel.create({
+        organizationId,
+        name: "Linear",
+        connectorType: "linear",
+        config: { type: "linear", linearApiUrl: "https://api.linear.app" },
+        secretId: secret.id,
+      });
+      const response = await app.inject({
+        method: "PUT",
+        url: `/api/connectors/${connector.id}`,
+        payload: { credentials: null },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(await secretManager().getSecret(secret.id)).not.toBeNull();
+    });
+
     test("requires an explicit Salesforce OAuth migration and never reuses a stored password", async () => {
       const secret = await secretManager().createSecret(
         { email: "legacy@example.com", apiToken: "old-password" },

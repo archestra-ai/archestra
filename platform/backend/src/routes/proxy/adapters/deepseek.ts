@@ -12,6 +12,7 @@ import config from "@/config";
 import { metrics } from "@/observability";
 import type { CreateClientOptions } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
+import { assertProviderApiKey } from "./assert-provider-api-key";
 import { createOpenAiCompatibleAdapterFactory } from "./openai-compatible-adapter";
 import { PROXY_SDK_MAX_RETRIES } from "./sdk-retry-policy";
 
@@ -23,6 +24,8 @@ export const deepseekAdapterFactory = createOpenAiCompatibleAdapterFactory({
     apiKey: string | undefined,
     options: CreateClientOptions,
   ): OpenAIProvider {
+    assertProviderApiKey(apiKey, "deepseek");
+
     const customFetch = options.agent
       ? metrics.llm.getObservableFetch(
           "deepseek",

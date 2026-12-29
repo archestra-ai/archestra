@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Link from "@/components/link";
 import { PageHeaderBannerSlotContext } from "@/components/page-header-banner";
+import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -261,6 +262,16 @@ export function PageLayout({
           fillContent ? "min-h-0 flex-1" : "min-h-full",
         )}
       >
+        {/* The site announcement, in the header's column: 24px above it
+            and 16px to the title: the header then starts 12px down, plus the
+            title row's 4px. */}
+        <SiteAnnouncementSlot
+          className={cn(
+            "mx-auto w-full shrink-0 px-4 pt-6 sm:px-6",
+            minWidth,
+            maxWidth,
+          )}
+        />
         <div
           ref={setHeaderElement}
           data-page-header
@@ -275,6 +286,7 @@ export function PageLayout({
               minWidth,
               maxWidth,
               headerSpacing.top,
+              "[[data-site-announcement-slot]:not(:empty)+[data-page-header]_&]:pt-3",
             )}
           >
             {breadcrumb && (
@@ -449,7 +461,7 @@ export function PageLayout({
                         // Only this copy carries the test id — see the `tabs` prop.
                         data-testid={tab.testId}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",
@@ -485,7 +497,7 @@ export function PageLayout({
                         aria-current={isSelected ? "page" : undefined}
                         data-tab-selected={isSelected || undefined}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",

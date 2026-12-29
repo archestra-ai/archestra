@@ -16,11 +16,7 @@ import {
   ReassignDialog,
   type ReassignGroup,
 } from "@/components/reassign-dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
   Select,
   SelectContent,
@@ -56,9 +52,12 @@ type Destination = {
 export function DeleteEnvironmentDialog({
   target,
   onClose,
+  onDeleted,
 }: {
   target: EnvironmentWithAssignedCount;
   onClose: () => void;
+  /** After the environment is gone, before `onClose` (its page leaves). */
+  onDeleted?: () => void;
 }) {
   const deleteMutation = useDeleteEnvironment();
   const [destinationId, setDestinationId] = useState("");
@@ -127,7 +126,12 @@ export function DeleteEnvironmentDialog({
         onConfirm={() =>
           deleteMutation.mutate(
             { id: target.id },
-            { onSuccess: () => onClose() },
+            {
+              onSuccess: () => {
+                onDeleted?.();
+                onClose();
+              },
+            },
           )
         }
       />
@@ -263,7 +267,12 @@ export function DeleteEnvironmentDialog({
               id: target.id,
               targetEnvironmentId: destinationId,
             },
-            { onSuccess: () => onClose() },
+            {
+              onSuccess: () => {
+                onDeleted?.();
+                onClose();
+              },
+            },
           ),
       }}
     />
@@ -340,24 +349,22 @@ function ImpactNotice({
   return (
     <InlineNotice variant="warning">
       <TriangleAlert />
-      <InlineNoticeBody>
-        <span className="font-medium">
-          {picked
-            ? `Moving to ${d} changes how these objects run`
-            : "Moving changes how these objects run"}
-        </span>
-        <InlineNoticeText>
-          <ul className="mt-1 list-disc space-y-0.5 pl-4">
-            {lines.map((line) => (
-              <li key={line.key}>
-                <span>
-                  <span className="font-medium">{line.label}</span> {line.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </InlineNoticeText>
-      </InlineNoticeBody>
+      <span className="font-medium">
+        {picked
+          ? `Moving to ${d} changes how these objects run`
+          : "Moving changes how these objects run"}
+      </span>
+      <InlineNoticeText>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+          {lines.map((line) => (
+            <li key={line.key}>
+              <span>
+                <span className="font-medium">{line.label}</span> {line.text}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

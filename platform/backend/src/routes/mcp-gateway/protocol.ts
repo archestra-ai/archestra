@@ -156,6 +156,8 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020;
  */
 export const RESOURCE_NOT_FOUND_ERROR_CODE = -32602;
 export const UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE = -32022;
+/** A request needs a client capability the request did not declare. */
+export const MISSING_REQUIRED_CLIENT_CAPABILITY_ERROR_CODE = -32021;
 
 /**
  * Every result carries `resultType`. `complete` is an ordinary result;

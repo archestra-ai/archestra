@@ -83,6 +83,8 @@ describe("getStatisticsBucketIntervalMinutes", () => {
     ["custom:2026-07-01T00:00:00.000Z_2026-07-01T01:00:00.000Z", 5],
     ["custom:2026-07-01T00:00:00.000Z_2026-07-02T00:00:00.000Z", 60],
     ["custom:2026-07-01T00:00:00.000Z_2026-07-20T00:00:00.000Z", 24 * 60],
+    // A whole 31-day month, as "This month so far" reaches on its last day.
+    ["custom:2026-07-01T00:00:00.000Z_2026-07-31T23:59:59.999Z", 24 * 60],
     ["custom:2026-01-01T00:00:00.000Z_2026-07-01T00:00:00.000Z", 7 * 24 * 60],
   ] as const)("scales the bucket to the width of %s", (timeframe, expected) => {
     expect(getStatisticsBucketIntervalMinutes(timeframe)).toBe(expected);

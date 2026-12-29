@@ -151,6 +151,10 @@ const mcpToolCallsTable = pgTable(
     runIdIdx: index("mcp_tool_calls_run_id_idx")
       .on(table.runId)
       .where(sql`${table.runId} IS NOT NULL`),
+    // The partial mcp_tool_calls_user_activity_idx (a person's calls in time
+    // order, for the Connect page's "Last active") is built concurrently from
+    // worker startup (database/index-maintenance.ts). Keep it out of Drizzle's
+    // transactional migrations: every gateway call writes this table.
   }),
 );
 

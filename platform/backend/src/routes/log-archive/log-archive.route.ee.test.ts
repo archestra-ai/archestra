@@ -73,7 +73,7 @@ describe("log archive routes", () => {
     const { data } = await AuditLogModel.findPaginated({
       organizationId,
       resourceId: organizationId,
-      action: "organization.updated" as never,
+      action: "organization.log_archive_settings_updated" as never,
       limit: 10,
       offset: 0,
     });

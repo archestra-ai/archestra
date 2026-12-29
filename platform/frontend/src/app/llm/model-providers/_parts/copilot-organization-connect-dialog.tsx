@@ -28,11 +28,7 @@ import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -372,36 +368,38 @@ export function CopilotOrganizationConnectDialog({
   // the step and grow up into free space, so nothing above them moves.
   const stepMessage =
     step === "app" && mode === "pick" && needsPermission ? (
-      <InlineNotice variant="warning">
-        <CircleAlert aria-hidden />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            {`${needsPermission.appName} can't make Copilot requests yet.`}
-          </span>
-          <InlineNoticeText>
-            {`Add Copilot Requests (Read-only) in its settings. An owner of ${needsPermission.organization} must approve the change.`}
-          </InlineNoticeText>
-        </InlineNoticeBody>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Button variant="outline" size="xs" asChild>
-            <a
-              href={needsPermission.settingsUrl}
-              target="_blank"
-              rel="noreferrer"
+      <InlineNotice
+        variant="warning"
+        action={
+          <>
+            <Button variant="outline" size="xs" asChild>
+              <a
+                href={needsPermission.settingsUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span>Open settings</span>
+                <ExternalLink className="size-3" />
+              </a>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={fromCredential.isPending}
+              onClick={usePicked}
             >
-              <span>Open settings</span>
-              <ExternalLink className="size-3" />
-            </a>
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={fromCredential.isPending}
-            onClick={usePicked}
-          >
-            <span>Check again</span>
-          </Button>
-        </div>
+              <span>Check again</span>
+            </Button>
+          </>
+        }
+      >
+        <CircleAlert aria-hidden />
+        <span className="font-medium">
+          {`${needsPermission.appName} can't make Copilot requests yet.`}
+        </span>
+        <InlineNoticeText>
+          {`Add Copilot Requests (Read-only) in its settings. An owner of ${needsPermission.organization} must approve the change.`}
+        </InlineNoticeText>
       </InlineNotice>
     ) : step === "app" && mode === "pick" && fromCredential.error ? (
       <ErrorNotice

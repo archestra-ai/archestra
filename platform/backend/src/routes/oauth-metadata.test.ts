@@ -44,6 +44,7 @@ describe("OAuth metadata validation", () => {
     "resource",
     "valid",
     "origin-resource",
+    "query",
     "discovery-failure",
   ] as const)(
     "validates %s metadata before registration and authorization",
@@ -124,15 +125,17 @@ describe("OAuth metadata validation", () => {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const serverUrl =
+        variant === "query" ? `${origin}/mcp?feature=x` : `${origin}/mcp`;
       try {
         const catalog = await makeInternalMcpCatalog({
           organizationId,
           name: "OAuth metadata test",
           serverType: "remote",
-          serverUrl: `${origin}/mcp`,
+          serverUrl,
           oauthConfig: {
             name: "OAuth metadata test",
-            server_url: `${origin}/mcp`,
+            server_url: serverUrl,
             grant_type: "authorization_code",
             client_id: "",
             redirect_uris: ["http://localhost:3000/oauth-callback"],
@@ -150,7 +153,11 @@ describe("OAuth metadata validation", () => {
         expect(requests).toContain(
           "GET /.well-known/oauth-protected-resource/mcp",
         );
-        if (variant !== "valid" && variant !== "origin-resource") {
+        if (
+          variant !== "valid" &&
+          variant !== "origin-resource" &&
+          variant !== "query"
+        ) {
           expect(initiation.statusCode, initiation.body).toBe(502);
           expect(initiation.json().error.message).toMatch(/issuer|resource/i);
           if (variant === "discovery-failure") {
@@ -388,6 +395,80 @@ describe("OAuth metadata identities", () => {
       ]);
     },
   );
+
+  test.for([
+    {
+      configured: "https://mcp.example.com/mcp?feature=x",
+      resource: "https://mcp.example.com/mcp?feature=x",
+      metadataPath: "/.well-known/oauth-protected-resource/mcp?feature=x",
+    },
+    {
+      configured: "https://mcp.example.com/mcp?feature=x",
+      resource: "https://mcp.example.com/mcp",
+      metadataPath: "/.well-known/oauth-protected-resource/mcp?feature=x",
+    },
+    {
+      configured: "https://mcp.example.com/mcp/?feature=x",
+      resource: "https://mcp.example.com/mcp",
+      metadataPath: "/.well-known/oauth-protected-resource/mcp?feature=x",
+    },
+    {
+      configured: "https://mcp.example.com/mcp/",
+      resource: "https://mcp.example.com/mcp",
+      metadataPath: "/.well-known/oauth-protected-resource/mcp",
+    },
+    {
+      configured: "https://mcp.example.com/?feature=x",
+      resource: "https://mcp.example.com",
+      metadataPath: "/.well-known/oauth-protected-resource?feature=x",
+    },
+  ])(
+    "accepts resource $resource for the server URL $configured",
+    async ({ configured, resource, metadataPath }) => {
+      const requests: string[] = [];
+      const scopes = await discoverScopes(configured, true, [], {
+        fetchFn: async (input) => {
+          requests.push(String(input));
+          return Response.json({ resource, scopes_supported: ["tools:read"] });
+        },
+      });
+      expect(scopes).toEqual(["tools:read"]);
+      expect(requests).toEqual([`https://mcp.example.com${metadataPath}`]);
+    },
+  );
+
+  test.for([
+    "https://other.example.com/mcp",
+    "https://mcp.example.com/other",
+    "https://mcp.example.com/mcp?feature=y",
+  ])(
+    "rejects resource %s for a server URL with a query string",
+    async (resource) => {
+      await expect(
+        discoverScopes("https://mcp.example.com/mcp?feature=x", true, [], {
+          fetchFn: async () => Response.json({ resource }),
+        }),
+      ).rejects.toThrow("resource does not match");
+    },
+  );
+
+  test("names the expected and received resource without their query strings", async () => {
+    const discovery = discoverScopes(
+      "https://mcp.example.com/mcp?key=secret",
+      true,
+      [],
+      {
+        fetchFn: async () =>
+          Response.json({
+            resource: "https://other.example.com/mcp?key=secret",
+          }),
+      },
+    );
+    await expect(discovery).rejects.toThrow(
+      "expected: https://mcp.example.com/mcp; received: https://other.example.com/mcp",
+    );
+    await expect(discovery).rejects.not.toThrow("secret");
+  });
 
   test("uses independently validated root metadata when the path document advertises the origin", async () => {
     const requests: string[] = [];

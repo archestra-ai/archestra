@@ -9,7 +9,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
+import { useImperativeHandle } from "react";
 import {
   afterAll,
   afterEach,
@@ -20,6 +21,10 @@ import {
   it,
   vi,
 } from "vitest";
+import type {
+  DefaultUserLimit,
+  UserLimitUsageSummary,
+} from "@/lib/default-user-limit.query";
 import LimitsPage, { getLimitModels } from "./page";
 
 const mockSetCostsAction = vi.fn();
@@ -33,10 +38,16 @@ const mockUpdateQueryParams = vi.fn();
 const mockCreateDefaultUserLimit = vi.fn();
 const mockUpdateDefaultUserLimit = vi.fn();
 const mockDeleteDefaultUserLimit = vi.fn();
-// Default user limits are rows of the same table. These tests cover the
+// Default user limits are rows of the same table. Most tests cover the
 // other limits, so none is set; the row logic is covered in
 // _parts/default-limit-rows.utils.test.ts.
-const mockDefaultUserLimits: never[] = [];
+const mockDefaultUserLimits: DefaultUserLimit[] = [];
+const mockUserLimitUsageTop = vi.fn(
+  (): { data: { summary: UserLimitUsageSummary } | undefined } => ({
+    data: undefined,
+  }),
+);
+const mockOpenRoster = vi.fn();
 
 // The ?edit= dialog deep-link syncs open state to the URL through
 // useDialogUrlParam, which reads the navigation hooks. Bare vi.mock resolves
@@ -92,14 +103,23 @@ vi.mock("@/lib/default-user-limit.query", () => ({
     mutateAsync: mockDeleteDefaultUserLimit,
     isPending: false,
   }),
-  useUserLimitUsageTop: () => ({ data: undefined }),
+  useUserLimitUsageTop: () => mockUserLimitUsageTop(),
 }));
 
 // The "Affected by Limits" line has its own tests
-// (user-limits-overview.test.tsx); here it only frames the limits table.
+// (user-limits-overview.test.tsx); here it only frames the limits table and
+// takes the table's requests to open the users drawer.
 vi.mock("./_parts/user-limits-overview", () => ({
-  UserLimitsOverview: ({ limitsTable }: { limitsTable: ReactNode }) =>
+  UserLimitsOverview: ({
     limitsTable,
+    ref,
+  }: {
+    limitsTable: ReactNode;
+    ref?: Ref<{ openRoster: (options: unknown) => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ openRoster: mockOpenRoster }));
+    return limitsTable;
+  },
 }));
 
 vi.mock("@/lib/environment.query", () => ({
@@ -424,6 +444,55 @@ describe("LimitsPage", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    mockDefaultUserLimits.length = 0;
+    mockUserLimitUsageTop.mockReturnValue({ data: undefined });
+  });
+
+  it("shows usage against the default user limit and opens its users", async () => {
+    mockDefaultUserLimits.push({
+      id: "default-1",
+      organizationId: "org-1",
+      environmentId: null,
+      limitValue: 50,
+      model: null,
+      cleanupInterval: "calendar_month",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    mockUserLimitUsageTop.mockReturnValue({
+      data: {
+        summary: {
+          total: 14,
+          at: 3,
+          near: 1,
+          custom: 2,
+          none: 0,
+          organizationDefault: 12,
+          organizationDefaultAt: 2,
+          organizationDefaultNear: 1,
+          environmentDefault: 0,
+          flaggedCustom: 1,
+          spent: 420,
+          spenders: 9,
+          resetsAt: null,
+          environments: [],
+        },
+      },
+    });
+
+    render(<LimitsPage />);
+
+    const cells = within(
+      screen.getByTestId("data-table-row-default:default-1"),
+    );
+    // Only users on the default count: the one at their custom limit does not.
+    expect(cells.getByText("2 at limit")).toBeInTheDocument();
+    expect(cells.getByText("1 near")).toBeInTheDocument();
+
+    await userEvent.click(
+      cells.getByRole("button", { name: "View usage of 12 users" }),
+    );
+    expect(mockOpenRoster).toHaveBeenCalledWith({ filter: "default" });
   });
 
   it("reuses the create form with only descendant team scopes for a team admin", () => {
@@ -1477,7 +1546,17 @@ describe("LimitsPage", () => {
     });
     render(<LimitsPage />);
     const spend = screen.getByTestId("data-table-row-spend");
-    expect(spend).toHaveTextContent("Includes estimates");
+    expect(
+      within(spend).getByRole("button", {
+        name: /includes estimated costs for models without a price/,
+      }),
+    ).toHaveTextContent(/^≈\$/);
+    expect(
+      within(screen.getByTestId("data-table-row-tokens")).queryByRole(
+        "button",
+        { name: /includes estimated costs/ },
+      ),
+    ).not.toBeInTheDocument();
     // Token and per-minute limits recover on their own schedule.
     expect(
       within(screen.getByTestId("data-table-row-tokens")).queryByRole(

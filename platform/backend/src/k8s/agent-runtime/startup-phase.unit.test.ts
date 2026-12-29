@@ -2,7 +2,9 @@ import type * as k8s from "@kubernetes/client-node";
 import { describe, expect, it } from "vitest";
 import {
   describeAgentRuntimeStartupProgress,
+  describeSandboxWithoutPod,
   isSameAgentRuntimeStartupProgress,
+  podHasNotStarted,
 } from "./startup-phase";
 
 describe("describeAgentRuntimeStartupProgress", () => {
@@ -121,6 +123,35 @@ describe("describeAgentRuntimeStartupProgress", () => {
       message: "Preparing the Agent",
       detail: null,
     });
+  });
+
+  it("waits on the agent container, not the credential sidecar that keeps running", () => {
+    const sidecar = (started: boolean) => ({
+      name: "runtime-egress",
+      started,
+      state: { running: { startedAt: new Date() } },
+    });
+    const starting = (started: boolean) =>
+      describeAgentRuntimeStartupProgress(
+        pod({
+          phase: "Pending",
+          conditions: [{ type: "PodScheduled", status: "True" }],
+          initContainerStatuses: [
+            {
+              name: "initialize-workspace",
+              state: { terminated: { exitCode: 0, reason: "Completed" } },
+            },
+            sidecar(started),
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "ContainerCreating" } } },
+          ],
+        }),
+      );
+
+    // Until its probe passes, the sidecar is part of preparing the Pod.
+    expect(starting(false).message).toBe("Preparing the Agent");
+    expect(starting(true).message).toBe("Preparing the agent container");
   });
 
   it.for(["Pending", "Failed"])(
@@ -275,6 +306,60 @@ describe("isSameAgentRuntimeStartupProgress", () => {
   });
 });
 
+describe("podHasNotStarted", () => {
+  it("is true while the pod still pulls its image", () => {
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          initContainerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false once any container has run: its files may need a clean stop", () => {
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          initContainerStatuses: [
+            {
+              state: {
+                terminated: { exitCode: 0 } as k8s.V1ContainerStateTerminated,
+              },
+            },
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          containerStatuses: [
+            {
+              state: { waiting: { reason: "CrashLoopBackOff" } },
+              lastState: {
+                terminated: { exitCode: 1 } as k8s.V1ContainerStateTerminated,
+              },
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(podHasNotStarted(pod({ phase: "Running" }))).toBe(false);
+  });
+});
+
 function pod(status: {
   phase?: string;
   conditions?: k8s.V1PodCondition[];
@@ -292,3 +377,39 @@ function pod(status: {
     },
   } as k8s.V1Pod;
 }
+
+describe("describeSandboxWithoutPod", () => {
+  it("quotes the conditions the sandbox controller reports as unmet", () => {
+    expect(
+      describeSandboxWithoutPod({
+        status: {
+          conditions: [
+            {
+              type: "Ready",
+              status: "False",
+              reason: "PodCreationFailed",
+              message: 'pods "run-1" is forbidden: exceeded quota: compute',
+            },
+          ],
+        },
+      }),
+    ).toBe(
+      'No pod was created; the sandbox controller reports Ready: PodCreationFailed: pods "run-1" is forbidden: exceeded quota: compute.',
+    );
+  });
+
+  it("points at the controller when it never wrote a status", () => {
+    expect(describeSandboxWithoutPod({})).toBe(
+      "No pod was created, and the sandbox controller has not reported on the run's sandbox. Check that the sandbox controller is running in the cluster.",
+    );
+  });
+
+  it("adds nothing when every condition is met or the sandbox is gone", () => {
+    expect(
+      describeSandboxWithoutPod({
+        status: { conditions: [{ type: "Ready", status: "True" }] },
+      }),
+    ).toBeNull();
+    expect(describeSandboxWithoutPod(null)).toBeNull();
+  });
+});

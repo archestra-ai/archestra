@@ -23,7 +23,7 @@ import type {
  * folder, and each fixture holds that folder before and after. Rewrite them
  * with `UPDATE_LEGACY_FIXTURES=1` after a deliberate change to the script.
  */
-const CLI_DIR = path.resolve(__dirname, "../../../../archestra-cli");
+const CLI_DIR = path.resolve(__dirname, "../../../../desktop");
 const FIXTURE_DIR = path.join(CLI_DIR, "tests/fixtures/legacy");
 const UPDATE = process.env.UPDATE_LEGACY_FIXTURES === "1";
 
@@ -231,7 +231,7 @@ describe("Claude Code setups of the earlier installer, for the archestra program
       ).toBe(true);
       expect(
         readFileSync(file, "utf8"),
-        "What the installer leaves changed: check the program's list of earlier setups (archestra-cli/src/connect/legacy), then run this test with UPDATE_LEGACY_FIXTURES=1",
+        "What the installer leaves changed: check the program's list of earlier setups (desktop/src/connect/legacy), then run this test with UPDATE_LEGACY_FIXTURES=1",
       ).toBe(text);
     },
     30_000,

@@ -582,6 +582,7 @@ class ConversationModel {
     title: string | null;
     origin: ConversationOrigin;
     projectId: string | null;
+    shareVisibility: "organization" | "team" | "user" | null;
     encryptedChat: boolean;
   } | null> {
     const [row] = await db
@@ -590,6 +591,7 @@ class ConversationModel {
         title: schema.conversationsTable.title,
         origin: schema.conversationsTable.origin,
         projectId: schema.conversationsTable.projectId,
+        shareVisibility: conversationShareVisibility(),
         encryptedChat: schema.conversationsTable.encryptedChat,
       })
       .from(schema.conversationsTable)

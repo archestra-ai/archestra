@@ -27,7 +27,8 @@ const QuestionSchema = z
   .object({
     type: z.string().describe("Question kind: noul, choice, or score"),
     instructions: QuestionTextSchema,
-    criteria: z.unknown(),
+    // Yes/no (`noul`) questions on Microsoft's decision models take none.
+    criteria: z.unknown().optional(),
   })
   .passthrough();
 

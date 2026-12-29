@@ -1,4 +1,6 @@
 import {
+  type ArchestraToolShortName,
+  getArchestraToolFullName,
   MAX_PROJECT_UPLOAD_BYTES,
   PROJECT_INSTRUCTIONS_FILENAME,
   TOOL_COPY_FILE_SHORT_NAME,
@@ -56,6 +58,7 @@ import {
 } from "@/skills-sandbox/types";
 import { asSandboxId, type SandboxId } from "@/types";
 import { isUuid } from "@/utils/uuid";
+import { archestraMcpBranding } from "./branding";
 import {
   decodeUtf8Text,
   defineArchestraTool,
@@ -86,6 +89,24 @@ import type { ArchestraContext } from "./types";
  * Model-facing text in this file follows the skill terminology glossary in
  * `skills/skill-activation.ts` and is pinned by `skill-tool-text.test.ts`.
  */
+
+// Names for the static text below (descriptions, schemas). They carry the default
+// prefix because they are frozen at module load; `brandTools` swaps in the
+// deployment's own when it lists the tools. Text built during a call uses
+// `fullToolName` instead.
+const RUN_COMMAND_TOOL = getArchestraToolFullName(TOOL_RUN_COMMAND_SHORT_NAME);
+const UPLOAD_FILE_TOOL = getArchestraToolFullName(TOOL_UPLOAD_FILE_SHORT_NAME);
+const DOWNLOAD_FILE_TOOL = getArchestraToolFullName(
+  TOOL_DOWNLOAD_FILE_SHORT_NAME,
+);
+const SEARCH_FILES_TOOL = getArchestraToolFullName(
+  TOOL_SEARCH_FILES_SHORT_NAME,
+);
+const READ_FILE_TOOL = getArchestraToolFullName(TOOL_READ_FILE_SHORT_NAME);
+const SAVE_FILE_TOOL = getArchestraToolFullName(TOOL_SAVE_FILE_SHORT_NAME);
+const EDIT_FILE_TOOL = getArchestraToolFullName(TOOL_EDIT_FILE_SHORT_NAME);
+const DELETE_FILE_TOOL = getArchestraToolFullName(TOOL_DELETE_FILE_SHORT_NAME);
+const COPY_FILE_TOOL = getArchestraToolFullName(TOOL_COPY_FILE_SHORT_NAME);
 
 // read_file default line window (matches the SOTA Read default).
 const READ_FILE_DEFAULT_LINES = 2000;
@@ -138,7 +159,7 @@ const RunCommandSchema = z
       .describe(
         "Shell command to execute (bash). Runs in the sandbox's working " +
           "directory (or `cwd` when provided). Returns text output only — use " +
-          "download_file for generated files.",
+          `${DOWNLOAD_FILE_TOOL} for generated files.`,
       ),
     cwd: z
       .string()
@@ -217,7 +238,7 @@ const DownloadFileSchema = z
   })
   .describe(
     "Copy a file that already exists at a path in the sandbox into the conversation's persistent " +
-      "files. Use this for anything on the sandbox's disk — a file run_command wrote (text or " +
+      `files. Use this for anything on the sandbox's disk — a file ${RUN_COMMAND_TOOL} wrote (text or ` +
       "binary) or a staged attachment — its bytes are not returned to you, so you never read " +
       "them back.",
   );
@@ -324,10 +345,13 @@ const UploadSourceSchema = z.discriminatedUnion("type", [
         .refine(
           (v) =>
             v === undefined || isUuid(v) || v.startsWith(OBJECT_REF_PREFIX),
-          "must be a file id or ref from search_files",
+          {
+            error: () =>
+              `must be a file id or ref from ${fullToolName(TOOL_SEARCH_FILES_SHORT_NAME)}`,
+          },
         )
         .describe(
-          "Id or ref of a persistent file, as returned by search_files " +
+          `Id or ref of a persistent file, as returned by ${SEARCH_FILES_TOOL} ` +
             "(`id` for stored files, `ref` for hand-placed ones).",
         ),
       filename: optionalSelector().describe(
@@ -337,7 +361,7 @@ const UploadSourceSchema = z.discriminatedUnion("type", [
     .refine(...ID_OR_FILENAME)
     .describe(
       "Copy a file from the user's persistent files into the " +
-        "sandbox. Find files with search_files first.",
+        `sandbox. Find files with ${SEARCH_FILES_TOOL} first.`,
     ),
 ]);
 
@@ -358,8 +382,8 @@ const UploadFileSchema = z
         'inline base64 (`{"type":"base64","dataBase64":...}`), inline text ' +
         '(`{"type":"text","text":"print(1)"}`), or a file from the user\'s ' +
         'persistent files (`{"type":"my_file","filename":...}`, found via ' +
-        "search_files). Use this to place input bytes; to create a file the " +
-        "sandbox will then run or read, write it with run_command instead.",
+        `${SEARCH_FILES_TOOL}). Use this to place input bytes; to create a file the ` +
+        `sandbox will then run or read, write it with ${RUN_COMMAND_TOOL} instead.`,
     ),
     target: SandboxTargetSchema,
   })
@@ -407,7 +431,7 @@ const SearchFilesSchema = z
       .describe(
         '"chat" (default) = this chat\'s files; "app" = the files of the app ' +
           "the user has open, which is how you find what the app has produced " +
-          "before copying one out with copy_file.",
+          `before copying one out with ${COPY_FILE_TOOL}.`,
       ),
     project_id: PROJECT_ID_FILE_ARG,
   })
@@ -428,8 +452,8 @@ const SearchFilesOutputSchema = z.object({
       ref: z
         .string()
         .describe(
-          "Stable handle for this file — pass it to read_file / upload_file / " +
-            "edit_file / delete_file. Works for hand-placed files too (where " +
+          `Stable handle for this file — pass it to ${READ_FILE_TOOL} / ${UPLOAD_FILE_TOOL} / ` +
+            `${EDIT_FILE_TOOL} / ${DELETE_FILE_TOOL}. Works for hand-placed files too (where ` +
             "`id` is null).",
         ),
       filename: z.string(),
@@ -444,8 +468,8 @@ const ReadFileSchema = z
   .strictObject({
     ...idOrFilenameShape({
       id:
-        "Id or ref of the file to read — the `id` or `ref` from search_files, " +
-        "or a fileId from save_file.",
+        `Id or ref of the file to read — the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL}, ` +
+        `or a fileId from ${SAVE_FILE_TOOL}.`,
       filename:
         "Filename to read instead of `id`; rejected as ambiguous if more than one file shares the name.",
     }),
@@ -470,11 +494,11 @@ const ReadFileSchema = z
     "Read a persistent file directly, without copying it into the sandbox. Text " +
       "files come back as numbered lines (`<n>\\t<line>`); images (PNG, JPEG, " +
       "WebP, GIF) are returned inline so you can view them. Identify the file by " +
-      "`id` (the `id` or `ref` from search_files / save_file) or by `filename`. Page " +
+      `\`id\` (the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL} / ${SAVE_FILE_TOOL}) or by \`filename\`. Page ` +
       "large text files with `offset`/`limit`. Pass project_id to read a project's " +
       "file (e.g. its instructions.md) instead of the chat's. For other binary types " +
-      "(PDF, archives, …), copy the file into the sandbox with upload_file + " +
-      "run_command.",
+      `(PDF, archives, …), copy the file into the sandbox with ${UPLOAD_FILE_TOOL} + ` +
+      `${RUN_COMMAND_TOOL}.`,
   );
 
 const ReadFileOutputSchema = z.object({
@@ -510,14 +534,14 @@ const ReadFileOutputSchema = z.object({
         "archestra.tools.call, which unwraps to structuredContent and never " +
         "sees the text block) gets usable content instead of only metadata. " +
         "The numbered rendering stays in the text output, where line numbers " +
-        "are what makes edit_file addressable.",
+        `are what makes ${EDIT_FILE_TOOL} addressable.`,
     ),
 });
 
 const ReadFileRawSchema = z
   .strictObject(
     idOrFilenameShape({
-      id: "File id (the `id` or `ref` from search_files / save_file).",
+      id: `File id (the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL} / ${SAVE_FILE_TOOL}).`,
       filename:
         "Filename to read instead of `id`; rejected as ambiguous if more than one file shares the name.",
     }),
@@ -548,7 +572,7 @@ const CopyFileSchema = z
           .strictObject({
             type: z.literal("chat_file"),
             ...idOrFilenameShape({
-              id: "File id from search_files.",
+              id: `File id from ${SEARCH_FILES_TOOL}.`,
               filename: "Filename instead of `id`; ambiguous names rejected.",
             }),
           })
@@ -599,8 +623,8 @@ const CopyFileSchema = z
       .describe("Where the copy lands."),
   })
   .refine((v) => (v.from.type === "app_file") !== (v.to.scope === "app"), {
-    message:
-      "copy_file exchanges files with the open app: exactly one side must be the app (from app_file to chat, or from chat_file/chat_attachment to app).",
+    error: () =>
+      `${fullToolName(TOOL_COPY_FILE_SHORT_NAME)} exchanges files with the open app: exactly one side must be the app (from app_file to chat, or from chat_file/chat_attachment to app).`,
   })
   .describe(
     "Copy a file between this chat and the app the user has open. One side is " +
@@ -655,7 +679,7 @@ const SaveFileSchema = z
     "Write bytes you provide inline in this call (text or base64 in the arguments) to the " +
       "conversation's persistent files — for content originating in your reply. If the content " +
       "already exists as a file in the sandbox (you wrote it, or the user attached it), export it " +
-      "with download_file by its path instead, so the bytes never enter your context.",
+      `with ${DOWNLOAD_FILE_TOOL} by its path instead, so the bytes never enter your context.`,
   );
 
 const SaveFileOutputSchema = z.object({
@@ -675,7 +699,7 @@ const SaveFileOutputSchema = z.object({
 const EditFileSchema = z
   .strictObject({
     ...idOrFilenameShape({
-      id: "Id of the file to edit — the `id` or `ref` from search_files, or a fileId from save_file.",
+      id: `Id of the file to edit — the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL}, or a fileId from ${SAVE_FILE_TOOL}.`,
       filename:
         "Filename to edit instead of `id`; rejected as ambiguous if more than one file shares the name.",
     }),
@@ -684,7 +708,7 @@ const EditFileSchema = z
       .min(1)
       .describe(
         "The exact text to replace; must match the file's current content " +
-          "(read it first with read_file). Include enough surrounding context to " +
+          `(read it first with ${READ_FILE_TOOL}). Include enough surrounding context to ` +
           "be unique unless replace_all is set.",
       ),
     new_string: z
@@ -708,7 +732,7 @@ const EditFileSchema = z
     "Edit an existing persistent file by replacing a snippet, keeping " +
       "its id and filename. Give the exact `old_string` to find and the " +
       "`new_string` to put in its place; set `replace_all` to change every " +
-      "occurrence. Text files only — to replace a binary file, use save_file " +
+      `occurrence. Text files only — to replace a binary file, use ${SAVE_FILE_TOOL} ` +
       "with overwrite.",
   );
 
@@ -725,7 +749,7 @@ const EditFileOutputSchema = z.object({
 const DeleteFileSchema = z
   .strictObject({
     ...idOrFilenameShape({
-      id: "Id of the file to delete — the `id` or `ref` from search_files, or a fileId from save_file.",
+      id: `Id of the file to delete — the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL}, or a fileId from ${SAVE_FILE_TOOL}.`,
       filename:
         "Filename to delete instead of `id`; rejected as ambiguous if more than one file shares the name.",
     }),
@@ -755,7 +779,7 @@ const registry = defineArchestraTools([
       `disabled). Files the user attached to the conversation are staged under ${SKILL_SANDBOX_ATTACHMENTS_DIR}/. ` +
       "Loaded skills are mounted under /skills and are on PYTHONPATH, so " +
       "their modules import directly. Returns stdout, stderr, " +
-      "exit code, and timing (text only — use download_file for generated " +
+      `exit code, and timing (text only — use ${DOWNLOAD_FILE_TOOL} for generated ` +
       "files).",
     schema: RunCommandSchema,
     outputSchema: RunCommandOutputSchema,
@@ -799,7 +823,11 @@ const registry = defineArchestraTools([
           ),
         );
       } catch (error) {
-        return handleRuntimeError(error, resolved.sandboxId, "run_command");
+        return handleRuntimeError(
+          error,
+          resolved.sandboxId,
+          TOOL_RUN_COMMAND_SHORT_NAME,
+        );
       }
     },
   }),
@@ -809,7 +837,7 @@ const registry = defineArchestraTools([
     description:
       "Copy a file that already exists at a path in the conversation's sandbox into the " +
       "conversation's persistent files. Use this for anything on the sandbox's disk — a file " +
-      "run_command wrote (text or binary) or a staged attachment under " +
+      `${RUN_COMMAND_TOOL} wrote (text or binary) or a staged attachment under ` +
       `${SKILL_SANDBOX_ATTACHMENTS_DIR}/ — its bytes are not returned to you, so you never read ` +
       "them back or re-type them. Pass `overwrite: true` to replace an existing same-named " +
       "persistent file in place.",
@@ -834,7 +862,11 @@ const registry = defineArchestraTools([
           organizationId: guard.userCtx.organizationId,
         });
       } catch (error) {
-        return handleRuntimeError(error, resolved.sandboxId, "download_file");
+        return handleRuntimeError(
+          error,
+          resolved.sandboxId,
+          TOOL_DOWNLOAD_FILE_SHORT_NAME,
+        );
       }
 
       try {
@@ -875,7 +907,11 @@ const registry = defineArchestraTools([
           ),
         );
       } catch (error) {
-        return handleRuntimeError(error, resolved.sandboxId, "download_file");
+        return handleRuntimeError(
+          error,
+          resolved.sandboxId,
+          TOOL_DOWNLOAD_FILE_SHORT_NAME,
+        );
       }
     },
   }),
@@ -910,7 +946,11 @@ const registry = defineArchestraTools([
           organizationId: guard.userCtx.organizationId,
         });
       } catch (error) {
-        return handleRuntimeError(error, resolved.sandboxId, "upload_file");
+        return handleRuntimeError(
+          error,
+          resolved.sandboxId,
+          TOOL_UPLOAD_FILE_SHORT_NAME,
+        );
       }
 
       const loaded = await loadUploadSource({
@@ -948,7 +988,11 @@ const registry = defineArchestraTools([
           `Uploaded ${result.path} (${result.sizeBytes} bytes). It is now part of the sandbox and visible to every subsequent command.`,
         );
       } catch (error) {
-        return handleRuntimeError(error, resolved.sandboxId, "upload_file");
+        return handleRuntimeError(
+          error,
+          resolved.sandboxId,
+          TOOL_UPLOAD_FILE_SHORT_NAME,
+        );
       }
     },
   }),
@@ -960,10 +1004,10 @@ const registry = defineArchestraTools([
       "case-insensitive substring matched against filenames only, not contents — omit " +
       "it (or pass empty) to list the files (the first 200; narrow with a substring if " +
       "there are more). Returns metadata only — each result carries a stable `ref` you " +
-      "pass to read_file, edit_file, or delete_file, or to upload_file to copy the file " +
+      `pass to ${READ_FILE_TOOL}, ${EDIT_FILE_TOOL}, or ${DELETE_FILE_TOOL}, or to ${UPLOAD_FILE_TOOL} to copy the file ` +
       'into the sandbox. Pass scope: "app" to list the files of the app the user has ' +
       "open instead — the only way to see what an app holds, and the discovery step " +
-      "before copying one of its files out with copy_file. Pass project_id to list a " +
+      `before copying one of its files out with ${COPY_FILE_TOOL}. Pass project_id to list a ` +
       "project's files instead, which is how you reach them outside a chat.",
     schema: SearchFilesSchema,
     outputSchema: SearchFilesOutputSchema,
@@ -1054,11 +1098,11 @@ const registry = defineArchestraTools([
       "Read a persistent file directly, without copying it into the sandbox. Text " +
       "files come back as numbered lines; images (PNG, JPEG, WebP, GIF) are " +
       "returned inline so you can view them. Identify the file by `id` (the `id` or " +
-      "`ref` from search_files / save_file) or by `filename`. Page large text files " +
+      `\`ref\` from ${SEARCH_FILES_TOOL} / ${SAVE_FILE_TOOL}) or by \`filename\`. Page large text files ` +
       "with `offset`/`limit`. Pass project_id to read a project's file — including " +
       "its instructions.md — which is how you reach them outside a chat. For other " +
-      "binary types, copy the file into the sandbox with upload_file and inspect it " +
-      "with run_command.",
+      `binary types, copy the file into the sandbox with ${UPLOAD_FILE_TOOL} and inspect it ` +
+      `with ${RUN_COMMAND_TOOL}.`,
     schema: ReadFileSchema,
     outputSchema: ReadFileOutputSchema,
     async handler({ args, context }) {
@@ -1194,7 +1238,7 @@ const registry = defineArchestraTools([
           summary.push(
             "",
             `Output truncated (lines ${startLine}-${startLine + numbered.returnedLines - 1} of ${numbered.totalLines}); ` +
-              "re-run read_file with a higher `offset` to read the rest.",
+              `re-run ${fullToolName(TOOL_READ_FILE_SHORT_NAME)} with a higher \`offset\` to read the rest.`,
           );
         }
       } else if (numbered.byteCapped) {
@@ -1319,7 +1363,7 @@ const registry = defineArchestraTools([
       "arguments — to the conversation's persistent files. Use this for content that originates " +
       "in your reply: a summary or note you wrote, a short snippet you are typing out. If the " +
       "content already exists as a file in the sandbox — you wrote it with a command, or the user " +
-      "attached it — do not read it back and paste its bytes here; export it with download_file by " +
+      `attached it — do not read it back and paste its bytes here; export it with ${DOWNLOAD_FILE_TOOL} by ` +
       "its path instead, so the bytes never enter your context. Pass `overwrite: true` to replace " +
       "an existing same-named file in place (e.g. a full rewrite); otherwise a duplicate name is " +
       "rejected. Pass project_id to save into a project's files — how you write to a project " +
@@ -1488,12 +1532,12 @@ const registry = defineArchestraTools([
     description:
       "Edit an existing persistent file by replacing a snippet, " +
       "keeping its id and filename. Give the exact `old_string` to find (read " +
-      "the file first with read_file) and the `new_string` to put in its place; " +
+      `the file first with ${READ_FILE_TOOL}) and the \`new_string\` to put in its place; ` +
       "set `replace_all` to change every occurrence. Identify the file by `id` " +
-      "(the `id` or `ref` from search_files, or a fileId from save_file) or by " +
+      `(the \`id\` or \`ref\` from ${SEARCH_FILES_TOOL}, or a fileId from ${SAVE_FILE_TOOL}) or by ` +
       "`filename`. Text files only — to " +
-      "replace a binary file, use save_file with overwrite for inline content, or " +
-      "download_file with overwrite for a file in the sandbox. Pass project_id to " +
+      `replace a binary file, use ${SAVE_FILE_TOOL} with overwrite for inline content, or ` +
+      `${DOWNLOAD_FILE_TOOL} with overwrite for a file in the sandbox. Pass project_id to ` +
       "edit a project's file when working outside a chat.",
     schema: EditFileSchema,
     outputSchema: EditFileOutputSchema,
@@ -1572,14 +1616,14 @@ const registry = defineArchestraTools([
       const text = decodeUtf8Text(current.data);
       if (text === null) {
         return errorResult(
-          `edit_file edits text files only; "${resolved.filename}" (${resolved.mimeType}) is not UTF-8 text. Replace it wholesale with save_file (overwrite: true).`,
+          `${fullToolName(TOOL_EDIT_FILE_SHORT_NAME)} edits text files only; "${resolved.filename}" (${resolved.mimeType}) is not UTF-8 text. Replace it wholesale with ${fullToolName(TOOL_SAVE_FILE_SHORT_NAME)} (overwrite: true).`,
         );
       }
 
       const occurrences = countOccurrences(text, args.old_string);
       if (occurrences === 0) {
         return errorResult(
-          `old_string was not found in "${resolved.filename}". Read it with read_file and copy the exact text to replace.`,
+          `old_string was not found in "${resolved.filename}". Read it with ${fullToolName(TOOL_READ_FILE_SHORT_NAME)} and copy the exact text to replace.`,
         );
       }
       if (occurrences > 1 && !args.replace_all) {
@@ -1638,7 +1682,7 @@ const registry = defineArchestraTools([
     title: "Delete File",
     description:
       "Permanently delete a persistent file, identified by `id` (the `id` or " +
-      "`ref` from search_files, or a fileId from save_file) or by `filename`. " +
+      `\`ref\` from ${SEARCH_FILES_TOOL}, or a fileId from ${SAVE_FILE_TOOL}) or by \`filename\`. ` +
       "Pass project_id to " +
       "delete a project's file when working outside a chat.",
     schema: DeleteFileSchema,
@@ -1732,7 +1776,7 @@ const registry = defineArchestraTools([
       "or downloaded). Exactly one side is always the app. Use it when the " +
       "user asks to open a file in the app, or to save something the app " +
       "produced. The copy is per-viewer: it lands in the current user's own " +
-      'namespace of the app. To copy OUT, call search_files with scope: "app" ' +
+      `namespace of the app. To copy OUT, call ${SEARCH_FILES_TOOL} with scope: "app" ` +
       "first to see what the app holds — its store is not otherwise visible " +
       "from here, so a filename you did not list is a guess.",
     schema: CopyFileSchema,
@@ -1742,7 +1786,7 @@ const registry = defineArchestraTools([
       if ("error" in guard) return errorResult(guard.error);
       if (!context.conversationId) {
         return errorResult(
-          "copy_file exchanges files between a chat and its open app; this run has no chat conversation.",
+          `${fullToolName(TOOL_COPY_FILE_SHORT_NAME)} exchanges files between a chat and its open app; this run has no chat conversation.`,
         );
       }
       const fromIsApp = args.from.type === "app_file";
@@ -1919,6 +1963,11 @@ export const tools = registry.tools;
 
 // === internal helpers ===
 
+/** The name the model has for a built-in tool, for text built during a call. */
+function fullToolName(shortName: ArchestraToolShortName): string {
+  return archestraMcpBranding.getToolName(shortName);
+}
+
 interface UserContext {
   organizationId: string;
   userId: string;
@@ -1941,7 +1990,7 @@ async function resolveEnvironmentTarget(
  */
 function sandboxInspectHint(verb: "inspect" | "process"): string {
   return config.skillsSandbox.enabled
-    ? `Copy it into the sandbox with upload_file and ${verb} it with run_command.`
+    ? `Copy it into the sandbox with ${fullToolName(TOOL_UPLOAD_FILE_SHORT_NAME)} and ${verb} it with ${fullToolName(TOOL_RUN_COMMAND_SHORT_NAME)}.`
     : "This deployment has no code sandbox to open it in.";
 }
 
@@ -2191,7 +2240,7 @@ function sandboxConversationInScope(params: {
 function handleRuntimeError(
   error: unknown,
   sandboxId: SandboxId,
-  tool: string,
+  tool: ArchestraToolShortName,
 ) {
   if (error instanceof FileNameExistsError) {
     return errorResult(
@@ -2205,7 +2254,7 @@ function handleRuntimeError(
     { err: error, sandboxId },
     `[Sandbox] ${tool} failed unexpectedly`,
   );
-  return errorResult(`${tool} failed due to an internal error.`);
+  return errorResult(`${fullToolName(tool)} failed due to an internal error.`);
 }
 
 // base64 alphabet plus padding and incidental whitespace.
@@ -2476,13 +2525,13 @@ function describeMyFileError(
 ): string {
   switch (error) {
     case "ambiguous":
-      return `Multiple persistent files are named "${ref}". Run search_files and use the \`id\` of the one you mean.`;
+      return `Multiple persistent files are named "${ref}". Run ${fullToolName(TOOL_SEARCH_FILES_SHORT_NAME)} and use the \`id\` of the one you mean.`;
     case "outside_project":
-      return "This chat belongs to a project; only the project's files can be used here. Run search_files to see them.";
+      return `This chat belongs to a project; only the project's files can be used here. Run ${fullToolName(TOOL_SEARCH_FILES_SHORT_NAME)} to see them.`;
     case "missing_bytes":
       return `The persistent file ${ref} exists but its bytes are no longer in storage.`;
     default:
-      return `No persistent file ${ref} exists. Run search_files to see what is available.`;
+      return `No persistent file ${ref} exists. Run ${fullToolName(TOOL_SEARCH_FILES_SHORT_NAME)} to see what is available.`;
   }
 }
 
@@ -2587,7 +2636,7 @@ function formatCommandSummary(result: {
     lines.push(
       "stdout/stderr held binary (NUL) bytes that were removed before " +
         "storage, so the text below is incomplete. Redirect binary output to " +
-        "a file (`> out`) and fetch it with download_file, or inspect bytes " +
+        `a file (\`> out\`) and fetch it with ${fullToolName(TOOL_DOWNLOAD_FILE_SHORT_NAME)}, or inspect bytes ` +
         "with `xxd`/`wc -c`.",
     );
   }

@@ -1,7 +1,12 @@
-import { Info } from "lucide-react";
+import { BookOpen, Info } from "lucide-react";
 import type * as React from "react";
+import { Button as KitButton } from "@/components/kit/button";
+import { Card as KitCard } from "@/components/kit/card";
+import { Chip } from "@/components/kit/chip";
+import { Notice } from "@/components/kit/notice";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils/tailwind";
+import { useChannelVariant } from "./channel-variant.context";
 import { ExternalDocsLink } from "./external-docs-link";
 
 /**
@@ -27,6 +32,33 @@ export function ChannelSection({
   children?: React.ReactNode;
   "aria-label"?: string;
 }) {
+  if (useChannelVariant() === "kit") {
+    // The kit's section: a 16px heading, its status beside it, the
+    // section's controls on the right, then the content's own card.
+    return (
+      <section aria-label={ariaLabel} className="group/section space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-60 space-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="text-base leading-6 font-medium text-strong">
+                {title}
+              </h2>
+              {badge}
+            </div>
+            {description && (
+              <div className="text-sm text-muted-foreground">{description}</div>
+            )}
+          </div>
+          {actions && (
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+              {actions}
+            </div>
+          )}
+        </div>
+        {children}
+      </section>
+    );
+  }
   return (
     <section className="flex flex-col gap-4" aria-label={ariaLabel}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -52,6 +84,18 @@ export function ChannelSection({
 
 /** The "Learn more" link a section puts in its top-right corner. */
 export function ChannelDocsLink({ href }: { href: string | null }) {
+  const variant = useChannelVariant();
+  if (variant === "kit") {
+    if (!href) return null;
+    return (
+      <KitButton variant="ghost" size="sm" asChild>
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          <BookOpen aria-hidden />
+          Learn more
+        </a>
+      </KitButton>
+    );
+  }
   return (
     <ExternalDocsLink href={href} className="text-sm">
       Learn more
@@ -68,6 +112,10 @@ export function ChannelPanel({
   className,
   ...props
 }: React.ComponentProps<"div">) {
+  const variant = useChannelVariant();
+  if (variant === "kit") {
+    return <KitCard className={cn("shadow-none", className)} {...props} />;
+  }
   return (
     <div
       className={cn(
@@ -90,6 +138,14 @@ export function ChannelEmptyState({
   title?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const variant = useChannelVariant();
+  if (variant === "kit") {
+    return (
+      <Notice tone="info" title={title}>
+        {children}
+      </Notice>
+    );
+  }
   return (
     <div className="flex items-start gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-4 text-sm text-muted-foreground">
       <Info className="mt-0.5 size-4 shrink-0" />
@@ -113,6 +169,19 @@ export function StatusBadge({
 }: {
   tone: "success" | "neutral";
 } & React.ComponentProps<typeof Badge>) {
+  const variant = useChannelVariant();
+  if (variant === "kit") {
+    // Words only: the kit chip draws its own dot, so the badge's icon goes.
+    return (
+      <Chip
+        tone={tone === "success" ? "success" : "muted"}
+        dot={tone === "success" ? true : "hollow"}
+        className={className}
+      >
+        {textOf(children)}
+      </Chip>
+    );
+  }
   return (
     <Badge
       variant="secondary"
@@ -146,4 +215,12 @@ export function InlineCode({
       {...props}
     />
   );
+}
+
+/** The words of a badge's children, leaving out its icon. */
+function textOf(children: React.ReactNode): React.ReactNode {
+  const parts = (Array.isArray(children) ? children : [children]).filter(
+    (child) => typeof child === "string" || typeof child === "number",
+  );
+  return parts.length > 0 ? parts.join(" ") : children;
 }

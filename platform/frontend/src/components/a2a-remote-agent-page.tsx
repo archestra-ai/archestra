@@ -10,9 +10,9 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentPageShell } from "@/components/agent-pages/agent-page-shell";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { PermissionRequirementHint } from "@/components/permission-requirement-hint";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import {
   SettingsSection,
   SettingsSectionGroup,
@@ -267,7 +267,6 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
           permissions={{
             section: (
               <ResourcePermissions
-                layout="settings"
                 resource="externalAgent"
                 scope={agent.id}
                 onDirtyChange={setPermissionsDirty}
@@ -283,7 +282,6 @@ export function A2aRemoteAgentDetailPage({ id }: { id: string }) {
         {!canUpdate && (
           <div className="border-t pt-8">
             <ResourcePermissions
-              layout="settings"
               resource="externalAgent"
               scope={agent.id}
               onDirtyChange={setPermissionsDirty}

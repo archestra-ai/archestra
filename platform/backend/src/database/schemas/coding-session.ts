@@ -53,7 +53,7 @@ const codingSessionsTable = pgTable(
      * complete when `coding_session_files` has each of them.
      */
     files: jsonb("files").$type<CodingSessionFileEntry[]>().notNull(),
-    /** Where the dreamer's review of the session got to; none before the first. */
+    /** Where the nocturne's review of the session got to; none before the first. */
     minerState: jsonb("miner_state").$type<CodingSessionMinerState>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })

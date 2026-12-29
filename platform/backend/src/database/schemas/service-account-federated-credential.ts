@@ -13,11 +13,12 @@ import type { FederatedCredentialClaimConditions } from "@/types/service-account
 import organizationsTable from "./organization";
 import serviceAccountsTable from "./service-account";
 import usersTable from "./user";
+import workloadIdentityProvidersTable from "./workload-identity-provider";
 
 /**
  * A trust policy that lets an external workload (a CI job, a Kubernetes pod)
- * exchange an OIDC token from its own issuer for a short-lived token acting as
- * the service account. Every field is matched exactly; see
+ * exchange a token its workload identity provider signed for a short-lived
+ * token acting as the service account. Every field is matched exactly; see
  * `services/workload-identity` for the checks.
  */
 const serviceAccountFederatedCredentialsTable = pgTable(
@@ -31,8 +32,17 @@ const serviceAccountFederatedCredentialsTable = pgTable(
       .notNull()
       .references(() => serviceAccountsTable.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    /** Exact `iss` value; also the base of the OIDC discovery document. */
-    issuer: text("issuer").notNull(),
+    /**
+     * @deprecated The issuer is the provider's (`providerId`). Kept for rows
+     * written before providers existed; never read or written.
+     */
+    issuer: text("issuer"),
+    /** Whose tokens it trusts: the issuer and its signing keys. */
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => workloadIdentityProvidersTable.id, {
+        onDelete: "restrict",
+      }),
     /** One value the token's `aud` must contain. */
     audience: text("audience").notNull(),
     /** Exact `sub` value. */
@@ -54,9 +64,8 @@ const serviceAccountFederatedCredentialsTable = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date()),
   },
   (table) => [
-    index("service_account_federated_credentials_sa_issuer_idx").on(
-      table.serviceAccountId,
-      table.issuer,
+    index("service_account_federated_credentials_provider_idx").on(
+      table.providerId,
     ),
     uniqueIndex("service_account_federated_credentials_sa_name_unique_idx").on(
       table.serviceAccountId,

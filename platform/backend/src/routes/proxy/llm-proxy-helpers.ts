@@ -1,6 +1,7 @@
 import {
   priceBillingUsage,
   resolvePricingQuote,
+  servedBillingModel,
 } from "@/services/billable-usage";
 import { ThroughputError } from "@/services/llm-throughput";
 import type { AutoRoutingRequestContext } from "@/types/auto-routing";
@@ -101,6 +102,29 @@ export function shouldForwardAnthropicBeta(
   baseUrlOverridden: boolean,
 ): boolean {
   return isNativeAnthropicModelShape(model, baseUrlOverridden);
+}
+
+/**
+ * Client headers that ask the upstream to route a conversation's requests to
+ * the same replica. Providers such as Fireworks read them to keep a session
+ * on one prompt cache. They carry an opaque session ID, no credential, so
+ * every route forwards them to every upstream, whatever its wire format.
+ */
+const SESSION_AFFINITY_HEADERS = [
+  "x-claude-code-session-id",
+  "x-session-affinity",
+] as const;
+
+/** The inbound session-affinity headers to forward upstream. */
+export function pickSessionAffinityHeaders(
+  headers: Record<string, unknown>,
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const name of SESSION_AFFINITY_HEADERS) {
+    const value = headers[name];
+    if (typeof value === "string" && value.length > 0) picked[name] = value;
+  }
+  return picked;
 }
 
 /**
@@ -407,6 +431,8 @@ export interface InteractionBaseline {
  */
 export async function calculateInteractionCosts(params: {
   actualModel: string;
+  /** The model the provider's reply names, which a router model resolves to. */
+  responseModel?: string;
   usage: UsageView;
   providerName: SupportedProvider;
   providerApiKeyId?: string;
@@ -429,14 +455,25 @@ export async function calculateInteractionCosts(params: {
       cacheReadSavings: undefined,
     };
   }
-  const billingUsage = await priceBillingUsage({
-    model: params.actualModel,
+  const pricing = {
     usage: params.usage,
     provider: params.providerName,
-    mode: "enforce",
     providerApiKeyId: params.providerApiKeyId,
     billingEndpoint: params.billingEndpoint,
     requestedModel: params.requestedModel,
+  };
+  const model = await servedBillingModel({
+    ...pricing,
+    model: params.actualModel,
+    responseModel: params.responseModel,
+  });
+  const billingUsage = await priceBillingUsage({
+    ...pricing,
+    model,
+    mode: "enforce",
+    ...(model === params.actualModel
+      ? {}
+      : { routedFrom: params.actualModel, requestedModel: undefined }),
   });
   const actualCost = Number(billingUsage.cost);
   const componentsCache = billingUsage.components.map(componentCacheCosts);
@@ -905,12 +942,17 @@ export function upstreamErrorMessage(
   return extractErrorMessage(error);
 }
 
+/** Failover reason for a request whose input belongs to another member. */
+export const CONVERSATION_MISMATCH = "conversation_mismatch";
+const CONNECTION_BOUND_ITEM = /\bdoes not belong to this connection\b/i;
+
 /**
  * Why a model pool should move this request to its next member, or undefined
  * when the failure would recur on any member (a bad request, a content
  * filter) or nobody waits for the answer. Rate limits, overload, server
  * errors, timeouts and unreachable upstreams are member-local, and so are a
  * member's rejected credential (401/403) and a model it does not serve (404).
+ * Input another member produced also fails over, without blaming this one.
  */
 export function poolFailoverReason(
   error: unknown,
@@ -943,6 +985,15 @@ export function poolFailoverReason(
       ANTHROPIC_EXHAUSTED_BALANCE.test(detail.message.trim()));
   if (creditExhausted)
     return { reason: `credit_exhausted (${status})`, status };
+  // Copilot ties Responses input items (encrypted reasoning) to the connection
+  // that produced them, and rejects them on any other with a 401. The member's
+  // credential is fine: the conversation belongs to another member.
+  if (
+    (status === 401 || status === 403) &&
+    typeof detail?.message === "string" &&
+    CONNECTION_BOUND_ITEM.test(detail.message)
+  )
+    return { reason: `${CONVERSATION_MISMATCH} (${status})`, status };
   const failsOver =
     status === 401 ||
     status === 403 ||

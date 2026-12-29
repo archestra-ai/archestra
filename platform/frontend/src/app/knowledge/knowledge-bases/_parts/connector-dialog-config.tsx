@@ -789,7 +789,7 @@ export function getConnectorCredentialConfig(params: {
   instanceUrl?: string;
 }): ConnectorCredentialConfig {
   // In individual mode the credential arrives from Google, so there is nothing
-  // to type — the field is dropped the same way web_crawler drops it.
+  // to type — the field is dropped.
   const gdriveUsesOAuth =
     params.type === "gdrive" && params.authMode === "oauth";
   const jiraConfluenceApiTokenLabel = params.emailRequired
@@ -832,7 +832,7 @@ export function getConnectorCredentialConfig(params: {
     salesforce: salesforceUsesLegacy
       ? "Password + Security Token"
       : "Consumer Secret",
-    web_crawler: undefined,
+    web_crawler: "Password (optional)",
     perforce: "Login Ticket",
     mfiles: mfilesUsesOAuth ? "Client Secret" : "Password",
     zendesk: "Client Secret",
@@ -860,7 +860,7 @@ export function getConnectorCredentialConfig(params: {
       salesforce: salesforceUsesLegacy
         ? "Your Salesforce password followed by your security token"
         : "Your Salesforce OAuth consumer secret",
-      web_crawler: undefined,
+      web_crawler: "Basic authentication password",
       perforce: "Ticket from p4 login -a -p",
       mfiles: mfilesUsesOAuth
         ? "Your Application Account client secret"
@@ -889,7 +889,7 @@ export function getConnectorCredentialConfig(params: {
     linear: "Leave empty to keep existing token",
     asana: "Leave empty to keep existing token",
     onedrive: "Leave empty to keep existing token",
-    web_crawler: undefined,
+    web_crawler: "Leave empty to keep the existing password",
     perforce: "Leave empty to keep existing credentials",
     mfiles: mfilesUsesOAuth
       ? "Leave empty to keep existing client secret"
@@ -1565,29 +1565,72 @@ const INLINE_CONFIG_FIELDS: Record<
     </>
   ),
   outline: () => null,
-  web_crawler: ({ form }) => (
-    <FormField
-      control={form.control}
-      name="config.allowPrivateNetwork"
-      render={({ field }) => (
-        <FormItem className="flex items-center justify-between rounded-lg border p-3">
-          <div className="space-y-0.5">
-            <FormLabel>Allow internal network addresses</FormLabel>
+  web_crawler: ({ form, mode }) => (
+    <>
+      <FormField
+        control={form.control}
+        name="config.allowPrivateNetwork"
+        render={({ field }) => (
+          <FormItem className="flex items-center justify-between rounded-lg border p-3">
+            <div className="space-y-0.5">
+              <FormLabel>Allow internal network addresses</FormLabel>
+              <FormDescription>
+                By default the crawler refuses hosts that resolve to private or
+                internal addresses. Enable to crawl an internal site reachable
+                from the workers.
+              </FormDescription>
+            </div>
+            <FormControl>
+              <Switch
+                checked={(field.value as boolean) ?? false}
+                onCheckedChange={field.onChange}
+              />
+            </FormControl>
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name="email"
+        rules={{
+          validate: (value, values) => {
+            const username = typeof value === "string" ? value : "";
+            if (username.includes(":")) {
+              return "The username cannot contain ':'";
+            }
+            // In edit mode an empty username keeps the stored one.
+            if (mode === "create" && !username && values.apiToken) {
+              return "Enter the username for this password";
+            }
+            return true;
+          },
+        }}
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>Username (optional)</FormLabel>
             <FormDescription>
-              By default the crawler refuses hosts that resolve to private or
-              internal addresses. Enable to crawl an internal site reachable
-              from the workers.
+              {mode === "create"
+                ? "For sites behind HTTP Basic authentication. Sent only to the start URL's origin."
+                : "Leave empty to keep existing credentials unchanged. Sent only to the start URL's origin."}
             </FormDescription>
-          </div>
-          <FormControl>
-            <Switch
-              checked={(field.value as boolean) ?? false}
-              onCheckedChange={field.onChange}
-            />
-          </FormControl>
-        </FormItem>
-      )}
-    />
+            <FormControl>
+              <Input
+                placeholder={
+                  mode === "create"
+                    ? "Basic authentication username"
+                    : "Leave empty to keep existing credentials"
+                }
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                {...field}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
   ),
   salesforce: ({ form, mode }) =>
     form.watch("config.authMethod") === "soap_legacy" ? (

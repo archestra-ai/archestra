@@ -9,10 +9,26 @@
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 
 /**
- * Interval for background job to check and renew email subscriptions
- * Microsoft Graph subscriptions expire after 3 days, so we check every 6 hours
+ * How long a subscription lasts before it must be renewed. Microsoft Graph
+ * allows just under a day when it signs the notifications.
  */
-export const EMAIL_SUBSCRIPTION_RENEWAL_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
+export const EMAIL_SUBSCRIPTION_LIFETIME_MS = 23 * 60 * 60 * 1000; // 23 hours
+
+/**
+ * Interval for background job to check and renew email subscriptions
+ */
+export const EMAIL_SUBSCRIPTION_RENEWAL_INTERVAL = 60 * 60 * 1000; // 1 hour
+
+/**
+ * Renew once this little time is left, which leaves many tries before expiry
+ */
+export const EMAIL_SUBSCRIPTION_RENEW_WITHIN_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+/**
+ * A subscription that lapsed this recently (say, Archestra was down) is set up
+ * again. An older one is a setup nobody uses any more.
+ */
+export const EMAIL_SUBSCRIPTION_REVIVE_WITHIN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 /**
  * Maximum email body size in bytes (100KB)

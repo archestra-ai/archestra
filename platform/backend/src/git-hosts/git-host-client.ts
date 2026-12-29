@@ -133,6 +133,15 @@ export class GitHostClient {
     return tree;
   }
 
+  /** Every file and folder below a GitLab folder at a commit; none when it does not exist. */
+  async listGitlabFolder(params: {
+    repo: string;
+    commitSha: string;
+    folder: string;
+  }): Promise<GitTreeEntry[]> {
+    return this.listGitlabTree(params.repo, params.commitSha, params.folder);
+  }
+
   /** A file's bytes at a ref, or null when it does not exist or exceeds `maxBytes`. */
   async readFile(params: {
     repo: string;
@@ -508,10 +517,11 @@ export class GitHostClient {
   private async listGitlabTree(
     repo: string,
     commitSha: string,
+    folder?: string,
   ): Promise<GitTreeEntry[]> {
     const entries: GitTreeEntry[] = [];
     let url: string | null =
-      `${this.repoApi(repo)}/repository/tree?ref=${commitSha}&recursive=true&per_page=100&pagination=keyset`;
+      `${this.repoApi(repo)}/repository/tree?ref=${commitSha}&recursive=true&per_page=100&pagination=keyset${folder ? `&path=${encodeURIComponent(folder)}` : ""}`;
     for (let page = 0; url; page++) {
       if (page >= MAX_GITLAB_TREE_PAGES)
         throw new GitHostError(
@@ -519,6 +529,7 @@ export class GitHostClient {
           `${repo} is too large to read in one pass; point at a folder inside it`,
         );
       const response = await this.request(url);
+      if (folder && response.status === 404) return [];
       if (!response.ok) throw await toError(response, repo);
       const items = (await response.json()) as {
         path: string;

@@ -12,6 +12,7 @@ import {
   requiresOpenAiResponsesApi,
   type SubagentModelTier,
   type SupportedProvider,
+  TOOL_RUN_COMMAND_SHORT_NAME,
 } from "@archestra/shared";
 import type {
   ModelMessage,
@@ -33,7 +34,10 @@ import { resolveRunLlmSelection } from "@/agents/a2a/llm-selection";
 import { authorizeA2AModel } from "@/agents/a2a/oauth-model";
 import { resolveAgentMaxOutputTokens } from "@/agents/agent-output-budget";
 import { MAX_AGENT_STEPS, runAgentStream } from "@/agents/agent-run-stream";
-import { buildAgentSystemPrompt } from "@/agents/agent-system-prompt";
+import {
+  buildAgentSystemPrompt,
+  type FileDelivery,
+} from "@/agents/agent-system-prompt";
 import { DelegationLoopError } from "@/agents/errors";
 import {
   type GeneratedImageSink,
@@ -48,6 +52,7 @@ import {
 } from "@/agents/openai-reasoning-summary";
 import { createStepContextGuard } from "@/agents/step-context-guard";
 import { subagentRunTracker } from "@/agents/subagent-run-tracker";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { canUseAgent } from "@/auth/permission-gated";
 import { agentAutoRouterId } from "@/auto-routing/organization-default";
 import { closeChatMcpClient, getChatMcpTools } from "@/clients/chat-mcp-client";
@@ -389,13 +394,14 @@ export async function executeA2AMessage(
     await assertCallerMayStartTurn({ agentId, userId });
   }
 
-  // An agent set to a pool runs on it; a fork runs on its parent's model.
-  const modelPoolId = params.selfFork ? null : agent.modelPoolId;
+  // An agent set to a pool, or following an organization default that is
+  // one, runs on it; a fork runs on its parent's model.
   const {
     modelId: resolvedModelId,
     selectedModel,
     selectedProvider: provider,
     chatApiKeyId: resolvedApiKeyId,
+    modelPoolId: resolvedModelPoolId,
   } = await resolveRunLlmSelection({
     agent,
     organizationId,
@@ -407,6 +413,7 @@ export async function executeA2AMessage(
   // organization default's). Without it, key lookup prefers the caller's
   // personal key and the run sends a key the selection never chose.
   const llmApiKeyId = resolvedApiKeyId ?? agent.llmApiKeyId;
+  const modelPoolId = resolvedModelPoolId ?? null;
   // A fork that asked for fast or smart runs on it, never auto routed; one on
   // normal follows its parent's routing.
   const autoRouterId =
@@ -472,6 +479,7 @@ export async function executeA2AMessage(
       agentId: agent.id,
       isFork: params.selfFork === true,
       canAskChoiceQuestions: params.questionElicitation !== undefined,
+      fileDelivery: fileDeliveryForSource(source),
     });
 
     logger.info(
@@ -608,7 +616,7 @@ export async function executeA2AMessage(
     });
 
     // Send the per-model generation parameters (num_ctx,
-    // num_predict, top_k, think, …) on native Ollama turns, mirroring the
+    // num_predict, top_k, …) on native Ollama turns, mirroring the
     // interactive chat route. Ollama reads the output cap from
     // `options.num_predict`; the top-level `maxOutputTokens` above is discarded
     // by the native endpoint, so the budget has to be folded in here too.
@@ -785,9 +793,6 @@ export async function executeA2AMessage(
         ? {
             maxOutputTokens,
             providerOptions: ollamaTurn.providerOptions,
-            // Carries the explicit-thinking marker to the fetch wrapper, which
-            // strips it before the request leaves this process.
-            ...(ollamaTurn.headers ? { headers: ollamaTurn.headers } : {}),
           }
         : provider === "openai" && !requiresOpenAiResponsesApi(selectedModel)
           ? {
@@ -1076,13 +1081,8 @@ export async function executeA2AMessage(
           });
         }
       }
-    } catch (rawStreamError) {
-      const streamError = asCancellation(rawStreamError, abortSignal);
-      const rawCapturedStreamError = getCapturedStreamError();
-      const capturedStreamError =
-        rawCapturedStreamError === undefined
-          ? undefined
-          : asCancellation(rawCapturedStreamError, abortSignal);
+    } catch (streamError) {
+      const capturedStreamError = getCapturedStreamError();
       if (
         NoOutputGeneratedError.isInstance(streamError) &&
         capturedStreamError !== undefined
@@ -1462,9 +1462,12 @@ export async function buildUserContent(
     ...new Map(stagedPointers.map((p) => [p.path, p])).values(),
   ];
   if (uniquePointers.length > 0) {
+    const runCommand = archestraMcpBranding.getToolName(
+      TOOL_RUN_COMMAND_SHORT_NAME,
+    );
     note += `\n\n[Note: ${uniquePointers.length} attachment(s) were placed in your sandbox: ${uniquePointers
       .map((p) => `"${p.name}" at ${p.path}`)
-      .join(", ")}. Use the run_command tool to read or process them.]`;
+      .join(", ")}. Use the ${runCommand} tool to read or process them.]`;
   }
 
   const rejectedSummary = rejected.map((r) => ({
@@ -1625,15 +1628,15 @@ async function cleanupBrowserTab(params: {
 }
 
 /**
- * `controller.abort(reason)` makes an in-flight stream reject with the reason
- * itself (ChatOps passes the bare string "superseded"), not an AbortError.
- * When the run's own signal fired and threw its reason, hand the mapper an
- * AbortError, so it maps a cancellation instead of reporting the reason as an
- * unknown provider error.
+ * Where a file the run saves reaches the user. A ChatOps run's files are
+ * posted under its reply only where the provider can post them
+ * (`postRunFiles`: Slack); other chat platforms cannot show them. Every other
+ * runner keeps the default, the Files panel.
  */
-function asCancellation(error: unknown, signal?: AbortSignal): unknown {
-  if (signal?.aborted && error === signal.reason && !(error instanceof Error)) {
-    return new DOMException(String(error), "AbortError");
-  }
-  return error;
+function fileDeliveryForSource(
+  source: InteractionSource | undefined,
+): FileDelivery {
+  if (source === "chatops:slack") return "chat-thread";
+  if (source?.startsWith("chatops:")) return "unavailable";
+  return "files-panel";
 }

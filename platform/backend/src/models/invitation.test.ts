@@ -1,11 +1,16 @@
 import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
+import { vi } from "vitest";
 import db, { schema } from "@/database";
+import logger from "@/logging";
 import { describe, expect, test } from "@/test";
+import { spyOnLogger } from "@/test/logging";
 import type { BetterAuthSession, BetterAuthSessionUser } from "@/types";
 import InvitationModel from "./invitation";
 import MemberModel from "./member";
 import OrganizationModel from "./organization";
+
+spyOnLogger();
 
 describe("InvitationModel", () => {
   describe("getById", () => {
@@ -404,6 +409,11 @@ describe("InvitationModel", () => {
         );
       expect(rows).toHaveLength(1);
       expect(rows[0].role).toBe(ADMIN_ROLE_NAME);
+
+      // The log names the role the member has, not the one on the invitation.
+      expect(vi.mocked(logger.info)).toHaveBeenCalledWith(
+        `✅ Invitation accepted: user existing@example.com added to organization ${org.id} as ${ADMIN_ROLE_NAME}`,
+      );
     });
   });
 

@@ -22,7 +22,7 @@ import logger from "@/logging";
 import { OpenAppaSessionModel } from "@/models";
 import { parseClaudeMetadataSessionId } from "@/routes/proxy/utils/headers/session-id";
 import { clientSessionId } from "./actor";
-import { policyCallId } from "./call-id";
+import { policyCallId, recordedCallId } from "./call-id";
 import {
   type AppaChildTrajectoryReceipt,
   appendChildTrajectoryReceipt,
@@ -388,6 +388,14 @@ export function restoreIssuedNativeQuestionsOnWire(params: {
   return restored;
 }
 
+/** The remedy calls a history carried receipts for. */
+export type RestoredRemedyCalls = {
+  /** Presentation name of the newest one. */
+  toolName: string;
+  /** The receipt binds each to its call id; a name alone binds nothing. */
+  callIds: ReadonlySet<string>;
+};
+
 /**
  * Removes the gateway-only execution receipt from a direct control call in
  * provider history. It deliberately does not restore custom calls: only the
@@ -399,8 +407,9 @@ export function restoreAppaRemedyExecutions(params: {
   isControlTool: (name: string, namespace?: string) => boolean;
   /** Restores typed historical records only; never declares a tool available. */
   allowHistoricalControl?: boolean;
-}): string | undefined {
-  let historicalControlToolName: string | undefined;
+}): RestoredRemedyCalls | undefined {
+  let toolName: string | undefined;
+  const callIds = new Set<string>();
   const calls = toolCallSites({
     family: params.family,
     body: params.body,
@@ -417,14 +426,15 @@ export function restoreAppaRemedyExecutions(params: {
       arguments: call.arguments,
     });
     if (!execution) continue;
-    historicalControlToolName = execution.tool_name;
+    toolName = execution.tool_name;
+    callIds.add(recordedCallId(call.id));
     call.restoreFunctionArguments({
       kind: "function",
       arguments: execution.parsedOriginalArguments,
       rawArguments: execution.original_arguments,
     });
   }
-  return historicalControlToolName;
+  return toolName === undefined ? undefined : { toolName, callIds };
 }
 
 /**

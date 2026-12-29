@@ -22,7 +22,8 @@ export function textPdf(text: string): Buffer {
   if (body.length <= 4200) body += `%${"p".repeat(4200 - body.length)}\n`;
   const xrefStart = body.length;
   let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) xref += `${offset.toString().padStart(10, "0")} 00000 n \n`;
+  for (const offset of offsets)
+    xref += `${offset.toString().padStart(10, "0")} 00000 n \n`;
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
   return Buffer.from(body + xref + trailer, "latin1");
 }

@@ -1,0 +1,61 @@
+name: Queue Flaky Test Fixes
+
+# Puts the CI Fixer agent's pull request for a flaky test in the merge queue
+# (auto-merge, which queues it once its checks pass) when it changes only
+# tests and skips, focuses or retries none; any other change waits for a
+# review. .github/scripts/queue-flaky-test-fix.py says what it checks.
+#
+# pull_request_target, because turning on auto-merge needs a token that a
+# pull_request run does not get. Only this default-branch workflow and script
+# run: the pull request is read through the API and nothing from it is
+# checked out or run.
+on: # zizmor: ignore[dangerous-triggers] see above: runs trusted default-branch code only and reads the pull request through the API.
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+
+permissions: {}
+
+# The newest push decides: an older run would act on a head that has moved on.
+concurrency:
+  group: queue-flaky-test-fixes-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  queue:
+    name: Queue a test-only flaky-test fix
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      startsWith(github.event.pull_request.head.ref, 'automation/ci-fixer/flaky-test-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out this workflow's own script from the default branch.
+      pull-requests: read # Read the pull request and the files it changes.
+      id-token: write # Mint the App token through workload federation.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # Auto-merge turned on with the workflow's own token would queue the
+      # pull request without starting merge-group CI, so it is turned on as
+      # the Archestra Merge Queue Requeuer App, as requeue-after-runner-loss.yml
+      # does. Its permissions are only contents, pull requests and merge queues
+      # (write); the action cannot name merge queues, so it names none.
+      - name: Generate a queue token
+        id: token
+        uses: actions/create-github-app-token@v3.5.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
+        with:
+          # No stored key: the App's workload federation policy trusts only
+          # this workflow file on main, so the job trades its OIDC token.
+          client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
+
+      - name: Queue the fix or ask for a review
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/queue-flaky-test-fix.py

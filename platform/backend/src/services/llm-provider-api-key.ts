@@ -60,6 +60,8 @@ import {
   ApiError,
   type AzureIdentity,
   AzureIdentitySchema,
+  type VertexAiSettings,
+  VertexAiSettingsSchema,
   LabelWithDetailsSchema,
   type LlmProviderApiKey,
   type LlmProviderApiKeyWithScopeInfo,
@@ -114,6 +116,61 @@ export function assertAzureIdentityAllowed(params: {
   }
 }
 
+export const VERTEX_AI_SETTINGS_FIELD_DESCRIPTION =
+  "Gemini on Vertex AI only, for a connection without an API key: the " +
+  "Google Cloud project and Vertex AI location it uses, and the workload " +
+  "identity pool provider (and service account to impersonate) it signs in " +
+  "through with Workload Identity Federation. A value left out comes from " +
+  "the deployment's own Vertex AI settings.";
+
+/**
+ * Refuses Vertex AI settings on a connection that cannot use them: only a
+ * keyless Gemini connection on a deployment that runs Gemini on Vertex AI.
+ */
+export function assertVertexAiSettingsAllowed(params: {
+  provider: SupportedProvider;
+  vertexAiSettings: VertexAiSettings | null | undefined;
+  hasApiKey: boolean;
+}): void {
+  if (!hasVertexAiSettings(params.vertexAiSettings)) return;
+  if (params.provider !== "gemini") {
+    throw new ApiError(
+      400,
+      "Vertex AI settings can only be set on a Gemini connection",
+    );
+  }
+  if (!isVertexAiEnabled()) {
+    throw new ApiError(
+      400,
+      "Gemini does not run on Vertex AI on this deployment, so a connection cannot set Vertex AI settings",
+    );
+  }
+  if (params.hasApiKey) {
+    throw new ApiError(
+      400,
+      "Vertex AI settings cannot be combined with an API key. Remove the API key to sign in with Google Cloud credentials.",
+    );
+  }
+}
+
+/** Null when the settings name nothing, so an emptied form clears the column. */
+export function normalizeVertexAiSettings(
+  settings: VertexAiSettings | null | undefined,
+): VertexAiSettings | null {
+  return settings && hasVertexAiSettings(settings) ? settings : null;
+}
+
+function hasVertexAiSettings(
+  settings: VertexAiSettings | null | undefined,
+): settings is VertexAiSettings {
+  return Boolean(
+    settings?.project ||
+    settings?.location ||
+    settings?.workloadIdentityProvider ||
+    settings?.serviceAccount,
+  );
+}
+
 /** Null when the identity names nothing, so an emptied form clears the column. */
 export function normalizeAzureIdentity(
   identity: AzureIdentity | null | undefined,
@@ -139,6 +196,9 @@ export const UpdateLlmProviderApiKeyBodySchema = z
     azureIdentity: AzureIdentitySchema.nullable()
       .optional()
       .describe(AZURE_IDENTITY_FIELD_DESCRIPTION),
+    vertexAiSettings: VertexAiSettingsSchema.nullable()
+      .optional()
+      .describe(VERTEX_AI_SETTINGS_FIELD_DESCRIPTION),
     isPrimary: z.boolean().optional(),
 
     /** Bedrock-only: AWS access key ID for SigV4 auth */
@@ -368,6 +428,29 @@ export async function testKeylessAzureEntraOrThrow(
   }
 }
 
+/**
+ * Signs in to Vertex AI as a keyless Gemini connection would and lists the
+ * models its project serves, so a wrong project, location or identity is
+ * refused before the connection is saved.
+ */
+export async function testKeylessVertexAiOrThrow(
+  vertexAiSettings?: VertexAiSettings | null,
+): Promise<void> {
+  try {
+    await testProviderApiKey({
+      provider: "gemini",
+      apiKey: "",
+      vertexAiSettings,
+    });
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    throw new ApiError(
+      400,
+      `Vertex AI validation failed: ${archestraMcpBranding.appName} could not list Gemini models on Vertex AI. Confirm the project and location, and that the Google Cloud identity may use Vertex AI in that project. Provider error: ${errorMessage}`,
+    );
+  }
+}
+
 export function resolveRuntimeTestBaseUrl(params: {
   body: {
     baseUrl?: string | null;
@@ -469,6 +552,7 @@ function assertSystemKeyCredentialsUnchanged(params: {
     inferenceBaseUrl?: string | null;
     extraHeaders?: Record<string, string> | null;
     azureIdentity?: AzureIdentity | null;
+    vertexAiSettings?: VertexAiSettings | null;
     awsAccessKeyId?: string;
     awsSecretAccessKey?: string;
     awsSessionToken?: string;
@@ -482,6 +566,7 @@ function assertSystemKeyCredentialsUnchanged(params: {
     body.inferenceBaseUrl !== undefined ||
     body.extraHeaders !== undefined ||
     body.azureIdentity !== undefined ||
+    body.vertexAiSettings !== undefined ||
     body.awsAccessKeyId !== undefined ||
     body.awsSecretAccessKey !== undefined ||
     body.awsSessionToken !== undefined;
@@ -818,13 +903,18 @@ export function getChatApiKeySecretName({
 
 /**
  * Validates that the provider is allowed based on current configuration.
- * Throws ApiError if Gemini provider is requested while Vertex AI is enabled.
+ * Throws ApiError for a Gemini API key while Vertex AI is enabled: Gemini then
+ * signs in with Google Cloud credentials, so a key would never be used. A
+ * keyless Gemini connection is allowed.
  */
-export function validateProviderAllowed(provider: SupportedProvider): void {
-  if (provider === "gemini" && isVertexAiEnabled()) {
+export function validateProviderAllowed(
+  provider: SupportedProvider,
+  hasApiKey: boolean,
+): void {
+  if (provider === "gemini" && hasApiKey && isVertexAiEnabled()) {
     throw new ApiError(
       400,
-      "Cannot create Gemini API key: Vertex AI is configured. Gemini uses Application Default Credentials instead of API keys.",
+      "Cannot create Gemini API key: Vertex AI is configured. Gemini uses Google Cloud credentials instead of API keys: leave the API key empty.",
     );
   }
 }
@@ -859,6 +949,7 @@ async function filterProviderKeySettings(
           baseUrl: null,
           inferenceBaseUrl: null,
           azureIdentity: null,
+          vertexAiSettings: null,
         },
   );
 }
@@ -1095,6 +1186,18 @@ export async function updateLlmProviderApiKey(params: {
         : apiKeyFromDB.azureIdentity,
     hasApiKey: Boolean(body.apiKey || apiKeyFromDB.secretId),
   });
+  if (body.apiKey) {
+    validateProviderAllowed(apiKeyFromDB.provider, true);
+  }
+  const effectiveVertexAiSettings =
+    body.vertexAiSettings !== undefined
+      ? body.vertexAiSettings
+      : apiKeyFromDB.vertexAiSettings;
+  assertVertexAiSettingsAllowed({
+    provider: apiKeyFromDB.provider,
+    vertexAiSettings: effectiveVertexAiSettings,
+    hasApiKey: Boolean(body.apiKey || apiKeyFromDB.secretId),
+  });
 
   // A key for a provider or plan the admins switched off is frozen for
   // metadata edits: it can be deleted, but not renamed or rescoped. When
@@ -1250,7 +1353,8 @@ export async function updateLlmProviderApiKey(params: {
     body.baseUrl !== undefined ||
     body.inferenceBaseUrl !== undefined ||
     body.extraHeaders !== undefined ||
-    body.azureIdentity !== undefined
+    body.azureIdentity !== undefined ||
+    body.vertexAiSettings !== undefined
   ) {
     // If runtime connection settings are being updated without a new API key,
     // re-test using the existing API key.
@@ -1293,6 +1397,8 @@ export async function updateLlmProviderApiKey(params: {
           ? body.azureIdentity
           : apiKeyFromDB.azureIdentity,
       );
+    } else if (apiKeyFromDB.provider === "gemini" && isVertexAiEnabled()) {
+      await testKeylessVertexAiOrThrow(effectiveVertexAiSettings);
     } else if (
       apiKeyFromDB.provider === "anthropic" &&
       isAnthropicKeylessAuthEnabled()
@@ -1335,6 +1441,7 @@ export async function updateLlmProviderApiKey(params: {
     inferenceBaseUrl: string | null;
     extraHeaders: Record<string, string> | null;
     azureIdentity: AzureIdentity | null;
+    vertexAiSettings: VertexAiSettings | null;
     secretId: string | null;
     isPrimary: boolean;
   }> = {};
@@ -1357,6 +1464,12 @@ export async function updateLlmProviderApiKey(params: {
 
   if (body.azureIdentity !== undefined) {
     updateData.azureIdentity = normalizeAzureIdentity(body.azureIdentity);
+  }
+
+  if (body.vertexAiSettings !== undefined) {
+    updateData.vertexAiSettings = normalizeVertexAiSettings(
+      body.vertexAiSettings,
+    );
   }
 
   if (body.isPrimary !== undefined) {

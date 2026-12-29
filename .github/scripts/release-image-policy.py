@@ -48,8 +48,8 @@ def candidate_matrix(root):
         {"image": "platform", "context": "./platform", "dockerfile": "./platform/Dockerfile", "target": ""},
         {"image": "platform-slim", "context": "./platform", "dockerfile": "./platform/Dockerfile", "target": "unified-slim"},
     ]
-    for image, directory in (("mcp-server-base", "mcp_server"), ("p4-shim", "p4_shim"),
-                             ("sandbox-base", "sandbox_base")):
+    for image, directory in (("runtime-egress", "runtime_egress"), ("mcp-server-base", "mcp_server"),
+                             ("p4-shim", "p4_shim"), ("sandbox-base", "sandbox_base")):
         context = f"./platform/docker_images/{directory}"
         images.append({"image": image, "context": context, "dockerfile": f"{context}/Dockerfile", "target": ""})
     catalog = json.loads((platform / "shared/agent-catalog-images.json").read_text())
@@ -78,6 +78,10 @@ def is_release_pr(pr, repository):
         return False
     if base["ref"] != "main" and not re.fullmatch(r"release/[0-9]+\.[0-9]+", base["ref"]):
         raise ValueError("Release PR must target main or release/X.Y")
+    # The desktop app's release PR (release-please-desktop.yml) changes no
+    # image: the platform images carry the release its lock pins.
+    if head["ref"] == "release-please--branches--main--components--archestra-desktop" and base["ref"] == "main":
+        return False
     if head["ref"] != f"release-please--branches--{base['ref']}--components--platform":
         raise ValueError("Unexpected Release Please branch")
     if head["repo"]["full_name"] != repository or base["repo"]["full_name"] != repository:

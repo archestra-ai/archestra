@@ -288,6 +288,24 @@ test("parallel consumers refresh a shared user connection only once", async () =
   expect(exchanges).toHaveLength(2);
 });
 
+test("connects an Enterprise Managed Users account, whose login has an underscore", async () => {
+  server.use(
+    http.get("https://api.github.com/user", () =>
+      HttpResponse.json({ id: 12345, login: "mona-cat_octo" }),
+    ),
+  );
+  const response = await complete(await start());
+  expect(response.statusCode, response.body).toBe(200);
+  expect(response.json()).toMatchObject({ login: "mona-cat_octo" });
+  const credential = await resolveCredential({
+    organizationId,
+    userId: user.id,
+    credentialId: "github-user",
+    scope: "personal",
+  });
+  expect(credential?.value).toBe("access-1");
+});
+
 test("does not save tokens when GitHub cannot verify the user", async () => {
   server.use(
     http.get("https://api.github.com/user", () =>

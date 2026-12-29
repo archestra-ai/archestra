@@ -47,6 +47,7 @@ import {
   providerToolCalls,
   providerWire,
   restoreAppaNotices,
+  type RestoredRemedyCalls,
   restoreAppaRemedyExecutions,
   restoreTrajectoryStamps,
   restoreTrajectoryStampsInText,
@@ -78,8 +79,8 @@ export type AppaRequestTools = {
 export type AppaPreparedRequest = {
   /** Absent when the client has no usable gateway remedy tools. */
   tools: AppaRequestTools | undefined;
-  /** Presentation name of historical control tool from previous turns. */
-  historicalControlToolName?: string;
+  /** Remedy calls from previous turns, restored from their receipts. */
+  historicalControl?: RestoredRemedyCalls;
   /** Session identity resolved from client request. */
   session: AppaSessionIdentity;
   /** Tools declared as free-form custom tools. */
@@ -243,7 +244,7 @@ export function prepareAppaRequest(params: {
       : params.clientWire
         ? appaTurnBoundaries(params.clientWire)
         : {};
-  let historicalControlToolName: string | undefined;
+  let historicalControl: RestoredRemedyCalls | undefined;
   let restoredNoticeCallIds: ReadonlySet<string> | undefined;
   let delegation: AppaPreparedRequest["delegation"];
   let childTrajectoryReceipts: AppaChildTrajectoryReceipt[] | undefined;
@@ -260,7 +261,7 @@ export function prepareAppaRequest(params: {
       ours: platformToolMatchers(params.identity),
       declaredCount: declared.length,
     });
-    historicalControlToolName = restored.historicalControlToolName;
+    historicalControl = restored.historicalControl;
     if (restored.noticeCallIds.size > 0)
       restoredNoticeCallIds = restored.noticeCallIds;
   }
@@ -295,7 +296,7 @@ export function prepareAppaRequest(params: {
   ): AppaPreparedRequest => ({
     tools: undefined,
     ...(defersTools ? { defersTools: true as const } : {}),
-    ...(historicalControlToolName ? { historicalControlToolName } : {}),
+    ...(historicalControl ? { historicalControl } : {}),
     session,
     customTools,
     declaredTools,
@@ -705,11 +706,11 @@ function restoreHistory(params: {
   /** Declarations the request made, before any was stripped. */
   declaredCount: number;
 }): {
-  historicalControlToolName?: string;
+  historicalControl?: RestoredRemedyCalls;
   noticeCallIds: ReadonlySet<string>;
   changed: number;
 } {
-  const historicalControlToolName = restoreAppaRemedyExecutions({
+  const historicalControl = restoreAppaRemedyExecutions({
     family: params.family,
     body: params.body,
     // Current declarations bind live controls. Without declarations, only a
@@ -732,13 +733,10 @@ function restoreHistory(params: {
     names: ASK_USER_PROXY_ARGUMENTS,
   });
   return {
-    ...(historicalControlToolName ? { historicalControlToolName } : {}),
+    ...(historicalControl ? { historicalControl } : {}),
     noticeCallIds,
     changed:
-      (historicalControlToolName ? 1 : 0) +
-      noticeCallIds.size +
-      memoryTexts +
-      askUsers,
+      (historicalControl ? 1 : 0) + noticeCallIds.size + memoryTexts + askUsers,
   };
 }
 

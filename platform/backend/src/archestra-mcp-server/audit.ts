@@ -25,6 +25,7 @@ import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
@@ -36,10 +37,13 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
+import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
 import type { AuditEventName } from "@/types/audit-log";
@@ -292,6 +296,35 @@ export async function recordToolAudit(params: {
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /**
+ * A federated credential tool's spec: the owner's kind decides the event,
+ * as each kind's routes record it. A call naming neither owner is refused
+ * before it changes anything, and writes no row.
+ */
+function federatedCredentialSpec(
+  args: Record<string, unknown>,
+  verb: "created" | "updated" | "deleted",
+): ArchestraToolAuditSpec | null {
+  const kind = args.serviceAccountId
+    ? "serviceAccountFederatedCredential"
+    : args.oauthClientId
+      ? "oauthClientFederatedCredential"
+      : null;
+  if (!kind) return null;
+  const model =
+    kind === "serviceAccountFederatedCredential"
+      ? ServiceAccountFederatedCredentialModel
+      : OauthClientFederatedCredentialModel;
+  return {
+    resourceType: kind,
+    action: `${kind}.${verb}`,
+    ...(verb === "created"
+      ? { idFromResult: (s) => str(s?.id) }
+      : { idFromArgs: (a) => str(a.credentialId) }),
+    fetchById: (id, orgId) => model.findByIdForAudit(id, orgId),
+  };
+}
+
+/**
  * Resolve a skill by the name tools address it with. Only an unambiguous
  * match is used — with duplicate names across scopes the row still records
  * the action and actor, just without a snapshot.
@@ -349,13 +382,15 @@ const agentCreateSpec: ArchestraToolAuditSpec = {
   idFromResult: (s) => str(s?.id),
   fetchById: agentFetch,
 };
-/** A settings group's PATCH, as the routes record it under /api/organization. */
-const organizationSettingsSpec: ArchestraToolAuditSpec = {
+/** A settings group's PATCH, as its route records it under /api/organization. */
+const organizationSettingsSpec = (
+  action: AuditEventName,
+): ArchestraToolAuditSpec => ({
   resourceType: "organization",
-  action: "organization.updated",
+  action,
   useOrganizationAsResource: true,
   fetchById: (id, orgId) => OrganizationModel.findByIdForAudit(id, orgId),
-};
+});
 
 const agentEditSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
@@ -408,6 +443,36 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
       runKind: s.run_kind,
     }),
   },
+  create_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  update_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  delete_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  enable_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  disable_webhook_trigger: {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
 
   resolve_openappa_yell: {
     resourceType: "openappaYell",
@@ -430,21 +495,21 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   },
   create_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
   },
   connect_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
   },
   sync_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
@@ -613,15 +678,36 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   },
 
   // Organization settings
-  update_skills_settings: organizationSettingsSpec,
-  update_connection_settings: organizationSettingsSpec,
-  update_knowledge_settings: organizationSettingsSpec,
-  update_mcp_settings: organizationSettingsSpec,
-  update_security_settings: organizationSettingsSpec,
-  update_auth_settings: organizationSettingsSpec,
-  update_agent_settings: organizationSettingsSpec,
-  update_integration_settings: organizationSettingsSpec,
-  update_default_environment: organizationSettingsSpec,
+  update_skills_settings: organizationSettingsSpec(
+    "organization.skills_settings_updated",
+  ),
+  update_connection_settings: organizationSettingsSpec(
+    "organization.connection_settings_updated",
+  ),
+  update_knowledge_settings: organizationSettingsSpec(
+    "organization.knowledge_settings_updated",
+  ),
+  update_mcp_settings: organizationSettingsSpec(
+    "organization.mcp_settings_updated",
+  ),
+  update_security_settings: organizationSettingsSpec(
+    "organization.security_settings_updated",
+  ),
+  update_auth_settings: organizationSettingsSpec(
+    "organization.auth_settings_updated",
+  ),
+  update_agent_settings: organizationSettingsSpec(
+    "organization.agent_settings_updated",
+  ),
+  update_integration_settings: organizationSettingsSpec(
+    "organization.integration_settings_updated",
+  ),
+  update_default_environment: organizationSettingsSpec(
+    "organization.environment_settings_updated",
+  ),
+  update_workload_placement: organizationSettingsSpec(
+    "organization.environment_settings_updated",
+  ),
 
   // OAuth clients
   update_oauth_client: {
@@ -637,6 +723,45 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) =>
       ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+
+  // Workload identity providers, as their routes record.
+  create_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  update_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  delete_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  // Federated credentials: the event of the owner's kind, as each kind's
+  // routes record. The credential is also the audited resource when one of
+  // its agents is removed.
+  create_federated_credential: (args) =>
+    federatedCredentialSpec(args, "created"),
+  update_federated_credential: (args) =>
+    federatedCredentialSpec(args, "updated"),
+  delete_federated_credential: (args) =>
+    federatedCredentialSpec(args, "deleted"),
+  remove_workload_agent: {
+    resourceType: "oauthClientFederatedCredential",
+    action: "oauthClientFederatedCredential.agent_removed",
+    idFromArgs: (a) => str(a.credentialId),
+    fetchById: (id, orgId) =>
+      OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
   },
 
   // Members: one row for the batch, naming only the removed targets, as the

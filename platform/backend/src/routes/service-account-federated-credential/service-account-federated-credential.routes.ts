@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
-import { requireCredentialAuthority } from "@/services/service-account";
-import { requireServiceAccountAccess } from "@/services/service-account-access";
-import { assertPublicIssuer } from "@/services/workload-identity/federated-token";
 import {
-  ApiError,
+  createServiceAccountFederatedCredential,
+  deleteServiceAccountFederatedCredential,
+  listServiceAccountFederatedCredentials,
+  updateServiceAccountFederatedCredential,
+} from "@/services/workload-identity/federated-credentials";
+import {
   constructResponseSchema,
   DeleteServiceAccountResponseSchema,
   ServiceAccountIdParamsSchema,
@@ -37,7 +38,7 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.GetServiceAccountFederatedCredentials,
         description:
-          "List a service account's federated credentials: the OIDC issuers, audiences, subjects and claims whose tokens can be exchanged for a short-lived token of the account",
+          "List a service account's federated credentials: the workload identity provider, audience, subject and claims whose tokens can be exchanged for a short-lived token of the account",
         tags: TAGS,
         params: ServiceAccountIdParamsSchema,
         response: constructResponseSchema(
@@ -45,20 +46,13 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: request.params.id,
-        action: "read",
-      });
-      return reply.send(
-        await ServiceAccountFederatedCredentialModel.listForServiceAccount({
+    async (request, reply) =>
+      reply.send(
+        await listServiceAccountFederatedCredentials({
+          caller: callerOf(request),
           serviceAccountId: request.params.id,
-          organizationId: request.organizationId,
         }),
-      );
-    },
+      ),
   );
 
   fastify.post(
@@ -67,7 +61,7 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.CreateServiceAccountFederatedCredential,
         description:
-          "Add a federated credential to a service account. Tokens from the issuer whose audience, subject and listed claims all match exactly can then be exchanged at /api/workload-identity/token.",
+          "Add a federated credential to a service account. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). Tokens of that provider whose audience, subject and listed claims all match exactly can then be exchanged at /api/workload-identity/token.",
         tags: TAGS,
         params: ServiceAccountIdParamsSchema,
         body: CreateServiceAccountFederatedCredentialBodySchema,
@@ -76,37 +70,14 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      const serviceAccountId = request.params.id;
-      await requireCredentialAuthority({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: serviceAccountId,
-      });
-      assertPublicIssuer(request.body.issuer);
-      if (
-        (await ServiceAccountFederatedCredentialModel.countForServiceAccount(
-          serviceAccountId,
-        )) >= ServiceAccountFederatedCredentialModel.MAX_PER_SERVICE_ACCOUNT
-      )
-        throw new ApiError(
-          400,
-          `A service account can have at most ${ServiceAccountFederatedCredentialModel.MAX_PER_SERVICE_ACCOUNT} federated credentials`,
-        );
-      await assertNameFree({ serviceAccountId, name: request.body.name });
-
-      const created = await ServiceAccountFederatedCredentialModel.create({
-        organizationId: request.organizationId,
-        serviceAccountId,
-        name: request.body.name,
-        issuer: request.body.issuer,
-        audience: request.body.audience,
-        subject: request.body.subject,
-        claimConditions: request.body.claimConditions ?? {},
-        createdBy: request.serviceAccount ? null : request.user.id,
-      });
-      return reply.send(created);
-    },
+    async (request, reply) =>
+      reply.send(
+        await createServiceAccountFederatedCredential({
+          caller: callerOf(request),
+          serviceAccountId: request.params.id,
+          body: request.body,
+        }),
+      ),
   );
 
   fastify.patch(
@@ -115,7 +86,7 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.UpdateServiceAccountFederatedCredential,
         description:
-          "Update a federated credential. Changing its issuer, audience, subject or claims revokes the tokens it already issued.",
+          "Update a federated credential. Changing its provider, audience, subject or claims revokes the tokens it already issued.",
         tags: TAGS,
         params: ServiceAccountFederatedCredentialParamsSchema,
         body: UpdateServiceAccountFederatedCredentialBodySchema,
@@ -124,45 +95,15 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         ),
       },
     },
-    async (request, reply) => {
-      const { id: serviceAccountId, credentialId } = request.params;
-      const caller = {
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: serviceAccountId,
-      };
-      const existing = await ServiceAccountFederatedCredentialModel.findById({
-        id: credentialId,
-        serviceAccountId,
-        organizationId: request.organizationId,
-      });
-      // Renaming hands out nothing; changing whom the credential trusts does.
-      if (
-        existing &&
-        ServiceAccountFederatedCredentialModel.changesTrust(
-          existing,
-          request.body,
-        )
-      )
-        await requireCredentialAuthority(caller);
-      else await requireServiceAccountAccess({ ...caller, action: "update" });
-      if (request.body.issuer) assertPublicIssuer(request.body.issuer);
-      if (request.body.name)
-        await assertNameFree({
-          serviceAccountId,
-          name: request.body.name,
-          excludeId: credentialId,
-        });
-
-      const updated = await ServiceAccountFederatedCredentialModel.update({
-        id: credentialId,
-        serviceAccountId,
-        organizationId: request.organizationId,
-        data: request.body,
-      });
-      if (!updated) throw new ApiError(404, "Federated credential not found");
-      return reply.send(updated);
-    },
+    async (request, reply) =>
+      reply.send(
+        await updateServiceAccountFederatedCredential({
+          caller: callerOf(request),
+          serviceAccountId: request.params.id,
+          credentialId: request.params.credentialId,
+          body: request.body,
+        }),
+      ),
   );
 
   fastify.delete(
@@ -177,22 +118,14 @@ const serviceAccountFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
         response: constructResponseSchema(DeleteServiceAccountResponseSchema),
       },
     },
-    async (request, reply) => {
-      const { id: serviceAccountId, credentialId } = request.params;
-      await requireServiceAccountAccess({
-        organizationId: request.organizationId,
-        userId: request.user.id,
-        id: serviceAccountId,
-        action: "update",
-      });
-      const success = await ServiceAccountFederatedCredentialModel.delete({
-        id: credentialId,
-        serviceAccountId,
-        organizationId: request.organizationId,
-      });
-      if (!success) throw new ApiError(404, "Federated credential not found");
-      return reply.send({ success });
-    },
+    async (request, reply) =>
+      reply.send(
+        await deleteServiceAccountFederatedCredential({
+          caller: callerOf(request),
+          serviceAccountId: request.params.id,
+          credentialId: request.params.credentialId,
+        }),
+      ),
   );
 };
 
@@ -200,14 +133,6 @@ export default serviceAccountFederatedCredentialRoutes;
 
 // === Internal helpers
 
-async function assertNameFree(params: {
-  serviceAccountId: string;
-  name: string;
-  excludeId?: string;
-}): Promise<void> {
-  if (await ServiceAccountFederatedCredentialModel.isNameTaken(params))
-    throw new ApiError(
-      409,
-      "This service account already has a federated credential with that name",
-    );
+function callerOf(request: { organizationId: string; user: { id: string } }) {
+  return { organizationId: request.organizationId, userId: request.user.id };
 }

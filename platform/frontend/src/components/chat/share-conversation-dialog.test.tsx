@@ -116,9 +116,7 @@ it.each(["conversation", "agentRun"] as const)(
       within(dialog).getByRole("combobox", { name: "Permission for Support" }),
     ).toHaveTextContent("Can read");
     expect(screen.getByTestId("audience-chip")).toHaveTextContent("Team-wide");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Save permissions" }),
-    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved).toBeDefined());
     releaseSave();
     await waitFor(() =>
@@ -136,7 +134,7 @@ it.each(["conversation", "agentRun"] as const)(
     // Nothing is left to save: the list is back to its saved state.
     await waitFor(() =>
       expect(
-        within(dialog).queryByRole("button", { name: "Save permissions" }),
+        within(dialog).queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument(),
     );
     expect(within(dialog).getByText("Support")).toBeVisible();

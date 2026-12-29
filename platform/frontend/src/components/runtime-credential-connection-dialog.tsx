@@ -162,18 +162,27 @@ export function RuntimeCredentialConnectionDialog({
           control={form.control}
           name="value"
           render={({ field }) =>
-            definition.kind === "github_app" ? (
+            definition.kind === "github_app" ||
+            definition.kind === "ssh_key" ? (
               <FormItem>
                 <PrivateKeyDrop
+                  {...(definition.kind === "ssh_key" && {
+                    prompt: "Choose or drop the key file",
+                    // ssh-keygen's private key files have no extension.
+                    accept: null,
+                  })}
                   id={PRIVATE_KEY_INPUT_ID}
                   describedBy={PRIVATE_KEY_HINT_ID}
                   onKey={(key) => {
-                    if (!isPemPrivateKey(key)) {
+                    if (!isPrivateKey(key, definition.kind)) {
                       // Without validating, so the resolver's "required"
                       // message does not replace this one.
                       form.setValue("value", "");
                       form.setError("value", {
-                        message: "That file is not a PEM private key",
+                        message:
+                          definition.kind === "ssh_key"
+                            ? "That file is not a private key. Choose the one without .pub"
+                            : "That file is not a PEM private key",
                       });
                       return;
                     }
@@ -185,7 +194,9 @@ export function RuntimeCredentialConnectionDialog({
                   id={PRIVATE_KEY_HINT_ID}
                   className="text-sm text-muted-foreground"
                 >
-                  The .pem file downloaded from your GitHub App settings.
+                  {definition.kind === "ssh_key"
+                    ? "The private key file, such as id_ed25519, without a passphrase."
+                    : "The .pem file downloaded from your GitHub App settings."}
                 </p>
                 <FormMessage />
               </FormItem>
@@ -238,7 +249,7 @@ function connectionFormSchema(kind: RuntimeCredentialDefinition["kind"]) {
       .trim()
       .min(
         1,
-        kind === "github_app"
+        kind === "github_app" || kind === "ssh_key"
           ? "Choose the private key file"
           : "Secret value is required",
       )
@@ -248,9 +259,17 @@ function connectionFormSchema(kind: RuntimeCredentialDefinition["kind"]) {
 
 type ConnectionFormValues = z.infer<ReturnType<typeof connectionFormSchema>>;
 
-/** GitHub issues PKCS#1 (`RSA PRIVATE KEY`); PKCS#8 also signs App JWTs. */
-function isPemPrivateKey(text: string): boolean {
-  return /-----BEGIN (RSA )?PRIVATE KEY-----/.test(text);
+/**
+ * GitHub issues PKCS#1 (`RSA PRIVATE KEY`); PKCS#8 also signs App JWTs. An SSH
+ * key is usually `OPENSSH PRIVATE KEY`; the server says what else is wrong.
+ */
+function isPrivateKey(
+  text: string,
+  kind: RuntimeCredentialDefinition["kind"],
+): boolean {
+  return kind === "ssh_key"
+    ? /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)
+    : /-----BEGIN (RSA )?PRIVATE KEY-----/.test(text);
 }
 
 const PRIVATE_KEY_INPUT_ID = "runtime-credential-private-key";

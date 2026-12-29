@@ -228,6 +228,10 @@ export function parseIncludeGlob(
       `include: ${JSON.stringify(entry)} is not a valid glob: ${reason}`,
     );
   };
+  if (folder === "batteries" || folder.startsWith("batteries/"))
+    refuse(
+      `to include every battery folder of the policy repository, write "${REPOSITORY_BATTERIES_INCLUDE}"`,
+    );
   if (folder.includes("*")) refuse("only the file name may hold `*`");
   if (!pattern.endsWith(".toml")) refuse("the file name must end in `.toml`");
   if (folder !== "" && !REPOSITORY_FOLDER.test(`${folder}/`))
@@ -319,14 +323,35 @@ const REPOSITORY_INCLUDE =
 /** A quick test that a text could name one, so most texts skip the parse. */
 const MAY_NAME_REPOSITORY_INCLUDE = /["'](?!batteries\/)[^"'\n]*\.toml["']/;
 
+/**
+ * The include entry that names every battery folder of the policy repository:
+ * each folder in `batteries/`, beside the policy file, that holds an
+ * `appa.toml`. The batteries load at the entry's position in name order.
+ */
+export const REPOSITORY_BATTERIES_INCLUDE = "batteries/*/appa.toml";
+
 /** The most repository files one root may fold in, every server's counted. */
 export const MAX_REPOSITORY_FILES = 512;
 
 /**
- * Whether an `include` entry names a file in the policy repository, or every
- * matching file in one of its folders.
+ * Whether an `include` entry is read from the policy repository: one of its
+ * files, every matching file in one of its folders, or its battery folders.
  */
 export function isRepositoryInclude(entry: string): boolean {
+  return entry === REPOSITORY_BATTERIES_INCLUDE || isRepositoryFile(entry);
+}
+
+/** Whether a root includes the policy repository's battery folders. */
+export function includesRepositoryBatteries(content: string): boolean {
+  if (!content.includes(REPOSITORY_BATTERIES_INCLUDE)) return false;
+  const include = parsePolicyToml(content)?.include;
+  return (
+    Array.isArray(include) && include.includes(REPOSITORY_BATTERIES_INCLUDE)
+  );
+}
+
+/** Whether an `include` entry names a file, or every matching file in a folder. */
+function isRepositoryFile(entry: string): boolean {
   if (REPOSITORY_INCLUDE.test(entry)) return true;
   try {
     return parseIncludeGlob(entry) !== null;
@@ -508,14 +533,14 @@ export function includesServerRulesFolder(
   return repositoryIncludePaths(content).includes(serverRulesInclude(folder));
 }
 
-/** The repository include entries a root document lists, in its order. */
+/** The repository files and globs a root document includes, in its order. */
 export function repositoryIncludePaths(content: string): string[] {
   if (!MAY_NAME_REPOSITORY_INCLUDE.test(content)) return [];
   const include = parsePolicyToml(content)?.include;
   if (!Array.isArray(include)) return [];
   return include.filter(
     (entry): entry is string =>
-      typeof entry === "string" && isRepositoryInclude(entry),
+      typeof entry === "string" && isRepositoryFile(entry),
   );
 }
 
@@ -566,6 +591,8 @@ export function expandRepositoryIncludes(params: {
   batteryHelpers?: ReadonlyMap<string, string>;
   /** The servers' folder; a file there is held to its server. */
   serverRulesFolder?: string;
+  /** The include entries the policy repository's battery folders load as. */
+  batteries?: readonly string[];
 }): {
   content: string;
   errors: string[];
@@ -577,13 +604,18 @@ export function expandRepositoryIncludes(params: {
   const covered = new Map<string, string[]>();
   const folder = params.serverRulesFolder ?? DEFAULT_SERVER_RULES_FOLDER;
   const malformed = malformedGlobs(params.content);
-  if (entries.length === 0 && malformed.length === 0)
+  const batteries = includesRepositoryBatteries(params.content);
+  if (entries.length === 0 && malformed.length === 0 && !batteries)
     return { content: params.content, errors: [], paths: [], covered };
   // The text parsed above, so this is a table.
   const document = parsePolicyToml(params.content) as Record<string, unknown>;
   const errors: string[] = [...malformed];
-  const duplicated = entries.filter(
-    (entry, index) => entries.indexOf(entry) !== index,
+  const included = (document.include as unknown[]).filter(
+    (entry): entry is string =>
+      typeof entry === "string" && isRepositoryInclude(entry),
+  );
+  const duplicated = included.filter(
+    (entry, index) => included.indexOf(entry) !== index,
   );
   for (const entry of new Set(duplicated))
     errors.push(`include: ${JSON.stringify(entry)} is included more than once`);
@@ -679,8 +711,12 @@ export function expandRepositoryIncludes(params: {
   if (errors.length > 0)
     return { content: params.content, errors, paths: [], covered };
 
-  const include = (document.include as unknown[]).filter(
-    (entry) => typeof entry !== "string" || !isRepositoryInclude(entry),
+  const include = (document.include as unknown[]).flatMap((entry) =>
+    entry === REPOSITORY_BATTERIES_INCLUDE
+      ? [...(params.batteries ?? [])]
+      : typeof entry === "string" && isRepositoryInclude(entry)
+        ? []
+        : [entry],
   );
   if (include.length > 0) document.include = include;
   else delete document.include;
@@ -841,7 +877,12 @@ function malformedGlobs(content: string): string[] {
   const include = parsePolicyToml(content)?.include;
   if (!Array.isArray(include)) return [];
   return include.flatMap((entry) => {
-    if (typeof entry !== "string" || !entry.includes("*")) return [];
+    if (
+      typeof entry !== "string" ||
+      !entry.includes("*") ||
+      entry === REPOSITORY_BATTERIES_INCLUDE
+    )
+      return [];
     try {
       parseIncludeGlob(entry);
       return [];
@@ -1003,7 +1044,11 @@ function serverScopeErrors(
  * their files: it composes as the root would were the files empty.
  */
 export function withoutRepositoryIncludes(content: string): string {
-  if (repositoryIncludePaths(content).length === 0) return content;
+  if (
+    repositoryIncludePaths(content).length === 0 &&
+    !includesRepositoryBatteries(content)
+  )
+    return content;
   const document = parsePolicyToml(content) as Record<string, unknown>;
   const include = (document.include as unknown[]).filter(
     (entry) => typeof entry !== "string" || !isRepositoryInclude(entry),

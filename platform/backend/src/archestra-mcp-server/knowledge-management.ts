@@ -69,6 +69,7 @@ import {
   UpdateKnowledgeBaseSchema,
   UuidIdSchema,
 } from "@/types";
+import { utf8Length } from "@/utils/tool-result-cap";
 import { agentAccessDenied } from "./agent-access";
 import { archestraMcpBranding } from "./branding";
 import { dynamicAccessContext } from "./dynamic-tools";
@@ -284,10 +285,14 @@ const QueryKnowledgeSourcesToolArgsSchema = z
         'source metadata — for example {"spaceKey": "DEV"} or',
         '{"labels": ["release-2.0"]}. Keys are ANDed; a list of values for one key',
         "is ORed. Matches both single values and list-valued metadata.",
-        "Only use this when the user's request explicitly names a subset to search;",
-        "do NOT infer one from the topic of the question, and do NOT guess key or",
-        "value names. If a filter matches nothing, the response lists the values that",
-        "actually exist so the call can be retried with a real one.",
+        'A `filePath` ending in "/" matches every file under that folder, for',
+        'example {"filePath": "docs/"}.',
+        "Each result's `metadata` shows the keys and values its document carries.",
+        "Only use this when the user's request or your own instructions explicitly",
+        "name a subset to search; do NOT infer one from the topic of the question,",
+        "and do NOT guess key or value names. If a filter matches nothing, the",
+        "response lists the values that actually exist so the call can be retried",
+        "with a real one.",
       ].join(" "),
     ),
   })
@@ -876,7 +881,8 @@ async function handleQueryKnowledgeSources(params: {
       data: string;
       mimeType: string;
     }> = [];
-    const wireResults = results.map((result) => {
+    const hits = leadingHitsWithin(results, context.maxResultTextBytes);
+    const wireResults = hits.map((result) => {
       if (!result.media) return result;
       const { media, ...rest } = result;
       if (!context.deliversMediaAsImageParts) {
@@ -895,10 +901,8 @@ async function handleQueryKnowledgeSources(params: {
       return rest;
     });
 
+    // The results go last, so a caller that still cuts the text keeps the rest.
     const output = {
-      results: wireResults,
-      totalChunks: wireResults.length,
-      ...(filterDiagnostic && { filterDiagnostic }),
       ...(config.kb.quoteVerificationEnabled &&
         wireResults.length > 0 && {
           citationInstruction:
@@ -906,8 +910,18 @@ async function handleQueryKnowledgeSources(params: {
               ? `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`
               : QUOTE_CITATION_INSTRUCTION,
         }),
+      ...(filterDiagnostic && { filterDiagnostic }),
+      totalChunks: wireResults.length,
+      results: wireResults,
     };
-    const toolResult = structuredSuccessResult(output, JSON.stringify(output));
+    const omitted = results.length - hits.length;
+    // The note is for the model alone, so only the text carries it.
+    const text = JSON.stringify(
+      omitted > 0
+        ? { omittedResults: omittedResultsNote(omitted), ...output }
+        : output,
+    );
+    const toolResult = structuredSuccessResult(output, text);
     toolResult.content.push(...imageParts);
     return toolResult;
   } catch (error) {
@@ -1794,6 +1808,36 @@ const MEDIA_CITATION_NOTE =
  */
 function toMediaDataUrl(media: { mimeType: string; data: string }): string {
   return `data:${media.mimeType};base64,${media.data}`;
+}
+
+/**
+ * The highest-ranked hits whose JSON fits in `maxBytes` together with the notes
+ * around them; all of them without a limit. The first hit always stays: one that
+ * is over the limit by itself is left for the caller to cut.
+ */
+function leadingHitsWithin<T extends { media?: unknown }>(
+  results: T[],
+  maxBytes: number | undefined,
+): T[] {
+  if (maxBytes === undefined) return results;
+  let bytes = utf8Length(
+    JSON.stringify({
+      omittedResults: omittedResultsNote(results.length),
+      citationInstruction: `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`,
+      totalChunks: results.length,
+      results: [],
+    }),
+  );
+  const end = results.findIndex((result, index) => {
+    // An image travels beside the text; the comma separates the hits.
+    bytes += utf8Length(JSON.stringify({ ...result, media: undefined })) + 1;
+    return index > 0 && bytes > maxBytes;
+  });
+  return end === -1 ? results : results.slice(0, end);
+}
+
+function omittedResultsNote(omitted: number): string {
+  return `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit. Search again with a narrower query to find more.`;
 }
 
 /** At most this many retrieved images ride along as inline image parts. */

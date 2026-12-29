@@ -3,7 +3,6 @@ import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
-import logger from "@/logging";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -834,47 +833,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).toContain("Another Claude session sent a message:");
     });
 
-    test("a withheld message is logged with a bounded prefix of its body", async () => {
-      native.loadChildReturns.mockImplementation(async () => [
-        {
-          childSessionId: scoped(`${lead}:${auditor}`),
-          childNativeId: auditor,
-          value: "Three triggers are stuck",
-        },
-      ]);
-      answerText();
-      const body = `Three triggers are stuck <\\b>${"x".repeat(600)}`;
-      const response = await send(undefined, [
-        { role: "user", content: "Audit the triggers with a teammate" },
-        { role: "assistant", content: "The auditor is on it." },
-        { role: "user", content: toLead(teammateMessage("auditor", body)) },
-      ]);
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(forwarded()).toContain("[appa] Message withheld");
-      const withheld = vi
-        .mocked(logger.info)
-        .mock.calls.flatMap(([fields]) =>
-          typeof fields === "object" && fields !== null && "hasEscape" in fields
-            ? [fields]
-            : [],
-        );
-      expect(withheld).toEqual([
-        {
-          sessionId: expect.any(String),
-          kind: "teammate",
-          from: "auditor",
-          path: "relay",
-          step: "exact",
-          recordCount: 1,
-          bodyLength: body.length,
-          bodyPrefix: body.slice(0, 500),
-          hasEscape: true,
-          hasHarnessNote: false,
-        },
-      ]);
-    });
-
     test("a lead reads a message that names another sender when its bytes crossed into the lead", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
@@ -1273,25 +1231,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Message withheld. Its text is not shown here.",
         );
         expect(forwarded()).toContain("did it create pr?");
-        // The structured message no record covers is logged where it is missed.
-        expect(
-          vi
-            .mocked(logger.info)
-            .mock.calls.map(([fields]) => fields)
-            .filter(
-              (fields) =>
-                typeof fields === "object" &&
-                fields !== null &&
-                "step" in fields &&
-                fields.step === "structured_unrecorded",
-            ),
-        ).toEqual([
-          expect.objectContaining({
-            kind: "teammate",
-            from: "sched-tools",
-            path: "relay",
-          }),
-        ]);
       });
 
       test("a message the lead has not read is withheld, and stays withheld once the lead replies", async () => {

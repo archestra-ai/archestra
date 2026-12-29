@@ -156,6 +156,9 @@ const onSuccessHandler: UserConfig["onSuccess"] = () => {
       }
 
       const spawnServer = () => {
+        // Each server starts after the one before ended: the lite dev stack
+        // reads its log from this line on (scripts/dev-lite.sh).
+        console.log("Starting server...");
         const args = ["--enable-source-maps"];
         if (process.env.DEBUG) {
           args.push("--inspect");

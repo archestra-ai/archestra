@@ -9,12 +9,14 @@
  */
 
 import { describe, expect, test } from "vitest";
+import { McpElicitationDeferred } from "@/clients/mcp-elicitation";
 import {
   buildInputRequiredResult,
   clientSupportsInputRequest,
   deriveStatePrincipal,
   encodeRequestState,
   extractMrtrParams,
+  InputRequiredSignal,
   REQUEST_STATE_TTL_MS,
   supportsInputRequired,
   verifyRequestState,
@@ -232,6 +234,16 @@ describe("deriveStatePrincipal", () => {
     const c = deriveStatePrincipal({ tokenId: "u1" });
 
     expect(new Set([a, b, c]).size).toBe(3);
+  });
+});
+
+describe("InputRequiredSignal", () => {
+  test("is a deferred elicitation, which the MCP client passes through as no failure", () => {
+    const signal = new InputRequiredSignal({
+      key: "gateway_elicitation",
+      request: { method: "elicitation/create", params: {} },
+    });
+    expect(signal).toBeInstanceOf(McpElicitationDeferred);
   });
 });
 

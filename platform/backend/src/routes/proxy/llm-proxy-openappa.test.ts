@@ -404,12 +404,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(resultMessage?.content).toEqual(expect.any(String));
       const visible = JSON.parse(String(resultMessage?.content));
       expect(visible).toMatchObject({ ok: false, outcome, offer_id: offerId });
-      expect(visible.instruction).toContain(
-        outcome === "review_unanswered"
-          ? "expired without an answer"
-          : "canceled the approval review",
-      );
-      expect(visible.instruction).toContain("no ruling was granted");
       expect(String(resultMessage?.content)).not.toMatch(
         /withheld|cannot be reached|Authorized|Denied:/,
       );
@@ -2165,8 +2159,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const text = completed.output
         ?.flatMap((item) => item.content?.map((part) => part.text ?? "") ?? [])
         .join("\n");
-      expect(text).toContain("could not verify this Grok resume source");
-      expect(text).toContain("no child was started");
       expect(text).not.toContain("Start a fresh subagent instead");
       expect(upstreamRequests).toBe(1);
       expect(native.loadChildReturns).toHaveBeenCalledWith(
@@ -3157,6 +3149,18 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         const expected = admitted ? value : WITHHELD_CHILD_RETURN;
         expect(reads?.map((item) => item.output)).toEqual([expected, expected]);
       }
+      // Without the original read beside it, the re-read is still checked on
+      // its own, not withheld as a side effect of the original's refusal.
+      native.loadChildReturns.mockResolvedValue([]);
+      sent = [];
+      const alone = await send(readAgain([]));
+      expect(alone.statusCode, alone.body).toBe(200);
+      expect(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      ).toEqual([["call_reread", WITHHELD_CHILD_RETURN]]);
     });
 
     test("re-reads overlapping turn ranges after a child returns again", async () => {

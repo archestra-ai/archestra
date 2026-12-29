@@ -667,6 +667,7 @@ describe("resolveOcrConfig", () => {
       modelName: "claude-sonnet-5",
       baseUrl: "https://api.anthropic.com",
       chatApiKeyId: chatApiKey.id,
+      vertexAiSettings: null,
     });
   });
 

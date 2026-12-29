@@ -430,7 +430,9 @@ export function oauthClientFormReady(values: OAuthClientFormValues): boolean {
   return (
     (!values.scopes.includes("llm:proxy") ||
       !!values.includeFutureProviders ||
-      !!values.providerApiKeys?.length) &&
+      !!values.providerApiKeys?.length ||
+      !!values.modelPoolIds?.length ||
+      !!values.autoRouterIds?.length) &&
     (!values.scopes.some((scope) => scope === "mcp" || scope === "a2a") ||
       !!values.allowedGatewayIds?.length)
   );

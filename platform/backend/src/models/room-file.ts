@@ -1,25 +1,24 @@
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
-import db, { schema } from "@/database";
+import { and, eq, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
+import db, { schema, type Transaction } from "@/database";
+import type { StoredBytes } from "@/types";
 
 class RoomFileModel {
   /**
-   * Store an upload. When the uploader already used this request id in the
-   * room, nothing is written and the first file is returned.
+   * Store an upload. Null when the uploader already used this request id in
+   * the room: then nothing is written ({@link findByRequest} has the file).
    */
-  static async createOrGetExisting(params: {
+  static async createIfNew(params: {
     roomId: string;
     uploadedBy: string;
     clientRequestId: string;
     name: string;
-    data: Buffer;
+    sizeBytes: number;
+    bytes: StoredBytes;
   }) {
+    const { bytes, ...row } = params;
     const [created] = await db
       .insert(schema.roomFilesTable)
-      .values({
-        ...params,
-        sizeBytes: params.data.byteLength,
-        storageProvider: "db",
-      })
+      .values({ ...row, ...bytes })
       .onConflictDoNothing({
         target: [
           schema.roomFilesTable.roomId,
@@ -28,8 +27,15 @@ class RoomFileModel {
         ],
       })
       .returning(fileColumns);
-    if (created) return created;
+    return created ?? null;
+  }
 
+  /** The file the uploader stored in the room under a request id. */
+  static async findByRequest(params: {
+    roomId: string;
+    uploadedBy: string;
+    clientRequestId: string;
+  }) {
     const [existing] = await db
       .select(fileColumns)
       .from(schema.roomFilesTable)
@@ -40,7 +46,21 @@ class RoomFileModel {
           eq(schema.roomFilesTable.clientRequestId, params.clientRequestId),
         ),
       );
-    return existing;
+    return existing ?? null;
+  }
+
+  /** Where the room's files stored outside Postgres are. */
+  static async findExternalBytesByRoom(roomId: string, tx: Transaction) {
+    return tx
+      .select(storedBytesColumns)
+      .from(schema.roomFilesTable)
+      .where(
+        and(
+          eq(schema.roomFilesTable.roomId, roomId),
+          ne(schema.roomFilesTable.storageProvider, "db"),
+          isNotNull(schema.roomFilesTable.objectKey),
+        ),
+      );
   }
 
   /** The file with its bytes, when it belongs to the room. */
@@ -67,12 +87,15 @@ class RoomFileModel {
       .orderBy(schema.roomFilesTable.createdAt, schema.roomFilesTable.id);
   }
 
-  /** Drop the room's uploads that no message attached before the given time. */
+  /**
+   * Drop the room's uploads that no message attached before the given time.
+   * Returns where their bytes were, for the caller to remove.
+   */
   static async deleteUnattachedOlderThan(params: {
     roomId: string;
     before: Date;
-  }): Promise<void> {
-    await db
+  }) {
+    return db
       .delete(schema.roomFilesTable)
       .where(
         and(
@@ -80,7 +103,8 @@ class RoomFileModel {
           isNull(schema.roomFilesTable.messageId),
           lt(schema.roomFilesTable.createdAt, params.before),
         ),
-      );
+      )
+      .returning(storedBytesColumns);
   }
 }
 
@@ -92,4 +116,11 @@ const fileColumns = {
   id: schema.roomFilesTable.id,
   name: schema.roomFilesTable.name,
   sizeBytes: schema.roomFilesTable.sizeBytes,
+};
+
+/** The columns that say where a room file's bytes are. */
+const storedBytesColumns = {
+  storageProvider: schema.roomFilesTable.storageProvider,
+  objectKey: schema.roomFilesTable.objectKey,
+  blobProviderId: schema.roomFilesTable.blobProviderId,
 };

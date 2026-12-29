@@ -255,6 +255,73 @@ const noRawButton = {
   },
 };
 
+// --- inline notice actions -----------------------------------------------
+// `<InlineNotice>` lays out its own icon, text and actions. An action passed
+// as a loose child lands in the text column, where it wraps onto a row of
+// its own and is left stranded at the bottom right. Actions go in the
+// notice's `action` prop, which keeps them beside the text, centred, and
+// moves them under the text only when the strip is too narrow.
+//
+// Flags a button or link element (`Button`, `*Button`, `Link`, `*Link`, `a`)
+// written inside an `<InlineNotice>`'s children, unless it sits inside
+// `<InlineNoticeText>` (a link within the prose) or inside some attribute
+// (the `action` prop, a tooltip). Stops at a function boundary: a render
+// callback's buttons belong to whatever renders them. Also flags the retired
+// `data-slot="inline-notice-action"` marker.
+const INLINE_NOTICE_ACTION_MESSAGE =
+  "Pass a notice's buttons and links through `<InlineNotice action={...}>`, not as children: a loose action wraps onto a row of its own. A link inside the prose belongs in <InlineNoticeText>.";
+
+const isNoticeActionName = (name) =>
+  name === "a" ||
+  name === "Button" ||
+  name === "Link" ||
+  /^[A-Z]\w*(Button|Link)$/.test(name);
+
+const FUNCTION_TYPES = new Set([
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "FunctionDeclaration",
+]);
+
+function looseInlineNoticeChild(element) {
+  for (let cur = element.parent; cur; cur = cur.parent) {
+    if (cur.type === "JSXAttribute" || FUNCTION_TYPES.has(cur.type)) {
+      return false;
+    }
+    if (cur.type !== "JSXElement") continue;
+    const name = elementName(cur.openingElement);
+    if (name === "InlineNoticeText") return false;
+    if (name === "InlineNotice") return true;
+  }
+  return false;
+}
+
+const inlineNoticeActionProp = {
+  create(context) {
+    return {
+      JSXElement(node) {
+        const name = elementName(node.openingElement);
+        if (name && isNoticeActionName(name) && looseInlineNoticeChild(node)) {
+          context.report({
+            node: node.openingElement,
+            message: INLINE_NOTICE_ACTION_MESSAGE,
+          });
+        }
+      },
+      JSXAttribute(node) {
+        if (
+          node.name.type === "JSXIdentifier" &&
+          node.name.name === "data-slot" &&
+          node.value?.type === "Literal" &&
+          node.value.value === "inline-notice-action"
+        ) {
+          context.report({ node, message: INLINE_NOTICE_ACTION_MESSAGE });
+        }
+      },
+    };
+  },
+};
+
 // --- machine-translation crash guard ---------------------------------------
 // Chrome's page translate re-parents DOM text nodes into injected <font>
 // wrappers. React keeps references to the original text nodes, so a commit
@@ -546,6 +613,7 @@ export default {
     "filename-convention": filenameConvention,
     "hook-file-name": hookFileName,
     "icon-button-aria-label": iconButtonAriaLabel,
+    "inline-notice-action-prop": inlineNoticeActionProp,
     "integration-labels-via-catalog": integrationLabelsViaCatalog,
     "no-conditional-bare-jsx-text": noConditionalBareJsxText,
     "no-design-arena-import": noDesignArenaImport,

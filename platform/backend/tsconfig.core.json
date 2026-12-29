@@ -20,7 +20,8 @@
     "src/clients/bedrock-credentials.ts",
     "src/clients/llm-upstream-dispatcher.ts",
     "src/clients/llm-upstream-fetch.ts",
-    "src/routes/proxy/adapters/responses-usage.ts"
+    "src/routes/proxy/adapters/responses-usage.ts",
+    "src/k8s/mcp-server-runtime/platform-credential-guard.ts"
   ],
   "include": [
     "src/ambient/*.d.ts",
@@ -53,6 +54,7 @@
     "src/utils/schedule-trigger.ts",
     "src/utils/uuid.ts",
     // Files of these directories that layers.mjs pins to a higher layer.
+    "src/blob-providers/resolve.ts",
     "src/observability/index.ts",
     "src/observability/metrics/active-users.ts",
     "src/observability/metrics/agent-runtime-health.ts",

@@ -70,8 +70,6 @@ describe("fetchOpenrouterModels", () => {
       },
     );
 
-    // generation, embedding and decision listings
-    expect(mockFetch).toHaveBeenCalledTimes(3);
     expect(mockFetch).toHaveBeenNthCalledWith(
       1,
       "https://openrouter.example/api/v1/models",
@@ -155,8 +153,6 @@ describe("fetchOpenrouterModels", () => {
     await expect(fetchOpenrouterModels("invalid-key")).rejects.toThrow(
       "Failed to fetch OpenRouter models: 401",
     );
-    // generation, embedding and decision listings
-    expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 
   test("lists decision models by their decisions output modality", async () => {

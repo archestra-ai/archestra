@@ -1,27 +1,5 @@
-import {
-  Clock,
-  Fingerprint,
-  Github,
-  Layers,
-  Sparkles,
-  Star,
-  User,
-} from "lucide-react";
+import { Clock, Github, Layers, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-
-/**
- * Marks a model from a per-user provider (e.g. GitHub Copilot): the same model
- * is available to everyone, but each member runs it on their own connected
- * account, so there's no single shared key behind it.
- */
-export function PerUserModelBadge() {
-  return (
-    <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
-      <User />
-      per-user
-    </Badge>
-  );
-}
 
 /**
  * Shown on a per-user provider model (e.g. GitHub Copilot) the viewer hasn't
@@ -121,32 +99,6 @@ export function NotRecommendedForAgentsBadge() {
   return (
     <Badge variant="ghost" size="xs" className="text-muted-foreground bg-muted">
       Limited for complex tasks
-    </Badge>
-  );
-}
-
-export function BestModelBadge() {
-  return (
-    <Badge
-      variant="ghost"
-      size="xs"
-      className="text-purple-700 dark:text-purple-400 bg-purple-100 dark:bg-purple-950"
-    >
-      <Star />
-      best
-    </Badge>
-  );
-}
-
-export function EmbeddingModelBadge() {
-  return (
-    <Badge
-      variant="ghost"
-      size="xs"
-      className="text-cyan-700 dark:text-cyan-400 bg-cyan-100 dark:bg-cyan-950"
-    >
-      <Fingerprint />
-      embedding
     </Badge>
   );
 }

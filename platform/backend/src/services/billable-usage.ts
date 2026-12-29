@@ -10,8 +10,10 @@ import {
   fireworksModelAliases,
   isFireworksEndpoint,
 } from "@/services/fireworks-model";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import type { UsageView } from "@/types/llm-provider";
 import {
+  type BillingUsage,
   estimateMissingPrices,
   formatMoney,
   moneyUnits,
@@ -50,7 +52,7 @@ export async function resolvePricingQuote(params: {
   let registryPromise:
     | ReturnType<typeof modelsDevClient.fetchModelsFromApi>
     | undefined;
-  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  const breakdown = billingBreakdown(usage, model, provider);
   const rows = await ModelModel.findByProviderAndModelIds(provider, [
     ...new Set([
       model,
@@ -238,6 +240,67 @@ export async function resolvePricingQuote(params: {
   };
 }
 
+/** A component's trusted aliases, or none: most receipts carry no aliases. */
+function componentAliases(
+  aliases: string[],
+  routedFrom: string | undefined,
+): string[] | undefined {
+  const all = routedFrom ? [...new Set([...aliases, routedFrom])] : aliases;
+  return all.length ? all : undefined;
+}
+
+/**
+ * The request's billable components, each under the model id its provider's
+ * catalog uses. Copilot's Messages usage names the dashed Claude id it answers
+ * with; its catalog, and the request's recorded model, use the dotted one.
+ */
+function billingBreakdown(
+  usage: UsageView,
+  model: string,
+  provider: SupportedProvider,
+): BillingUsage {
+  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  return {
+    ...breakdown,
+    components: breakdown.components.map((item) => ({
+      ...item,
+      model: githubCopilotCatalogModelId(provider, item.model),
+    })),
+  };
+}
+
+/**
+ * Whether a request to `model` would be charged at an estimate instead of a
+ * real price: no custom, synced, published or instance rate covers its input
+ * and output, so the default estimate fills in. A self-hosted provider whose
+ * default is free (Ollama) is priced at zero, not estimated.
+ */
+export async function hasEstimatedModelPrice(params: {
+  model: string;
+  provider: SupportedProvider;
+  providerApiKeyId?: string;
+  billingEndpoint?: "fireworks" | "other";
+  requestedModel?: string;
+}): Promise<boolean> {
+  const { prices } = (
+    await resolvePricingQuote({
+      ...params,
+      usage: { inputTokens: 0, outputTokens: 0 },
+    })
+  ).request;
+  return (
+    prices.input === null || prices.output === null || isDefaultEstimate(prices)
+  );
+}
+
+/** The default estimate, as opposed to a self-hosted provider's free default. */
+function isDefaultEstimate(prices: QuotedPrices["prices"]): boolean {
+  return (
+    prices.source === "default" &&
+    (prices.input !== "0.00" || prices.output !== "0.00")
+  );
+}
+
 /** Resolved per-million prices as a quote; the 1h write rate derives from the 5m one. */
 export function quotedPrices(params: {
   model: string;
@@ -295,6 +358,49 @@ async function quoteUsagePricing(params: {
   return pricing;
 }
 
+/**
+ * The model a request is priced and recorded under when a provider routed it.
+ *
+ * A provider's router model (OpenRouter's `openrouter/auto`, a Fireworks
+ * router, a client's "auto" choice) has no price of its own, so it falls back
+ * to the default estimate. Its reply names the model that actually served the
+ * request: when that model has a price and the requested one does not, the
+ * request is priced as the served model. Otherwise, including every request
+ * whose own model is priced, the requested model stands.
+ */
+export async function servedBillingModel(params: {
+  model: string;
+  /** The model the provider's reply says served the request. */
+  responseModel: string | undefined;
+  provider: SupportedProvider;
+  usage: UsageView;
+  providerApiKeyId?: string;
+  billingEndpoint?: "fireworks" | "other";
+  requestedModel?: string;
+}): Promise<string> {
+  const { model, responseModel, usage } = params;
+  // A provider's own billing breakdown already names the models it charged.
+  if (!responseModel || responseModel === model || usage.billingUsage)
+    return model;
+  const own = (await quoteUsagePricing(params)).request.prices;
+  const ownUnpriced =
+    own.source === "default" || (own.input === null && own.output === null);
+  if (!ownUnpriced) return model;
+  const served = (
+    await resolvePricingQuote({
+      ...params,
+      model: responseModel,
+      // The requested spelling's own prices belong to the requested model.
+      requestedModel: undefined,
+    })
+  ).request.prices;
+  return served.source !== "default" &&
+    served.input !== null &&
+    served.output !== null
+    ? responseModel
+    : model;
+}
+
 /** Price the request's billable components from its quote. */
 export async function priceBillingUsage(params: {
   model: string;
@@ -304,13 +410,19 @@ export async function priceBillingUsage(params: {
   providerApiKeyId?: string;
   billingEndpoint?: "fireworks" | "other";
   requestedModel?: string;
+  /**
+   * The router model the request named, when it is priced as the model that
+   * served it (see {@link servedBillingModel}). Kept as an alias, so limits
+   * scoped to the router model still count the request.
+   */
+  routedFrom?: string;
 }): Promise<PricedBillingUsage> {
   const { provider, usage, model, mode } = params;
   const pricing = await quoteUsagePricing(params);
   const memo = usage.billingQuote;
   if (memo?.pricing === pricing && memo.priced?.mode === mode)
     return memo.priced;
-  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  const breakdown = billingBreakdown(usage, model, provider);
   const issues = [...breakdown.issues];
   const components: PricedComponent[] = [];
   for (const component of breakdown.components) {
@@ -323,11 +435,7 @@ export async function priceBillingUsage(params: {
       breakdown.components.length === 1 &&
       Number.isFinite(usage.providerReportedCost) &&
       usage.providerReportedCost >= 0;
-    if (
-      !authoritative &&
-      prices.source === "default" &&
-      (prices.input !== "0.00" || prices.output !== "0.00")
-    ) {
+    if (!authoritative && isDefaultEstimate(prices)) {
       issues.push("estimated_model_price");
     }
     // A missing rate is estimated, never left unpriced: an unpriced request
@@ -349,10 +457,12 @@ export async function priceBillingUsage(params: {
     // The receipt keeps the rates that were known; the estimate is in the cost.
     components.push({
       ...component,
-      modelAliases:
+      modelAliases: componentAliases(
         pricing.billingEndpoint === "fireworks"
           ? fireworksModelAliases(component.model)
-          : undefined,
+          : [],
+        params.routedFrom,
+      ),
       provider,
       prices,
       cost,

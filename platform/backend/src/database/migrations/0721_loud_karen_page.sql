@@ -1,0 +1,1 @@
+ALTER TABLE "dreamer_proposals" ADD COLUMN "stood_run_seq" integer;

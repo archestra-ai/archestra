@@ -28,10 +28,6 @@ import {
 const roomRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Internal: every route is hidden from the API reference (`hide`), so the
   // generated client has no functions for them.
-  // No route exists unless the deployment turns rooms on: a disabled
-  // deployment answers these addresses as it answers any unknown one.
-  if (!roomsService.isAvailable) return;
-
   // Rooms are for people: a service account has no user to be in one.
   fastify.addHook("preHandler", async (request) => {
     if (request.authMethod === "service_account") {

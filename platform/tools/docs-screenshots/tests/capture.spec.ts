@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import {
   FIXTURE_TIME,
   normalizeIdentifiers,
@@ -34,10 +34,12 @@ for (const shot of selected) {
         { name: DOCS_SCREENSHOT_COOKIE, value: "1", url: ARCHESTRA_URL },
       ]);
       // next-themes reads the theme before first paint. The sidebar is always
-      // collapsed, so every shot gives the page the full width.
+      // collapsed, so every shot gives the page the full width. The docs show
+      // the old pages until they are reshot on the redesigned ones (/next).
       await page.addInitScript((value) => {
         window.localStorage.setItem("theme", value);
         window.localStorage.setItem("archestra-sidebar-open", "false");
+        window.localStorage.setItem("archestra-old-pages", "1");
       }, theme);
 
       await shot.beforeNavigate?.(page, seed);
@@ -54,6 +56,7 @@ for (const shot of selected) {
         caret: "hide",
         style: HIDE_TOASTS,
       } as const;
+      if (target && shot.flat) await flatten(target);
       const png = target
         ? await target.screenshot(options)
         : await page.screenshot(options);
@@ -73,6 +76,31 @@ for (const shot of selected) {
       test.info().annotations.push({ type: "result", description: result });
     });
   }
+}
+
+/**
+ * Makes the target a plain rectangle for the shot. Its corners are squared, so
+ * none shows what is behind it. A dialog also moves to whole pixels, and its
+ * dimmed backdrop takes the page color, which its translucent border lets through.
+ */
+async function flatten(target: Locator) {
+  await target.evaluate((element) => {
+    if (!(element instanceof HTMLElement)) return;
+    element.style.borderRadius = "0";
+    element.style.boxShadow = "none";
+    if (element.getAttribute("role") !== "dialog") return;
+    Object.assign(element.style, {
+      animation: "none",
+      inset: "24px auto auto 24px",
+      transform: "none",
+      translate: "none",
+    });
+    for (const overlay of document.querySelectorAll<HTMLElement>(
+      '[data-slot="dialog-overlay"], [data-slot="sheet-overlay"]',
+    )) {
+      overlay.style.background = "var(--background)";
+    }
+  });
 }
 
 /** Waits for fonts, images, and skeleton loaders so the frame is final. */

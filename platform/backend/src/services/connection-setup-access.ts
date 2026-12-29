@@ -1,9 +1,16 @@
+import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
 import { userHasPermission } from "@/auth";
 import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { AgentModel, PluginModel } from "@/models";
+import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { ApiError, GATEWAY_CAPABLE_AGENT_TYPES } from "@/types";
+import {
+  ApiError,
+  type ClientType,
+  GATEWAY_CAPABLE_AGENT_TYPES,
+  type PluginPlatform,
+} from "@/types";
 
 /**
  * Access checks a connection setup makes twice: when the Connect page creates
@@ -69,6 +76,34 @@ export async function pluginUseChecker(params: {
 }): Promise<(pluginId: string) => boolean> {
   const checker = await getPluginPermissionChecker(params);
   return (pluginId) => checker.allowsScoped(pluginId, "use");
+}
+
+/**
+ * The plugins a setup takes when none are named: every deliverable plugin the
+ * user may use among those the Plugins list shows them: their own, those
+ * shared with them, and those shared with the organization. A plugin an admin
+ * reaches only through organization-wide authority (someone's unshared draft)
+ * is not installed unasked; it can still be named explicitly.
+ */
+export async function defaultPluginIds(params: {
+  userId: string;
+  organizationId: string;
+  clientType: ClientType;
+  platform: PluginPlatform;
+}): Promise<string[]> {
+  const { userId, organizationId, clientType, platform } = params;
+  const canUse = await pluginUseChecker({ userId, organizationId });
+  const deliverable = await PluginModel.findDeliverableMetadataForClient({
+    organizationId,
+    clientType,
+    platform,
+    access: await ResourcePermissionSubjectModel.resolveAccessFilter({
+      userId,
+      organizationId,
+      relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+    }),
+  });
+  return deliverable.map((plugin) => plugin.id).filter((id) => canUse(id));
 }
 
 export async function assertPluginDeliveryBudget(params: {

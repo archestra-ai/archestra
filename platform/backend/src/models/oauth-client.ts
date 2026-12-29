@@ -1,4 +1,11 @@
-import { OFFLINE_ACCESS_OAUTH_SCOPE } from "@archestra/shared";
+import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
+  LLM_PROXY_OAUTH_SCOPE,
+  MCP_GATEWAY_OAUTH_SCOPE,
+  OAUTH_SCOPES,
+  OFFLINE_ACCESS_OAUTH_SCOPE,
+} from "@archestra/shared";
 import { and, eq, gt, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type { CimdUpsertData } from "@/types";
@@ -78,6 +85,23 @@ class OAuthClientModel {
   }
 
   /**
+   * The lock that a user's grant for one client takes as it ends
+   * ({@link revokeUserGrant}), and the token endpoint as it issues that
+   * client's tokens to the user outside better-auth or checks what
+   * better-auth issued: a writer that holds it commits first, so the end
+   * deletes what it wrote; one that waits finds its source token gone.
+   */
+  static async lockUserGrant(params: {
+    clientId: string;
+    userId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`oauth_client_user:${params.clientId}:${params.userId}`}, 0))`,
+    );
+  }
+
+  /**
    * Revoke a user's whole grant for one client: access tokens, refresh tokens
    * and consent. Without the consent row the client cannot sign the user back
    * in silently; the next authorization asks again.
@@ -88,6 +112,7 @@ class OAuthClientModel {
     tx: Transaction;
   }): Promise<{ tokens: number; consents: number }> {
     const { clientId, userId, tx } = params;
+    await OAuthClientModel.lockUserGrant({ clientId, userId, tx });
     const access = schema.oauthAccessTokensTable;
     const refresh = schema.oauthRefreshTokensTable;
     const consent = schema.oauthConsentsTable;
@@ -208,6 +233,47 @@ class OAuthClientModel {
         disabled: true,
       })
       .onConflictDoNothing({ target: schema.oauthClientsTable.clientId });
+  }
+
+  /** Insert the public first-party CLI client once. */
+  static async ensureArchestraCliClient(): Promise<void> {
+    await db
+      .insert(schema.oauthClientsTable)
+      .values({
+        id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+        clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+        // white-label-ok: the first-party client of the `archestra` program, which keeps its name in every deployment
+        name: "Archestra CLI",
+        clientSecret: null,
+        redirectUris: [],
+        grantTypes: ["authorization_code", "refresh_token"],
+        responseTypes: [],
+        scopes: [
+          CONNECT_OAUTH_SCOPE,
+          MCP_GATEWAY_OAUTH_SCOPE,
+          LLM_PROXY_OAUTH_SCOPE,
+          OFFLINE_ACCESS_OAUTH_SCOPE,
+        ],
+        tokenEndpointAuthMethod: "none",
+        public: true,
+        disabled: false,
+        skipConsent: true,
+        requirePKCE: true,
+      })
+      .onConflictDoNothing({ target: schema.oauthClientsTable.clientId });
+  }
+
+  /** Remove the first-party-only scope from a dynamically registered client. */
+  static async removeConnectScope(clientId: string): Promise<string[]> {
+    const client = await OAuthClientModel.findByClientId(clientId);
+    const scopes = (client?.scopes ?? [...OAUTH_SCOPES]).filter(
+      (scope) => scope !== CONNECT_OAUTH_SCOPE,
+    );
+    await db
+      .update(schema.oauthClientsTable)
+      .set({ scopes })
+      .where(eq(schema.oauthClientsTable.clientId, clientId));
+    return scopes;
   }
 
   /**

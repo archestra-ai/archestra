@@ -1,7 +1,9 @@
 import { CheckCircle2, Circle } from "lucide-react";
+import { Button as KitButton } from "@/components/kit/button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils/tailwind";
+import { useChannelVariant } from "./channel-variant.context";
 
 /**
  * One step of a provider's Setup section: whether it is done, what it is, the
@@ -34,6 +36,24 @@ export function SetupStep({
 }) {
   // Beside the title where there is room. On a phone the title keeps the full
   // width and the buttons go under it, in line with its text.
+  const variant = useChannelVariant();
+  if (variant === "kit") {
+    return (
+      <KitSetupStep
+        title={title}
+        description={description}
+        done={done}
+        ctaLabel={ctaLabel}
+        ctaDisabled={ctaDisabled}
+        onAction={onAction}
+        doneActionLabel={doneActionLabel}
+        onDoneAction={onDoneAction}
+        secondaryDoneAction={secondaryDoneAction}
+      >
+        {children}
+      </KitSetupStep>
+    );
+  }
   const hasAction =
     (done && (secondaryDoneAction || onDoneAction)) || (!done && ctaLabel);
   const actions = hasAction ? (
@@ -102,5 +122,78 @@ export function SetupStep({
         </CardContent>
       )}
     </Card>
+  );
+}
+
+/**
+ * A step as a row of the Setup card on `/next`: done or not, what it is, its
+ * one button on the right, and its details (saved values, a form) under it.
+ */
+function KitSetupStep({
+  title,
+  description,
+  done,
+  ctaLabel,
+  ctaDisabled,
+  onAction,
+  doneActionLabel,
+  onDoneAction,
+  secondaryDoneAction,
+  children,
+}: Omit<Parameters<typeof SetupStep>[0], "children"> & {
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {done ? (
+          <CheckCircle2
+            aria-label="Done"
+            className="size-4 shrink-0 text-success"
+          />
+        ) : (
+          <Circle
+            aria-label="Not done"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        )}
+        <div className="min-w-0 flex-1 basis-48">
+          <p className="font-medium text-strong">{title}</p>
+          {description && (
+            <p className="text-xs text-muted-foreground">{description}</p>
+          )}
+        </div>
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+          {done && secondaryDoneAction && (
+            <KitButton
+              variant="ghost"
+              size="sm"
+              onClick={secondaryDoneAction.onClick}
+            >
+              {secondaryDoneAction.label}
+            </KitButton>
+          )}
+          {done && onDoneAction ? (
+            <KitButton variant="secondary" size="sm" onClick={onDoneAction}>
+              {doneActionLabel}
+            </KitButton>
+          ) : !done && onAction && ctaLabel ? (
+            <KitButton
+              variant="secondary"
+              size="sm"
+              onClick={onAction}
+              disabled={ctaDisabled}
+            >
+              {ctaLabel}
+            </KitButton>
+          ) : !done && ctaLabel ? (
+            <span className="text-sm text-muted-foreground">{ctaLabel}</span>
+          ) : null}
+        </div>
+      </div>
+      {children && (
+        <div className="pl-7 text-xs text-muted-foreground">{children}</div>
+      )}
+    </div>
   );
 }

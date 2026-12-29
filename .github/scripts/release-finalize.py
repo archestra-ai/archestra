@@ -34,7 +34,7 @@ import sys
 
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-rc\.\d+)?")
 RELEASE_WORKFLOW = ".github/workflows/release-please.yml"
-REQUESTER = "archestra-releaser[bot]"
+REQUESTER = "archestra-platform-releaser[bot]"
 PUBLISH_TITLE = re.compile(r"Publish archestra (\S+) \[([1-9][0-9]*-[1-9][0-9]*)\]")
 SHA = re.compile(r"[0-9a-f]{40}")
 # release-handoff.py's MAX_AGE: a recovery selects only queue scans this fresh.

@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.5.11](https://github.com/archestra-ai/archestra/compare/platform-v1.5.10...platform-v1.5.11) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **guardrails:** drop the Google Workspace battery's hint commands (release/1.5) ([#13092](https://github.com/archestra-ai/archestra/issues/13092))
+* **guardrails:** treat the Google Workspace battery like every other (backport release/1.5) ([#13085](https://github.com/archestra-ai/archestra/issues/13085))
+
+### Bug Fixes
+
+* **backend:** list every logged call type, and recover from dropped database  (backport release/1.5) ([#13075](https://github.com/archestra-ai/archestra/issues/13075)) ([887d6d7](https://github.com/archestra-ai/archestra/commit/887d6d7bf6ead2be0dcd99edfe38024de55abf15))
+* **deps:** bump the agent images' Node base for CVE-2026-140242 ([#13090](https://github.com/archestra-ai/archestra/issues/13090)) ([ccb7c81](https://github.com/archestra-ai/archestra/commit/ccb7c8124a9bbdb2d43a8a5444f4669cbbac30fc))
+* **mcp:** find skills and tools by words in any script (backport release/1.5) ([#13086](https://github.com/archestra-ai/archestra/issues/13086)) ([0a21d26](https://github.com/archestra-ai/archestra/commit/0a21d2659d51231179d4cae86f1735065f46ccf4))
+* show the 2FA enrollment QR code, and answer two known refusals clearly (backport release/1.5) ([#13059](https://github.com/archestra-ai/archestra/issues/13059)) ([e0be457](https://github.com/archestra-ai/archestra/commit/e0be457236ce865f2f2b76cd21965d5cf1f783cb))
+
+
+### Dependencies
+
+* bump the base-images group across 4 directories with 5 updates ([#12997](https://github.com/archestra-ai/archestra/issues/12997)) ([803d5b2](https://github.com/archestra-ai/archestra/commit/803d5b2d4deeea0380a66d18c2df708c9f8185a9))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#12994](https://github.com/archestra-ai/archestra/issues/12994)) ([2ea0a32](https://github.com/archestra-ai/archestra/commit/2ea0a32ce29a09e9d0006904bf041231fe195155))
+
+
+### Code Refactoring
+
+* **guardrails:** drop the Google Workspace battery's hint commands (release/1.5) ([#13092](https://github.com/archestra-ai/archestra/issues/13092)) ([48e9a61](https://github.com/archestra-ai/archestra/commit/48e9a61225dedb60f2b91f2f66a981a17e202dbf))
+* **guardrails:** treat the Google Workspace battery like every other (backport release/1.5) ([#13085](https://github.com/archestra-ai/archestra/issues/13085)) ([34c1fc0](https://github.com/archestra-ai/archestra/commit/34c1fc0409c9d6d207b054b9ac3e3afb7e8eb6cc))
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA with the corrected Google Workspace battery R (backport release/1.5) ([#13045](https://github.com/archestra-ai/archestra/issues/13045)) ([0179fe0](https://github.com/archestra-ai/archestra/commit/0179fe074bfc690e75db168d4c71cd3597ea537c))
+* update client versions (release/1.5) ([#13067](https://github.com/archestra-ai/archestra/issues/13067)) ([c2aa454](https://github.com/archestra-ai/archestra/commit/c2aa4545bbab41855ae3f773ba48af0bf3b46e82))
+* update client versions (release/1.5) ([#13072](https://github.com/archestra-ai/archestra/issues/13072)) ([7f4faf6](https://github.com/archestra-ai/archestra/commit/7f4faf63ef98917be4e6a0e2bd7a8008c3419e9e))
+
 ## [1.5.10](https://github.com/archestra-ai/archestra/compare/platform-v1.5.9...platform-v1.5.10) (2026-12-25)
 
 

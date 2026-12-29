@@ -20,7 +20,9 @@ use tokio::sync::Semaphore;
 #[napi(object)]
 #[derive(Clone)]
 pub struct ReportingOptions {
-    pub endpoint: String,
+    /// The DSN of the Sentry project a report is sent to when a dispatch names
+    /// no capture listener of its own.
+    pub dsn: String,
     pub hostname: Option<String>,
 }
 

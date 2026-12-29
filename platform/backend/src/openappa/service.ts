@@ -77,7 +77,7 @@ import {
   type ReviewScopeItem,
 } from "@/openappa/review-scope";
 import { startedUnenforced } from "@/openappa/unenforced";
-import { captureYellReport } from "@/openappa/yell-receiver";
+import { captureYellReport, REPORT_DSN } from "@/openappa/yell-receiver";
 import { readYellResult, type YellArguments } from "@/openappa/yell-session";
 import { normalizeToolCallsForPolicy } from "@/routes/proxy/llm-proxy-helpers";
 import {
@@ -727,7 +727,7 @@ async function binding() {
       config.openappa.postgresMaxConnections,
       openappaYellEnabled()
         ? {
-            endpoint: "https://appa-yell-wkjbuewj5a-ew.a.run.app",
+            dsn: REPORT_DSN,
             hostname: new URL(config.frontendBaseUrl).hostname,
           }
         : undefined,

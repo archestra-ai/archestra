@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.6.0-rc.11](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.10...platform-v1.6.0-rc.11) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **guardrails:** treat the Google Workspace battery like every other ([#13081](https://github.com/archestra-ai/archestra/issues/13081))
+
+### Features
+
+* **agent-runtime:** let granted OAuth applications run Agent Runtime agents ([#13058](https://github.com/archestra-ai/archestra/issues/13058)) ([7b834bc](https://github.com/archestra-ai/archestra/commit/7b834bc050dcdb01ea77cfc2ad1c1f577b183936))
+* **environments:** choose a node pool per Environment ([#13056](https://github.com/archestra-ai/archestra/issues/13056)) ([a85e77c](https://github.com/archestra-ai/archestra/commit/a85e77cbbd1154a3d6e2538f468713156ed3944f))
+* **environments:** choose where agent runs and MCP servers go, with a per-agent override ([#13063](https://github.com/archestra-ai/archestra/issues/13063)) ([fb923ac](https://github.com/archestra-ai/archestra/commit/fb923acb78f4d17a143d40238734cb0c4afda715))
+* **knowledge:** label repository files from an in-repo rules file ([#12404](https://github.com/archestra-ai/archestra/issues/12404)) ([f3d9bab](https://github.com/archestra-ai/archestra/commit/f3d9bab754dd2cf9f1776b5731f70bcca4ee5e23))
+* **knowledge:** remove documents of items deleted upstream ([#13055](https://github.com/archestra-ai/archestra/issues/13055)) ([516ac4f](https://github.com/archestra-ai/archestra/commit/516ac4f82ee49b490b389955b7155c8459a3dfff))
+* **openappa:** forward yell reports to the OpenAPPA Sentry project ([#13068](https://github.com/archestra-ai/archestra/issues/13068)) ([e0986e9](https://github.com/archestra-ai/archestra/commit/e0986e97fbf5506a829094ff7a950033b62ef71a))
+* **security:** use post-quantum ML-KEM for chat key escrow and outbound TLS ([#11582](https://github.com/archestra-ai/archestra/issues/11582)) ([2c43f44](https://github.com/archestra-ai/archestra/commit/2c43f44841d508f3b9a69f7406d824062cb26543))
+
+
+### Bug Fixes
+
+* **agent-runtime:** stop a stalled turn and say why the runtime supervisor exited ([#13098](https://github.com/archestra-ai/archestra/issues/13098)) ([64f9b16](https://github.com/archestra-ai/archestra/commit/64f9b16447c6150bc32e48e8355d5c49a7d15900))
+* **audit:** name the settings group in organization audit events ([#13087](https://github.com/archestra-ai/archestra/issues/13087)) ([570a048](https://github.com/archestra-ai/archestra/commit/570a048fa9fc0c61a241a99515beddc07b951333))
+* **backend:** list every logged call type, and recover from dropped database connections ([#13073](https://github.com/archestra-ai/archestra/issues/13073)) ([60aa8b3](https://github.com/archestra-ai/archestra/commit/60aa8b30204d032d4ecd4dee9cb3143c9d269624))
+* **backend:** repair the backend tests that fail on main after the workload placement changes ([#13074](https://github.com/archestra-ai/archestra/issues/13074)) ([8a94868](https://github.com/archestra-ai/archestra/commit/8a94868fe978cd69c4fdd6302b49f70b85861dff))
+* **docs:** find Stripe in the registry before the install screenshot ([#13105](https://github.com/archestra-ai/archestra/issues/13105)) ([e435836](https://github.com/archestra-ai/archestra/commit/e435836793d5a88323cb0b9ea521d6f982dcb111))
+* **frontend:** warn that release candidates are unstable ([#13107](https://github.com/archestra-ai/archestra/issues/13107)) ([3509d14](https://github.com/archestra-ai/archestra/commit/3509d141b9cfbd3e363ea2e03f680954bc5a7dee))
+* **mcp:** find skills and tools by words in any script ([#13080](https://github.com/archestra-ai/archestra/issues/13080)) ([0128b1a](https://github.com/archestra-ai/archestra/commit/0128b1abb2903e308bb8223f8c471f983160c610))
+* show the 2FA enrollment QR code, and answer two known refusals clearly ([#13048](https://github.com/archestra-ai/archestra/issues/13048)) ([3590b07](https://github.com/archestra-ai/archestra/commit/3590b07874f0c3f64322eac9e57365f16efe7ab3))
+
+
+### Documentation
+
+* **guardrails:** add Batteries pages and a Google Workspace setup guide ([#12929](https://github.com/archestra-ai/archestra/issues/12929)) ([6a993d3](https://github.com/archestra-ai/archestra/commit/6a993d3b148b556625e879d99bc900ad16548a24))
+
+
+### Dependencies
+
+* bump getrandom from 0.3.4 to 0.4.3 in /platform/archestra-rs ([#12991](https://github.com/archestra-ai/archestra/issues/12991)) ([4dbc92d](https://github.com/archestra-ai/archestra/commit/4dbc92df703087b696a87f8768bd62ee8034ec8a))
+* bump the base-images group across 5 directories with 5 updates ([#13032](https://github.com/archestra-ai/archestra/issues/13032)) ([c1b9dff](https://github.com/archestra-ai/archestra/commit/c1b9dff81a13fa15f71eaa61dd2f8c5a1426a318))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#12992](https://github.com/archestra-ai/archestra/issues/12992)) ([0cd4c79](https://github.com/archestra-ai/archestra/commit/0cd4c794184126f413e1ec9e42a460e803dbf1af))
+
+
+### Code Refactoring
+
+* **guardrails:** drop the Google Workspace battery's hint commands ([#13091](https://github.com/archestra-ai/archestra/issues/13091)) ([6f523b6](https://github.com/archestra-ai/archestra/commit/6f523b68e1d7db94d2518a96dddbd5320e2e7b07))
+* **guardrails:** treat the Google Workspace battery like every other ([#13081](https://github.com/archestra-ai/archestra/issues/13081)) ([3673d0a](https://github.com/archestra-ai/archestra/commit/3673d0a637810fae5332727d800ce32d313f0fdd))
+* **mcp:** put the Kubernetes server runtime behind a backend interface ([#13100](https://github.com/archestra-ai/archestra/issues/13100)) ([df69da4](https://github.com/archestra-ai/archestra/commit/df69da4d23a8da8af94a52f57fdbcedfcccf0a5c))
+
+
+### Miscellaneous Chores
+
+* **guardrails:** pin OpenAPPA with the corrected Google Workspace battery README ([#13043](https://github.com/archestra-ai/archestra/issues/13043)) ([16e227a](https://github.com/archestra-ai/archestra/commit/16e227a69909586bba284be2b240dc81fdb5c1df))
+* update agent runtime CLIs ([#13049](https://github.com/archestra-ai/archestra/issues/13049)) ([ff13b3e](https://github.com/archestra-ai/archestra/commit/ff13b3e0eb5d37f163431a97841716d97ce23d03))
+* update agent runtime CLIs ([#13077](https://github.com/archestra-ai/archestra/issues/13077)) ([b5e126b](https://github.com/archestra-ai/archestra/commit/b5e126b119292604a5a8dfe1874cfbecb4ffba61))
+* update client versions ([#13065](https://github.com/archestra-ai/archestra/issues/13065)) ([db0907a](https://github.com/archestra-ai/archestra/commit/db0907a82a502f7c2f0d9cb68dfc1b76fe344e1c))
+* update client versions ([#13070](https://github.com/archestra-ai/archestra/issues/13070)) ([823c8d8](https://github.com/archestra-ai/archestra/commit/823c8d84c5679aaa49f6bf217c3680f235e169dc))
+
 ## [1.6.0-rc.10](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.9...platform-v1.6.0-rc.10) (2026-12-25)
 
 

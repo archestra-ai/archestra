@@ -276945,7 +276945,6 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
-                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -276953,10 +276952,7 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation",
-                                  "dreamer:miner",
-                                  "dreamer:run",
-                                  "dreamer:embed"
+                                  "tool_search_text:generation"
                                 ]
                               },
                               "reasoningEffort": {
@@ -335740,7 +335736,6 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
-                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -335748,10 +335743,7 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation",
-                            "dreamer:miner",
-                            "dreamer:run",
-                            "dreamer:embed"
+                            "tool_search_text:generation"
                           ]
                         },
                         "reasoningEffort": {

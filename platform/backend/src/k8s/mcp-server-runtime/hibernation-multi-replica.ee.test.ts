@@ -24,6 +24,10 @@ import { OrganizationModel } from "@/models";
 import { MCP_SERVER_LAST_USED_REFRESH_INTERVAL_MS } from "@/models/mcp-server";
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 import { describe, expect, test } from "@/test";
+import {
+  loadK8sDeployment,
+  mcpRuntimeInternals,
+} from "@/test/mcp-runtime-internals";
 import type K8sDeployment from "./k8s-deployment";
 import { McpServerRuntimeManager } from "./manager";
 import type { K8sRuntimeStatus } from "./schemas";
@@ -216,7 +220,7 @@ function makeReplica(cluster: FakeK8sCluster) {
   } as unknown as k8s.CustomObjectsApi;
 
   const manager = new McpServerRuntimeManager();
-  const internals = manager as unknown as ManagerInternals;
+  const internals = mcpRuntimeInternals<ManagerInternals>(manager);
   internals.k8sApi = coreApi;
   internals.k8sAppsApi = appsApi;
   internals.k8sAuthApi = {} as k8s.AuthorizationV1Api;
@@ -277,7 +281,7 @@ describe("MCP idle hibernation across replicas", () => {
       ["B", replicaB],
     ] as const) {
       for (const id of [install1.id, install2.id]) {
-        const deployment = await replica.manager.getOrLoadDeployment(id);
+        const deployment = await loadK8sDeployment(replica.manager, id);
         if (!deployment) throw new Error(`alias ${label}/${id} did not load`);
         deployment.syncStateFromSibling("pending");
         await deployment.refreshState();
@@ -401,8 +405,8 @@ describe("MCP idle hibernation across replicas", () => {
       },
     });
     const replicaB = makeReplica(cluster);
-    const aliasOne = await replicaB.manager.getOrLoadDeployment(install1.id);
-    const aliasTwo = await replicaB.manager.getOrLoadDeployment(install2.id);
+    const aliasOne = await loadK8sDeployment(replicaB.manager, install1.id);
+    const aliasTwo = await loadK8sDeployment(replicaB.manager, install2.id);
     if (!aliasOne || !aliasTwo) throw new Error("aliases did not load");
     aliasOne.syncStateFromSibling("running");
     aliasTwo.syncStateFromSibling("running");
@@ -436,8 +440,8 @@ describe("MCP idle hibernation across replicas", () => {
       },
     });
     const replicaC = makeReplica(cluster2);
-    const cAliasOne = await replicaC.manager.getOrLoadDeployment(install1.id);
-    const cAliasTwo = await replicaC.manager.getOrLoadDeployment(install2.id);
+    const cAliasOne = await loadK8sDeployment(replicaC.manager, install1.id);
+    const cAliasTwo = await loadK8sDeployment(replicaC.manager, install2.id);
     if (!cAliasOne || !cAliasTwo) throw new Error("aliases did not load");
     cAliasOne.syncStateFromSibling("running");
     cAliasTwo.syncStateFromSibling("running");
@@ -492,7 +496,7 @@ describe("MCP idle hibernation across replicas", () => {
     const replicaA = makeReplica(cluster);
     const replicaB = makeReplica(cluster);
     for (const replica of [replicaA, replicaB]) {
-      const deployment = await replica.manager.getOrLoadDeployment(install.id);
+      const deployment = await loadK8sDeployment(replica.manager, install.id);
       if (!deployment) throw new Error("alias did not load");
       deployment.syncStateFromSibling("pending");
       await deployment.refreshState();
@@ -580,7 +584,7 @@ describe("MCP idle hibernation across replicas", () => {
 
     const cluster = new FakeK8sCluster({ deploymentName, replicas: 1 });
     const replica = makeReplica(cluster);
-    const deployment = await replica.manager.getOrLoadDeployment(install.id);
+    const deployment = await loadK8sDeployment(replica.manager, install.id);
     if (!deployment) throw new Error("the deployment did not load");
     deployment.syncStateFromSibling("pending");
     await deployment.refreshState();

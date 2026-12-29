@@ -21,7 +21,9 @@ import OrganizationModel from "@/models/organization";
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE model import
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
+import { mcpRuntimeInternals } from "@/test/mcp-runtime-internals";
 import type { McpServer, NetworkPolicy } from "@/types";
+import type { McpServerRuntimeManager } from "./manager";
 
 const McpServerModel = McpServerModule.default;
 
@@ -144,6 +146,7 @@ vi.mock("@/models/mcp-server", () => ({
   MCP_DEMAND_HEARTBEAT_INTERVAL_MS: 15_000,
   // SPDX-SnippetEnd
   default: {
+    findAll: vi.fn().mockResolvedValue([]),
     findById: vi.fn().mockResolvedValue(null),
     findByCatalogId: vi.fn().mockResolvedValue([]),
     findPendingInstallationsByErrorPrefix: vi.fn().mockResolvedValue([]),
@@ -425,6 +428,15 @@ afterEach(() => {
   vi.mocked(InternalMcpCatalogModel.findById).mockReset();
 });
 
+/** The real teardown sequence, run against a fake Deployment's methods. */
+async function actualRemoveDeployment() {
+  const actual =
+    await vi.importActual<typeof import("./k8s-deployment")>(
+      "./k8s-deployment",
+    );
+  return actual.default.prototype.removeDeployment;
+}
+
 describe("validateKubeconfig", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -692,6 +704,7 @@ describe("McpServerRuntimeManager", () => {
         deleteK8sSecret: mockDeleteK8sSecret,
         deleteDockerRegistrySecrets: mockDeleteDockerRegistrySecrets,
         deleteK8sNetworkPolicy: mockDeleteK8sNetworkPolicy,
+        removeDeployment: await actualRemoveDeployment(),
       };
 
       // Access internal map and add mock deployment
@@ -771,7 +784,7 @@ describe("McpServerRuntimeManager", () => {
 
       const { McpServerRuntimeManager } = await import("./manager");
       const manager = new McpServerRuntimeManager();
-      const managerAny = manager as unknown as {
+      const managerAny = mcpRuntimeInternals<{
         k8sApi: unknown;
         k8sAppsApi: unknown;
         k8sNetworkingApi: unknown;
@@ -779,7 +792,7 @@ describe("McpServerRuntimeManager", () => {
         k8sAttach: unknown;
         k8sLog: unknown;
         k8sExec: unknown;
-      };
+      }>(manager);
       managerAny.k8sApi = mockK8sClient;
       managerAny.k8sAppsApi = mockK8sClient;
       managerAny.k8sNetworkingApi = mockK8sClient;
@@ -849,7 +862,7 @@ describe("McpServerRuntimeManager", () => {
 
       const { McpServerRuntimeManager } = await import("./manager");
       const manager = new McpServerRuntimeManager();
-      const managerAny = manager as unknown as {
+      const managerAny = mcpRuntimeInternals<{
         k8sApi: unknown;
         k8sAppsApi: unknown;
         k8sNetworkingApi: unknown;
@@ -857,7 +870,7 @@ describe("McpServerRuntimeManager", () => {
         k8sAttach: unknown;
         k8sLog: unknown;
         k8sExec: unknown;
-      };
+      }>(manager);
       managerAny.k8sApi = mockK8sClient;
       managerAny.k8sAppsApi = mockK8sClient;
       managerAny.k8sNetworkingApi = mockK8sClient;
@@ -926,6 +939,7 @@ describe("McpServerRuntimeManager", () => {
         deleteK8sNetworkPolicy: vi.fn().mockImplementation(async () => {
           callOrder.push("deleteK8sNetworkPolicy");
         }),
+        removeDeployment: await actualRemoveDeployment(),
       };
 
       // @ts-expect-error - accessing private property for testing
@@ -954,13 +968,14 @@ describe("McpServerRuntimeManager", () => {
       vi.clearAllMocks();
     });
 
-    function buildCleanupSpies() {
+    async function buildCleanupSpies() {
       return {
         stopDeployment: vi.fn().mockResolvedValue(undefined),
         deleteK8sService: vi.fn().mockResolvedValue(undefined),
         deleteK8sSecret: vi.fn().mockResolvedValue(undefined),
         deleteDockerRegistrySecrets: vi.fn().mockResolvedValue(undefined),
         deleteK8sNetworkPolicy: vi.fn().mockResolvedValue(undefined),
+        removeDeployment: await actualRemoveDeployment(),
       };
     }
 
@@ -1001,7 +1016,7 @@ describe("McpServerRuntimeManager", () => {
       const { McpServerRuntimeManager } = await import("./manager");
       const manager = new McpServerRuntimeManager();
 
-      const spies = buildCleanupSpies();
+      const spies = await buildCleanupSpies();
 
       // @ts-expect-error - accessing private property for testing
       manager.mcpServerIdToDeploymentMap.set(tenantAId, spies);
@@ -1057,7 +1072,7 @@ describe("McpServerRuntimeManager", () => {
       const { McpServerRuntimeManager } = await import("./manager");
       const manager = new McpServerRuntimeManager();
 
-      const spies = buildCleanupSpies();
+      const spies = await buildCleanupSpies();
 
       // @ts-expect-error - accessing private property for testing
       manager.mcpServerIdToDeploymentMap.set(lastTenantId, spies);
@@ -1141,11 +1156,11 @@ describe("McpServerRuntimeManager", () => {
         const manager = new McpServerRuntimeManager();
 
         // Inject mock K8s clients startServer checks for.
-        const managerAny = manager as unknown as {
+        const managerAny = mcpRuntimeInternals<{
           k8sAttach: unknown;
           k8sLog: unknown;
           k8sExec: unknown;
-        };
+        }>(manager);
         managerAny.k8sAttach = {};
         managerAny.k8sLog = {};
         managerAny.k8sExec = {};
@@ -1394,11 +1409,11 @@ describe("McpServerRuntimeManager", () => {
       const manager = new McpServerRuntimeManager();
 
       // Inject mock K8s clients that startServer checks for
-      const managerAny = manager as unknown as {
+      const managerAny = mcpRuntimeInternals<{
         k8sAttach: unknown;
         k8sLog: unknown;
         k8sExec: unknown;
-      };
+      }>(manager);
       managerAny.k8sAttach = {};
       managerAny.k8sLog = {};
       managerAny.k8sExec = {};
@@ -1623,11 +1638,11 @@ describe("McpServerRuntimeManager", () => {
 
       const { McpServerRuntimeManager } = await import("./manager");
       const manager = new McpServerRuntimeManager();
-      const managerAny = manager as unknown as {
+      const managerAny = mcpRuntimeInternals<{
         k8sAttach: unknown;
         k8sLog: unknown;
         k8sExec: unknown;
-      };
+      }>(manager);
       managerAny.k8sAttach = {};
       managerAny.k8sLog = {};
       managerAny.k8sExec = {};
@@ -1848,11 +1863,11 @@ describe("McpServerRuntimeManager", () => {
 
       const { McpServerRuntimeManager } = await import("./manager");
       manager = new McpServerRuntimeManager();
-      const managerAny = manager as unknown as {
+      const managerAny = mcpRuntimeInternals<{
         k8sAttach: unknown;
         k8sLog: unknown;
         k8sExec: unknown;
-      };
+      }>(manager);
       managerAny.k8sAttach = {};
       managerAny.k8sLog = {};
       managerAny.k8sExec = {};
@@ -1955,7 +1970,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
         },
       ],
     });
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: mockListSecrets,
     };
 
@@ -1994,7 +2009,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
         },
       ],
     });
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: mockListSecrets,
     };
 
@@ -2051,7 +2066,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
         },
       ],
     });
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: mockListSecrets,
     };
 
@@ -2079,7 +2094,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
         },
       ],
     });
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: mockListSecrets,
     };
 
@@ -2091,7 +2106,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
 
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: vi.fn().mockResolvedValue({
         items: [
           {
@@ -2128,7 +2143,7 @@ describe("McpServerRuntimeManager.listDockerRegistrySecrets", () => {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
 
-    (manager as unknown as { k8sApi: unknown }).k8sApi = {
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = {
       listNamespacedSecret: vi.fn().mockResolvedValue({
         items: [
           {
@@ -2160,12 +2175,12 @@ describe("McpServerRuntimeManager.backfillRegcredTeamLabels", () => {
   async function createManagerWithMockK8s(mockK8sApi: Record<string, unknown>) {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sApi: unknown }).k8sApi = mockK8sApi;
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = mockK8sApi;
     return manager;
   }
 
   function callBackfill(
-    manager: unknown,
+    manager: McpServerRuntimeManager,
     servers: Array<{ id: string; teamId: string | null }>,
   ) {
     const castServers = servers.map((s) => ({
@@ -2181,9 +2196,9 @@ describe("McpServerRuntimeManager.backfillRegcredTeamLabels", () => {
       updatedAt: new Date(),
       serverType: "local" as const,
     }));
-    return (
-      manager as { backfillRegcredTeamLabels: (s: unknown[]) => Promise<void> }
-    ).backfillRegcredTeamLabels(castServers);
+    return mcpRuntimeInternals<{
+      backfillRegcredTeamLabels: (s: unknown[]) => Promise<void>;
+    }>(manager).backfillRegcredTeamLabels(castServers);
   }
 
   test("patches secrets that lack team-id label", async () => {
@@ -2388,14 +2403,15 @@ describe("McpServerRuntimeManager.cleanupOrphanedDeployments", () => {
   }) {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sApi: unknown }).k8sApi = params.mockK8sApi;
-    (manager as unknown as { k8sAppsApi: unknown }).k8sAppsApi =
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi =
+      params.mockK8sApi;
+    mcpRuntimeInternals<{ k8sAppsApi: unknown }>(manager).k8sAppsApi =
       params.mockK8sAppsApi;
     return manager;
   }
 
   function callCleanup(
-    manager: unknown,
+    manager: McpServerRuntimeManager,
     servers: Array<{
       id: string;
       name: string;
@@ -2417,9 +2433,9 @@ describe("McpServerRuntimeManager.cleanupOrphanedDeployments", () => {
       updatedAt: new Date(),
       serverType: "local" as const,
     }));
-    return (
-      manager as { cleanupOrphanedDeployments: (s: unknown[]) => Promise<void> }
-    ).cleanupOrphanedDeployments(castServers);
+    return mcpRuntimeInternals<{
+      cleanupOrphanedDeployments: (s: unknown[]) => Promise<void>;
+    }>(manager).cleanupOrphanedDeployments(castServers);
   }
 
   test("deletes legacy name-derived deployments for existing servers", async () => {
@@ -2616,7 +2632,7 @@ describe("McpServerRuntimeManager.cleanupOrphanedDeployments", () => {
     });
     // getOrLoadDeployment (namespaceOverride teardown path) needs the full
     // client set.
-    const managerAny = manager as unknown as Record<string, unknown>;
+    const managerAny = mcpRuntimeInternals<Record<string, unknown>>(manager);
     managerAny.k8sNetworkingApi = {};
     managerAny.k8sCustomObjectsApi = {
       getAPIResources: vi.fn().mockResolvedValue({ resources: [] }),
@@ -2681,13 +2697,13 @@ describe("McpServerRuntimeManager.reapFailedMcpPods", () => {
   async function createManagerWithMockK8s(mockK8sApi: Record<string, unknown>) {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sApi: unknown }).k8sApi = mockK8sApi;
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = mockK8sApi;
     return manager;
   }
 
-  function callReap(manager: unknown) {
-    return (
-      manager as { reapFailedMcpPods: () => Promise<void> }
+  function callReap(manager: McpServerRuntimeManager) {
+    return mcpRuntimeInternals<{ reapFailedMcpPods: () => Promise<void> }>(
+      manager,
     ).reapFailedMcpPods();
   }
 
@@ -2759,7 +2775,7 @@ describe("McpServerRuntimeManager.reapFailedMcpPods", () => {
   test("does nothing when k8sApi is not initialized", async () => {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sApi: unknown }).k8sApi = undefined;
+    mcpRuntimeInternals<{ k8sApi: unknown }>(manager).k8sApi = undefined;
     await expect(callReap(manager)).resolves.toBeUndefined();
   });
 });
@@ -2802,7 +2818,7 @@ describe("McpServerRuntimeManager.adoptDeploymentNames", () => {
   ) {
     const { McpServerRuntimeManager } = await import("./manager");
     const manager = new McpServerRuntimeManager();
-    (manager as unknown as { k8sAppsApi: unknown }).k8sAppsApi = {
+    mcpRuntimeInternals<{ k8sAppsApi: unknown }>(manager).k8sAppsApi = {
       listNamespacedDeployment: vi
         .fn()
         .mockImplementation(({ namespace }: { namespace: string }) =>
@@ -2823,12 +2839,12 @@ describe("McpServerRuntimeManager.adoptDeploymentNames", () => {
   }
 
   function callAdopt(
-    manager: unknown,
+    manager: McpServerRuntimeManager,
     params: { localServers: unknown[]; localCatalogItems: unknown[] },
   ) {
-    return (
-      manager as { adoptDeploymentNames: (p: unknown) => Promise<void> }
-    ).adoptDeploymentNames(params);
+    return mcpRuntimeInternals<{
+      adoptDeploymentNames: (p: unknown) => Promise<void>;
+    }>(manager).adoptDeploymentNames(params);
   }
 
   test("adopts the live deployment's ACTUAL name for a diverged row (DB name ≠ live)", async () => {
@@ -2870,13 +2886,13 @@ describe("McpServerRuntimeManager.adoptDeploymentNames", () => {
         namespace: "env-staging-ns",
       },
     ]);
-    (
-      manager as unknown as {
-        resolveNamespaceForCatalog: (
-          catalogItem: typeof catalog,
-        ) => Promise<string>;
-      }
-    ).resolveNamespaceForCatalog = vi.fn().mockResolvedValue("env-staging-ns");
+    mcpRuntimeInternals<{
+      resolveNamespaceForCatalog: (
+        catalogItem: typeof catalog,
+      ) => Promise<string>;
+    }>(manager).resolveNamespaceForCatalog = vi
+      .fn()
+      .mockResolvedValue("env-staging-ns");
 
     await callAdopt(manager, {
       localServers: [server],
@@ -3029,12 +3045,12 @@ describe("McpServerRuntimeManager.start — adopt gate settling", () => {
 
     // All four clients set so start() clears its "not initialized" guard and
     // reaches verifyK8sConnection; k8sApi's pod-list rejects to fail there.
-    const injected = manager as unknown as {
+    const injected = mcpRuntimeInternals<{
       k8sApi: unknown;
       k8sAppsApi: unknown;
       k8sNetworkingApi: unknown;
       k8sCustomObjectsApi: unknown;
-    };
+    }>(manager);
     injected.k8sApi = {
       listNamespacedPod: vi.fn().mockRejectedValue(new Error("k8s boot blip")),
     };
@@ -3049,6 +3065,71 @@ describe("McpServerRuntimeManager.start — adopt gate settling", () => {
     // start() still rethrows (behavior unchanged); the gate now settles too.
     await expect(manager.start()).rejects.toThrow("k8s boot blip");
     await expect(adopted).rejects.toThrow("k8s boot blip");
+  });
+});
+
+describe("McpServerRuntimeManager.start — cleanup", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Cleanup deletes workloads, so it must not see a half-reconciled fleet.
+  test("starts only after network policies are reconciled", async () => {
+    vi.spyOn(k8s.KubeConfig.prototype, "loadFromDefault").mockImplementation(
+      () => {},
+    );
+    vi.spyOn(k8s.KubeConfig.prototype, "makeApiClient").mockReturnValue(
+      {} as k8s.CoreV1Api,
+    );
+    vi.mocked(McpServerModel.findAll).mockResolvedValueOnce([
+      {
+        id: "srv-1",
+        name: "one",
+        catalogId: "cat-1",
+        deploymentName: "mcp-one",
+      },
+    ] as unknown as Awaited<ReturnType<typeof McpServerModel.findAll>>);
+    vi.mocked(InternalMcpCatalogModel.findById).mockResolvedValue({
+      id: "cat-1",
+      serverType: "local",
+    } as unknown as Awaited<
+      ReturnType<typeof InternalMcpCatalogModel.findById>
+    >);
+
+    const { McpServerRuntimeManager } = await import("./manager");
+    const manager = new McpServerRuntimeManager();
+    vi.spyOn(manager, "startServer").mockResolvedValue(undefined);
+    const internals = mcpRuntimeInternals<{
+      connect: () => Promise<void>;
+      listWorkloads: () => Promise<Map<string, never>>;
+      applyNetworkPolicy: () => Promise<void>;
+      startMaintenance: () => void;
+      startWatching: () => void;
+    }>(manager);
+    let finishReconciliation = () => {};
+    const applyNetworkPolicy = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishReconciliation = resolve;
+        }),
+    );
+    const startMaintenance = vi.fn();
+    Object.assign(internals, {
+      connect: vi.fn().mockResolvedValue(undefined),
+      listWorkloads: vi.fn().mockResolvedValue(new Map()),
+      applyNetworkPolicy,
+      startMaintenance,
+      startWatching: vi.fn(),
+    });
+
+    const started = manager.start();
+    await vi.waitFor(() => expect(applyNetworkPolicy).toHaveBeenCalled());
+    expect(startMaintenance).not.toHaveBeenCalled();
+
+    finishReconciliation();
+    await started;
+    expect(startMaintenance).toHaveBeenCalledTimes(1);
+    await manager.shutdown();
   });
 });
 
@@ -3188,8 +3269,8 @@ describe("McpServerRuntimeManager deployment-state watch layer", () => {
       string,
       { refreshState: () => Promise<void>; k8sNamespace: string }
     >;
-    startDeploymentStateWatchers: () => void;
-    stopDeploymentStateWatchers: () => void;
+    startWatchingWorkloads: () => void;
+    stopWatchingWorkloads: () => void;
     scheduleWatchTriggeredRefresh: () => void;
     onWatchStreamClosed: (
       namespace: string,
@@ -3203,7 +3284,7 @@ describe("McpServerRuntimeManager deployment-state watch layer", () => {
     const manager = new McpServerRuntimeManager();
     return {
       manager,
-      internals: manager as unknown as ManagerInternals,
+      internals: mcpRuntimeInternals<ManagerInternals>(manager),
     };
   }
 
@@ -3273,7 +3354,7 @@ describe("McpServerRuntimeManager deployment-state watch layer", () => {
     try {
       expect(manager.deploymentStateWatchersActive).toBe(false);
 
-      internals.startDeploymentStateWatchers();
+      internals.startWatchingWorkloads();
       // Stream opening is async (watch() resolves an AbortController).
       await vi.waitFor(() =>
         expect(manager.deploymentStateWatchersActive).toBe(true),
@@ -3288,7 +3369,7 @@ describe("McpServerRuntimeManager deployment-state watch layer", () => {
       );
       expect(manager.deploymentStateWatchersActive).toBe(false);
     } finally {
-      internals.stopDeploymentStateWatchers();
+      internals.stopWatchingWorkloads();
     }
     expect(manager.deploymentStateWatchersActive).toBe(false);
   });
@@ -3423,7 +3504,7 @@ describe("McpServerRuntimeManager idle hibernation", () => {
     const manager = new managerModule.McpServerRuntimeManager();
     return {
       manager,
-      internals: manager as unknown as HibernationInternals,
+      internals: mcpRuntimeInternals<HibernationInternals>(manager),
       McpServerWakeError: managerModule.McpServerWakeError,
       config,
     };

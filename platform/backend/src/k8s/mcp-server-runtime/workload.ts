@@ -1,5 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import type { ClusterLeaseGuard } from "@/models";
+import type { EffectiveNetworkPolicy } from "@/types";
 import type { K8sDeploymentStatusSummary } from "./schemas";
 
 /**
@@ -14,6 +15,8 @@ export interface McpWorkload {
   /** Another process recreated the workload, so this object is out of date. */
   readonly wasReplacedByAnotherProcess: boolean;
 
+  /** Applies from the next start or policy update. */
+  setEffectiveNetworkPolicy(policy: EffectiveNetworkPolicy): void;
   /** The next start pulls the image even when a copy is present. */
   requestFreshImagePull(): void;
   stopDeployment(options?: StopWorkloadOptions): Promise<void>;

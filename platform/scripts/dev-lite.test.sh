@@ -316,8 +316,8 @@ out="$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=docker DOCKER_HO
 check "on Docker the backend gets the engine and no kubeconfig" grep -qx "ARCHESTRA_ORCHESTRATOR_BACKEND=docker ARCHESTRA_ORCHESTRATOR_ENABLED=true DOCKER_HOST=unix:///mine.sock off" <<<"$out"
 check "a reload without the variables keeps the engine" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given true)"
 check "a reload from a shell with another DOCKER_HOST keeps it too" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given export DOCKER_HOST=unix:///other.sock ARCHESTRA_ORCHESTRATOR_BACKEND=docker)"
-mistyped_backend() { (export ARCHESTRA_ORCHESTRATOR_BACKEND=dokcer; backend_start lazy) || echo "did not start"; }
-check "a mistyped backend is refused instead of starting Kubernetes" grep -qx "did not start" <<<"$(mistyped_backend)"
+mistyped_backend() { (ALIVE=""; free_ports() { :; }; start_session() { echo "started"; }; export ARCHESTRA_ORCHESTRATOR_BACKEND=dokcer; start_backend || echo "refused"); }
+check "a mistyped backend is refused instead of starting Kubernetes" test "$(mistyped_backend)" = refused
 check "a resume keeps it whatever its caller's environment says" grep -q "BACKEND=docker .*DOCKER_HOST=unix:///mine.sock" <<<"$(docker_start given export STACK_AS_KEPT=1 DOCKER_HOST=unix:///other.sock ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
 check "choosing Kubernetes again leaves Docker" grep -q "BACKEND=kubernetes" <<<"$(docker_start given export ARCHESTRA_ORCHESTRATOR_BACKEND=kubernetes)"
 check "and forgets the engine" grep -q "BACKEND=kubernetes" <<<"$(docker_start given true)"

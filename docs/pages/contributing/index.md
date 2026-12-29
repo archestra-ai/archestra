@@ -33,9 +33,14 @@ To discuss an idea before you file it, ask in the [Slack community](https://arch
 
 ## Report a Vulnerability
 
-Given the tense situation across the industry caused by AI-driven cybersecurity threats, we revised our policies on December 16, 2026.
+On December 16, 2026, we changed how we handle external vulnerability reports.
 
-Unfortunately, like any other IT company right now, we receive a huge number of meaningless AI-generated reports about vulnerabilities that do not exist. We have decided to remove the main incentive behind them: we will not publish security advisories based on external reports, even after the vulnerabilities have been fixed. We know this is an unusual step, and we hope for your understanding. We reserve the right to pay bounties. We continue to fix vulnerabilities as before, proactively run regular penetration tests, and ship patched versions to our users immediately.
+Like the rest of the industry, we receive a huge number of AI-generated reports about vulnerabilities that do not exist. A published advisory is the main incentive behind them, so we decided to remove it. We no longer publish the original text of a security report or the name of its author, though we of course reserve the right to pay bounties. We know this is an unusual step, and we hope to publish these advisories once the situation in the industry settles down.
+
+What stays the same:
+
+- **Disclosure.** As an open source project, we disclose vulnerabilities once they are fixed.
+- **Our obligations to customers.** We hold ourselves to the same strict standards for keeping customers informed and fixing vulnerabilities. We run regular penetration tests and ship patched versions.
 
 If you have a security report, please send it to [security@archestra.ai](mailto:security@archestra.ai). Include:
 
@@ -43,7 +48,7 @@ If you have a security report, please send it to [security@archestra.ai](mailto:
 - Steps to reproduce, or a minimal proof of concept.
 - The impact, such as unauthorized data access, privilege escalation, or code execution.
 
-If you are evaluating Archestra as a customer and are concerned about security (as we are), please write to [sales@archestra.ai](mailto:sales@archestra.ai). We will gladly provide evidence and information.
+If you are evaluating Archestra and care about security as much as we do, write to [sales@archestra.ai](mailto:sales@archestra.ai). We will gladly provide evidence and information.
 
 ## Bug Bounty
 

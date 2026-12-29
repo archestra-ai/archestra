@@ -258,8 +258,9 @@ async function doInitializeDatabase(): Promise<void> {
  * The keepalive settings help prevent load balancers and NAT gateways from
  * terminating idle connections, which is a common cause of the
  * "Connection terminated unexpectedly" error in cloud environments.
+ * @public — exported for testability
  */
-function createPool(connectionString: string): pg.Pool {
+export function createPool(connectionString: string): pg.Pool {
   const newPool = new pg.Pool(
     buildPgConnectionConfig(
       connectionString,

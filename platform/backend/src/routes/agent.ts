@@ -82,6 +82,7 @@ import {
   syncAgentNetworkRuntimes,
 } from "@/services/agent-network-policy";
 import { transferAgentOwnership } from "@/services/agent-ownership";
+import { assertCanWriteAgentRuntimePlacement } from "@/services/agent-runtime-placement";
 import {
   agentPairToCheck,
   assertAgentConnectionModels,
@@ -950,6 +951,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         before: null,
         after: body.networkPolicy,
+      });
+      await assertCanWriteAgentRuntimePlacement({
+        userId: user.id,
+        organizationId,
+        before: null,
+        after: body,
       });
       if (body.activationSkillPolicy) {
         await agentActivationSkillPolicyService.validatePolicyForDraft({
@@ -2434,6 +2441,12 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         before: existingAgent.networkPolicy,
         after: updateData.networkPolicy,
+      });
+      await assertCanWriteAgentRuntimePlacement({
+        userId: user.id,
+        organizationId,
+        before: existingAgent,
+        after: updateData,
       });
 
       const agent = await AgentModel.update(id, updateData);

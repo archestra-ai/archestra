@@ -27,7 +27,7 @@ Create an environment before assigning resources to it; existing resources stay 
 
 ## The Default Environment
 
-An unset environment means **Default**, a peer of named environments rather than access to all of them. Default can have its own namespace and network policy.
+An unset environment means **Default**, a peer of named environments rather than access to all of them. Default has its own network policy, and runs on the organization's [Kubernetes defaults](#node-pools).
 
 Tools and knowledge in Default do not automatically become available to production agents. [MCP Apps](/docs/chat/apps) are the exception: they accept Default-environment tools alongside their own environment's tools.
 
@@ -35,9 +35,9 @@ Tools and knowledge in Default do not automatically become available to producti
 
 Choose a landing environment to stop new resources accumulating in Default.
 
-1. Add at least one named environment, then open the cog beside **Add environment**.
-2. In **Where new resources land**, choose an environment separately for MCP servers, apps, agents, gateways, and knowledge connectors.
-3. Save, then check the environment on the next resource you create.
+1. Add at least one named environment in **Settings → Environments**.
+2. Under **Default environments**, choose an environment separately for MCP servers, apps, agents, gateways, and knowledge connectors. Each choice saves as you make it.
+3. Check the environment on the next resource you create.
 
 An explicit selection on the create form wins, including Default. If the creator cannot deploy into the landing environment, creation falls back to Default. Changing this setting never moves existing resources.
 
@@ -56,9 +56,9 @@ Restrict who can deploy into production through the environment's [permissions](
 
 ## Node Pools
 
-Give an environment's pods nodes of their own, for example to keep agents that read public issues off the nodes everything else runs on.
+Give pods nodes of their own, for example to keep agents that read public issues off the nodes everything else runs on.
 
-1. Declare the pools in the Helm values:
+1. Declare the pools, and any extra namespaces, in the Helm values:
 
    ```yaml
    archestra:
@@ -70,17 +70,25 @@ Give an environment's pods nodes of their own, for example to keep agents that r
                archestra.io/pool: untrusted
              runtimeClassName: gvisor # optional
              allowPrivileged: false # default
+         rbac:
+           environmentNamespaces:
+             - untrusted-runs
    ```
 
 2. Taint the pool's nodes with the same `key=value` and `NoSchedule` to keep other pods off them.
-3. Edit an environment and choose the pool under **Node pool**. Its MCP servers restart.
+3. Choose where pods run. The most specific choice wins:
 
-[Agent Runtime](/docs/agents/runtime) runs and self-hosted MCP servers in the environment then use the pool's nodes and RuntimeClass in place of the deployment-wide ones.
+| Where | Applies to |
+| --- | --- |
+| An agent, under **Environment → Where runs start** | That agent's [Agent Runtime](/docs/agents/runtime) runs. Takes a namespace, a node pool, or both. |
+| An environment, under **Node pool** | Runs and self-hosted MCP servers in that environment. Its MCP servers restart. |
+| **Settings → Environments → Kubernetes defaults** | Everything that chose nothing: a namespace and node pool for agent runs, a node pool for privileged runs, and a namespace and node pool for MCP servers. |
 
-- [Privileged](/docs/agents/runtime/setup#privileged-containers) runs are refused unless the pool sets `allowPrivileged: true`.
+An agent that runs elsewhere stays in its environment: it keeps that environment's tools, knowledge, and network egress. So an agent that reads untrusted input can use production tools from nodes of its own. Setting it takes [`environment:update`](/docs/reference/permissions#environment:update).
+
+- [Privileged](/docs/agents/runtime/setup#privileged-containers) runs are refused on a pool without `allowPrivileged: true`.
 - Archestra does not check that matching nodes exist. A wrong selector leaves pods pending.
-- Removing a pool an environment still uses blocks its runs and MCP server deployments until you choose another.
-- Default has no node pool.
+- Removing a pool or namespace that is still chosen blocks the runs and MCP server deployments that use it until you choose another.
 
 ## Trusted Image Registries
 

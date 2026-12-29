@@ -14,24 +14,86 @@ export function findNodePlacement(name: string): NodePlacement | undefined {
   );
 }
 
+/** Where a pod's node pool was chosen, most specific first. */
+export type NodePlacementChoice =
+  | { from: "agent"; name: string }
+  | { from: "environment"; name: string; environmentName: string }
+  | { from: "organization"; name: string };
+
 /**
- * The node placement an Environment's pods run on, or null when it names none
- * and keeps the deployment's default scheduling. An Environment that names a
- * placement the deployment no longer declares is refused: running its pods on
- * the default nodes would quietly undo the isolation the placement was for.
+ * The node pool an Agent Runtime pod runs on: the Agent's own, then its
+ * Environment's, then the organization's default for agent runs (for a
+ * privileged run, its default for privileged runs first). Null when nobody
+ * chose one.
  */
-export function resolveEnvironmentNodePlacement(
-  environment: { name: string; placement: string | null } | null | undefined,
+export function chooseAgentRunNodePlacement(params: {
+  privileged: boolean;
+  agentPlacement?: string | null;
+  environment?: { name: string; placement: string | null } | null;
+  organization?: {
+    agentRuntimePlacement: string | null;
+    agentRuntimePrivilegedPlacement: string | null;
+  } | null;
+}): NodePlacementChoice | null {
+  if (params.agentPlacement) {
+    return { from: "agent", name: params.agentPlacement };
+  }
+  const fromEnvironment = environmentChoice(params.environment);
+  if (fromEnvironment) return fromEnvironment;
+  const name =
+    (params.privileged
+      ? params.organization?.agentRuntimePrivilegedPlacement
+      : null) ?? params.organization?.agentRuntimePlacement;
+  return name ? { from: "organization", name } : null;
+}
+
+/**
+ * The node pool a self-hosted MCP server's pod runs on: its Environment's,
+ * then the organization's default for MCP servers. Null when nobody chose
+ * one, which keeps the platform pod's scheduling.
+ */
+export function chooseMcpServerNodePlacement(params: {
+  environment?: { name: string; placement: string | null } | null;
+  organization?: { mcpServerPlacement: string | null } | null;
+}): NodePlacementChoice | null {
+  const fromEnvironment = environmentChoice(params.environment);
+  if (fromEnvironment) return fromEnvironment;
+  const name = params.organization?.mcpServerPlacement;
+  return name ? { from: "organization", name } : null;
+}
+
+/**
+ * The declared node placement behind a choice, or null when nothing was
+ * chosen. A choice the deployment no longer declares is refused: running the
+ * pod on the default nodes would quietly undo the isolation the node pool
+ * was for.
+ */
+export function resolveNodePlacement(
+  choice: NodePlacementChoice | null,
 ): NodePlacement | null {
-  if (!environment?.placement) return null;
-  const placement = findNodePlacement(environment.placement);
+  if (!choice) return null;
+  const placement = findNodePlacement(choice.name);
   if (!placement) {
     throw new ApiError(
       409,
-      `The environment "${environment.name}" runs on the node pool "${environment.placement}", which this deployment does not declare. Choose another node pool for the environment, or ask the deployment operator to declare it again.`,
+      `${undeclaredSubject(choice)} the node pool "${choice.name}", which this deployment does not declare. ${undeclaredRemedy(choice)}, or ask the deployment operator to declare it again.`,
     );
   }
   return placement;
+}
+
+/** Who chose a node pool, for a sentence that names it. */
+export function describeNodePlacementChoice(
+  choice: NodePlacementChoice,
+): string {
+  switch (choice.from) {
+    case "agent":
+      return `its own node pool "${choice.name}"`;
+    case "environment":
+      return `the node pool "${choice.name}" of its environment "${choice.environmentName}"`;
+    case "organization":
+      return `the organization's default node pool "${choice.name}"`;
+  }
 }
 
 /**
@@ -83,6 +145,40 @@ export function applyNodePlacement(
 }
 
 // === Internal helpers ===
+
+function environmentChoice(
+  environment: { name: string; placement: string | null } | null | undefined,
+): NodePlacementChoice | null {
+  return environment?.placement
+    ? {
+        from: "environment",
+        name: environment.placement,
+        environmentName: environment.name,
+      }
+    : null;
+}
+
+function undeclaredSubject(choice: NodePlacementChoice): string {
+  switch (choice.from) {
+    case "agent":
+      return "This Agent runs on";
+    case "environment":
+      return `The environment "${choice.environmentName}" runs on`;
+    case "organization":
+      return "The organization's default is";
+  }
+}
+
+function undeclaredRemedy(choice: NodePlacementChoice): string {
+  switch (choice.from) {
+    case "agent":
+      return "Choose another node pool for the Agent";
+    case "environment":
+      return "Choose another node pool for the environment";
+    case "organization":
+      return "Choose another default node pool in the environment settings";
+  }
+}
 
 /**
  * The tolerations that go with a placement's nodeSelector: one NoSchedule

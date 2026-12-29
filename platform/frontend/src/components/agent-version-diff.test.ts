@@ -38,6 +38,8 @@ function makeSnapshot(
     identityProviderId: null,
     environmentId: null,
     networkPolicy: null,
+    runtimeNamespace: null,
+    runtimePlacement: null,
     subagentLoadBalancing: null,
     tools: [
       {
@@ -659,6 +661,8 @@ const SNAPSHOT_KEY_HOMES: Record<
   identityProviderId: { field: "Identity provider" },
   environmentId: { field: "Environment" },
   networkPolicy: { field: "Network egress" },
+  runtimeNamespace: { field: "Namespace for runs" },
+  runtimePlacement: { field: "Node pool for runs" },
   subagentLoadBalancing: { field: "Subagent load balancing" },
   builtInAgentConfig: { field: "Built-in configuration" },
   systemPrompt: { section: "system-prompt" },
@@ -685,6 +689,8 @@ describe("snapshot coverage", () => {
     llmApiKey: { id: "k1", name: "prod", provider: "anthropic" },
     identityProviderId: "idp1",
     environmentId: "env1",
+    runtimeNamespace: "untrusted-runs",
+    runtimePlacement: "untrusted",
     networkPolicy: {
       egressMode: "restricted",
       domainPreset: "none",

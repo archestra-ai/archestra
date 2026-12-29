@@ -167,6 +167,21 @@ const agentsTable = softDeletablePgTable(
     networkPolicy: jsonb("network_policy").$type<NetworkPolicy>(),
 
     /**
+     * Optional Kubernetes namespace for this agent's Agent Runtime pods and
+     * warm spares. Null follows the environment's namespace, then the
+     * organization's default for agent runs. The agent keeps its
+     * environment's tools, knowledge and egress policy.
+     */
+    runtimeNamespace: text("runtime_namespace"),
+
+    /**
+     * Optional node pool (a node placement the deployment declares) for this
+     * agent's Agent Runtime pods and warm spares. Null follows the
+     * environment's node pool, then the organization's default for agent runs.
+     */
+    runtimePlacement: text("runtime_placement"),
+
+    /**
      * Optional dedicated runtime for durable and delegated work. Invocation
      * surfaces decide whether to use the foreground loop or start a run.
      */

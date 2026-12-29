@@ -918,7 +918,7 @@ describe("buildAgentRunLaunchSpec", () => {
     }
   });
 
-  test("a run in an Environment with a node pool lands on it, and a privileged run only where the pool allows", async ({
+  test("a run lands on its Agent's node pool, then its Environment's, then the organization's, and a privileged run only where the pool allows", async ({
     makeOrganization,
     makeAdmin,
     makeMember,
@@ -938,10 +938,12 @@ describe("buildAgentRunLaunchSpec", () => {
     const launch = (params: {
       privileged: boolean;
       environment?: { name: string; placement: string | null } | null;
+      agentPlacement?: string;
     }) => {
       const agentRuntime = {
         ...runtime(setup.agent, "openai_chat"),
         privileged: params.privileged,
+        runtimePlacement: params.agentPlacement ?? null,
       };
       return buildAgentRunLaunchSpec({
         runtime: agentRuntime,
@@ -957,15 +959,23 @@ describe("buildAgentRunLaunchSpec", () => {
         organizationId: setup.agent.organizationId,
         runtimeScope: "agent-tests",
         environment: params.environment,
+        organization: {
+          agentRuntimePlacement: "runtime",
+          agentRuntimePrivilegedPlacement: "untrusted-docker",
+        },
         effectiveNetworkPolicy: { source: "built_in", policy: null },
         appName: "Archestra",
         runMode: "one_shot",
       });
     };
     config.agentRuntime.allowPrivileged = true;
-    config.agentRuntime.nodeSelector = { pool: "runtime" };
-    config.agentRuntime.runtimeClassName = "kata-qemu";
     config.orchestrator.kubernetes.nodePlacements = [
+      {
+        name: "runtime",
+        nodeSelector: { pool: "runtime" },
+        runtimeClassName: "kata-qemu",
+        allowPrivileged: false,
+      },
       {
         name: "untrusted",
         nodeSelector: { pool: "untrusted" },
@@ -979,12 +989,24 @@ describe("buildAgentRunLaunchSpec", () => {
       },
     ];
 
-    // No Environment, or one without a node pool: the deployment's own.
+    // No Environment, or one without a node pool: the organization's.
     for (const environment of [null, { name: "Staging", placement: null }]) {
       const { spec } = await launch({ privileged: false, environment });
       expect(spec.nodeSelector).toEqual({ pool: "runtime" });
       expect(spec.runtimeClassName).toBe("kata-qemu");
+      const privileged = await launch({ privileged: true, environment });
+      expect(privileged.spec.nodeSelector).toEqual({
+        pool: "untrusted-docker",
+      });
     }
+
+    // The Agent's own node pool wins over its Environment's.
+    const onOwnPool = await launch({
+      privileged: false,
+      environment: { name: "Public", placement: "untrusted" },
+      agentPlacement: "runtime",
+    });
+    expect(onOwnPool.spec.nodeSelector).toEqual({ pool: "runtime" });
 
     const onPool = await launch({
       privileged: false,
@@ -1013,7 +1035,7 @@ describe("buildAgentRunLaunchSpec", () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
-      message: expect.stringMatching(/"Public".*"untrusted"/),
+      message: expect.stringMatching(/"untrusted".*"Public"/),
     });
     // A pool the deployment no longer declares refuses every run there.
     await expect(

@@ -72,6 +72,8 @@ export const AgentConfigSnapshotSchema = z.object({
   identityProviderId: z.string().nullable(),
   environmentId: z.string().nullable(),
   networkPolicy: NetworkPolicySchema.nullable().default(null),
+  runtimeNamespace: z.string().nullable().default(null),
+  runtimePlacement: z.string().nullable().default(null),
   subagentLoadBalancing:
     StoredSubagentLoadBalancingConfigSchema.nullable().default(null),
   tools: z.array(

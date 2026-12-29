@@ -22,7 +22,11 @@ import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
 } from "@/k8s/agent-runtime/node-placement";
-import { resolveEnvironmentNodePlacement } from "@/k8s/environment-node-placement";
+import {
+  chooseAgentRunNodePlacement,
+  describeNodePlacementChoice,
+  resolveNodePlacement,
+} from "@/k8s/environment-node-placement";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -48,6 +52,7 @@ import type {
   AgentRuntimeAccountLock,
   EffectiveNetworkPolicy,
   Environment,
+  Organization,
   ResolvedAgentRuntime,
 } from "@/types";
 import {
@@ -136,6 +141,14 @@ export async function buildAgentRunLaunchSpec(params: {
    * which nodes the run lands on.
    */
   environment?: Pick<Environment, "name" | "placement"> | null;
+  /**
+   * The Agent's organization: its default node pools apply when neither the
+   * Agent nor its Environment names one.
+   */
+  organization?: Pick<
+    Organization,
+    "agentRuntimePlacement" | "agentRuntimePrivilegedPlacement"
+  > | null;
   effectiveNetworkPolicy: EffectiveNetworkPolicy;
   /** White-label product name rendered by the built-in terminal UI. */
   appName: string;
@@ -190,13 +203,25 @@ export async function buildAgentRunLaunchSpec(params: {
       "This Agent's background deployment is privileged, and the deployment operator has disabled privileged background deployments. An Agent administrator must turn off privileged mode on the Agent before it can run.",
     );
   }
-  // The Environment's node pool decides the same thing for its own nodes,
-  // and an Agent can be moved into the Environment after it was saved.
-  const placement = resolveEnvironmentNodePlacement(params.environment);
-  if (params.runtime.privileged && placement && !placement.allowPrivileged) {
+  // The run's node pool decides the same thing for its own nodes. The pool
+  // can change after the Agent was saved: the Agent moves to another
+  // Environment, or an administrator changes a default.
+  const placementChoice = chooseAgentRunNodePlacement({
+    privileged: params.runtime.privileged,
+    agentPlacement: params.runtime.runtimePlacement,
+    environment: params.environment,
+    organization: params.organization,
+  });
+  const placement = resolveNodePlacement(placementChoice);
+  if (
+    params.runtime.privileged &&
+    placementChoice &&
+    placement &&
+    !placement.allowPrivileged
+  ) {
     throw new ApiError(
       403,
-      `This Agent's background deployment is privileged, and its environment "${params.environment?.name}" runs on the node pool "${placement.name}", which does not take privileged runs. Turn off privileged mode on the Agent, or move it to an environment whose node pool allows privileged runs.`,
+      `This Agent's background deployment is privileged, and it runs on ${describeNodePlacementChoice(placementChoice)}, which does not take privileged runs. Turn off privileged mode on the Agent, or give it a node pool that allows privileged runs.`,
     );
   }
 
@@ -663,10 +688,7 @@ export async function buildAgentRunLaunchSpec(params: {
         tiers,
       ),
       workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
-      nodeSelector: resolveAgentRuntimeNodeSelector({
-        privileged: params.runtime.privileged,
-        placement,
-      }),
+      nodeSelector: resolveAgentRuntimeNodeSelector({ placement }),
       runtimeClassName: resolveAgentRuntimeClassName({
         privileged: params.runtime.privileged,
         placement,

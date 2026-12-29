@@ -708,6 +708,8 @@ const CONFIGURATION_FIELDS: {
   },
   { label: "Identity provider", render: (s) => s.identityProviderId },
   { label: "Environment", render: (s) => s.environmentId },
+  { label: "Namespace for runs", render: (s) => s.runtimeNamespace },
+  { label: "Node pool for runs", render: (s) => s.runtimePlacement },
   {
     label: "Network egress",
     render: (s) => renderNetworkPolicy(s.networkPolicy),

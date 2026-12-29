@@ -786,6 +786,47 @@ export type UpdateDefaultEnvironment = z.infer<
   typeof UpdateDefaultEnvironmentSchema
 >;
 
+/** The name of a node pool the deployment declares; checked against it on save. */
+const NodePoolNameSchema = z.string().trim().min(1).max(63);
+
+/**
+ * Where an organization's pods run when nothing more specific says: agent
+ * runs follow the Agent's own choice, then its environment's, then these;
+ * MCP servers follow their environment's node pool, then this one. Omitting
+ * a field leaves it unchanged; null clears it.
+ */
+export const UpdateWorkloadPlacementSchema = z.object({
+  agentRuntimeNamespace: KubernetesNamespaceSchema.nullable()
+    .optional()
+    .describe(
+      "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
+    ),
+  agentRuntimePlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.",
+    ),
+  agentRuntimePrivilegedPlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+    ),
+  mcpServerNamespace: KubernetesNamespaceSchema.nullable()
+    .optional()
+    .describe(
+      "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
+    ),
+  mcpServerPlacement: NodePoolNameSchema.nullable()
+    .optional()
+    .describe(
+      "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",
+    ),
+});
+
+export type UpdateWorkloadPlacement = z.infer<
+  typeof UpdateWorkloadPlacementSchema
+>;
+
 export const CompleteOnboardingSchema = z.object({
   onboardingComplete: z.literal(true),
 });

@@ -429,6 +429,10 @@ export type ResolvedAgentRuntime = Omit<AgentRuntime, "accountLock"> & {
   secretId: string | null;
   /** The Agent's own egress override; absent or null inherits the environment. */
   agentNetworkPolicy?: NetworkPolicy | null;
+  /** The Agent's own namespace for its runs; absent or null follows the environment. */
+  runtimeNamespace?: string | null;
+  /** The Agent's own node pool for its runs; absent or null follows the environment. */
+  runtimePlacement?: string | null;
 };
 
 export const SelectAgentRunRecordSchema = createSelectSchema(

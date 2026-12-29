@@ -2176,6 +2176,79 @@ describe("parseServiceAccountBootstrap", () => {
   });
 });
 
+describe("legacyAgentRuntimePlacements", () => {
+  const none = {
+    nodeSelector: undefined,
+    privilegedNodeSelector: undefined,
+    runtimeClassName: undefined,
+    declared: [],
+  };
+
+  test("makes no node pool when no variable is set", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    expect(legacyAgentRuntimePlacements(none)).toEqual([]);
+  });
+
+  test("makes a node pool from the selector and RuntimeClass, and one for privileged runs from their selector", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    expect(
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=agents",
+        privilegedNodeSelector: "pool=docker",
+        runtimeClassName: " gvisor ",
+      }),
+    ).toEqual([
+      {
+        name: "agent-runtime",
+        nodeSelector: { pool: "agents" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: true,
+      },
+      {
+        name: "agent-runtime-privileged",
+        nodeSelector: { pool: "docker" },
+        runtimeClassName: "gvisor",
+        allowPrivileged: true,
+      },
+    ]);
+    // A RuntimeClass alone still needs a pool to carry it.
+    expect(
+      legacyAgentRuntimePlacements({ ...none, runtimeClassName: "kata-qemu" }),
+    ).toEqual([
+      {
+        name: "agent-runtime",
+        nodeSelector: {},
+        runtimeClassName: "kata-qemu",
+        allowPrivileged: true,
+      },
+    ]);
+  });
+
+  test("lets the operator declare the same node pool, and refuses a different one under the name", async () => {
+    const { legacyAgentRuntimePlacements } = await import("./config");
+    const declared = {
+      name: "agent-runtime",
+      nodeSelector: { pool: "agents" },
+      allowPrivileged: false,
+    };
+    expect(
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=agents",
+        declared: [declared],
+      }),
+    ).toEqual([]);
+    expect(() =>
+      legacyAgentRuntimePlacements({
+        ...none,
+        nodeSelector: "pool=other",
+        declared: [declared],
+      }),
+    ).toThrow(/agent-runtime/);
+  });
+});
+
 describe("parseNodePlacements", () => {
   test("declares none when unset or empty", async () => {
     const { parseNodePlacements } = await import("./config");

@@ -88,7 +88,6 @@ export function EnvironmentPage({
   const editable = mode === "create" || (canUpdate === true && !lockedReason);
   const { data: capabilities } = useK8sCapabilities(canUpdate === true);
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
-  const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
   const environmentNamespaces = useFeature("environmentNamespaces");
   const nodePlacements = useFeature("nodePlacements") ?? [];
 
@@ -194,9 +193,14 @@ export function EnvironmentPage({
     const labels = labelsRef.current?.saveUnsavedLabel() ?? draft.labels;
     return {
       name: trimmedName,
-      namespace: trimmedNamespace === "" ? null : trimmedNamespace,
-      // The Default environment has no node pool of its own.
-      ...(mode === "default" ? {} : { placement: draft.placement || null }),
+      // The Default environment has no namespace or node pool of its own:
+      // it uses the organization's Kubernetes defaults.
+      ...(mode === "default"
+        ? {}
+        : {
+            namespace: trimmedNamespace === "" ? null : trimmedNamespace,
+            placement: draft.placement || null,
+          }),
       description: draft.description.trim() || null,
       ...resolveNetworkPolicyUpdate({
         mode,
@@ -298,10 +302,7 @@ export function EnvironmentPage({
   const namespaceOptions = [
     {
       value: NAMESPACE_DEFAULT,
-      label:
-        runtimeEnabled && orchestratorNamespace
-          ? `Use default (${orchestratorNamespace})`
-          : "Use default",
+      label: "Organization default",
     },
     ...Array.from(
       new Set(
@@ -316,7 +317,7 @@ export function EnvironmentPage({
     !!draft.placement &&
     !nodePlacements.some(({ name }) => name === draft.placement);
   const placementOptions = [
-    { value: PLACEMENT_DEFAULT, label: "Deployment default" },
+    { value: PLACEMENT_DEFAULT, label: "Organization default" },
     ...nodePlacements.map(({ name, allowPrivileged }) => ({
       value: name,
       label: name,
@@ -468,21 +469,23 @@ export function EnvironmentPage({
               </Card>
             </Section>
 
-            <Section title="Namespace">
-              <Card>
-                <Select
-                  aria-label="Namespace"
-                  options={namespaceOptions}
-                  value={trimmedNamespace || NAMESPACE_DEFAULT}
-                  onValueChange={(value) =>
-                    patch({
-                      namespace: value === NAMESPACE_DEFAULT ? "" : value,
-                    })
-                  }
-                  disabled={!editable}
-                />
-              </Card>
-            </Section>
+            {mode !== "default" && (
+              <Section title="Namespace">
+                <Card>
+                  <Select
+                    aria-label="Namespace"
+                    options={namespaceOptions}
+                    value={trimmedNamespace || NAMESPACE_DEFAULT}
+                    onValueChange={(value) =>
+                      patch({
+                        namespace: value === NAMESPACE_DEFAULT ? "" : value,
+                      })
+                    }
+                    disabled={!editable}
+                  />
+                </Card>
+              </Section>
+            )}
 
             {showPlacement && (
               <Section

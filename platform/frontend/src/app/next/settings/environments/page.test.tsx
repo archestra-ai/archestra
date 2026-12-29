@@ -1,11 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import {
   type EnvironmentWithAssignedCount,
-  useBulkDeleteEnvironments,
   useEnvironments,
   useK8sCapabilities,
   useUpdateEnvironmentResourceDefaults,
@@ -14,16 +13,21 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
+  useUpdateWorkloadPlacement,
 } from "@/lib/organization.query";
 import NextEnvironmentsPage from "./page";
+
+// Radix pickers use pointer capture and scrolling APIs that jsdom lacks.
+Element.prototype.scrollIntoView = vi.fn();
+Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
+Element.prototype.setPointerCapture = vi.fn();
+Element.prototype.releasePointerCapture = vi.fn();
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
-vi.mock("@/lib/entity-labels.query");
 vi.mock("@/lib/environment.query", () => ({
-  useBulkDeleteEnvironments: vi.fn(),
   useEnvironments: vi.fn(),
   useK8sCapabilities: vi.fn(),
   useUpdateEnvironmentResourceDefaults: vi.fn(),
@@ -119,6 +123,10 @@ beforeEach(() => {
   vi.mocked(useOrganization).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useOrganization>);
+  vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+    mutate: vi.fn(),
+    isPending: false,
+  } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
   vi.mocked(useDefaultEnvironment).mockReturnValue({
     name: "Default",
     namespace: null,
@@ -130,10 +138,6 @@ beforeEach(() => {
   vi.mocked(useK8sCapabilities).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useK8sCapabilities>);
-  vi.mocked(useBulkDeleteEnvironments).mockReturnValue({
-    mutate: vi.fn(),
-    isPending: false,
-  } as unknown as ReturnType<typeof useBulkDeleteEnvironments>);
   vi.mocked(useUpdateEnvironmentResourceDefaults).mockReturnValue({
     mutate: updateDefaults,
     isPending: false,
@@ -141,46 +145,59 @@ beforeEach(() => {
 });
 
 describe("Settings → Environments", () => {
-  test("lists Default first, then each environment with its egress", () => {
-    setEnvironments([environment({})]);
+  test("lists Default first, then each environment with its namespace, node pool and egress", () => {
+    setEnvironments([environment({ placement: "untrusted" })]);
     render(<NextEnvironmentsPage />);
-    const rows = screen.getAllByRole("row").slice(1);
-    expect(
-      within(rows[0]).getByRole("link", { name: "Default" }),
-    ).toHaveAttribute("href", "/next/settings/environments/default");
-    expect(within(rows[0]).getByText("Built-in policy")).toBeVisible();
-    expect(
-      within(rows[1]).getByRole("link", { name: "Production" }),
-    ).toHaveAttribute("href", "/next/settings/environments/env-1");
-    expect(within(rows[1]).getByText("prod")).toBeVisible();
-    expect(within(rows[1]).getByText("Allowlist")).toBeVisible();
-    expect(
-      within(rows[1]).getByText("Package managers, 1 domain rules"),
-    ).toBeVisible();
+    const links = within(
+      screen.getByRole("region", { name: "Environments" }),
+    ).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "Default",
+      "Production",
+    ]);
+    expect(links[0]).toHaveAttribute(
+      "href",
+      "/next/settings/environments/default",
+    );
+    expect(row(links[0])).toHaveTextContent("Built-in egress policy");
+    expect(links[1]).toHaveAttribute(
+      "href",
+      "/next/settings/environments/env-1",
+    );
+    expect(row(links[1])).toHaveTextContent("prod · untrusted · Allowlist");
   });
 
-  test("searches names and namespaces", () => {
-    search = "search=stag";
+  test("marks a node pool the deployment no longer has", () => {
+    setEnvironments([environment({ placement: "gone" })]);
+    render(<NextEnvironmentsPage />);
+    expect(screen.getByLabelText("Node pool not available")).toBeVisible();
+  });
+
+  test("a long list can be searched by name or namespace", async () => {
     setEnvironments([
       environment({}),
-      environment({ id: "env-2", name: "QA", namespace: "staging" }),
+      ...Array.from({ length: 9 }, (_, index) =>
+        environment({
+          id: `env-${index + 2}`,
+          name: `QA ${index}`,
+          namespace: "staging",
+        }),
+      ),
     ]);
     render(<NextEnvironmentsPage />);
-    expect(screen.getByRole("link", { name: "QA" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Production" })).toBeNull();
+    await userEvent.type(
+      screen.getByRole("searchbox", { name: "Search environments" }),
+      "prod",
+    );
+    expect(screen.getByRole("link", { name: "Production" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "QA 0" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Default" })).toBeNull();
   });
 
-  test("filters inherited policies by the Default's egress", () => {
-    search = "egress=unrestricted";
-    setEnvironments([
-      environment({}),
-      environment({ id: "env-2", name: "Inherits", networkPolicy: null }),
-    ]);
+  test("a short list has no search box", () => {
+    setEnvironments([environment({})]);
     render(<NextEnvironmentsPage />);
-    expect(screen.getByRole("link", { name: "Inherits" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Default" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Production" })).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
   });
 
   test("old dialog links open the pages that replaced them", () => {
@@ -196,22 +213,38 @@ describe("Settings → Environments", () => {
     expect(replace).toHaveBeenCalledWith("/next/settings/environments/new");
   });
 
-  test("Where new resources land appears once there is a choice", async () => {
+  test("Default environments appears once there is a choice, and saves each pick", async () => {
     setEnvironments([]);
     const { unmount } = render(<NextEnvironmentsPage />);
     expect(
-      screen.queryByRole("button", { name: "Where new resources land" }),
+      screen.queryByRole("region", { name: "Default environments" }),
     ).toBeNull();
     unmount();
 
     setEnvironments([environment({})]);
-    const { rerender } = render(<NextEnvironmentsPage />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Where new resources land" }),
+    render(<NextEnvironmentsPage />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Agents" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Production" }),
     );
-    rerender(<NextEnvironmentsPage />);
+    expect(updateDefaults).toHaveBeenCalledWith({ agent: "env-1" });
+  });
+
+  test("Kubernetes defaults appears once the deployment declares a node pool or a second namespace", () => {
+    setEnvironments([]);
+    const { unmount } = render(<NextEnvironmentsPage />);
     expect(
-      await screen.findByRole("dialog", { name: "Where new resources land" }),
+      screen.queryByRole("region", { name: "Kubernetes defaults" }),
+    ).toBeNull();
+    unmount();
+
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "workloadNamespaces"
+        ? ["platform", "agent-runs"]
+        : undefined) as never);
+    render(<NextEnvironmentsPage />);
+    expect(
+      screen.getByRole("region", { name: "Kubernetes defaults" }),
     ).toBeVisible();
   });
 
@@ -222,6 +255,17 @@ describe("Settings → Environments", () => {
       screen.getByRole("button", { name: "Add environment" }),
     );
     expect(push).toHaveBeenCalledWith("/next/settings/environments/new");
+  });
+
+  test("Edit opens the environment's page", async () => {
+    const user = userEvent.setup();
+    setEnvironments([environment({})]);
+    render(<NextEnvironmentsPage />);
+    await user.click(
+      screen.getByRole("button", { name: "Actions for Production" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect(push).toHaveBeenCalledWith("/next/settings/environments/env-1");
   });
 
   test("Delete is refused for a built-in environment and opens the reassign dialog otherwise", async () => {
@@ -244,3 +288,8 @@ describe("Settings → Environments", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Delete Production");
   });
 });
+
+/** The list row a link sits in. */
+function row(link: HTMLElement) {
+  return link.closest('[data-slot="row-list-item"]') as HTMLElement;
+}

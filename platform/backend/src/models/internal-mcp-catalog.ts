@@ -1247,6 +1247,43 @@ class InternalMcpCatalogModel {
       );
   }
 
+  /**
+   * Self-hosted catalog items whose pods follow the organization's default
+   * node pool for MCP servers: those in the Default environment, and those
+   * in an environment that names no node pool of its own.
+   */
+  static async findLocalCatalogsOnDefaultPlacement(
+    organizationId: string,
+  ): Promise<{ id: string; multitenant: boolean }[]> {
+    return db
+      .select({
+        id: schema.internalMcpCatalogTable.id,
+        multitenant: schema.internalMcpCatalogTable.multitenant,
+      })
+      .from(schema.internalMcpCatalogTable)
+      .leftJoin(
+        schema.environmentsTable,
+        eq(
+          schema.environmentsTable.id,
+          schema.internalMcpCatalogTable.environmentId,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.internalMcpCatalogTable.serverType, "local"),
+          notDeleted(schema.internalMcpCatalogTable),
+          isNull(schema.environmentsTable.placement),
+          or(
+            eq(schema.internalMcpCatalogTable.organizationId, organizationId),
+            and(
+              isNull(schema.internalMcpCatalogTable.organizationId),
+              isNull(schema.internalMcpCatalogTable.environmentId),
+            ),
+          ),
+        ),
+      );
+  }
+
   static async findDefaultEnvironmentLocalCatalogs(
     organizationId: string,
   ): Promise<{ id: string; multitenant: boolean }[]> {

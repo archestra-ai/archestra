@@ -843,6 +843,31 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
   - Default: `https://archestra.ai/mcp-catalog/api`
   - Set it when your deployment uses a catalog mirror.
 
+## Kubernetes Workloads
+
+Archestra creates pods for self-hosted MCP servers, [Agent Runtime](/docs/agents/runtime) runs, and code sandboxes. These variables say which namespaces and nodes it may use. Admins then choose among them in **Settings → Environments**.
+
+- **`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`** - Namespace the pods run in, unless an [environment](/docs/admin/environments), an agent, or the organization's default for agent runs names another one.
+  - Default: `default`. The Helm chart sets `archestra.orchestrator.kubernetes.namespace`, or the release namespace.
+  - To run them in a namespace of their own, follow [Cluster Security](/docs/admin/deployment/production#cluster-security).
+
+- **`ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES`** - The other namespaces the platform may use. Admins choose from them for an [environment](/docs/admin/environments), for one agent's runs, and as the organization's default for agent runs.
+  - Default: unset (the environment editor takes free text, and agent runs have no namespace to choose)
+  - Values: comma-separated namespaces, for example `staging,production,agent-runs`
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.rbac.environmentNamespaces` and gives the platform's service account its permissions in each. Create the namespaces first.
+
+- **`ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`** - The [node pools](/docs/admin/environments#node-pools) admins can choose from: for an environment, for one agent's runs, and as the organization's defaults for agent runs and MCP servers.
+  - Default: unset (pods are scheduled like any other pod)
+  - Values: a JSON array. Each entry has a `name`, a `nodeSelector` map (each pair also adds a matching `NoSchedule` toleration), an optional `runtimeClassName` such as `gvisor`, and `allowPrivileged` (default `false`), for example `[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"},"runtimeClassName":"gvisor"}]`.
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.nodePlacements`. A malformed entry or a repeated name stops the platform at startup.
+  - A [privileged](/docs/agents/runtime/setup#privileged-containers) run leaves out a RuntimeClass whose name contains `gvisor` or `runsc`: gVisor cannot run privileged containers. If a RuntimeClass does not exist, runs that use it fail at once with a reason that names it.
+
+- **`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`** - Namespaces workloads ran in before a namespace change. The platform cleans up what it left there.
+  - Default: unset
+  - Values: comma-separated namespaces, for example `archestra-mcp-old`. A namespace that is still in use is ignored.
+  - Removes MCP servers, warm pools, and code sandboxes with their snapshots at once. Agent Runtime sessions there keep running until they end. Then it deletes its runtime owner Role there, so Kubernetes removes the rest, and logs that the namespace is clean. Only objects this install created are deleted.
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.rbac.retiredNamespaces` and keeps the platform's Roles in those namespaces. Remove a namespace from the list after the platform logs that it is clean. See [Cluster Security](/docs/admin/deployment/production#cluster-security).
+
 ## MCP Server Orchestrator
 
 - **`ARCHESTRA_ORCHESTRATOR_ENABLED`** - Set to `false` to turn the Kubernetes orchestrator off. Archestra then loads no Kubernetes credentials, including the in-cluster service account, and creates, changes or deletes nothing in the cluster.
@@ -856,25 +881,6 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 - **`ARCHESTRA_ORCHESTRATOR_KUBECONFIG`** - Path to a kubeconfig file mounted in the container.
   - Default: unset (default kubeconfig locations)
   - Example: `/etc/archestra/kubeconfig`
-
-- **`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`** - Namespace that MCP servers, Agent Runtime sessions, and code sandboxes run in, unless an [environment](/docs/admin/environments) names another one.
-  - Default: `default`. The Helm chart sets `archestra.orchestrator.kubernetes.namespace`, or the release namespace.
-  - To run them in a namespace of their own, follow [Cluster Security](/docs/admin/deployment/production#cluster-security).
-
-- **`ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES`** - Namespaces the platform service account has permissions in, offered as a dropdown in the [environment](/docs/admin/environments) editor.
-  - Default: unset (the editor takes free text)
-  - Values: comma-separated namespaces, for example `staging,production`
-
-- **`ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`** - Named node placements an [environment](/docs/admin/environments#node-pools) can choose as its node pool, so its Agent Runtime and MCP server pods run on their own nodes.
-  - Default: unset (environments cannot choose a node pool)
-  - Values: a JSON array. Each entry has a `name`, a `nodeSelector` map (each pair also adds a matching `NoSchedule` toleration), an optional `runtimeClassName`, and `allowPrivileged` (default `false`), for example `[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"},"runtimeClassName":"gvisor"}]`.
-  - The Helm chart sets it from `archestra.orchestrator.kubernetes.nodePlacements`. A malformed entry or a repeated name stops the platform at startup.
-
-- **`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`** - Namespaces workloads ran in before a namespace change. The platform cleans up what it left there.
-  - Default: unset
-  - Values: comma-separated namespaces, for example `archestra-mcp-old`. A namespace that is still in use is ignored.
-  - Removes MCP servers, warm pools, and code sandboxes with their snapshots at once. Agent Runtime sessions there keep running until they end. Then it deletes its runtime owner Role there, so Kubernetes removes the rest, and logs that the namespace is clean. Only objects this install created are deleted.
-  - The Helm chart sets it from `archestra.orchestrator.kubernetes.rbac.retiredNamespaces` and keeps the platform's Roles in those namespaces. Remove a namespace from the list after the platform logs that it is clean. See [Cluster Security](/docs/admin/deployment/production#cluster-security).
 
 - **`ARCHESTRA_ORCHESTRATOR_K8S_CLUSTER_DNS_IPS`** - Cluster resolver addresses that [environment](/docs/admin/environments) egress policies allow DNS to.
   - Default: unset (discovery reads the `kube-system/kube-dns` Service when permitted, then falls back to the platform pod's `/etc/resolv.conf` when running in-cluster)
@@ -1131,24 +1137,6 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
 
 - **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`** - Which catalog images the prefetch pulls: `all`, or `in-use` for only the catalog images some Agent runs.
   - Default: `all`
-
-- **`ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE`** - Runs Agent Runtime sessions and warm pools in their own namespace, apart from MCP servers, so each can get its own Pod Security, NetworkPolicy, and RBAC. An Agent whose [environment](/docs/admin/environments) names a namespace still runs there.
-  - Default: unset (the default environment's namespace, or else [`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE))
-  - The Helm chart sets it from `archestra.orchestrator.kubernetes.agentRuntimeNamespace` and grants the platform ServiceAccount access there. Create the namespace first.
-
-- **`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`** - Schedules runtime pods onto a dedicated node pool.
-  - Default: unset (scheduled like any other pod)
-  - Values: comma-separated `key=value` pairs, for example `archestra-agent-runtime=true`. Each pair also adds a matching `NoSchedule` toleration.
-
-- **`ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR`** - Schedules [privileged](/docs/agents/runtime/setup#privileged-containers) runtime pods onto their own node pool, away from unprivileged runs and other workloads.
-  - Default: unset (privileged pods use [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR))
-  - Values: comma-separated `key=value` pairs, for example `archestra-agent-runtime-privileged=true`. Each pair also adds a matching `NoSchedule` toleration, so taint the pool with the same pairs.
-  - The [runtime image cache](/docs/agents/runtime/setup#runtime-image-cache) fills only the [`ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR) pool, so the first privileged run on a new node pulls its image.
-
-- **`ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME`** - RuntimeClass for runtime pods, such as `gvisor` or `kata-vm-isolation`, so a run does not share the node's kernel.
-  - Default: unset (the cluster's default runtime)
-  - Privileged runtime pods use it too, except when its name contains `gvisor` or `runsc`: gVisor cannot run privileged containers, so those pods use the node's default runtime. The cluster needs nodes that serve the RuntimeClass. See [Sandboxed Runtime](/docs/agents/runtime/setup#sandboxed-runtime).
-  - If the RuntimeClass does not exist, runs that use it fail at once with a reason that names it. The platform checks with a dry-run pod create in the Agent Runtime namespace, so it needs no extra permissions.
 
 - **`ARCHESTRA_AGENT_RUNTIME_PLATFORM_POD_SELECTOR`** - Label selector for the platform's API pods. Runtime pods may send traffic only to pods that match.
   - Default: `archestra.io/platform-api=true` (set on API pods by the Helm chart)

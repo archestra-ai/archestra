@@ -5,8 +5,7 @@ import {
   Boxes,
   Lock,
   MoreHorizontal,
-  Plus,
-  Settings2,
+  Pencil,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
@@ -15,20 +14,13 @@ import { DeleteEnvironmentDialog } from "@/app/mcp/registry/_parts/delete-enviro
 import {
   ENVIRONMENT_CREATE_PARAM,
   ENVIRONMENT_DEFAULT_VALUE,
-  ENVIRONMENT_DEFAULTS_PARAM,
   ENVIRONMENT_EDIT_PARAM,
   ENVIRONMENT_SECTION_PARAM,
 } from "@/app/mcp/registry/_parts/environment-edit-link";
-import { formatPolicySummary } from "@/app/mcp/registry/_parts/environment-policy-summary";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
-import { ConfirmDialog } from "@/components/kit/dialog";
-import {
-  FilterBar,
-  type FilterCategory,
-  FilterSingleChoice,
-} from "@/components/kit/filter-bar";
+import { Input } from "@/components/kit/field";
 import { LoadError } from "@/components/kit/load-error";
 import {
   Menu,
@@ -37,78 +29,45 @@ import {
   MenuTrigger,
 } from "@/components/kit/menu";
 import { Notice } from "@/components/kit/notice";
-import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
-import { Pagination } from "@/components/kit/pagination";
-import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
+import { RowList, RowListAdd, RowListItem } from "@/components/kit/row-list";
+import { Section, SectionStack } from "@/components/kit/section";
 import { Skeleton } from "@/components/kit/skeleton";
-import {
-  TABLE_ROW_ACTION_CLASS,
-  Table,
-  TableBody,
-  TableCard,
-  TableEmpty,
-  TableHeader,
-  TableRowSelect,
-  TableSelectAll,
-  Td,
-  Th,
-  Tr,
-} from "@/components/kit/table";
 import { Tooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
-import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { EGRESS_MODE_LABELS } from "@/components/network-policy-fields";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useFeature } from "@/lib/config/config.query";
 import {
-  useEnvironmentLabelKeys,
-  useEnvironmentLabelValues,
-} from "@/lib/entity-labels.query";
-import {
   type EnvironmentWithAssignedCount,
-  useBulkDeleteEnvironments,
   useEnvironments,
   useK8sCapabilities,
 } from "@/lib/environment.query";
-import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
-import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import {
   iacManagedLockReason,
   useIacManagedLabel,
 } from "@/lib/hooks/use-iac-managed-lock";
-import { parseLabelsParam } from "@/lib/labels-param";
-import { useRouter } from "@/lib/navigation";
+import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useDefaultEnvironment } from "@/lib/organization.query";
-import { cn } from "@/lib/utils/tailwind";
+import { DocsButton, SettingsFrame } from "../_parts/settings-frame";
 import { ENVIRONMENTS_HREF, environmentHref } from "./_parts/links";
-import { ResourceDefaultsDialog } from "./_parts/resource-defaults-dialog";
+import { ResourceDefaultsSection } from "./_parts/resource-defaults-section";
+import { WorkloadPlacementSection } from "./_parts/workload-placement-section";
 
-/** Columns leave as the card narrows, least useful first. */
-const COLUMN = {
-  placement: "hidden @[46rem]:table-cell w-[152px]",
-  namespace: "hidden @[39rem]:table-cell w-[144px]",
-  egress: "hidden @[30rem]:table-cell w-[176px]",
-};
-
-type EgressFilter = NetworkPolicy["egressMode"] | "all";
-
-const EGRESS_OPTIONS: { value: EgressFilter; label: string }[] = [
-  { value: "all", label: "Any egress" },
-  { value: "unrestricted", label: EGRESS_MODE_LABELS.unrestricted },
-  { value: "restricted", label: EGRESS_MODE_LABELS.restricted },
-  { value: "off", label: EGRESS_MODE_LABELS.off },
-];
+/** A search box appears once the list is longer than this. */
+const SEARCH_FROM = 10;
 
 /**
- * Environments: where MCP servers, agents and gateways run, with their
- * namespace, network egress and who may deploy there. The organization's
- * Default environment leads the list. Each row opens the environment's
- * page, where it is edited in place.
+ * Settings → Environments: the environments MCP servers, agents and
+ * gateways run in, then the organization's defaults for them. The Default
+ * environment leads the list. Each row opens the environment's page, where
+ * it is edited in place.
  */
 export default function NextEnvironmentsPage() {
+  usePageTitle("Environments");
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { data: canEdit } = useHasPermissions({ environment: ["update"] });
   const { data: canCreate } = useHasPermissions({ environment: ["create"] });
   const { data: canDelete } = useHasPermissions({ environment: ["delete"] });
@@ -118,20 +77,10 @@ export default function NextEnvironmentsPage() {
     [query.data?.environments],
   );
   const defaultEnvironment = useDefaultEnvironment();
-  const nodePlacements = useFeature("nodePlacements") ?? [];
-  const showPlacement =
-    nodePlacements.length > 0 ||
-    environments.some((environment) => environment.placement);
+  const nodePlacements = useFeature("nodePlacements") || [];
+  const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const { data: capabilities } = useK8sCapabilities(canEdit === true);
   const iacManagedLabel = useIacManagedLabel();
-
-  const {
-    searchParams,
-    pageIndex,
-    pageSize,
-    updateQueryParams,
-    setPagination,
-  } = useDataTableQueryParams({ defaultPageSize: 20 });
 
   // Links to the old dialogs (`?edit=<id>`, `?create`) open the pages that
   // replaced them.
@@ -149,23 +98,13 @@ export default function NextEnvironmentsPage() {
     else if (createParam) router.replace(`${ENVIRONMENTS_HREF}/new`);
   }, [editParam, createParam, sectionParam, router]);
 
-  const search = searchParams.get("search") ?? "";
-  const egressParam = searchParams.get("egress");
-  const egress: EgressFilter = EGRESS_OPTIONS.some(
-    (option) => option.value === egressParam,
-  )
-    ? (egressParam as EgressFilter)
-    : "all";
-  const labels = searchParams.get("labels") || undefined;
-  const filtered = Boolean(search.trim() || egress !== "all" || labels);
-
+  const [search, setSearch] = useState("");
   const rows: Row[] = useMemo(() => {
     const all: Row[] = [
       {
         kind: "default",
         id: ENVIRONMENT_DEFAULT_VALUE,
         name: defaultEnvironment.name,
-        description: defaultEnvironment.description,
         namespace: defaultEnvironment.namespace,
         networkPolicy: defaultEnvironment.networkPolicy,
       },
@@ -175,163 +114,31 @@ export default function NextEnvironmentsPage() {
       })),
     ];
     const term = search.trim().toLowerCase();
-    const picked = parseLabelsParam(labels ?? null);
-    return all.filter((row) => {
-      // The Default environment has no labels, so a label filter drops it.
-      if (
-        picked &&
-        !(
-          row.kind === "environment" &&
-          Object.entries(picked).every(([key, values]) =>
-            row.labels.some(
-              (label) => label.key === key && values.includes(label.value),
-            ),
-          )
+    return term
+      ? all.filter(
+          (row) =>
+            row.name.toLowerCase().includes(term) ||
+            row.namespace?.toLowerCase().includes(term),
         )
-      )
-        return false;
-      if (
-        term &&
-        !row.name.toLowerCase().includes(term) &&
-        !row.namespace?.toLowerCase().includes(term)
-      )
-        return false;
-      // An environment without its own policy follows the Default's.
-      const mode =
-        row.networkPolicy?.egressMode ??
-        defaultEnvironment.networkPolicy?.egressMode ??
-        "unrestricted";
-      return egress === "all" || mode === egress;
-    });
-  }, [defaultEnvironment, environments, search, labels, egress]);
-
-  const deletable = (row: Row) =>
-    row.kind === "environment" &&
-    !row.builtIn &&
-    row.assignedCatalogCount === 0 &&
-    !iacManagedLockReason(row.labels, iacManagedLabel);
-  const selection = useBulkSelection({
-    rows,
-    getId: (row) => row.id,
-    canSelect: deletable,
-    filterSignature: `${search}|${egress}|${labels ?? ""}`,
-    matchDescription: "can be deleted",
-  });
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
-  const shownPage = Math.min(pageIndex, pageCount - 1);
-  const pageRows = rows.slice(shownPage * pageSize, (shownPage + 1) * pageSize);
-  const pageRowIds = pageRows.map((row) => row.id).join(",");
-  const { onPageRowIdsChange } = selection;
-  useEffect(() => {
-    onPageRowIdsChange(pageRowIds ? pageRowIds.split(",") : []);
-  }, [pageRowIds, onPageRowIdsChange]);
-  const anySelected = selection.selected.length > 0;
-  const selectablePage = pageRows.filter(deletable);
-  const pageAllSelected =
-    selectablePage.length > 0 &&
-    selectablePage.every((row) => selection.rowSelection[row.id]);
-  const select = (ids: string[], on: boolean) =>
-    selection.setRowSelection((current) => {
-      const next = { ...current };
-      for (const id of ids) {
-        if (on) next[id] = true;
-        else delete next[id];
-      }
-      return next;
-    });
-  const selected = selection.selected.filter(
-    (row): row is EnvironmentRow => row.kind === "environment",
-  );
-
-  const bulkDelete = useBulkDeleteEnvironments();
-  const [bulkDeleting, setBulkDeleting] = useState(false);
+      : all;
+  }, [defaultEnvironment, environments, search]);
   const [deleting, setDeleting] = useState<EnvironmentRow | null>(null);
-  const resourceDefaultsOpen =
-    canEdit === true &&
-    environments.length > 0 &&
-    searchParams.has(ENVIRONMENT_DEFAULTS_PARAM);
-  const setResourceDefaultsOpen = (open: boolean) =>
-    updateQueryParams({ [ENVIRONMENT_DEFAULTS_PARAM]: open ? "1" : null });
-
-  const egressCategory: FilterCategory = {
-    id: "egress",
-    label: "Network egress",
-    summary:
-      EGRESS_OPTIONS.find((option) => option.value === egress)?.label ??
-      "Any egress",
-    active: egress !== "all",
-    onClear: () => updateQueryParams({ egress: null, page: null }),
-    panel: (
-      <FilterSingleChoice
-        options={EGRESS_OPTIONS}
-        value={egress}
-        onChange={(value) =>
-          updateQueryParams({
-            egress: value === "all" ? null : value,
-            page: null,
-          })
-        }
-      />
-    ),
-  };
-  const labelsCategory = useLabelsFilterCategory({
-    labelsParam: labels,
-    onChange: (value) => updateQueryParams({ labels: value, page: null }),
-    useLabelKeys: useEnvironmentLabelKeys,
-    useLabelValues: useEnvironmentLabelValues,
-  });
-  const clearFilters = () =>
-    updateQueryParams({ search: null, egress: null, labels: null, page: null });
-
   const loading = query.isPending && query.fetchStatus !== "idle";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageBar
-        title="Environments"
-        actions={
-          <>
-            {/* With no environment to choose, everything lands in Default. */}
-            {environments.length > 0 && (
-              <Tooltip content="Where new resources land">
-                <Button
-                  type="button"
-                  icon
-                  aria-label="Where new resources land"
-                  aria-disabled={canEdit !== true || undefined}
-                  onClick={() => {
-                    if (canEdit === true) setResourceDefaultsOpen(true);
-                  }}
-                >
-                  <Settings2 />
-                </Button>
-              </Tooltip>
-            )}
-            <ResourceListActions resource="environment" />
-            <Tooltip
-              content={
-                canCreate === false
-                  ? "You don't have permission to add environments"
-                  : null
-              }
-            >
-              <Button
-                type="button"
-                variant="primary"
-                aria-disabled={canCreate === false || undefined}
-                onClick={() => {
-                  if (canCreate !== false)
-                    router.push(`${ENVIRONMENTS_HREF}/new`);
-                }}
-              >
-                <Plus aria-hidden />
-                Add environment
-              </Button>
-            </Tooltip>
-          </>
-        }
-      />
-      <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>
+    <SettingsFrame
+      title="Environments"
+      actions={
+        <>
+          <DocsButton
+            href={getDocsUrl(DocsPage.PlatformEnvironments)}
+            label="How environments work"
+          />
+          <ResourceListActions resource="environment" />
+        </>
+      }
+    >
+      <SectionStack>
         {capabilities?.networkPolicy?.enforcementStatus ===
           "verified-not-enforced" && (
           <Notice tone="warning" title="Network rules aren't enforced">
@@ -344,144 +151,79 @@ export default function NextEnvironmentsPage() {
             </DocsLink>
           </Notice>
         )}
-        {query.isLoadingError ? (
-          <LoadError
-            title="Couldn't load environments"
-            error={query.error}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <>
-            <FilterBar
-              search={{
-                value: search,
-                onChange: (value) =>
-                  updateQueryParams({ search: value || null, page: null }),
-                placeholder: "Search by name or namespace",
-              }}
-              categories={[egressCategory, labelsCategory]}
-              trailing={
-                <SelectionBar
-                  count={selected.length}
-                  onClear={selection.clearSelection}
-                  selectAllMatching={selection.selectAllMatching}
-                >
-                  <SelectionAction
-                    destructive
-                    disabled={canDelete !== true || bulkDelete.isPending}
-                    onClick={() => setBulkDeleting(true)}
-                  >
-                    <Trash2 aria-hidden />
-                    <span>Delete</span>
-                  </SelectionAction>
-                </SelectionBar>
-              }
+        <Section title="Environments">
+          {query.isLoadingError ? (
+            <LoadError
+              title="Couldn't load environments"
+              error={query.error}
+              onRetry={() => void query.refetch()}
             />
-            <TableCard aria-busy={loading || undefined}>
-              {!loading && rows.length === 0 ? (
-                <TableEmpty
-                  title="No environments match your filters"
-                  description="Try another search or filter."
-                  action={
-                    filtered && (
-                      <Button type="button" onClick={clearFilters}>
-                        Clear filters
-                      </Button>
-                    )
-                  }
+          ) : loading ? (
+            <Skeleton className="h-36 w-full" />
+          ) : (
+            <div className="space-y-3">
+              {environments.length >= SEARCH_FROM && (
+                <Input
+                  type="search"
+                  aria-label="Search environments"
+                  placeholder="Search by name or namespace"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
                 />
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <Th>
-                      <div className="flex items-center gap-2">
-                        <TableSelectAll
-                          label="Select all environments on this page"
-                          checked={pageAllSelected}
-                          anySelected={anySelected}
-                          onCheckedChange={(on) =>
-                            select(
-                              selectablePage.map((row) => row.id),
-                              on,
-                            )
-                          }
-                        />
-                        <span>Name</span>
-                      </div>
-                    </Th>
-                    <Th className={COLUMN.namespace}>Namespace</Th>
-                    {showPlacement && (
-                      <Th className={COLUMN.placement}>Node pool</Th>
-                    )}
-                    <Th className={COLUMN.egress}>Network egress</Th>
-                    <Th className="w-[56px]">
-                      <span className="sr-only">Actions</span>
-                    </Th>
-                  </TableHeader>
-                  <TableBody>
-                    {loading
-                      ? [0, 1, 2].map((index) => (
-                          <Tr key={index}>
-                            <Td>
-                              <div className="flex items-center gap-2">
-                                <Skeleton className="size-7" />
-                                <Skeleton className="h-4 w-40" />
-                              </div>
-                            </Td>
-                            <Td className={COLUMN.namespace} />
-                            {showPlacement && (
-                              <Td className={COLUMN.placement} />
-                            )}
-                            <Td className={COLUMN.egress} />
-                            <Td />
-                          </Tr>
-                        ))
-                      : pageRows.map((row) => (
-                          <EnvironmentTableRow
-                            key={row.id}
-                            row={row}
-                            showPlacement={showPlacement}
-                            checked={!!selection.rowSelection[row.id]}
-                            anySelected={anySelected}
-                            onCheck={
-                              deletable(row)
-                                ? (on) => select([row.id], on)
-                                : undefined
-                            }
-                            canDelete={canDelete === true}
-                            lockedReason={
-                              row.kind === "environment"
-                                ? iacManagedLockReason(
-                                    row.labels,
-                                    iacManagedLabel,
-                                  )
-                                : undefined
-                            }
-                            onDelete={() =>
-                              row.kind === "environment" && setDeleting(row)
-                            }
-                          />
-                        ))}
-                  </TableBody>
-                </Table>
               )}
-              <Pagination
-                total={rows.length}
-                pageIndex={shownPage}
-                pageSize={pageSize}
-                noun="environments"
-                onChange={setPagination}
-              />
-            </TableCard>
-          </>
+              <RowList
+                aria-label="Environments"
+                empty="No environments match your search."
+                add={
+                  <Tooltip
+                    content={
+                      canCreate === false
+                        ? "You don't have permission to add environments"
+                        : null
+                    }
+                  >
+                    <RowListAdd
+                      aria-disabled={canCreate === false || undefined}
+                      onClick={() => {
+                        if (canCreate !== false)
+                          router.push(`${ENVIRONMENTS_HREF}/new`);
+                      }}
+                    >
+                      Add environment
+                    </RowListAdd>
+                  </Tooltip>
+                }
+              >
+                {rows.map((row) => (
+                  <EnvironmentListRow
+                    key={row.id}
+                    row={row}
+                    canDelete={canDelete === true}
+                    lockedReason={
+                      row.kind === "environment"
+                        ? iacManagedLockReason(row.labels, iacManagedLabel)
+                        : undefined
+                    }
+                    onEdit={() => router.push(environmentHref(row.id))}
+                    onDelete={() =>
+                      row.kind === "environment" && setDeleting(row)
+                    }
+                  />
+                ))}
+              </RowList>
+            </div>
+          )}
+        </Section>
+        {/* With no environment to choose, everything lands in Default. */}
+        {environments.length > 0 && (
+          <ResourceDefaultsSection canEdit={canEdit === true} />
         )}
-      </div>
-
-      <ResourceDefaultsDialog
-        open={resourceDefaultsOpen}
-        onOpenChange={setResourceDefaultsOpen}
-        canEdit={canEdit === true}
-      />
+        {/* Shown when the deployment gives a choice: a node pool, or a
+            second namespace besides the platform's own. */}
+        {(nodePlacements.length > 0 || workloadNamespaces.length > 1) && (
+          <WorkloadPlacementSection canEdit={canEdit === true} />
+        )}
+      </SectionStack>
       {deleting && (
         <DeleteEnvironmentDialog
           key={deleting.id}
@@ -489,30 +231,7 @@ export default function NextEnvironmentsPage() {
           onClose={() => setDeleting(null)}
         />
       )}
-      <ConfirmDialog
-        open={bulkDeleting}
-        onOpenChange={setBulkDeleting}
-        title={`Delete ${selected.length === 1 ? "1 environment" : `${selected.length} environments`}?`}
-        description={`Resources in them move to ${defaultEnvironment.name}.`}
-        confirmLabel="Delete"
-        pendingLabel="Deleting…"
-        isPending={bulkDelete.isPending}
-        onConfirm={() =>
-          bulkDelete.mutate(selected, {
-            onSuccess: (outcome) => {
-              reportBulkOutcome({
-                outcome,
-                verb: "Deleted",
-                failureVerb: "delete",
-                noun: "environment",
-              });
-              setBulkDeleting(false);
-              if (outcome.failed.length === 0) selection.clearSelection();
-            },
-          })
-        }
-      />
-    </div>
+    </SettingsFrame>
   );
 }
 
@@ -528,80 +247,91 @@ type Row =
       kind: "default";
       id: string;
       name: string;
-      description: string | null;
       namespace: string | null;
       networkPolicy: NetworkPolicy | null;
     }
   | EnvironmentRow;
 
-function EnvironmentTableRow({
+/**
+ * One environment: its name, then its namespace, node pool and network
+ * egress on one grey line. The row opens the environment's page.
+ */
+function EnvironmentListRow({
   row,
-  showPlacement,
-  checked,
-  anySelected,
-  onCheck,
   canDelete,
   lockedReason,
+  onEdit,
   onDelete,
 }: {
   row: Row;
-  /** The Node pool column, shown once any pool is declared or in use. */
-  showPlacement: boolean;
-  checked: boolean;
-  anySelected: boolean;
-  onCheck?: (on: boolean) => void;
   canDelete: boolean;
   lockedReason: string | undefined;
+  onEdit: () => void;
   onDelete: () => void;
 }) {
-  const labels =
-    row.kind === "environment"
-      ? row.labels.map((label) => `${label.key}: ${label.value}`).join(", ")
-      : "";
+  const runtimeEnabled = useFeature("orchestratorK8sRuntime");
+  const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
+  const nodePlacements = useFeature("nodePlacements") || [];
+  // Without its own, an environment uses the organization's MCP server
+  // namespace, then the platform's.
+  const defaultEnvironment = useDefaultEnvironment();
+  const namespace =
+    row.namespace ??
+    defaultEnvironment.namespace ??
+    (runtimeEnabled ? orchestratorNamespace : null);
+  const placement = row.kind === "environment" ? row.placement : null;
+  const placementMissing =
+    placement !== null &&
+    !nodePlacements.some(({ name }) => name === placement);
   const deleteReason =
     lockedReason ??
     (row.kind === "environment" && row.builtIn
       ? "Runs the built-in SRE agent, so it can't be deleted"
-      : canDelete
-        ? null
-        : "Your role can't delete environments");
+      : row.kind === "environment" && row.assignedCatalogCount > 0
+        ? "Move its MCP servers out before deleting it"
+        : canDelete
+          ? null
+          : "Your role can't delete environments");
   return (
-    <Tr selected={checked}>
-      <Td>
-        <div className="flex min-w-0 items-center gap-2">
-          <TableRowSelect
-            icon={
-              <Boxes aria-hidden className="size-4 text-muted-foreground" />
-            }
-            label={`Select ${row.name}`}
-            checked={checked}
-            anySelected={anySelected}
-            onCheckedChange={onCheck}
-            disabledReason={
-              row.kind === "default"
-                ? "The Default environment can't be deleted"
-                : row.builtIn
-                  ? "Runs the built-in SRE agent, so it can't be deleted"
-                  : lockedReason
-                    ? lockedReason
-                    : "Move its MCP servers out before deleting it"
-            }
-          />
-          <Link
-            href={environmentHref(row.id)}
-            className="min-w-0 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-          >
-            <Truncate className="font-medium text-strong">{row.name}</Truncate>
-            {(labels || row.description) && (
-              <Truncate className="text-xs text-muted-foreground">
-                {labels || row.description}
-              </Truncate>
-            )}
-          </Link>
+    <RowListItem
+      href={environmentHref(row.id)}
+      icon={<Boxes aria-hidden />}
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <Truncate>{row.name}</Truncate>
           {row.kind === "default" && row.name !== "Default" && (
             <Chip>Default</Chip>
           )}
           {row.kind === "environment" && row.builtIn && <Chip>Built in</Chip>}
+        </span>
+      }
+      description={
+        <Truncate>
+          {namespace && <span className="font-mono">{namespace}</span>}
+          {namespace && <span> · </span>}
+          {placement && (
+            <>
+              <span className="font-mono">{placement}</span>
+              <span> · </span>
+            </>
+          )}
+          <span>
+            {row.networkPolicy
+              ? EGRESS_MODE_LABELS[row.networkPolicy.egressMode]
+              : "Built-in egress policy"}
+          </span>
+        </Truncate>
+      }
+      trailing={
+        <>
+          {placementMissing && (
+            <Tooltip content="This deployment no longer has this node pool. Agent runs and MCP servers here are refused until you choose another.">
+              <TriangleAlert
+                aria-label="Node pool not available"
+                className="size-3.5 shrink-0 text-warning-icon"
+              />
+            </Tooltip>
+          )}
           {lockedReason && (
             <Tooltip content={lockedReason}>
               <Lock
@@ -610,36 +340,24 @@ function EnvironmentTableRow({
               />
             </Tooltip>
           )}
-        </div>
-      </Td>
-      <Td className={COLUMN.namespace}>
-        <NamespaceCell namespace={row.namespace} />
-      </Td>
-      {showPlacement && (
-        <Td className={COLUMN.placement}>
-          <PlacementCell
-            placement={row.kind === "environment" ? row.placement : null}
-          />
-        </Td>
-      )}
-      <Td className={COLUMN.egress}>
-        <EgressCell policy={row.networkPolicy} />
-      </Td>
-      <Td actions className="pr-4">
-        {row.kind === "environment" && (
-          <div className={cn("flex justify-end", TABLE_ROW_ACTION_CLASS)}>
+          {row.kind === "environment" && (
             <Menu>
               <MenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
+                  size="sm"
                   icon
+                  className="text-muted-foreground"
                   aria-label={`Actions for ${row.name}`}
                 >
-                  <MoreHorizontal />
+                  <MoreHorizontal aria-hidden />
                 </Button>
               </MenuTrigger>
               <MenuContent align="end">
+                <MenuItem icon={<Pencil />} onSelect={onEdit}>
+                  Edit
+                </MenuItem>
                 <MenuItem
                   destructive
                   icon={<Trash2 />}
@@ -650,79 +368,18 @@ function EnvironmentTableRow({
                 </MenuItem>
               </MenuContent>
             </Menu>
-          </div>
-        )}
-      </Td>
-    </Tr>
-  );
-}
-
-/**
- * The environment's namespace. Without one, pods run in the orchestrator's
- * namespace, shown muted when the Kubernetes runtime is on.
- */
-function NamespaceCell({ namespace }: { namespace: string | null }) {
-  const runtimeEnabled = useFeature("orchestratorK8sRuntime");
-  const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
-  if (namespace)
-    return <Truncate className="font-mono text-xs">{namespace}</Truncate>;
-  if (runtimeEnabled && orchestratorNamespace)
-    return (
-      <Truncate className="font-mono text-xs text-muted-foreground">
-        {orchestratorNamespace}
-      </Truncate>
-    );
-  return <span className="text-muted-foreground">None</span>;
-}
-
-/**
- * The environment's node pool. One the deployment no longer declares is
- * marked: runs and MCP servers there are refused until it is changed.
- */
-function PlacementCell({ placement }: { placement: string | null }) {
-  const nodePlacements = useFeature("nodePlacements") ?? [];
-  if (!placement)
-    return <span className="text-muted-foreground">Deployment default</span>;
-  const available = nodePlacements.some(({ name }) => name === placement);
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <Truncate className="font-mono text-xs">{placement}</Truncate>
-      {!available && (
-        <Tooltip content="Not available: this deployment no longer has this node pool. Agent runs and MCP servers here are refused until you choose another.">
-          <TriangleAlert
-            aria-label="Not available"
-            className="size-3.5 shrink-0 text-warning-icon"
-          />
-        </Tooltip>
-      )}
-    </div>
-  );
-}
-
-function EgressCell({ policy }: { policy: NetworkPolicy | null }) {
-  if (!policy)
-    return (
-      <DocsLink href={BUILT_IN_POLICY_DOCS_URL} muted>
-        Built-in policy
-      </DocsLink>
-    );
-  return (
-    <div className="min-w-0">
-      <Truncate>{EGRESS_MODE_LABELS[policy.egressMode]}</Truncate>
-      <Truncate className="text-xs text-muted-foreground">
-        {formatPolicySummary(policy)}
-      </Truncate>
-    </div>
+          )}
+        </>
+      }
+    />
   );
 }
 
 function DocsLink({
   href,
-  muted = false,
   children,
 }: {
   href: string;
-  muted?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -730,10 +387,7 @@ function DocsLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={cn(
-        "underline underline-offset-2",
-        muted && "text-muted-foreground decoration-dotted",
-      )}
+      className="underline underline-offset-2"
     >
       {children}
     </Link>

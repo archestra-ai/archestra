@@ -893,6 +893,7 @@ export const RouteId = {
   DeleteEnvironment: "deleteEnvironment",
   BulkDeleteEnvironments: "bulkDeleteEnvironments",
   UpdateDefaultEnvironment: "updateDefaultEnvironment",
+  UpdateWorkloadPlacement: "updateWorkloadPlacement",
   UpdateEnvironmentResourceDefaults: "updateEnvironmentResourceDefaults",
   GetK8sCapabilities: "getK8sCapabilities",
 

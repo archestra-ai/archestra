@@ -693,6 +693,8 @@ export class WebSocketService {
         serverId,
         lines,
       );
+      // The client may have left, or moved on to another server, meanwhile.
+      if (abortController.signal.aborted) return;
       // Send an initial message to confirm subscription and provide the command
       this.sendToClient(ws, {
         type: "mcp_logs",
@@ -710,6 +712,7 @@ export class WebSocketService {
         abortController.signal,
       );
     } catch (error) {
+      if (abortController.signal.aborted) return;
       logger.error({ error, serverId }, "Failed to start MCP logs stream");
       this.sendToClient(ws, {
         type: "mcp_logs_error",

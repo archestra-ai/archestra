@@ -722,7 +722,16 @@ export async function updateMcpCatalogItem(params: {
       : originalCatalogItem.environmentId
   ) as string | null;
 
-  // Before anything is written, secrets included.
+  // Before anything is written, secrets included. The refusal names settings
+  // of the environment, so only for someone who may use it.
+  if (environmentChanged) {
+    await assertCanAssignEnvironment({
+      environmentId: restBody.environmentId ?? null,
+      organizationId,
+      userId,
+      resource: "mcpRegistry",
+    });
+  }
   await assertOrchestratorSupportsServer({
     next: {
       ...originalCatalogItem,
@@ -739,6 +748,7 @@ export async function updateMcpCatalogItem(params: {
     },
     previous: originalCatalogItem,
   });
+
   // The environments the server is shared with once this request is stored:
   // the requested set, or the stored one less the environment the server
   // moves into (its home is never in its own shared set).

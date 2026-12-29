@@ -1731,6 +1731,59 @@ describe("websocket MCP logs", () => {
     expect(service.mcpLogsSubscriptions.has(ws)).toBe(true);
   });
 
+  test("a log subscription that fails late leaves the one that replaced it alone", async ({
+    makeOrganization,
+    makeUser,
+    makeMcpServer,
+    makeInternalMcpCatalog,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const catalog = await makeInternalMcpCatalog();
+    const [slow, next] = [
+      await makeMcpServer({ catalogId: catalog.id, ownerId: user.id }),
+      await makeMcpServer({ catalogId: catalog.id, ownerId: user.id }),
+    ];
+    const send = vi.fn();
+    const ws = {
+      readyState: WS.OPEN,
+      send,
+      close: vi.fn(),
+      on: vi.fn(),
+    } as unknown as WS;
+    service.clientContexts.set(ws, {
+      userId: user.id,
+      organizationId: org.id,
+      userIsMcpServerAdmin: true,
+    });
+    let failSlow = (_error: Error) => {};
+    const command = vi
+      .spyOn(McpServerRuntimeManager, "getAppropriateCommand")
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          failSlow = reject;
+        }),
+      )
+      .mockResolvedValue("docker logs");
+    vi.spyOn(McpServerRuntimeManager, "streamMcpServerLogs").mockResolvedValue(
+      undefined,
+    );
+    const subscribe = (serverId: string) =>
+      service.handleMessage(
+        { type: "subscribe_mcp_logs", payload: { serverId, lines: 100 } },
+        ws,
+      );
+
+    const first = subscribe(slow.id);
+    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    await subscribe(next.id);
+    failSlow(new Error("Docker did not answer"));
+    await first;
+
+    expect(service.mcpLogsSubscriptions.get(ws)?.serverId).toBe(next.id);
+    expect(send.mock.calls.join()).not.toContain("mcp_logs_error");
+  });
+
   test("allows team member to access MCP server logs", async ({
     makeOrganization,
     makeUser,

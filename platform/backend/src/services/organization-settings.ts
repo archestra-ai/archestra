@@ -546,10 +546,11 @@ export async function updateDefaultEnvironment(params: {
     throw new ApiError(404, "Organization not found");
   }
 
-  if (
-    (namespaceActuallyChanging || networkPolicyActuallyChanging) &&
-    mcpServerRuntimeManager.isEnabled
-  ) {
+  // Docker has no namespaces: one that is removed there moves nothing.
+  const affectsServers =
+    networkPolicyActuallyChanging ||
+    (namespaceActuallyChanging && !config.orchestrator.dockerEnabled);
+  if (affectsServers && mcpServerRuntimeManager.isEnabled) {
     // On Docker, environments without a policy of their own follow this one.
     // They include the Default environment's catalogs.
     const catalogs = config.orchestrator.dockerEnabled

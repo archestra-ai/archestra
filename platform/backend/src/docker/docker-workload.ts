@@ -286,16 +286,7 @@ export class DockerWorkload implements McpWorkload {
     const container = await this.find();
     if (!container) return;
     this.knownContainerId = container.Id;
-    try {
-      await this.updateEndpoint(container);
-    } catch (error) {
-      // The next look at the container tries again. Without this handle the
-      // server could not even be stopped or restarted.
-      logger.warn(
-        { err: error, container: this.containerName },
-        "Could not resolve the address of an MCP server container",
-      );
-    }
+    await this.tryUpdateEndpoint(container);
   }
 
   getHttpEndpointUrl(): string | undefined {
@@ -601,12 +592,27 @@ export class DockerWorkload implements McpWorkload {
     this.endpointUrl = `http://${container.Name.replace(/^\//, "")}:${port}${path}`;
   }
 
+  /**
+   * For looking at a container. One that cannot be reached now can still be
+   * stopped or replaced, and the next look tries again.
+   */
+  private async tryUpdateEndpoint(container: DockerContainer): Promise<void> {
+    try {
+      await this.updateEndpoint(container);
+    } catch (error) {
+      logger.warn(
+        { err: error, container: this.containerName },
+        "Could not resolve the address of an MCP server container",
+      );
+    }
+  }
+
   private async observe(container: DockerContainer): Promise<void> {
     if (this.knownContainerId && this.knownContainerId !== container.Id) {
       this.replaced = true;
     }
     this.knownContainerId ??= container.Id;
-    if (!this.endpointUrl) await this.updateEndpoint(container);
+    if (!this.endpointUrl) await this.tryUpdateEndpoint(container);
 
     if (container.State.Status === "created") {
       this.state = "pending";
@@ -633,7 +639,10 @@ export class DockerWorkload implements McpWorkload {
     const settledMs =
       container.RestartCount > 0 ? SETTLED_AFTER_CRASH_MS : SETTLED_MS;
     if (upMs < settledMs) return false;
-    if (this.endpointUrl && !(await answersHttp(this.endpointUrl)))
+    if (
+      this.servesHttp &&
+      !(this.endpointUrl && (await answersHttp(this.endpointUrl)))
+    )
       return false;
     this.readyStart = start;
     return true;

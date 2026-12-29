@@ -63,6 +63,7 @@ describe("saving settings Docker does not have", () => {
 
   afterEach(async () => {
     config.orchestrator.backend = "kubernetes";
+    config.orchestrator.dockerEnabled = false;
     vi.restoreAllMocks();
     await app.close();
   });
@@ -188,6 +189,79 @@ describe("saving settings Docker does not have", () => {
       status: 400,
       message: expect.stringContaining("Limiting egress"),
     });
+  });
+
+  test("an environment of another organization is not described in the refusal", async ({
+    makeInternalMcpCatalog,
+    makeOrganization,
+  }) => {
+    const foreign = await EnvironmentModel.create({
+      organizationId: (await makeOrganization()).id,
+      name: "foreign",
+      namespace: "their-namespace",
+    });
+    const { id } = await makeInternalMcpCatalog({
+      organizationId,
+      serverType: "local",
+      localConfig: { command: "node" },
+    });
+
+    const { status, message } = await send(
+      "PUT",
+      `/api/internal_mcp_catalog/${id}`,
+      { environmentId: foreign.id },
+    );
+
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(message).not.toContain("their-namespace");
+  });
+
+  test("a changed default egress restarts the servers that inherit it, a removed namespace none", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    config.orchestrator.dockerEnabled = true;
+    vi.spyOn(mcpServerRuntimeManager, "isEnabled", "get").mockReturnValue(true);
+    vi.spyOn(mcpServerRuntimeManager, "getOrLoadDeployment").mockResolvedValue(
+      undefined,
+    );
+    const restart = vi
+      .spyOn(mcpServerRuntimeManager, "restartServer")
+      .mockResolvedValue(undefined);
+    const inheriting = await EnvironmentModel.create({
+      organizationId,
+      name: "inheriting",
+    });
+    const servers: string[] = [];
+    for (const environmentId of [null, inheriting.id]) {
+      const { id: catalogId } = await makeInternalMcpCatalog({
+        organizationId,
+        environmentId,
+        serverType: "local",
+        localConfig: { command: "node" },
+      });
+      servers.push((await makeMcpServer({ catalogId })).id);
+    }
+    const url = "/api/organization/default-environment";
+    const setNamespace = () =>
+      OrganizationModel.patch(organizationId, {
+        defaultEnvironmentNamespace: "team",
+      });
+
+    await setNamespace();
+    expect(await send("PATCH", url, { namespace: null })).toMatchObject({
+      status: 200,
+    });
+    expect(restart).not.toHaveBeenCalled();
+
+    await setNamespace();
+    expect(
+      await send("PATCH", url, {
+        namespace: null,
+        networkPolicy: { ...RESTRICTED, egressMode: "off", allowedDomains: [] },
+      }),
+    ).toMatchObject({ status: 200 });
+    expect(restart.mock.calls.map(([id]) => id).sort()).toEqual(servers.sort());
   });
 
   test("an environment takes open or closed egress only, and no namespace", async () => {

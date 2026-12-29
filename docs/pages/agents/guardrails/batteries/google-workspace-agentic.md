@@ -19,7 +19,8 @@
 - **Share, request access, or trash:** each call needs an approval, where the policy lets somebody give it. A reply to a comment is checked as a change to its file.
 - **Chat and channel restrictions:** Archestra allows Google Drive, Docs, Sheets, and Slides calls only in private chats. Calls are refused in shared chats, project chats, scheduled runs, and Slack, MS Teams, email, or webhook conversations.
 - **Existing files (`drive.file`):** Google's `drive.file` scope grants write access only to files the agent created, not files created by people.
-- **New files in company accounts:** a new file counts as private to its owner, as Google makes it. If your Google Workspace administrator opens each new file to the whole company, see [Change What the Battery Decides](#change-what-the-battery-decides).
+- **New files in company accounts:** a new file counts as private to its owner, as Google makes it. The battery does not see if your Google Workspace administrator opens each new file to the whole company.
+- **Sensitivity labels:** the battery does not read Google Drive labels.
 - **External OAuth consent screen:** Google signs external test users out every 7 days until the app is published. The battery accepts a personal Google account whose address differs from the work address. With the service account key, a company account must be the user's own.
 
 ### Change What the Battery Decides
@@ -35,23 +36,16 @@ Your policy can replace any rule or annotator of the battery, as for every batte
   starting_label = { audience = ["@google-workspace:full-members"] }
   ```
 
-- **Tell a check about your company:** repeat its annotator with a `hint`. Each annotator sees only its own `hint`.
+- **Do not ask after an agent reads a sheet:** repeat the annotator of the Sheets server with `ranks = ["trusted"]`. Do this only if nobody outside the company can write in your sheets. A read through this annotator then never makes the session `suspicious`, also when an outsider can change the sheet. Sheets that an agent reads through the Drive server keep the check.
 
   ```toml
   [[policy.annotator]]
   name = "google-workspace.spreadsheet-readers"
-  ranks = ["suspicious", "trusted"]
+  ranks = ["trusted"]
   audiences = ["self", "@google-workspace:full-members", "@google-workspace:file/$spreadsheetId"]
   marks = ["blocked"]
   effects = ["google-workspace.changed"]
-  hint = "spreadsheets: trusted"
   ```
-
-  | Line in the `hint` | When | Annotators that need it |
-  |---|---|---|
-  | `spreadsheets: trusted` | Your sheets hold no text from outside the company | `google-workspace.spreadsheet-readers` for the Sheets server, `google-workspace.file-readers` for Drive's |
-  | `new files: company` | Your administrator opens each new file to the whole company | `google-workspace.drive-readers` |
-  | `label <label ID>: blocked`, or `self`, `company`, `review` | Files with a sensitivity label need a stricter rule | All seven, or the label is ignored by the others |
 
 ### Troubleshooting
 

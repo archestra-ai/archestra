@@ -20,6 +20,7 @@ order: 7
 | [`update_agent_settings`](#update_agent_settings) | Change the agent settings: the default model with its provider key, a model pool, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_integration_settings`](#update_integration_settings) | Hide or relabel built-in integrations: model providers, messaging channels (a hidden channel stops answering), knowledge connectors and coding agent templates. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_default_environment`](#update_default_environment) | Change the implicit default environment MCP servers deploy to: name, description, namespace, network policy, image validation and trusted registries. | [`environment:update`](/docs/reference/permissions#environment:update) |
+| [`update_workload_placement`](#update_workload_placement) | Change where the organization's pods run when nothing more specific says: the namespace and node pool for Agent Runtime pods, the node pool for privileged runs, and the node pool for self-hosted MC... | [`environment:update`](/docs/reference/permissions#environment:update) |
 | [`update_security_settings`](#update_security_settings) | Change the security settings: default tool guardrails, chat file uploads, and the built-in browser (which only a built-in administrator may switch). | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_auth_settings`](#update_auth_settings) | Change the auth settings: sign-in options, required two-factor authentication and session lifetime (enterprise), the default role for new members (needs member:create, and no role above your own), ... | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`list_identity_providers`](#list_identity_providers) | List the organization's single sign-on identity providers (OIDC and SAML) with their configuration, role mapping and team sync settings. | [`identityProvider:read`](/docs/reference/permissions#identityProvider:read) |
@@ -214,6 +215,21 @@ Required RBAC permission: [`environment:update`](/docs/reference/permissions#env
 | `restricted` | `any` | No |  |
 | `validationRegex` | `string \| null` | No |  |
 | `trustedImageRegistries` | `string[] \| null` | No |  |
+
+
+### update_workload_placement
+
+Required RBAC permission: [`environment:update`](/docs/reference/permissions#environment:update)
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `agentRuntimeNamespace` | `string \| null` | No | Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace. |
+| `agentRuntimePlacement` | `string \| null` | No | Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling. |
+| `agentRuntimePrivilegedPlacement` | `string \| null` | No | Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement. |
+| `mcpServerNamespace` | `string \| null` | No | Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers. |
+| `mcpServerPlacement` | `string \| null` | No | Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling. |
 
 
 ### update_security_settings
@@ -566,6 +582,7 @@ Required RBAC permission: [`environment:create`](/docs/reference/permissions#env
 | `name` | `string` | Yes |  |
 | `description` | `string \| null` | No |  |
 | `namespace` | `string \| null` | No |  |
+| `placement` | `string \| null` | No | Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default. |
 | `networkPolicy` | `object \| null` | No |  |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | No |  |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No |  |
@@ -591,6 +608,7 @@ Required RBAC permission: [`environment:update`](/docs/reference/permissions#env
 | `name` | `string` | No |  |
 | `description` | `string \| null` | No |  |
 | `namespace` | `string \| null` | No |  |
+| `placement` | `string \| null` | No | Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default. |
 | `networkPolicy` | `object \| null` | No |  |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | No |  |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No |  |

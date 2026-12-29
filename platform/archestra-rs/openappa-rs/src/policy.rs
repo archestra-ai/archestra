@@ -1233,7 +1233,7 @@ mod tests {
         let request = || embedded::Request {
             actor: actor.clone(),
             harness: crate::adapter::harness(),
-            endpoint: "http://127.0.0.1:1".into(),
+            dsn: "http://key@127.0.0.1:1/1".into(),
             hostname: None,
             message: "Agents are unhappy.".into(),
             with_trajectory: false,

@@ -490,6 +490,29 @@ class OrganizationModel {
    * every organization, and a row carries base64 logos and favicons the sandbox
    * has no use for. Its egress policy is read separately, per target.
    */
+  /** The node pool an organization's MCP servers run on by default, if any. */
+  static async getMcpServerPlacement(id: string): Promise<string | null> {
+    const [row] = await db
+      .select({ placement: schema.organizationsTable.mcpServerPlacement })
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, id))
+      .limit(1);
+    return row?.placement ?? null;
+  }
+
+  /**
+   * The node pool each organization's agent runs go to by default, without
+   * repeats; null stands for an organization that names none.
+   */
+  static async listAgentRuntimePlacements(): Promise<(string | null)[]> {
+    const rows = await db
+      .selectDistinct({
+        placement: schema.organizationsTable.agentRuntimePlacement,
+      })
+      .from(schema.organizationsTable);
+    return rows.map(({ placement }) => placement);
+  }
+
   static async listDefaultEngineTargets(): Promise<
     { id: string; defaultEnvironmentNamespace: string | null }[]
   > {
@@ -1035,6 +1058,10 @@ class OrganizationModel {
       allowToolAutoAssignment: org.allowToolAutoAssignment,
       agentRuntimeTiers: org.agentRuntimeTiers,
       mcpRuntimeTiers: org.mcpRuntimeTiers,
+      agentRuntimeNamespace: org.agentRuntimeNamespace,
+      agentRuntimePlacement: org.agentRuntimePlacement,
+      agentRuntimePrivilegedPlacement: org.agentRuntimePrivilegedPlacement,
+      mcpServerPlacement: org.mcpServerPlacement,
       embeddingModel: org.embeddingModel ?? null,
       kbContextualRetrievalMode: org.kbContextualRetrievalMode ?? null,
       defaultModel: defaultModelRows[0]?.externalId ?? null,

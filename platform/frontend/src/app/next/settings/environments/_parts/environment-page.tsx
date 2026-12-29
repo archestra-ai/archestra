@@ -65,7 +65,7 @@ type Mode = "create" | "edit" | "default";
  * and for the organization's Default environment, which has no labels,
  * access list or Delete. Every section is edited in place; one bar at the
  * bottom saves them together. Moving an environment that runs MCP servers
- * to another namespace restarts them, so that save asks first.
+ * to another namespace or node pool restarts them, so that save asks first.
  */
 export function EnvironmentPage({
   environment,
@@ -88,8 +88,8 @@ export function EnvironmentPage({
   const editable = mode === "create" || (canUpdate === true && !lockedReason);
   const { data: capabilities } = useK8sCapabilities(canUpdate === true);
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
-  const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
   const environmentNamespaces = useFeature("environmentNamespaces");
+  const nodePlacements = useFeature("nodePlacements") ?? [];
 
   // ===== The draft: only what was changed, over what is saved =====
   const target =
@@ -134,6 +134,7 @@ export function EnvironmentPage({
           ...(changed("name") ? ["Name"] : []),
           ...(changed("description") ? ["Description"] : []),
           ...(changed("namespace") ? ["Namespace"] : []),
+          ...(changed("placement") ? ["Node pool"] : []),
           ...(egressDirty ? ["Network egress"] : []),
           ...(permissionsDirty ? ["Permissions"] : []),
           ...(changed("validationRegex") ? ["Validation rule"] : []),
@@ -170,7 +171,15 @@ export function EnvironmentPage({
     mode === "edit" &&
     !!environment &&
     environment.assignedCatalogCount > 0 &&
-    trimmedNamespace !== (environment.namespace ?? "");
+    (trimmedNamespace !== (environment.namespace ?? "") ||
+      changed("placement"));
+
+  const restartCause = [
+    ...(trimmedNamespace !== (environment?.namespace ?? "")
+      ? ["namespace"]
+      : []),
+    ...(changed("placement") ? ["node pool"] : []),
+  ].join(" and ");
 
   // A link to the egress policy (`?section=egress`) lands on that section.
   const egressSection = useRef<HTMLDivElement>(null);
@@ -184,7 +193,14 @@ export function EnvironmentPage({
     const labels = labelsRef.current?.saveUnsavedLabel() ?? draft.labels;
     return {
       name: trimmedName,
-      namespace: trimmedNamespace === "" ? null : trimmedNamespace,
+      // The Default environment has no namespace or node pool of its own:
+      // it uses the organization's Kubernetes defaults.
+      ...(mode === "default"
+        ? {}
+        : {
+            namespace: trimmedNamespace === "" ? null : trimmedNamespace,
+            placement: draft.placement || null,
+          }),
       description: draft.description.trim() || null,
       ...resolveNetworkPolicyUpdate({
         mode,
@@ -286,10 +302,7 @@ export function EnvironmentPage({
   const namespaceOptions = [
     {
       value: NAMESPACE_DEFAULT,
-      label:
-        runtimeEnabled && orchestratorNamespace
-          ? `Use default (${orchestratorNamespace})`
-          : "Use default",
+      label: "Organization default",
     },
     ...Array.from(
       new Set(
@@ -297,6 +310,30 @@ export function EnvironmentPage({
       ),
     ).map((namespace) => ({ value: namespace, label: namespace })),
   ];
+
+  // Shown only where the deployment declares node pools, or the environment
+  // still names one it no longer declares, which stays listed.
+  const placementMissing =
+    !!draft.placement &&
+    !nodePlacements.some(({ name }) => name === draft.placement);
+  const placementOptions = [
+    { value: PLACEMENT_DEFAULT, label: "Organization default" },
+    ...nodePlacements.map(({ name, allowPrivileged }) => ({
+      value: name,
+      label: name,
+      ...(allowPrivileged ? { description: "Allows privileged runs" } : {}),
+    })),
+    ...(placementMissing
+      ? [
+          {
+            value: draft.placement,
+            label: draft.placement,
+            badge: "Not available",
+          },
+        ]
+      : []),
+  ];
+  const showPlacement = mode !== "default" && placementOptions.length > 1;
 
   const refusal =
     mode === "create"
@@ -432,21 +469,53 @@ export function EnvironmentPage({
               </Card>
             </Section>
 
-            <Section title="Namespace">
-              <Card>
-                <Select
-                  aria-label="Namespace"
-                  options={namespaceOptions}
-                  value={trimmedNamespace || NAMESPACE_DEFAULT}
-                  onValueChange={(value) =>
-                    patch({
-                      namespace: value === NAMESPACE_DEFAULT ? "" : value,
-                    })
-                  }
-                  disabled={!editable}
-                />
-              </Card>
-            </Section>
+            {mode !== "default" && (
+              <Section title="Namespace">
+                <Card>
+                  <Select
+                    aria-label="Namespace"
+                    options={namespaceOptions}
+                    value={trimmedNamespace || NAMESPACE_DEFAULT}
+                    onValueChange={(value) =>
+                      patch({
+                        namespace: value === NAMESPACE_DEFAULT ? "" : value,
+                      })
+                    }
+                    disabled={!editable}
+                  />
+                </Card>
+              </Section>
+            )}
+
+            {showPlacement && (
+              <Section
+                title="Node pool"
+                description="The nodes this environment's agent runs and MCP servers run on."
+              >
+                {placementMissing && (
+                  <Notice
+                    tone="warning"
+                    title={`This deployment no longer has the node pool ${draft.placement}`}
+                  >
+                    Agent runs and MCP servers here are refused until you choose
+                    another.
+                  </Notice>
+                )}
+                <Card>
+                  <Select
+                    aria-label="Node pool"
+                    options={placementOptions}
+                    value={draft.placement || PLACEMENT_DEFAULT}
+                    onValueChange={(value) =>
+                      patch({
+                        placement: value === PLACEMENT_DEFAULT ? "" : value,
+                      })
+                    }
+                    disabled={!editable}
+                  />
+                </Card>
+              </Section>
+            )}
 
             <div ref={egressSection} className="scroll-mt-8">
               <Section title="Network egress">
@@ -626,7 +695,7 @@ export function EnvironmentPage({
           onOpenChange={setConfirmRestart}
           variant="primary"
           title={`Restart ${serverCount(environment.assignedCatalogCount)} now?`}
-          description="They move to the new namespace, so each one restarts as the change saves."
+          description={`They move to the new ${restartCause}, so each one restarts as the change saves.`}
           confirmLabel="Save and restart"
           pendingLabel="Saving…"
           isPending={saving}
@@ -652,6 +721,7 @@ type Draft = EgressDraft & {
   name: string;
   description: string;
   namespace: string;
+  placement: string;
   validationRegex: string;
   trustedImageRegistries: string[];
   labels: ProfileLabel[];
@@ -665,6 +735,7 @@ const EGRESS_FIELDS = [
 ] as const satisfies (keyof Draft)[];
 
 const NAMESPACE_DEFAULT = "\u0000default";
+const PLACEMENT_DEFAULT = "\u0000default";
 
 function savedDraft({
   target,
@@ -677,6 +748,8 @@ function savedDraft({
         name: string;
         description: string | null;
         namespace: string | null;
+        /** Absent on the Default environment, which has no node pool. */
+        placement?: string | null;
         networkPolicy: EnvironmentWithAssignedCount["networkPolicy"];
         validationRegex: string | null;
         trustedImageRegistries: string[] | null;
@@ -697,6 +770,7 @@ function savedDraft({
     name: target?.name ?? "",
     description: target?.description ?? "",
     namespace: target?.namespace ?? "",
+    placement: target?.placement ?? "",
     egressMode: policy.egressMode,
     domainPreset: policy.domainPreset,
     allowedDomainsText: policy.allowedDomains.join("\n"),

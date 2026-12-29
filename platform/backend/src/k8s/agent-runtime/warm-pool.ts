@@ -6,6 +6,10 @@ import {
 import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import config from "@/config";
+import {
+  chooseAgentRunNodePlacement,
+  findNodePlacement,
+} from "@/k8s/environment-node-placement";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
   createK8sClients,
@@ -14,6 +18,7 @@ import {
   isTransientK8sApiError,
   loadKubeConfig,
 } from "@/k8s/shared";
+import { workloadNamespaces } from "@/k8s/workload-namespaces";
 import logger from "@/logging";
 import { AgentModel, EnvironmentModel, OrganizationModel } from "@/models";
 import {
@@ -46,7 +51,10 @@ import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
 } from "./node-placement";
-import { resolveAgentRuntimeNamespace } from "./runtime-namespace";
+import {
+  resolveAgentRuntimeNamespace,
+  unlistedAgentRuntimeNamespace,
+} from "./runtime-namespace";
 import { AGENT_SANDBOX_EXTENSIONS_API, agentSandboxApi } from "./sandbox-api";
 import { warmPoolTemplate } from "./warm-pool-template";
 
@@ -184,9 +192,12 @@ class AgentWarmPoolManager {
       const managedSelector = `${MANAGED_SELECTOR},archestra.io/organization-id in (${organizations.map(({ id }) => id).join(",")})`;
       const namespaces = new Set([
         clients.namespace,
-        ...(config.agentRuntime.namespace
-          ? [config.agentRuntime.namespace]
-          : []),
+        // An Agent's or organization's namespace for agent runs is always
+        // one of these (clients.namespace is the orchestrator's), so a pool
+        // left behind after either changes is found.
+        ...workloadNamespaces().filter(
+          (namespace) => namespace !== config.orchestrator.kubernetes.namespace,
+        ),
         ...environments.flatMap((environment) =>
           environment.namespace ? [environment.namespace] : [],
         ),
@@ -214,10 +225,41 @@ class AgentWarmPoolManager {
           (runtime.privileged && !config.agentRuntime.allowPrivileged)
         )
           continue;
-        const namespace = resolveAgentRuntimeNamespace({
-          environmentNamespace: agent.namespace,
-          organizationNamespace: agent.defaultNamespace,
+        // Spares go where a launch would: on the node pool the Agent, its
+        // Environment or its organization chose. A launch there is refused
+        // when the deployment no longer declares the pool, or when the run
+        // is privileged and the pool does not take privileged runs, so
+        // neither gets a pool of spares.
+        const placementChoice = chooseAgentRunNodePlacement({
+          privileged: runtime.privileged,
+          agentPlacement: agent.agentPlacement,
+          environment:
+            agent.environmentName === null
+              ? null
+              : { name: agent.environmentName, placement: agent.placement },
+          organization: {
+            agentRuntimePlacement: agent.organizationPlacement,
+            agentRuntimePrivilegedPlacement:
+              agent.organizationPrivilegedPlacement,
+          },
         });
+        const placement = placementChoice
+          ? findNodePlacement(placementChoice.name)
+          : null;
+        if (
+          placement === undefined ||
+          (placement && runtime.privileged && !placement.allowPrivileged)
+        )
+          continue;
+        const namespaceSources = {
+          agentNamespace: agent.agentNamespace,
+          environmentNamespace: agent.namespace,
+          organizationRuntimeNamespace: agent.organizationRuntimeNamespace,
+          organizationNamespace: agent.defaultNamespace,
+        };
+        // A launch into a namespace the deployment no longer lists is refused.
+        if (unlistedAgentRuntimeNamespace(namespaceSources)) continue;
+        const namespace = resolveAgentRuntimeNamespace(namespaceSources);
         namespaces.add(namespace);
         const tiers = resolveAgentRuntimeTiers(
           agent.agentRuntimeTiers,
@@ -248,11 +290,10 @@ class AgentWarmPoolManager {
           warmTiers: [],
           workspaceStorageSize: resolveRunWorkspaceStorageSize(tier, tiers),
           workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
-          nodeSelector: resolveAgentRuntimeNodeSelector({
-            privileged: runtime.privileged,
-          }),
+          nodeSelector: resolveAgentRuntimeNodeSelector({ placement }),
           runtimeClassName: resolveAgentRuntimeClassName({
             privileged: runtime.privileged,
+            placement,
           }),
           imagePullSecrets: [],
           effectiveNetworkPolicy,

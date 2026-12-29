@@ -1,7 +1,6 @@
 import { CoreV1Api, KubeConfig } from "@kubernetes/client-node";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import config from "@/config";
 import { classifyAgentRunFailure } from "@/services/agent-runtime/run-failure";
 import { useMswServer } from "@/test/msw";
 import { agentRuntimeClassDetector } from "./runtime-class";
@@ -10,28 +9,27 @@ const server = useMswServer();
 
 const ORIGIN = "https://kubernetes.example.test";
 const PODS_URL = `${ORIGIN}/api/v1/namespaces/:namespace/pods`;
-let previousRuntimeClassName: string | undefined;
-let previousNamespace: string | undefined;
+const namespace = "agent-runtimes";
 
 beforeEach(() => {
-  previousRuntimeClassName = config.agentRuntime.runtimeClassName;
-  previousNamespace = config.agentRuntime.namespace;
-  config.agentRuntime.runtimeClassName = "gvisor";
-  config.agentRuntime.namespace = "agent-runtimes";
   agentRuntimeClassDetector.reset(coreApi());
 });
 
 afterEach(() => {
-  config.agentRuntime.runtimeClassName = previousRuntimeClassName;
-  config.agentRuntime.namespace = previousNamespace;
   agentRuntimeClassDetector.reset();
 });
 
-test("refuses an unprivileged launch at once when the RuntimeClass does not exist", async () => {
+test("refuses a launch at once when its RuntimeClass does not exist, and only that class", async () => {
   server.use(
-    http.post(PODS_URL, () =>
+    http.post(PODS_URL, async ({ request }) => {
+      const body = (await request.json()) as {
+        spec?: { runtimeClassName?: string };
+      };
+      if (body.spec?.runtimeClassName !== "gvisor") {
+        return HttpResponse.json(body, { status: 201 });
+      }
       // What the API server's RuntimeClass admission answers.
-      HttpResponse.json(
+      return HttpResponse.json(
         {
           kind: "Status",
           status: "Failure",
@@ -41,18 +39,18 @@ test("refuses an unprivileged launch at once when the RuntimeClass does not exis
             'pods "archestra-runtime-class-check-" is forbidden: pod rejected: RuntimeClass "gvisor" not found',
         },
         { status: 403 },
-      ),
-    ),
+      );
+    }),
   );
 
   const error = await agentRuntimeClassDetector
-    .assertUsable({ privileged: false })
+    .assertUsable({ runtimeClassName: "gvisor", namespace })
     .catch((caught: unknown) => caught);
 
   expect(error).toMatchObject({
     statusCode: 409,
     message: expect.stringContaining(
-      'The RuntimeClass "gvisor" set in ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME does not exist',
+      'The RuntimeClass "gvisor" a node pool of this deployment names does not exist',
     ),
   });
   expect(classifyAgentRunFailure(error)).toEqual({
@@ -61,12 +59,21 @@ test("refuses an unprivileged launch at once when the RuntimeClass does not exis
   });
   // A privileged run on gVisor never uses the RuntimeClass.
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: true }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: undefined,
+      namespace,
+    }),
+  ).resolves.toBeUndefined();
+  // A run on a node pool with another RuntimeClass is checked on its own.
+  await expect(
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: "kata-qemu",
+      namespace,
+    }),
   ).resolves.toBeUndefined();
 });
 
 test("refuses a privileged launch too when its Kata RuntimeClass does not exist", async () => {
-  config.agentRuntime.runtimeClassName = "kata-vm-isolation";
   server.use(
     http.post(PODS_URL, () =>
       HttpResponse.json(
@@ -84,11 +91,14 @@ test("refuses a privileged launch too when its Kata RuntimeClass does not exist"
   );
 
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: true }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: "kata-vm-isolation",
+      namespace,
+    }),
   ).rejects.toMatchObject({ statusCode: 409 });
 });
 
-test("checks with a dry-run pod in the Agent Runtime namespace, and launches when it is admitted", async () => {
+test("checks with a dry-run pod in the run's namespace, and launches when it is admitted", async () => {
   const seen: Array<{
     namespace: string;
     dryRun: string | null;
@@ -109,7 +119,10 @@ test("checks with a dry-run pod in the Agent Runtime namespace, and launches whe
   );
 
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: "gvisor",
+      namespace,
+    }),
   ).resolves.toBeUndefined();
   expect(seen).toEqual([
     { namespace: "agent-runtimes", dryRun: "All", runtimeClassName: "gvisor" },
@@ -132,15 +145,20 @@ test("launches when the check is rejected for another reason", async () => {
     ),
   );
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: "gvisor",
+      namespace,
+    }),
   ).resolves.toBeUndefined();
 });
 
-test("checks nothing when no RuntimeClass is configured", async () => {
-  config.agentRuntime.runtimeClassName = undefined;
+test("checks nothing for a run without a RuntimeClass", async () => {
   // Any request would be unhandled by MSW and fail the test.
   await expect(
-    agentRuntimeClassDetector.assertUsable({ privileged: false }),
+    agentRuntimeClassDetector.assertUsable({
+      runtimeClassName: undefined,
+      namespace,
+    }),
   ).resolves.toBeUndefined();
 });
 

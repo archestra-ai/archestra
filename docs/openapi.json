@@ -66042,6 +66042,14 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "runtimeNamespace": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "runtimePlacement": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
                                   "runtime": {
                                     "nullable": true,
                                     "type": "object",
@@ -67895,6 +67903,14 @@
                             ],
                             "additionalProperties": false
                           },
+                          "runtimeNamespace": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "runtimePlacement": {
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "runtime": {
                             "nullable": true,
                             "type": "object",
@@ -69100,6 +69116,21 @@
                       }
                     }
                   },
+                  "runtimeNamespace": {
+                    "description": "Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "runtimePlacement": {
+                    "description": "Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
                   "runtime": {
                     "nullable": true,
                     "type": "object",
@@ -70035,6 +70066,14 @@
                         "allowedCidrs"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
                     },
                     "runtime": {
                       "nullable": true,
@@ -75541,6 +75580,14 @@
                       ],
                       "additionalProperties": false
                     },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "runtime": {
                       "nullable": true,
                       "type": "object",
@@ -77089,6 +77136,14 @@
                           ],
                           "additionalProperties": false
                         },
+                        "runtimeNamespace": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "runtimePlacement": {
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "runtime": {
                           "nullable": true,
                           "type": "object",
@@ -78304,6 +78359,14 @@
                       ],
                       "additionalProperties": false
                     },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "runtime": {
                       "nullable": true,
                       "type": "object",
@@ -79441,6 +79504,21 @@
                       }
                     }
                   },
+                  "runtimeNamespace": {
+                    "description": "Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "runtimePlacement": {
+                    "description": "Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
                   "runtime": {
                     "nullable": true,
                     "type": "object",
@@ -80084,6 +80162,14 @@
                         "allowedCidrs"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
                     },
                     "runtime": {
                       "nullable": true,
@@ -82867,6 +82953,16 @@
                           ],
                           "additionalProperties": false
                         },
+                        "runtimeNamespace": {
+                          "default": null,
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "runtimePlacement": {
+                          "default": null,
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "subagentLoadBalancing": {
                           "default": null,
                           "nullable": true,
@@ -83125,6 +83221,8 @@
                         "identityProviderId",
                         "environmentId",
                         "networkPolicy",
+                        "runtimeNamespace",
+                        "runtimePlacement",
                         "subagentLoadBalancing",
                         "tools",
                         "excludedTools",
@@ -83607,6 +83705,14 @@
                         "allowedCidrs"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
                     },
                     "runtime": {
                       "nullable": true,
@@ -84966,6 +85072,14 @@
                         "allowedCidrs"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
                     },
                     "runtime": {
                       "nullable": true,
@@ -93273,6 +93387,14 @@
                         "allowedCidrs"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "runtimePlacement": {
+                      "nullable": true,
+                      "type": "string"
                     },
                     "runtime": {
                       "nullable": true,
@@ -102124,6 +102246,10 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
+                      "oauthClientId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "startedAt": {
                         "type": "string",
                         "format": "date-time"
@@ -102281,6 +102407,7 @@
                       "attentionState",
                       "virtualApiKeyId",
                       "gatewayTokenId",
+                      "oauthClientId",
                       "startedAt",
                       "endedAt",
                       "state",
@@ -103204,6 +103331,10 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "oauthClientId": {
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "startedAt": {
                             "type": "string",
                             "format": "date-time"
@@ -103333,6 +103464,7 @@
                           "attentionState",
                           "virtualApiKeyId",
                           "gatewayTokenId",
+                          "oauthClientId",
                           "startedAt",
                           "endedAt",
                           "state",
@@ -103801,6 +103933,10 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "oauthClientId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "startedAt": {
                       "type": "string",
                       "format": "date-time"
@@ -104050,6 +104186,7 @@
                     "attentionState",
                     "virtualApiKeyId",
                     "gatewayTokenId",
+                    "oauthClientId",
                     "startedAt",
                     "endedAt",
                     "state",
@@ -104498,6 +104635,10 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "oauthClientId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "startedAt": {
                       "type": "string",
                       "format": "date-time"
@@ -104624,6 +104765,7 @@
                     "attentionState",
                     "virtualApiKeyId",
                     "gatewayTokenId",
+                    "oauthClientId",
                     "startedAt",
                     "endedAt",
                     "state",
@@ -184007,6 +184149,22 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "agentRuntimeNamespace": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "agentRuntimePlacement": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "agentRuntimePrivilegedPlacement": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "mcpServerPlacement": {
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "defaultEnvironmentDescription": {
                           "nullable": true,
                           "type": "string"
@@ -184245,6 +184403,10 @@
                         "popularAgentOverrides",
                         "defaultEnvironmentName",
                         "defaultEnvironmentNamespace",
+                        "agentRuntimeNamespace",
+                        "agentRuntimePlacement",
+                        "agentRuntimePrivilegedPlacement",
+                        "mcpServerPlacement",
                         "defaultEnvironmentDescription",
                         "defaultNetworkPolicy",
                         "mcpRuntimeTiers",
@@ -184469,6 +184631,31 @@
                                 "type": "string"
                               }
                             },
+                            "workloadNamespaces": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "nodePlacements": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "allowPrivileged": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "allowPrivileged"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "isQuickstart": {
                               "type": "boolean"
                             },
@@ -184561,6 +184748,8 @@
                             "mcpServerBaseImage",
                             "orchestratorK8sNamespace",
                             "environmentNamespaces",
+                            "workloadNamespaces",
+                            "nodePlacements",
                             "isQuickstart",
                             "ngrokDomain",
                             "virtualKeyDefaultExpirationSeconds",
@@ -186566,6 +186755,14 @@
                                 "allowedCidrs"
                               ],
                               "additionalProperties": false
+                            },
+                            "runtimeNamespace": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "runtimePlacement": {
+                              "nullable": true,
+                              "type": "string"
                             },
                             "runtime": {
                               "nullable": true,
@@ -190144,6 +190341,14 @@
                                     "allowedCidrs"
                                   ],
                                   "additionalProperties": false
+                                },
+                                "runtimeNamespace": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "runtimePlacement": {
+                                  "nullable": true,
+                                  "type": "string"
                                 },
                                 "runtime": {
                                   "nullable": true,
@@ -231379,6 +231584,31 @@
                             "type": "string"
                           }
                         },
+                        "workloadNamespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "nodePlacements": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "allowPrivileged": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "allowPrivileged"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "isQuickstart": {
                           "type": "boolean"
                         },
@@ -231471,6 +231701,8 @@
                         "mcpServerBaseImage",
                         "orchestratorK8sNamespace",
                         "environmentNamespaces",
+                        "workloadNamespaces",
+                        "nodePlacements",
                         "isQuickstart",
                         "ngrokDomain",
                         "virtualKeyDefaultExpirationSeconds",
@@ -246511,6 +246743,10 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "placement": {
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "networkPolicy": {
                             "nullable": true,
                             "type": "object",
@@ -246644,6 +246880,7 @@
                           "name",
                           "description",
                           "namespace",
+                          "placement",
                           "networkPolicy",
                           "validationRegex",
                           "trustedImageRegistries",
@@ -246988,6 +247225,13 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
+                  "placement": {
+                    "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
                   "networkPolicy": {
                     "nullable": true,
                     "type": "object",
@@ -247110,6 +247354,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -247186,6 +247434,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -247505,6 +247754,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -247671,6 +247924,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -247931,7 +248185,7 @@
         "tags": [
           "Organization"
         ],
-        "description": "Update an environment's name, description, namespace, network policy, and restricted flag. When the namespace or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:update`](/docs/reference/permissions#environment:update): Modify deployment environments, including the org default environment",
+        "description": "Update an environment's name, description, namespace, node pool, network policy, and restricted flag. When the namespace, node pool or network policy changes and the runtime is enabled, all MCP servers assigned to this environment are reconciled.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:update`](/docs/reference/permissions#environment:update): Modify deployment environments, including the org default environment",
         "requestBody": {
           "required": true,
           "content": {
@@ -247955,6 +248209,13 @@
                     "minLength": 1,
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "placement": {
+                    "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
                   },
                   "networkPolicy": {
                     "nullable": true,
@@ -248087,6 +248348,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "placement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "networkPolicy": {
                       "nullable": true,
                       "type": "object",
@@ -248163,6 +248428,7 @@
                     "name",
                     "description",
                     "namespace",
+                    "placement",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -278948,7 +279214,8 @@
                               "type": {
                                 "type": "string",
                                 "enum": [
-                                  "openai:responses"
+                                  "openai:responses",
+                                  "xai:responses"
                                 ]
                               },
                               "model": {
@@ -282179,7 +282446,8 @@
                               "type": {
                                 "type": "string",
                                 "enum": [
-                                  "cohere:embeddings"
+                                  "cohere:embeddings",
+                                  "voyage:embeddings"
                                 ]
                               },
                               "model": {
@@ -293359,6 +293627,691 @@
                                 "type": "string",
                                 "enum": [
                                   "xai:chatCompletions"
+                                ]
+                              },
+                              "model": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "baselineModel": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "durationMs": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "inputTokens": {
+                                "nullable": true,
+                                "description": "Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.",
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "inputTokensEstimated": {
+                                "type": "boolean",
+                                "description": "True when the input token count was estimated locally rather than reported by the provider."
+                              },
+                              "outputTokens": {
+                                "nullable": true,
+                                "description": "Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.",
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "cacheReadTokens": {
+                                "nullable": true,
+                                "description": "Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "cacheWriteTokens": {
+                                "nullable": true,
+                                "description": "Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "cacheWrite1hTokens": {
+                                "nullable": true,
+                                "description": "Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "baselineCost": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "cost": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "cacheCost": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "cacheSavings": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "chatErrors": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "conversationId": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "error": {
+                                      "type": "object",
+                                      "properties": {
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "rate_limit",
+                                            "usage_limit_exceeded",
+                                            "authentication",
+                                            "permission_denied",
+                                            "invalid_request",
+                                            "provider_insufficient_balance",
+                                            "not_found",
+                                            "context_too_long",
+                                            "request_too_large",
+                                            "request_exceeds_rate_limit",
+                                            "content_filtered",
+                                            "server_error",
+                                            "network_error",
+                                            "empty_response",
+                                            "incomplete_tool_call",
+                                            "tool_call_output_truncated",
+                                            "upstream_stalled",
+                                            "incomplete_response",
+                                            "provider_auth_required",
+                                            "tools_unsupported",
+                                            "aborted",
+                                            "unknown"
+                                          ]
+                                        },
+                                        "message": {
+                                          "type": "string"
+                                        },
+                                        "isRetryable": {
+                                          "type": "boolean"
+                                        },
+                                        "sessionId": {
+                                          "type": "string"
+                                        },
+                                        "traceId": {
+                                          "type": "string"
+                                        },
+                                        "spanId": {
+                                          "type": "string"
+                                        },
+                                        "usageLimitExceeded": {
+                                          "type": "boolean"
+                                        },
+                                        "usageLimitEntityType": {
+                                          "type": "string"
+                                        },
+                                        "authAction": {
+                                          "type": "object",
+                                          "properties": {
+                                            "provider": {
+                                              "type": "string",
+                                              "enum": [
+                                                "openai",
+                                                "gemini",
+                                                "anthropic",
+                                                "bedrock",
+                                                "cohere",
+                                                "cerebras",
+                                                "mistral",
+                                                "perplexity",
+                                                "groq",
+                                                "xai",
+                                                "openrouter",
+                                                "vllm",
+                                                "ollama",
+                                                "ollama-native",
+                                                "zhipuai",
+                                                "deepseek",
+                                                "minimax",
+                                                "kimi",
+                                                "kimi-code",
+                                                "azure",
+                                                "github-copilot",
+                                                "microsoft-365-copilot",
+                                                "archestra",
+                                                "voyage",
+                                                "jev"
+                                              ]
+                                            },
+                                            "providerLabel": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "provider",
+                                            "providerLabel"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "subagent": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "model": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "name"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "originalError": {
+                                          "type": "object",
+                                          "properties": {
+                                            "provider": {
+                                              "type": "string",
+                                              "enum": [
+                                                "openai",
+                                                "gemini",
+                                                "anthropic",
+                                                "bedrock",
+                                                "cohere",
+                                                "cerebras",
+                                                "mistral",
+                                                "perplexity",
+                                                "groq",
+                                                "xai",
+                                                "openrouter",
+                                                "vllm",
+                                                "ollama",
+                                                "ollama-native",
+                                                "zhipuai",
+                                                "deepseek",
+                                                "minimax",
+                                                "kimi",
+                                                "kimi-code",
+                                                "azure",
+                                                "github-copilot",
+                                                "microsoft-365-copilot",
+                                                "archestra",
+                                                "voyage",
+                                                "jev"
+                                              ]
+                                            },
+                                            "status": {
+                                              "type": "number"
+                                            },
+                                            "message": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "type": "string"
+                                            },
+                                            "raw": {}
+                                          },
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "code",
+                                        "message",
+                                        "isRetryable"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "createdAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "conversationId",
+                                    "error",
+                                    "createdAt"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "connectorName": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "copilotCredentialSource": {
+                                "nullable": true,
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "organization"
+                                        ]
+                                      },
+                                      "organization": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "organizationName": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "organization"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "personal"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "virtualKey": {
+                                "nullable": true,
+                                "allOf": [
+                                  {
+                                    "$ref": "#/components/schemas/InteractionVirtualKey"
+                                  }
+                                ]
+                              },
+                              "passthroughVirtualKey": {
+                                "nullable": true,
+                                "allOf": [
+                                  {
+                                    "$ref": "#/components/schemas/InteractionVirtualKey"
+                                  }
+                                ]
+                              },
+                              "requestType": {
+                                "type": "string",
+                                "enum": [
+                                  "main",
+                                  "subagent"
+                                ]
+                              },
+                              "externalAgentIdLabel": {
+                                "nullable": true,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "profileId",
+                              "externalAgentId",
+                              "runId",
+                              "userId",
+                              "serviceAccountId",
+                              "virtualKeyId",
+                              "passthroughVirtualKeyId",
+                              "environmentId",
+                              "connectorId",
+                              "appId",
+                              "providerApiKeyId",
+                              "modelPoolId",
+                              "attempt",
+                              "attemptOutcome",
+                              "failureReason",
+                              "failed",
+                              "sessionId",
+                              "sessionSource",
+                              "reasoningEffort",
+                              "billingMode",
+                              "authenticatedAppId",
+                              "authenticatedAppName",
+                              "billingTeamId",
+                              "attributionLabels",
+                              "request",
+                              "response",
+                              "type",
+                              "model",
+                              "baselineModel",
+                              "durationMs",
+                              "inputTokens",
+                              "inputTokensEstimated",
+                              "outputTokens",
+                              "cacheReadTokens",
+                              "cacheWriteTokens",
+                              "cacheWrite1hTokens",
+                              "baselineCost",
+                              "cost",
+                              "cacheCost",
+                              "cacheSavings",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "profileId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "externalAgentId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "runId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "userId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "serviceAccountId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "virtualKeyId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "passthroughVirtualKeyId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "environmentId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "connectorId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "appId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "providerApiKeyId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "modelPoolId": {
+                                "nullable": true,
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "attempt": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "attemptOutcome": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "failureReason": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "failed": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "sessionId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "sessionSource": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "source": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": [
+                                  "api",
+                                  "model_router",
+                                  "opencode:main",
+                                  "opencode:subagent",
+                                  "opencode:title",
+                                  "opencode:compaction",
+                                  "kilo:main",
+                                  "kilo:subagent",
+                                  "kilo:title",
+                                  "kilo:compaction",
+                                  "chat",
+                                  "chat:compaction",
+                                  "a2a:compaction",
+                                  "chat:title_generation",
+                                  "chat:tool_call_repair",
+                                  "a2a:tool_call_repair",
+                                  "skill:description_generation",
+                                  "guardrail:dual_llm",
+                                  "guardrail:annotator",
+                                  "guardrail:sanitizer",
+                                  "guardrail:hitl_summary",
+                                  "chatops:slack",
+                                  "chatops:ms-teams",
+                                  "chatops:telegram",
+                                  "chatops:jira",
+                                  "email",
+                                  "schedule-trigger",
+                                  "webhook-trigger",
+                                  "knowledge:embedding",
+                                  "knowledge:reranker",
+                                  "knowledge:query-expansion",
+                                  "knowledge:contextual-retrieval",
+                                  "knowledge:ocr",
+                                  "app:llm_complete",
+                                  "app:recording_enhancement",
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run",
+                                  "dreamer:embed"
+                                ]
+                              },
+                              "reasoningEffort": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "authMethod": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": [
+                                  "provider_key",
+                                  "virtual_key",
+                                  "passthrough_virtual_key",
+                                  "jwks",
+                                  "oauth_client_credentials",
+                                  "oauth_user",
+                                  "personal_token",
+                                  "internal",
+                                  "unknown"
+                                ]
+                              },
+                              "billingMode": {
+                                "type": "string",
+                                "enum": [
+                                  "metered",
+                                  "subscription"
+                                ]
+                              },
+                              "authenticatedAppId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "authenticatedAppName": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "billingTeamId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "attributionLabels": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "request": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/XaiChatCompletionRequest"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                ]
+                              },
+                              "processedRequest": {
+                                "nullable": true,
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/XaiChatCompletionRequest"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  }
+                                ]
+                              },
+                              "response": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/OpenAiChatCompletionResponse"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "error": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "error"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/LogArchived"
+                                      },
+                                      {
+                                        "$ref": "#/components/schemas/LogContentNotStored"
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "__encryptedChatSealed": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "__encryptedChatSealed"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "__redacted": {
+                                            "type": "string",
+                                            "enum": [
+                                              "encrypted_chat",
+                                              "locked_chat",
+                                              "incognito",
+                                              "log_content_policy",
+                                              "log_archive"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "__redacted"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              "toolCallBlock": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "reason": {
+                                    "type": "string"
+                                  },
+                                  "blockedToolCallCount": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "reason",
+                                  "blockedToolCallCount"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "archestra:chatCompletions"
                                 ]
                               },
                               "model": {
@@ -338866,7 +339819,8 @@
                         "type": {
                           "type": "string",
                           "enum": [
-                            "openai:responses"
+                            "openai:responses",
+                            "xai:responses"
                           ]
                         },
                         "model": {
@@ -342097,7 +343051,8 @@
                         "type": {
                           "type": "string",
                           "enum": [
-                            "cohere:embeddings"
+                            "cohere:embeddings",
+                            "voyage:embeddings"
                           ]
                         },
                         "model": {
@@ -353277,6 +354232,691 @@
                           "type": "string",
                           "enum": [
                             "xai:chatCompletions"
+                          ]
+                        },
+                        "model": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "baselineModel": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "durationMs": {
+                          "nullable": true,
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "inputTokens": {
+                          "nullable": true,
+                          "description": "Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.",
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "inputTokensEstimated": {
+                          "type": "boolean",
+                          "description": "True when the input token count was estimated locally rather than reported by the provider."
+                        },
+                        "outputTokens": {
+                          "nullable": true,
+                          "description": "Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.",
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "cacheReadTokens": {
+                          "nullable": true,
+                          "description": "Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "cacheWriteTokens": {
+                          "nullable": true,
+                          "description": "Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "cacheWrite1hTokens": {
+                          "nullable": true,
+                          "description": "Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.",
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "baselineCost": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "cost": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "cacheCost": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "cacheSavings": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "chatErrors": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "conversationId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "error": {
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "enum": [
+                                      "rate_limit",
+                                      "usage_limit_exceeded",
+                                      "authentication",
+                                      "permission_denied",
+                                      "invalid_request",
+                                      "provider_insufficient_balance",
+                                      "not_found",
+                                      "context_too_long",
+                                      "request_too_large",
+                                      "request_exceeds_rate_limit",
+                                      "content_filtered",
+                                      "server_error",
+                                      "network_error",
+                                      "empty_response",
+                                      "incomplete_tool_call",
+                                      "tool_call_output_truncated",
+                                      "upstream_stalled",
+                                      "incomplete_response",
+                                      "provider_auth_required",
+                                      "tools_unsupported",
+                                      "aborted",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "isRetryable": {
+                                    "type": "boolean"
+                                  },
+                                  "sessionId": {
+                                    "type": "string"
+                                  },
+                                  "traceId": {
+                                    "type": "string"
+                                  },
+                                  "spanId": {
+                                    "type": "string"
+                                  },
+                                  "usageLimitExceeded": {
+                                    "type": "boolean"
+                                  },
+                                  "usageLimitEntityType": {
+                                    "type": "string"
+                                  },
+                                  "authAction": {
+                                    "type": "object",
+                                    "properties": {
+                                      "provider": {
+                                        "type": "string",
+                                        "enum": [
+                                          "openai",
+                                          "gemini",
+                                          "anthropic",
+                                          "bedrock",
+                                          "cohere",
+                                          "cerebras",
+                                          "mistral",
+                                          "perplexity",
+                                          "groq",
+                                          "xai",
+                                          "openrouter",
+                                          "vllm",
+                                          "ollama",
+                                          "ollama-native",
+                                          "zhipuai",
+                                          "deepseek",
+                                          "minimax",
+                                          "kimi",
+                                          "kimi-code",
+                                          "azure",
+                                          "github-copilot",
+                                          "microsoft-365-copilot",
+                                          "archestra",
+                                          "voyage",
+                                          "jev"
+                                        ]
+                                      },
+                                      "providerLabel": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "provider",
+                                      "providerLabel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "subagent": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "originalError": {
+                                    "type": "object",
+                                    "properties": {
+                                      "provider": {
+                                        "type": "string",
+                                        "enum": [
+                                          "openai",
+                                          "gemini",
+                                          "anthropic",
+                                          "bedrock",
+                                          "cohere",
+                                          "cerebras",
+                                          "mistral",
+                                          "perplexity",
+                                          "groq",
+                                          "xai",
+                                          "openrouter",
+                                          "vllm",
+                                          "ollama",
+                                          "ollama-native",
+                                          "zhipuai",
+                                          "deepseek",
+                                          "minimax",
+                                          "kimi",
+                                          "kimi-code",
+                                          "azure",
+                                          "github-copilot",
+                                          "microsoft-365-copilot",
+                                          "archestra",
+                                          "voyage",
+                                          "jev"
+                                        ]
+                                      },
+                                      "status": {
+                                        "type": "number"
+                                      },
+                                      "message": {
+                                        "type": "string"
+                                      },
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "raw": {}
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "message",
+                                  "isRetryable"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "conversationId",
+                              "error",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "connectorName": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "copilotCredentialSource": {
+                          "nullable": true,
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "organization"
+                                  ]
+                                },
+                                "organization": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "organizationName": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "organization"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "personal"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "virtualKey": {
+                          "nullable": true,
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/InteractionVirtualKey"
+                            }
+                          ]
+                        },
+                        "passthroughVirtualKey": {
+                          "nullable": true,
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/InteractionVirtualKey"
+                            }
+                          ]
+                        },
+                        "requestType": {
+                          "type": "string",
+                          "enum": [
+                            "main",
+                            "subagent"
+                          ]
+                        },
+                        "externalAgentIdLabel": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "profileId",
+                        "externalAgentId",
+                        "runId",
+                        "userId",
+                        "serviceAccountId",
+                        "virtualKeyId",
+                        "passthroughVirtualKeyId",
+                        "environmentId",
+                        "connectorId",
+                        "appId",
+                        "providerApiKeyId",
+                        "modelPoolId",
+                        "attempt",
+                        "attemptOutcome",
+                        "failureReason",
+                        "failed",
+                        "sessionId",
+                        "sessionSource",
+                        "reasoningEffort",
+                        "billingMode",
+                        "authenticatedAppId",
+                        "authenticatedAppName",
+                        "billingTeamId",
+                        "attributionLabels",
+                        "request",
+                        "response",
+                        "type",
+                        "model",
+                        "baselineModel",
+                        "durationMs",
+                        "inputTokens",
+                        "inputTokensEstimated",
+                        "outputTokens",
+                        "cacheReadTokens",
+                        "cacheWriteTokens",
+                        "cacheWrite1hTokens",
+                        "baselineCost",
+                        "cost",
+                        "cacheCost",
+                        "cacheSavings",
+                        "createdAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "profileId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "externalAgentId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "runId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "userId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "serviceAccountId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "virtualKeyId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "passthroughVirtualKeyId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "environmentId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "connectorId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "appId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "providerApiKeyId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "modelPoolId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "attempt": {
+                          "nullable": true,
+                          "type": "integer",
+                          "minimum": -2147483648,
+                          "maximum": 2147483647
+                        },
+                        "attemptOutcome": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "failureReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "failed": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "sessionId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "sessionSource": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "source": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "api",
+                            "model_router",
+                            "opencode:main",
+                            "opencode:subagent",
+                            "opencode:title",
+                            "opencode:compaction",
+                            "kilo:main",
+                            "kilo:subagent",
+                            "kilo:title",
+                            "kilo:compaction",
+                            "chat",
+                            "chat:compaction",
+                            "a2a:compaction",
+                            "chat:title_generation",
+                            "chat:tool_call_repair",
+                            "a2a:tool_call_repair",
+                            "skill:description_generation",
+                            "guardrail:dual_llm",
+                            "guardrail:annotator",
+                            "guardrail:sanitizer",
+                            "guardrail:hitl_summary",
+                            "chatops:slack",
+                            "chatops:ms-teams",
+                            "chatops:telegram",
+                            "chatops:jira",
+                            "email",
+                            "schedule-trigger",
+                            "webhook-trigger",
+                            "knowledge:embedding",
+                            "knowledge:reranker",
+                            "knowledge:query-expansion",
+                            "knowledge:contextual-retrieval",
+                            "knowledge:ocr",
+                            "app:llm_complete",
+                            "app:recording_enhancement",
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run",
+                            "dreamer:embed"
+                          ]
+                        },
+                        "reasoningEffort": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "authMethod": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "provider_key",
+                            "virtual_key",
+                            "passthrough_virtual_key",
+                            "jwks",
+                            "oauth_client_credentials",
+                            "oauth_user",
+                            "personal_token",
+                            "internal",
+                            "unknown"
+                          ]
+                        },
+                        "billingMode": {
+                          "type": "string",
+                          "enum": [
+                            "metered",
+                            "subscription"
+                          ]
+                        },
+                        "authenticatedAppId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "authenticatedAppName": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "billingTeamId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "attributionLabels": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "request": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/XaiChatCompletionRequest"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            }
+                          ]
+                        },
+                        "processedRequest": {
+                          "nullable": true,
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/XaiChatCompletionRequest"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            }
+                          ]
+                        },
+                        "response": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/OpenAiChatCompletionResponse"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "error": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "error"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/LogArchived"
+                                },
+                                {
+                                  "$ref": "#/components/schemas/LogContentNotStored"
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "__encryptedChatSealed": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "__encryptedChatSealed"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "__redacted": {
+                                      "type": "string",
+                                      "enum": [
+                                        "encrypted_chat",
+                                        "locked_chat",
+                                        "incognito",
+                                        "log_content_policy",
+                                        "log_archive"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "__redacted"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "toolCallBlock": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string"
+                            },
+                            "blockedToolCallCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "reason",
+                            "blockedToolCallCount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "archestra:chatCompletions"
                           ]
                         },
                         "model": {
@@ -540355,6 +541995,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -540593,6 +542249,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -542249,6 +543909,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -542487,6 +544163,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -543858,6 +545538,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -544096,6 +545792,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -545064,6 +546764,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -545302,6 +547018,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -546267,6 +547987,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -546505,6 +548241,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -548960,6 +550700,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -549198,6 +550954,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -550298,6 +552058,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -550536,6 +552312,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -551710,6 +553490,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -551948,6 +553744,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -552982,6 +554782,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -553220,6 +555036,1264 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
+                    "defaultEnvironmentDescription",
+                    "defaultNetworkPolicy",
+                    "mcpRuntimeTiers",
+                    "agentRuntimeTiers",
+                    "defaultEnvironmentValidationRegex",
+                    "defaultEnvironmentTrustedImageRegistries",
+                    "skillToolsEnabled",
+                    "mcpIdleHibernationEnabled",
+                    "newAppsDisabledByDefault",
+                    "newAppsLockedByDefault",
+                    "iacManagedLabel"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "environment:update"
+          ]
+        }
+      }
+    },
+    "/api/organization/workload-placement": {
+      "patch": {
+        "operationId": "updateWorkloadPlacement",
+        "tags": [
+          "Organization"
+        ],
+        "description": "Configure where the organization's pods run when nothing more specific says: the namespace and node pool for Agent Runtime pods, the node pool for privileged runs, and the node pool for self-hosted MCP servers. An Agent's own choice and its environment's come first. Omitted fields are left unchanged; null clears one. Changing the MCP server node pool restarts the MCP servers that follow it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:update`](/docs/reference/permissions#environment:update): Modify deployment environments, including the org default environment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentRuntimeNamespace": {
+                    "description": "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "agentRuntimePlacement": {
+                    "description": "Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
+                  "agentRuntimePrivilegedPlacement": {
+                    "description": "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
+                  "mcpServerNamespace": {
+                    "description": "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "mcpServerPlacement": {
+                    "description": "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "analyticsInstanceId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "logo": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "logoDark": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "metadata": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "onboardingComplete": {
+                      "type": "boolean"
+                    },
+                    "onboardingSurveyCompletedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "firstRunSetupCompletedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "telemetryEnabled": {
+                      "type": "boolean"
+                    },
+                    "theme": {
+                      "type": "string",
+                      "enum": [
+                        "modern-minimal",
+                        "clean-slate",
+                        "mono",
+                        "twitter",
+                        "tangerine",
+                        "bubblegum",
+                        "caffeine",
+                        "amber-minimal",
+                        "cosmic-night",
+                        "doom-64",
+                        "mocha-mousse",
+                        "nature",
+                        "sunset-horizon",
+                        "neo-brutalism",
+                        "vercel",
+                        "claude",
+                        "vintage-paper",
+                        "boxy-minimalistic",
+                        "catppuccin",
+                        "solarized-dark",
+                        "gruvbox-dark",
+                        "dracula-dark",
+                        "monokai-dark",
+                        "moonlight-dark"
+                      ]
+                    },
+                    "customFont": {
+                      "type": "string",
+                      "enum": [
+                        "lato",
+                        "inter",
+                        "open-sans",
+                        "roboto",
+                        "source-sans-pro",
+                        "jetbrains-mono"
+                      ]
+                    },
+                    "onlineMcpCatalogEnabled": {
+                      "type": "boolean"
+                    },
+                    "defaultPersonalAgentAccessAllTools": {
+                      "type": "boolean"
+                    },
+                    "onlineSkillCatalogEnabled": {
+                      "type": "boolean"
+                    },
+                    "skillMarketplaceAnonymousAccess": {
+                      "type": "boolean"
+                    },
+                    "playwrightMcpEnabled": {
+                      "type": "boolean"
+                    },
+                    "allowChatFileUploads": {
+                      "type": "boolean"
+                    },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "allowUnauthenticatedLlmProxyRequests": {
+                      "type": "boolean"
+                    },
+                    "keepMediaInLogs": {
+                      "type": "boolean"
+                    },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
+                    "allowToolAutoAssignment": {
+                      "type": "boolean"
+                    },
+                    "embeddingModel": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "embeddingDimensions": {
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/EmbeddingDimensions"
+                        }
+                      ]
+                    },
+                    "embeddingChatApiKeyId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "rerankerChatApiKeyId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "rerankerModel": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "ocrChatApiKeyId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "ocrModel": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "kbBm25K1": {
+                      "nullable": true,
+                      "type": "number",
+                      "minimum": -140737488355328,
+                      "maximum": 140737488355327
+                    },
+                    "kbBm25B": {
+                      "nullable": true,
+                      "type": "number",
+                      "minimum": -140737488355328,
+                      "maximum": 140737488355327
+                    },
+                    "kbContextualRetrievalMode": {
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ContextualRetrievalMode"
+                        }
+                      ]
+                    },
+                    "defaultLlmModel": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultLlmProvider": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "openai",
+                        "gemini",
+                        "anthropic",
+                        "bedrock",
+                        "cohere",
+                        "cerebras",
+                        "mistral",
+                        "perplexity",
+                        "groq",
+                        "xai",
+                        "openrouter",
+                        "vllm",
+                        "ollama",
+                        "ollama-native",
+                        "zhipuai",
+                        "deepseek",
+                        "minimax",
+                        "kimi",
+                        "kimi-code",
+                        "azure",
+                        "github-copilot",
+                        "microsoft-365-copilot",
+                        "archestra",
+                        "voyage",
+                        "jev"
+                      ]
+                    },
+                    "defaultModelId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "defaultLlmApiKeyId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "defaultAutoRouterId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "defaultModelPoolId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "autoRoutingEnabled": {
+                      "type": "boolean"
+                    },
+                    "defaultFastModelId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "defaultSmartModelId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "defaultUserLimitValue": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": 0,
+                      "exclusiveMinimum": true,
+                      "maximum": 9007199254740991
+                    },
+                    "defaultUserLimitModel": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "defaultUserLimitCleanupInterval": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "1h",
+                        "12h",
+                        "24h",
+                        "1w",
+                        "1m",
+                        "calendar_day",
+                        "calendar_week_sunday",
+                        "calendar_week_monday",
+                        "calendar_month"
+                      ]
+                    },
+                    "defaultMemberRole": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "departingMemberOwnerId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultAgentId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "favicon": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "appName": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "ogDescription": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "footerText": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "chatLinks": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 25
+                          },
+                          "url": {
+                            "type": "string",
+                            "maxLength": 2000
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "onboardingWizard": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 25
+                        },
+                        "pages": {
+                          "minItems": 1,
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "content": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "content"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "pages"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "chatPlaceholders": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "animateChatPlaceholders": {
+                      "type": "boolean"
+                    },
+                    "iconLogo": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "iconLogoDark": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "chatErrorSupportMessage": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "slimChatErrorUi": {
+                      "type": "boolean"
+                    },
+                    "requireTwoFactor": {
+                      "type": "boolean"
+                    },
+                    "sessionMaxAgeSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "oauthAccessTokenLifetimeSeconds": {
+                      "type": "integer",
+                      "minimum": 300,
+                      "maximum": 31536000
+                    },
+                    "connectionPageHidden": {
+                      "type": "boolean"
+                    },
+                    "connectionDefaultMcpGatewayId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "connectionDefaultLlmProxyId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "connectionDefaultClientId": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "connectionShownClientIds": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "connectionClientOrder": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "connectionShownProviders": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "connectionBaseUrls": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "url": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "description": {
+                            "default": "",
+                            "type": "string",
+                            "maxLength": 500
+                          },
+                          "isDefault": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "visible": {
+                            "default": true,
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "url",
+                          "description",
+                          "isDefault",
+                          "visible"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "connectionClientFutureProviders": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
+                    },
+                    "connectionClientProviderKeys": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "provider": {
+                              "type": "string",
+                              "enum": [
+                                "openai",
+                                "gemini",
+                                "anthropic",
+                                "bedrock",
+                                "cohere",
+                                "cerebras",
+                                "mistral",
+                                "perplexity",
+                                "groq",
+                                "xai",
+                                "openrouter",
+                                "vllm",
+                                "ollama",
+                                "ollama-native",
+                                "zhipuai",
+                                "deepseek",
+                                "minimax",
+                                "kimi",
+                                "kimi-code",
+                                "azure",
+                                "github-copilot",
+                                "microsoft-365-copilot",
+                                "archestra",
+                                "voyage",
+                                "jev"
+                              ]
+                            },
+                            "providerApiKeyId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "required": [
+                            "provider",
+                            "providerApiKeyId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "connectionSkillsEnabled": {
+                      "type": "boolean"
+                    },
+                    "connectionLlmProxyEnabled": {
+                      "type": "boolean"
+                    },
+                    "connectionPluginsEnabled": {
+                      "type": "boolean"
+                    },
+                    "connectionRuntimeHandoffEnabled": {
+                      "type": "boolean"
+                    },
+                    "connectionRuntimeHandoffInstructions": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "modelProviderOverrides": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          },
+                          "displayName": {
+                            "nullable": true,
+                            "type": "string",
+                            "maxLength": 60
+                          },
+                          "plans": {
+                            "type": "object",
+                            "properties": {
+                              "apiKey": {
+                                "type": "object",
+                                "properties": {
+                                  "hidden": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "personal": {
+                                "type": "object",
+                                "properties": {
+                                  "hidden": {
+                                    "type": "boolean"
+                                  },
+                                  "displayName": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "maxLength": 60
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "enterprise": {
+                                "type": "object",
+                                "properties": {
+                                  "hidden": {
+                                    "type": "boolean"
+                                  },
+                                  "displayName": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "maxLength": 60
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "messagingChannelOverrides": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "knowledgeConnectorOverrides": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "popularAgentOverrides": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          },
+                          "position": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "defaultEnvironmentName": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultEnvironmentNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultEnvironmentDescription": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultNetworkPolicy": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "egressMode": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "restricted",
+                            "unrestricted"
+                          ]
+                        },
+                        "domainPreset": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "common_dependencies",
+                            "package_managers"
+                          ]
+                        },
+                        "allowedDomains": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "allowedCidrs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "egressMode",
+                        "domainPreset",
+                        "allowedDomains",
+                        "allowedCidrs"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "mcpRuntimeTiers": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "tiers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "cpuRequest": {
+                                "type": "number",
+                                "minimum": 0.1,
+                                "maximum": 256
+                              },
+                              "cpuLimit": {
+                                "nullable": true,
+                                "type": "number",
+                                "minimum": 0.1,
+                                "maximum": 256
+                              },
+                              "memoryRequestMiB": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              },
+                              "memoryLimitMiB": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "cpuRequest",
+                              "cpuLimit"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "tiers"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "agentRuntimeTiers": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "defaultEnvironmentValidationRegex": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "defaultEnvironmentTrustedImageRegistries": {
+                      "nullable": true,
+                      "maxItems": 200,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "pattern": "^[a-z0-9._:/-]+$"
+                      }
+                    },
+                    "skillToolsEnabled": {
+                      "type": "boolean"
+                    },
+                    "mcpIdleHibernationEnabled": {
+                      "type": "boolean"
+                    },
+                    "newAppsDisabledByDefault": {
+                      "type": "boolean"
+                    },
+                    "newAppsLockedByDefault": {
+                      "type": "boolean"
+                    },
+                    "iacManagedLabel": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "slug",
+                    "analyticsInstanceId",
+                    "logo",
+                    "logoDark",
+                    "createdAt",
+                    "metadata",
+                    "onboardingComplete",
+                    "onboardingSurveyCompletedAt",
+                    "firstRunSetupCompletedAt",
+                    "telemetryEnabled",
+                    "theme",
+                    "customFont",
+                    "onlineMcpCatalogEnabled",
+                    "defaultPersonalAgentAccessAllTools",
+                    "onlineSkillCatalogEnabled",
+                    "skillMarketplaceAnonymousAccess",
+                    "playwrightMcpEnabled",
+                    "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
+                    "allowUnauthenticatedLlmProxyRequests",
+                    "keepMediaInLogs",
+                    "blockUnpricedModels",
+                    "allowToolAutoAssignment",
+                    "embeddingModel",
+                    "embeddingDimensions",
+                    "embeddingChatApiKeyId",
+                    "rerankerChatApiKeyId",
+                    "rerankerModel",
+                    "ocrChatApiKeyId",
+                    "ocrModel",
+                    "kbBm25K1",
+                    "kbBm25B",
+                    "kbContextualRetrievalMode",
+                    "defaultLlmModel",
+                    "defaultLlmProvider",
+                    "defaultModelId",
+                    "defaultLlmApiKeyId",
+                    "defaultAutoRouterId",
+                    "defaultModelPoolId",
+                    "autoRoutingEnabled",
+                    "defaultFastModelId",
+                    "defaultSmartModelId",
+                    "defaultUserLimitValue",
+                    "defaultUserLimitModel",
+                    "defaultUserLimitCleanupInterval",
+                    "defaultMemberRole",
+                    "departingMemberOwnerId",
+                    "defaultAgentId",
+                    "favicon",
+                    "appName",
+                    "ogDescription",
+                    "footerText",
+                    "chatLinks",
+                    "onboardingWizard",
+                    "chatPlaceholders",
+                    "animateChatPlaceholders",
+                    "iconLogo",
+                    "iconLogoDark",
+                    "chatErrorSupportMessage",
+                    "slimChatErrorUi",
+                    "requireTwoFactor",
+                    "sessionMaxAgeSeconds",
+                    "oauthAccessTokenLifetimeSeconds",
+                    "connectionPageHidden",
+                    "connectionDefaultMcpGatewayId",
+                    "connectionDefaultLlmProxyId",
+                    "connectionDefaultClientId",
+                    "connectionShownClientIds",
+                    "connectionClientOrder",
+                    "connectionShownProviders",
+                    "connectionBaseUrls",
+                    "connectionClientFutureProviders",
+                    "connectionClientProviderKeys",
+                    "connectionSkillsEnabled",
+                    "connectionLlmProxyEnabled",
+                    "connectionPluginsEnabled",
+                    "connectionRuntimeHandoffEnabled",
+                    "connectionRuntimeHandoffInstructions",
+                    "modelProviderOverrides",
+                    "messagingChannelOverrides",
+                    "knowledgeConnectorOverrides",
+                    "popularAgentOverrides",
+                    "defaultEnvironmentName",
+                    "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -554222,6 +557296,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -554460,6 +557550,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -555470,6 +558564,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -555708,6 +558818,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -556655,6 +559769,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -556893,6 +560023,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -559044,6 +562178,22 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "agentRuntimeNamespace": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "agentRuntimePrivilegedPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "mcpServerPlacement": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "defaultEnvironmentDescription": {
                       "nullable": true,
                       "type": "string"
@@ -559282,6 +562432,10 @@
                     "popularAgentOverrides",
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
+                    "agentRuntimeNamespace",
+                    "agentRuntimePlacement",
+                    "agentRuntimePrivilegedPlacement",
+                    "mcpServerPlacement",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -581489,6 +584643,10 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
+                      "oauthClientId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "startedAt": {
                         "type": "string",
                         "format": "date-time"
@@ -581738,6 +584896,7 @@
                       "attentionState",
                       "virtualApiKeyId",
                       "gatewayTokenId",
+                      "oauthClientId",
                       "startedAt",
                       "endedAt",
                       "state",

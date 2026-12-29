@@ -90,6 +90,8 @@ export const TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME =
   "update_integration_settings";
 export const TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME =
   "update_default_environment";
+export const TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME =
+  "update_workload_placement";
 export const TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME =
   "update_security_settings";
 export const TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME = "update_auth_settings";
@@ -451,6 +453,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_UPDATE_AGENT_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_INTEGRATION_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_DEFAULT_ENVIRONMENT_SHORT_NAME,
+  TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
   TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_AUTH_SETTINGS_SHORT_NAME,
   TOOL_LIST_IDENTITY_PROVIDERS_SHORT_NAME,
@@ -790,6 +793,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   update_agent_settings: "organization",
   update_integration_settings: "organization",
   update_default_environment: "organization",
+  update_workload_placement: "organization",
   update_security_settings: "organization",
   update_auth_settings: "organization",
   list_identity_providers: "organization",

@@ -40,7 +40,7 @@ Send a bearer token in the `Authorization` header of every request. A2A takes th
 
 For OAuth, request `scope=a2a` when obtaining the token. Other enabled capabilities can share the same client credentials.
 
-Client-credentials tokens can invoke in-process agents, but cannot start or continue dedicated Agent Runtime runs. Binding the OAuth client to a service account does not remove this restriction. A service-account API key or a user authorization-code token is a different credential, subject to that account's agent, runtime and model access.
+Client-credentials tokens can invoke in-process agents. They can start or continue dedicated Agent Runtime runs only when the OAuth client is bound to a service account and the agent's permissions name the client; see [Agent Runtime access](/docs/mcp/authentication/applications#agent-runtime-access). A service-account API key or a user authorization-code token is a different credential, subject to that account's agent, runtime and model access.
 
 Use a service account API key for automations. Legacy team and organization tokens run as their migrated service account, with the same sandbox behavior as other service-account keys.
 
@@ -305,6 +305,8 @@ Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only Agen
 | `-32602` Context not found | A `contextId` that Archestra did not create, or that belongs to someone else |
 | `-32602` A message with the given ID already exists | The `messageId` was already used, and this request is not a retry Archestra can answer. See [Retrying a Submission](#retrying-a-submission) |
 | `-32004` the task is in a terminal state | A message sent to a finished task. Send `contextId` without `taskId` |
-| `-32004` OAuth applications cannot use Agent Runtime | A client-credentials token targets a dedicated-runtime agent. Use an in-process agent or a permitted service-account API key or user credential. |
+| `-32004` This OAuth application has not been given this Agent Runtime agent | A client-credentials token targets a dedicated-runtime agent whose permissions do not name the client. Add the client to the agent's **Who can use it** list with **Can use**. |
+| `-32004` This OAuth application acts as no service account | A client-credentials client needs a service account to use Agent Runtime. Bind it to one, or use an in-process agent. |
+| `-32004` This OAuth application can no longer use this agent | The client, its service account, or its allowed agents changed. See [Agent Runtime access](/docs/mcp/authentication/applications#agent-runtime-access). |
 | `-32009` Unsupported A2A-Version | An `A2A-Version` header other than `0.3` or `1.0` |
 | `-32603` Internal error | The run failed, for example at the LLM provider. `data.reason` has the provider's message |

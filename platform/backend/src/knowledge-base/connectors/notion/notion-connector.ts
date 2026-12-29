@@ -20,6 +20,7 @@ import type {
   NotionConfig,
   PermissionSnapshotYield,
   PermissionSyncParams,
+  UpstreamListing,
 } from "@/types";
 import { NotionConfigSchema } from "@/types";
 import {
@@ -100,6 +101,53 @@ export class NotionConnector extends BaseConnector {
         }
       },
     });
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseNotionConfig(params.config);
+    if (!config) throw new Error("Invalid Notion configuration");
+    const { credentials } = params;
+    const sourceIds: string[] = [];
+
+    // Configured pages are few, and each is looked up below.
+    if (!config.pageIds?.length) {
+      let cursor: string | undefined;
+      do {
+        await this.rateLimit();
+        const response = await this.fetchWithRetry(
+          `${NOTION_API_BASE}/search`,
+          {
+            method: "POST",
+            headers: buildHeaders(credentials),
+            body: JSON.stringify(buildSearchBody({ cursor, pageSize: 100 })),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Notion search failed with HTTP ${response.status}`);
+        }
+        const page = (await response.json()) as SearchResponse;
+        sourceIds.push(...page.results.map((item) => item.id));
+        cursor = page.has_more ? (page.next_cursor ?? undefined) : undefined;
+      } while (cursor);
+    }
+
+    yield {
+      metadataFilter: {},
+      sourceIds,
+      // Notion does not promise that search returns every page.
+      confirmDeleted: async (documents) => {
+        const deleted: string[] = [];
+        for (const { sourceId } of documents) {
+          await this.rateLimit();
+          const page = await this.fetchPage(sourceId, credentials);
+          if (!page || page.in_trash || page.archived) deleted.push(sourceId);
+        }
+        return deleted;
+      },
+    };
   }
 
   async *sync(params: {

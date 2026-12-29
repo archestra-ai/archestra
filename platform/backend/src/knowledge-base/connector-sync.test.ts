@@ -1182,6 +1182,218 @@ describe("ConnectorSyncService", () => {
     expect(chunks.map((chunk) => chunk.content)).toEqual(["original chunk"]);
   });
 
+  test("an upstream listing removes missing documents even when a listed one fails to ingest", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization();
+    const kb = await makeKnowledgeBase(org.id);
+    const secretId = await createSecret();
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+    await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
+    for (const sourceId of ["failing", "deleted"]) {
+      await KbDocumentModel.create({
+        organizationId: org.id,
+        connectorId: connector.id,
+        sourceId,
+        title: sourceId,
+        content: sourceId,
+        contentHash: sourceId,
+        metadata: { repo: "org/docs" },
+      });
+    }
+    setupSecret();
+    mockGetConnector.mockReturnValue({
+      estimateTotalItems: vi.fn().mockResolvedValue(1),
+      sync: vi.fn().mockImplementation(() =>
+        (async function* () {
+          yield {
+            // A null title cannot be stored.
+            documents: [
+              { id: "failing", title: null, content: "new", metadata: {} },
+            ],
+            reconcileScopes: [
+              {
+                metadataFilter: { repo: "org/docs" },
+                // More ids than a statement may have bind parameters.
+                seenSourceIds: [
+                  "failing",
+                  ...Array.from({ length: 70_000 }, (_, i) => `file-${i}`),
+                ],
+                listedUpstream: true,
+              },
+            ],
+            checkpoint: { cursor: "2" },
+            hasMore: false,
+          };
+        })(),
+      ),
+    });
+
+    const result = await connectorSyncService.executeSync(connector.id);
+
+    const run = await ConnectorRunModel.findById(result.runId);
+    expect(run?.status).toBe("completed_with_errors");
+    const remaining = await Promise.all(
+      ["failing", "deleted"].map((sourceId) =>
+        KbDocumentModel.findBySourceId({ connectorId: connector.id, sourceId }),
+      ),
+    );
+    expect(remaining.map((doc) => doc?.sourceId ?? null)).toEqual([
+      "failing",
+      null,
+    ]);
+  });
+
+  describe("documents of items deleted upstream", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const existing = { page: 1 };
+    const listing = (
+      sourceIds: string[],
+      confirmDeleted?: (docs: { sourceId: string }[]) => Promise<string[]>,
+    ) =>
+      async function* () {
+        yield { metadataFilter: { kind: "issue" }, sourceIds, confirmDeleted };
+      };
+
+    const setup = async (params: {
+      organizationId: string;
+      connector: { id: string };
+      checkpoint: Record<string, unknown> | null;
+      listUpstream: () => AsyncGenerator<unknown>;
+    }) => {
+      const { connector, organizationId } = params;
+      for (const [sourceId, kind] of [
+        ["keep", "issue"],
+        ["gone", "issue"],
+        ["other", "page"],
+      ]) {
+        await KbDocumentModel.create({
+          organizationId,
+          connectorId: connector.id,
+          sourceId,
+          title: sourceId,
+          content: sourceId,
+          contentHash: sourceId,
+          acl: ["org:*"],
+          metadata: { kind },
+        });
+      }
+      await KnowledgeBaseConnectorModel.update(connector.id, {
+        checkpoint: params.checkpoint as never,
+      });
+      const listUpstream = vi.fn(params.listUpstream);
+      mockGetConnector.mockReturnValue({
+        ...makeMockConnector([]),
+        listUpstream,
+      });
+      await connectorSyncService.executeSync(connector.id);
+      const stored = await KbDocumentModel.findBySourceIds({
+        connectorId: connector.id,
+        sourceIds: ["keep", "gone", "other"],
+      });
+      const after = await KnowledgeBaseConnectorModel.findById(connector.id);
+      return {
+        listUpstream,
+        left: stored.map((d) => d.sourceId).sort(),
+        checkedAt: (after?.checkpoint as Record<string, unknown> | null)
+          ?.deletionsCheckedAt,
+      };
+    };
+
+    const recently = new Date(Date.now() - DAY / 2).toISOString();
+    const longAgo = new Date(Date.now() - 2 * DAY).toISOString();
+    const all = ["gone", "keep", "other"];
+
+    test.for([
+      {
+        name: "removes what the source no longer lists, in that scope only",
+        checkpoint: existing,
+        listUpstream: listing(["keep"]),
+        left: ["keep", "other"],
+        checked: true,
+      },
+      {
+        name: "removes only what the connector confirms",
+        checkpoint: { ...existing, deletionsCheckedAt: longAgo },
+        listUpstream: listing([], async () => ["gone"]),
+        left: ["keep", "other"],
+        checked: true,
+      },
+      {
+        name: "keeps everything when the listing is empty",
+        checkpoint: existing,
+        listUpstream: listing([]),
+        left: all,
+        checked: true,
+      },
+      {
+        name: "keeps everything and retries when the listing fails",
+        checkpoint: existing,
+        // oxlint-disable-next-line require-yield
+        listUpstream: async function* () {
+          throw new Error("HTTP 500");
+        },
+        left: all,
+        checked: false,
+      },
+    ])(
+      "$name",
+      async (
+        scenario,
+        { makeOrganization, makeKnowledgeBase, makeKnowledgeBaseConnector },
+      ) => {
+        const org = await makeOrganization();
+        const kb = await makeKnowledgeBase(org.id);
+        const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+        await KnowledgeBaseConnectorModel.update(connector.id, {
+          secretId: await createSecret(),
+        });
+        setupSecret();
+        const result = await setup({
+          ...scenario,
+          organizationId: org.id,
+          connector,
+        });
+        expect(result.left).toEqual(scenario.left);
+        expect(Boolean(result.checkedAt)).toBe(scenario.checked);
+      },
+    );
+
+    test.for([
+      { name: "a first sync", checkpoint: null },
+      {
+        name: "a sync within a day of the last check",
+        checkpoint: { ...existing, deletionsCheckedAt: recently },
+      },
+    ])(
+      "does not list the source on $name",
+      async (
+        scenario,
+        { makeOrganization, makeKnowledgeBase, makeKnowledgeBaseConnector },
+      ) => {
+        const org = await makeOrganization();
+        const kb = await makeKnowledgeBase(org.id);
+        const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+        await KnowledgeBaseConnectorModel.update(connector.id, {
+          secretId: await createSecret(),
+        });
+        setupSecret();
+        const result = await setup({
+          ...scenario,
+          listUpstream: listing(["keep"]),
+          organizationId: org.id,
+          connector,
+        });
+        expect(result.listUpstream).not.toHaveBeenCalled();
+        expect(result.left).toEqual(all);
+        expect(result.checkedAt).toBeTruthy();
+        if (scenario.checkpoint) expect(result.checkedAt).toBe(recently);
+      },
+    );
+  });
+
   test("authoritative source-scope reconciliation removes only missing documents in that scope", async ({
     makeOrganization,
     makeKnowledgeBase,

@@ -147,10 +147,7 @@ export interface AgentRuntimeBackendDriver {
    * Existing Environment/organization scopes are hints; an adapter may map
    * them to a namespace, VM pool, region, sandbox tier, or another target.
    */
-  resolveRuntimeScope(params: {
-    environmentScope?: string | null;
-    organizationScope?: string | null;
-  }): string;
+  resolveRuntimeScope(params: AgentRuntimeScopeHints): string;
 
   /** Throw an actionable error when the backend's infrastructure is missing. */
   assertReady(): Promise<void>;
@@ -347,3 +344,16 @@ export interface AgentRunAttachment {
   resourceName: string;
   socket: WebSocket;
 }
+
+/**
+ * What the Agent, its Environment and its organization say about where a run
+ * goes, most specific first. `organizationRuntimeScope` is the
+ * organization's choice for agent runs; `organizationScope` its default
+ * Environment's.
+ */
+export type AgentRuntimeScopeHints = {
+  agentScope?: string | null;
+  environmentScope?: string | null;
+  organizationRuntimeScope?: string | null;
+  organizationScope?: string | null;
+};

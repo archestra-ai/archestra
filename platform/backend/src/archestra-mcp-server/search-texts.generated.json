@@ -68,12 +68,12 @@
     "searchText": "copy file between chat and open app, transfer attachment into app file store, export app output to chat files panel, open file in app, save app result, download, project files, rename destination, overwrite existing file"
   },
   "create_agent": {
-    "definitionHash": "8bcbe433c2e4bbf51ca1325f55953c55d2b837a514034b0bbc6b58c1957f891a",
-    "searchText": "create new AI agent assistant, set name description system prompt, model API key, assign MCP tools, knowledge bases connectors, sub-agent delegation, progressive subagent loading, labels emoji icon, suggested prompts, container runtime Claude Code Codex custom image, network egress policy, sharing permissions grants users teams"
+    "definitionHash": "04fdf5a3b0896c0633f141f08d618a5d460715aa48023439f3782143f05e2f9c",
+    "searchText": "create new AI agent assistant, set name description system prompt, model API key, assign MCP tools, knowledge bases connectors, sub-agent delegation, progressive subagent loading, labels emoji icon, suggested prompts, container runtime Claude Code Codex custom image, network egress policy, own Kubernetes namespace node pool for runs, sharing permissions grants users teams"
   },
   "create_environment": {
-    "definitionHash": "dd769b39d2f06517e4ce903ef27ffe9f75191136b5f91f71ccfb59b096eeaa5b",
-    "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
+    "definitionHash": "b39618f0477408aa97820d4536ee3b02f242de8e0f42f6e2bae8abad70323ab9",
+    "searchText": "create deployment environment for MCP servers and agents, Kubernetes namespace, node pool placement, dedicated nodes, network policy, trusted image registries"
   },
   "create_federated_credential": {
     "definitionHash": "66ff5e9660a4ad492ebec5f7c9a89380ebf3621fa526ad98888ea743ea450e39",
@@ -272,8 +272,8 @@
     "searchText": "save sandbox file to persistent conversation files, export container output, persist generated file, copy file from sandbox disk, make file downloadable for user, attachments, overwrite existing file, MIME type, binary or text output"
   },
   "edit_agent": {
-    "definitionHash": "2f2bf191ed415f6a25537a7da1b8b264dca6f65342a5037bfca8d21d2a890ed3",
-    "searchText": "update modify configure existing AI agent settings, rename, change system prompt, description, icon, labels, assign tools, add subagent delegation, progressive subagent loading, knowledge bases, connectors, suggested prompts, LLM model and API key, container runtime Claude Code Codex image, outbound network egress policy allowed domains"
+    "definitionHash": "2fa6aaa0d26f2d2b8c589f09f83092440f4f2263079ec9337e881cec791e6e03",
+    "searchText": "update modify configure existing AI agent settings, rename, change system prompt, description, icon, labels, assign tools, add subagent delegation, progressive subagent loading, knowledge bases, connectors, suggested prompts, LLM model and API key, container runtime Claude Code Codex image, outbound network egress policy allowed domains, move runs to another Kubernetes namespace or node pool"
   },
   "edit_app": {
     "definitionHash": "d32e1aa1676e903a3d26ef68536458756642e25788df379b786f00e9161583f0",
@@ -960,8 +960,8 @@
     "searchText": "change default environment for MCP deployments, name, description, Kubernetes namespace, network policy, image validation, trusted registries"
   },
   "update_environment": {
-    "definitionHash": "c20f0e5f043159b0ab8482f2d7d66f1b2ba65fe3d49b52128f53fa09a477d1d1",
-    "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
+    "definitionHash": "7ff9bfad1f54b4ec20e800e8982ad96b616b15a942ad31edce003312e57512f1",
+    "searchText": "edit deployment environment, rename, namespace, node pool placement, dedicated nodes, network policy, image validation, resource defaults"
   },
   "update_federated_credential": {
     "definitionHash": "abf1d28fc2a9ff7e49f4bf379b03ab720ad348c1709a13e346ed513584778211",
@@ -1066,6 +1066,10 @@
   "update_workload_identity_provider": {
     "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",
     "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
+  },
+  "update_workload_placement": {
+    "definitionHash": "4ecf2044347924040c3fc967a982afedccdd6512360e8e70be4021fb98d60242",
+    "searchText": "set organization Kubernetes defaults, default namespace and node pool for agent runs, node pool for privileged runs, default namespace and node pool for self-hosted MCP servers, schedule workloads on dedicated nodes, gVisor sandboxed nodes, restart MCP servers"
   },
   "upload_file": {
     "definitionHash": "a0311407e2462f33b4d8bba6c21235e7dfa46aae807b45be95f42e1c9cec5a8a",

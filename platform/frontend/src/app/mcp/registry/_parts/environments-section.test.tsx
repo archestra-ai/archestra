@@ -169,7 +169,9 @@ describe("EnvironmentsSection filters", () => {
       new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
     );
     vi.mocked(useFeature).mockImplementation((feature) =>
-      feature === "environmentNamespaces" ? [] : false,
+      feature === "environmentNamespaces" || feature === "nodePlacements"
+        ? []
+        : false,
     );
     vi.mocked(useOrganization).mockReturnValue({
       isSuccess: true,
@@ -303,6 +305,7 @@ describe("EnvironmentsSection filters", () => {
     );
     vi.mocked(useFeature).mockImplementation((feature) => {
       if (feature === "environmentNamespaces") return [];
+      if (feature === "nodePlacements") return [];
       if (feature === "orchestratorK8sRuntime") return true;
       return false;
     });

@@ -1453,6 +1453,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateDefaultEnvironment]: {
     environment: ["update"],
   },
+  [RouteId.UpdateWorkloadPlacement]: {
+    environment: ["update"],
+  },
   [RouteId.UpdateEnvironmentResourceDefaults]: {
     environment: ["update"],
   },

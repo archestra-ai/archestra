@@ -58,7 +58,6 @@ test.skipIf(!clusterContext?.startsWith("kind-"))(
     config.agentRuntime.workspaceStorageSize = "1Gi";
     config.agentRuntime.workspaceStorageGiB = 1;
     config.agentRuntime.workspaceStorageClass = undefined;
-    config.agentRuntime.nodeSelector = {};
     config.orchestrator.kubernetes.namespace = namespace;
     config.orchestrator.kubernetes.kubeconfig = kubeconfigPath;
     const kubeConfig = new k8s.KubeConfig();

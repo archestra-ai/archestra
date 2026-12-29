@@ -70,6 +70,8 @@ export function makeConfig(
       mcpServerBaseImage: "",
       orchestratorK8sNamespace: "",
       environmentNamespaces: [],
+      workloadNamespaces: ["default"],
+      nodePlacements: [],
       isQuickstart: false,
       ngrokDomain: "",
       virtualKeyDefaultExpirationSeconds: 30 * 24 * 60 * 60,

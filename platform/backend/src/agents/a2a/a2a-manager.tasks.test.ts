@@ -202,6 +202,7 @@ describe("A2AManager full task mode", () => {
       actorId: actor.id,
       runtimeLimits: null,
       actorUserId: actor.id,
+      oauthClientId: null,
       title: "Recovered task",
       pinnedAt: null,
       projectId: null,

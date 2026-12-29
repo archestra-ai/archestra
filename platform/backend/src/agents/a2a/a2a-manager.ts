@@ -114,6 +114,7 @@ import {
   buildStatusReasonMessage,
   settleFailedA2ATask,
 } from "./a2a-task-settlement";
+import { requireOAuthApplicationRuntimeAccess } from "./oauth-runtime-access";
 
 /** Wire name of the single text artifact carrying a tasked run's answer. */
 const RESPONSE_ARTIFACT_NAME = "agent-response";
@@ -395,10 +396,7 @@ export class A2AManager {
         resolveAgentRuntime(agent) &&
         (params.taskRun?.createTask || request.message.taskId)
       ) {
-        throw new A2AError(
-          A2AErrorKind.UnsupportedOperation,
-          "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-        );
+        await requireOAuthApplicationRuntimeAccess({ actor, agentId });
       }
 
       const contextAccessOptions = {

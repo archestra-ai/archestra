@@ -51,6 +51,7 @@ const environment: EnvironmentWithAssignedCount = {
   name: "Production",
   description: null,
   namespace: "prod",
+  placement: null,
   networkPolicy: null,
   validationRegex: null,
   trustedImageRegistries: null,
@@ -159,6 +160,105 @@ describe("Environment page", () => {
     );
     // An untouched egress is left as stored.
     expect(update.mock.calls[0][0].body).not.toHaveProperty("networkPolicy");
+  });
+
+  test("no node pool is offered unless the deployment declares some", () => {
+    render(<EnvironmentPage environment={environment} />);
+    expect(
+      screen.queryByRole("combobox", { name: "Node pool" }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("a node pool is picked from the declared ones and can go back to the deployment default", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [
+            { name: "untrusted", allowPrivileged: false },
+            { name: "untrusted-docker", allowPrivileged: true },
+          ]
+        : undefined) as never);
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 0 }}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Node pool" }));
+    await user.click(screen.getByRole("option", { name: /^untrusted-docker/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        id: "env-1",
+        body: expect.objectContaining({ placement: "untrusted-docker" }),
+      }),
+    );
+    unmount();
+
+    render(
+      <EnvironmentPage
+        environment={{
+          ...environment,
+          assignedCatalogCount: 0,
+          placement: "untrusted",
+        }}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Node pool" }));
+    await user.click(
+      screen.getByRole("option", { name: "Organization default" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({
+        id: "env-1",
+        body: expect.objectContaining({ placement: null }),
+      }),
+    );
+  });
+
+  test("the Default environment has no node pool", () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [{ name: "untrusted", allowPrivileged: false }]
+        : undefined) as never);
+    render(<EnvironmentPage defaultAssignedCount={0} />);
+    expect(
+      screen.queryByRole("combobox", { name: "Node pool" }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("a node pool the deployment no longer declares is called out", () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [{ name: "untrusted", allowPrivileged: false }]
+        : undefined) as never);
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, placement: "sandbox-arm" }}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This deployment no longer has the node pool sandbox-arm",
+    );
+  });
+
+  test("a new node pool for an environment running servers says why they restart", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "nodePlacements"
+        ? [{ name: "untrusted", allowPrivileged: false }]
+        : undefined) as never);
+    const user = userEvent.setup();
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 2 }}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Node pool" }));
+    await user.click(screen.getByRole("option", { name: "untrusted" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText(/They move to the new node pool/),
+    ).toBeInTheDocument();
   });
 
   test("an invalid validation rule holds the save", async () => {

@@ -1654,6 +1654,60 @@ describe("GithubConnector", () => {
       expect(mdDocs[2].content).toBe("apiVersion: v1");
     });
 
+    test.each([
+      { tree: "complete", truncated: false },
+      { tree: "truncated", truncated: true },
+    ])("hands over a $tree file listing for cleanup", async ({ truncated }) => {
+      mockListForRepo.mockResolvedValue({ data: [] });
+      mockGetRef.mockResolvedValueOnce({
+        data: { object: { sha: "abc123" } },
+      });
+      mockGetTree.mockResolvedValueOnce({
+        data: {
+          truncated,
+          tree: [
+            { type: "blob", path: "README.md", sha: "sha1" },
+            { type: "blob", path: "broken.md", sha: "sha2" },
+            { type: "blob", path: "src/index.ts", sha: "sha3" },
+          ],
+        },
+      });
+      mockGetContent
+        .mockResolvedValueOnce({
+          data: { content: Buffer.from("# README").toString("base64") },
+        })
+        .mockRejectedValueOnce(new Error("Forbidden"));
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...validConfig, includeRepositoryFiles: true },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      // An unreadable file still exists, so it counts as seen. A truncated
+      // listing cannot say what is missing.
+      expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
+        truncated
+          ? []
+          : [
+              {
+                metadataFilter: {
+                  repo: "test-org/my-repo",
+                  kind: "repository_file",
+                },
+                seenSourceIds: [
+                  "my-repo#file:README.md",
+                  "my-repo#file:broken.md",
+                ],
+                listedUpstream: true,
+              },
+            ],
+      );
+    });
+
     describe("repository metadata rules", () => {
       async function syncFiles(
         files: Record<string, string>,

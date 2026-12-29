@@ -1,0 +1,1 @@
+ALTER TABLE "agent_runs" ADD COLUMN "oauth_client_id" text;

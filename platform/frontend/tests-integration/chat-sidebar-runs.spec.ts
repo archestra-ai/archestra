@@ -96,6 +96,7 @@ function makeRun({
     runtimeScope: "test",
     virtualApiKeyId: null,
     gatewayTokenId: null,
+    oauthClientId: null,
     hardDeadlineAt: time,
     lastModelActivityAt: null,
     attentionState: null,

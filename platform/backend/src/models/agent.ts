@@ -1518,8 +1518,17 @@ class AgentModel {
         organizationId: schema.agentsTable.organizationId,
         environmentId: schema.agentsTable.environmentId,
         runtime: schema.agentsTable.runtime,
+        agentNamespace: schema.agentsTable.runtimeNamespace,
+        agentPlacement: schema.agentsTable.runtimePlacement,
+        environmentName: schema.environmentsTable.name,
         namespace: schema.environmentsTable.namespace,
+        placement: schema.environmentsTable.placement,
         defaultNamespace: schema.organizationsTable.defaultEnvironmentNamespace,
+        organizationRuntimeNamespace:
+          schema.organizationsTable.agentRuntimeNamespace,
+        organizationPlacement: schema.organizationsTable.agentRuntimePlacement,
+        organizationPrivilegedPlacement:
+          schema.organizationsTable.agentRuntimePrivilegedPlacement,
         agentPolicy: schema.agentsTable.networkPolicy,
         environmentPolicy: schema.environmentsTable.networkPolicy,
         defaultPolicy: schema.organizationsTable.defaultNetworkPolicy,

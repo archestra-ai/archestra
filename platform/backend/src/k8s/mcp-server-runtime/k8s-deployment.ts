@@ -35,6 +35,11 @@ import {
   ensureStringIsRfc1123Compliant,
 } from "@/k8s/deployment-names";
 import {
+  applyNodePlacement,
+  chooseMcpServerNodePlacement,
+  resolveNodePlacement,
+} from "@/k8s/environment-node-placement";
+import {
   describeK8sApiError,
   isK8sConflictError,
   isK8sNotFoundError,
@@ -45,6 +50,7 @@ import {
 } from "@/k8s/shared";
 import logger from "@/logging";
 import {
+  EnvironmentModel,
   InternalMcpCatalogModel,
   OrganizationModel,
   RuntimeCredentialDefinitionModel,
@@ -3710,8 +3716,32 @@ export default class K8sDeployment {
       // still creates it asleep.
       const recreateHibernated = this.recreateHibernated;
       // SPDX-SnippetEnd
-      const platformNodeSelector = getCachedPlatformNodeSelector();
-      const platformTolerations = getCachedPlatformTolerations();
+      // The node pool of the server's Environment, or else the
+      // organization's default for MCP servers, replaces the scheduling
+      // inherited from the platform pod.
+      const environment = catalogItem.environmentId
+        ? await EnvironmentModel.findById(catalogItem.environmentId)
+        : null;
+      const nodePlacement = resolveNodePlacement(
+        chooseMcpServerNodePlacement({
+          environment,
+          organization:
+            environment?.placement || !catalogItem.organizationId
+              ? null
+              : {
+                  mcpServerPlacement:
+                    await OrganizationModel.getMcpServerPlacement(
+                      catalogItem.organizationId,
+                    ),
+                },
+        }),
+      );
+      const platformNodeSelector = nodePlacement
+        ? null
+        : getCachedPlatformNodeSelector();
+      const platformTolerations = nodePlacement
+        ? null
+        : getCachedPlatformTolerations();
       // Read once per process (startup normally already did): the deployment
       // spec is checked against the platform's own credentials.
       await fetchPlatformCredentials(
@@ -3741,6 +3771,10 @@ export default class K8sDeployment {
             runtimeResources,
           ),
         );
+        const podSpec = deploymentSpec.spec?.template?.spec;
+        if (nodePlacement && podSpec) {
+          applyNodePlacement(podSpec, nodePlacement);
+        }
         await lifecycle?.assertOwned?.();
         const egress = this.egress;
         if (egress)

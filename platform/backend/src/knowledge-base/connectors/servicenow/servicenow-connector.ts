@@ -10,6 +10,7 @@ import type {
   ResolveMappedEmail,
   ServiceNowCheckpoint,
   ServiceNowConfig,
+  UpstreamListing,
 } from "@/types";
 import { ServiceNowConfigSchema } from "@/types";
 import { stripHtmlTags } from "@/utils/strip-html";
@@ -20,6 +21,7 @@ import { readOverlappingPages } from "../overlapping-pages";
 const DEFAULT_BATCH_SIZE = 50;
 /** Records re-read at the start of each page; see readOverlappingPages. */
 const PAGE_OVERLAP = 10;
+const ID_PAGE_SIZE = 1000;
 const DEFAULT_INITIAL_SYNC_MONTHS = 6;
 
 export class ServiceNowConnector extends BaseConnector {
@@ -155,6 +157,55 @@ export class ServiceNowConnector extends BaseConnector {
         "Failed to estimate total items",
       );
       return null;
+    }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseConfig(params.config);
+    if (!config) throw new Error("Invalid ServiceNow configuration");
+    const headers = buildHeaders(params.credentials);
+    for (const entity of getEnabledEntities(config)) {
+      const scope = buildScopeClauses({ config, ...entity });
+      const sourceIds: string[] = [];
+      let after = "";
+      let hasMore = true;
+      while (hasMore) {
+        await this.rateLimit();
+        const query = [
+          ...scope,
+          ...(after ? [`sys_id>${after}`] : []),
+          "ORDERBYsys_id",
+        ].join("^");
+        const response = await this.fetchWithRetry(
+          this.joinUrl(
+            config.instanceUrl,
+            `/api/now/table/${entity.table}?sysparm_query=${encodeURIComponent(query)}&sysparm_fields=sys_id&sysparm_limit=${ID_PAGE_SIZE}`,
+          ),
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(`ServiceNow API error: HTTP ${response.status}`);
+        }
+        const { result } = (await response.json()) as {
+          result: { sys_id: string }[];
+        };
+        sourceIds.push(...result.map((record) => record.sys_id));
+
+        // The limit applies before access rules hide records, so a short page
+        // is not the last one; the count is of everything still matching.
+        const total = Number(response.headers.get("X-Total-Count"));
+        hasMore = total ? total > ID_PAGE_SIZE : result.length >= ID_PAGE_SIZE;
+        after = result.at(-1)?.sys_id ?? "";
+        if (hasMore && !after) {
+          throw new Error(
+            `ServiceNow hid a whole page of ${entity.table} records`,
+          );
+        }
+      }
+      yield { metadataFilter: { kind: entity.table }, sourceIds };
     }
   }
 
@@ -1643,15 +1694,13 @@ function getEnabledEntities(config: ServiceNowConfig): EntityDef[] {
   return entities;
 }
 
-function buildQuery(params: {
+/** The clauses that choose records, whenever they were updated. */
+function buildScopeClauses(params: {
   config: ServiceNowConfig;
-  checkpoint: ServiceNowCheckpoint;
-  startTime?: Date;
   useStatesAndGroups: boolean;
   extraQuery?: string;
-}): string {
-  const { config, checkpoint, startTime, useStatesAndGroups, extraQuery } =
-    params;
+}): string[] {
+  const { config, useStatesAndGroups, extraQuery } = params;
   const clauses: string[] = [];
 
   if (extraQuery) {
@@ -1671,6 +1720,18 @@ function buildQuery(params: {
       clauses.push(groupFilter);
     }
   }
+  return clauses;
+}
+
+function buildQuery(params: {
+  config: ServiceNowConfig;
+  checkpoint: ServiceNowCheckpoint;
+  startTime?: Date;
+  useStatesAndGroups: boolean;
+  extraQuery?: string;
+}): string {
+  const { config, checkpoint, startTime } = params;
+  const clauses = buildScopeClauses(params);
 
   let syncFrom = checkpoint.lastSyncedAt ?? startTime?.toISOString();
   if (!syncFrom) {

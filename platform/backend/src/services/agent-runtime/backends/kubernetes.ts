@@ -2,7 +2,10 @@ import type { Readable, Writable } from "node:stream";
 import type WebSocket from "ws";
 import config from "@/config";
 import { agentRuntimeManager } from "@/k8s/agent-runtime";
-import { resolveAgentRuntimeNamespace } from "@/k8s/agent-runtime/runtime-namespace";
+import {
+  resolveAgentRuntimeNamespace,
+  unlistedAgentRuntimeNamespace,
+} from "@/k8s/agent-runtime/runtime-namespace";
 import { hasAgentRuntimeImagePullFailure } from "@/k8s/agent-runtime/startup-phase";
 import type {
   AgentRunInput,
@@ -20,6 +23,7 @@ import type {
   AgentRunCompletion,
   AgentRunLaunchSpec,
   AgentRuntimeBackendDriver,
+  AgentRuntimeScopeHints,
 } from "./types";
 
 /**
@@ -33,14 +37,21 @@ class KubernetesAgentRuntimeBackendDriver implements AgentRuntimeBackendDriver {
     return agentRuntimeManager.isEnabled;
   }
 
-  resolveRuntimeScope(params: {
-    environmentScope?: string | null;
-    organizationScope?: string | null;
-  }): string {
-    return resolveAgentRuntimeNamespace({
+  resolveRuntimeScope(params: AgentRuntimeScopeHints): string {
+    const sources = {
+      agentNamespace: params.agentScope,
       environmentNamespace: params.environmentScope,
+      organizationRuntimeNamespace: params.organizationRuntimeScope,
       organizationNamespace: params.organizationScope,
-    });
+    };
+    const unlisted = unlistedAgentRuntimeNamespace(sources);
+    if (unlisted) {
+      throw new ApiError(
+        409,
+        `This Agent's runs are set to the namespace "${unlisted}", which this deployment no longer lets the platform use. Choose another namespace for the Agent or in the environment settings, or ask the deployment operator to list it again.`,
+      );
+    }
+    return resolveAgentRuntimeNamespace(sources);
   }
 
   async assertReady(): Promise<void> {

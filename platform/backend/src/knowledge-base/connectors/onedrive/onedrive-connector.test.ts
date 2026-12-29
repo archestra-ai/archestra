@@ -146,6 +146,78 @@ describe("OneDriveConnector", () => {
     });
   });
 
+  describe("sync — files deleted upstream", () => {
+    async function listedForCleanup(params: {
+      subfolderListingFails: boolean;
+    }) {
+      const connector = new OneDriveConnector(0);
+      const respond = (url: string): unknown => {
+        if (url.includes("/.archestra:")) throw { statusCode: 404 };
+        if (url.endsWith("/content")) return makeFileBuffer("Hello");
+        const inSubfolder = url.includes("/items/folder-1/");
+        const listsFolders = url.includes("select=id%2Cfolder%2Cfile");
+        if (listsFolders) {
+          if (inSubfolder && params.subfolderListingFails) {
+            throw new Error("Service unavailable");
+          }
+          return { value: inSubfolder ? [] : [{ id: "folder-1", folder: {} }] };
+        }
+        return {
+          value: inSubfolder
+            ? [makeDriveItem("nested", "nested.md")]
+            : [
+                makeDriveItem("unchanged", "unchanged.md"),
+                {
+                  ...makeDriveItem("rules", "knowledge.yaml"),
+                  parentReference: { path: "/drives/d/root:/.archestra" },
+                },
+              ],
+        };
+      };
+      vi.spyOn(
+        connector as unknown as { getGraphClient: () => unknown },
+        "getGraphClient",
+      ).mockReturnValue({
+        api: (url: string) => {
+          const request = {
+            get: async () => respond(url),
+            responseType: () => request,
+            select: () => request,
+          };
+          return request;
+        },
+      });
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: { ...baseConfig, recursive: true },
+        credentials,
+        checkpoint: {
+          type: "onedrive",
+          lastSyncedAt: "2030-01-01T00:00:00.000Z",
+        },
+      })) {
+        batches.push(batch);
+      }
+      return batches.flatMap((batch) => batch.reconcileScopes ?? []);
+    }
+
+    it("hands over every listed file, including unchanged ones", async () => {
+      expect(await listedForCleanup({ subfolderListingFails: false })).toEqual([
+        {
+          metadataFilter: { userId: "user-1" },
+          seenSourceIds: ["unchanged", "nested"],
+          listedUpstream: true,
+        },
+      ]);
+    });
+
+    it("hands over nothing when part of the drive could not be listed", async () => {
+      expect(await listedForCleanup({ subfolderListingFails: true })).toEqual(
+        [],
+      );
+    });
+  });
+
   describe("estimateTotalItems", () => {
     it("returns count of supported files", async () => {
       const connector = new OneDriveConnector(0);

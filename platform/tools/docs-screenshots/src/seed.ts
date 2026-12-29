@@ -6,6 +6,7 @@ import {
   AGENT_RUNTIME_DELEGATION,
   AGENTS,
   ENVIRONMENTS,
+  GOOGLE_WORKSPACE_KEY,
   GUARDRAILS_POLICY_RULES,
   KNOWLEDGE_BASES,
   KNOWLEDGE_DIRECTORIES,
@@ -36,9 +37,7 @@ export type SeedState = Record<string, Record<string, string>>;
  * Seeds the demo organization through the API as an admin. Additive and
  * idempotent: existing records (matched by name) are reused, nothing is deleted.
  */
-export async function seedDemoData(
-  api: ArchestraApi,
-): Promise<SeedState> {
+export async function seedDemoData(api: ArchestraApi): Promise<SeedState> {
   await api.post("/api/organization/complete-onboarding", {
     onboardingComplete: true,
   });
@@ -78,12 +77,14 @@ export async function seedDemoData(
     record("environments", environment.name, created.id);
   }
 
-  const agents = async () => items(await api.get<Listed>("/api/agents?limit=100"));
+  const agents = async () =>
+    items(await api.get<Listed>("/api/agents?limit=100"));
   for (const agent of AGENTS) {
     const created = await api.ensureNamed({
       name: agent.name,
       list: agents,
-      create: () => api.post<Named>("/api/agents", { ...agent, agentType: "agent" }),
+      create: () =>
+        api.post<Named>("/api/agents", { ...agent, agentType: "agent" }),
     });
     record("agents", agent.name, created.id);
     await own(`/api/agents/${created.id}`);
@@ -125,7 +126,10 @@ export async function seedDemoData(
       name: gateway.name,
       list: agents,
       create: () =>
-        api.post<Named>("/api/agents", { ...gateway, agentType: "mcp_gateway" }),
+        api.post<Named>("/api/agents", {
+          ...gateway,
+          agentType: "mcp_gateway",
+        }),
     });
     record("gateways", gateway.name, created.id);
     await own(`/api/agents/${created.id}`);
@@ -134,7 +138,8 @@ export async function seedDemoData(
   for (const server of REMOTE_MCP_SERVERS) {
     const created = await api.ensureNamed({
       name: server.name,
-      list: async () => items(await api.get<Listed>("/api/internal_mcp_catalog")),
+      list: async () =>
+        items(await api.get<Listed>("/api/internal_mcp_catalog")),
       create: () =>
         api.post<Named>("/api/internal_mcp_catalog", {
           ...server,
@@ -146,6 +151,7 @@ export async function seedDemoData(
     await own(`/api/internal_mcp_catalog/${created.id}`);
   }
 
+  await seedGoogleWorkspaceKey(api);
   await addGuardrailsRules(api);
   await saveValidations(api);
 
@@ -155,7 +161,8 @@ export async function seedDemoData(
   for (const knowledgeBase of KNOWLEDGE_BASES) {
     const created = await api.ensureNamed({
       name: knowledgeBase.name,
-      list: async () => items(await api.get<Listed>("/api/knowledge-bases?limit=100")),
+      list: async () =>
+        items(await api.get<Listed>("/api/knowledge-bases?limit=100")),
       create: () => api.post<Named>("/api/knowledge-bases", knowledgeBase),
     });
     record("knowledgeBases", knowledgeBase.name, created.id);
@@ -184,7 +191,10 @@ export async function seedDemoData(
   // Plugins are keyed by displayName rather than name.
   const plugins = async () =>
     items(await api.get<Listed>("/api/plugins")).map((item) => {
-      const { id, displayName } = item as unknown as { id: string; displayName: string };
+      const { id, displayName } = item as unknown as {
+        id: string;
+        displayName: string;
+      };
       return { id, name: displayName };
     });
   for (const plugin of PLUGINS) {
@@ -211,7 +221,11 @@ export async function seedDemoData(
   for (const limit of LIMITS) {
     const entityType = limitEntityType[limit.entity];
     const entityId = state[limit.entity][limit.name];
-    if (existingLimits.some((l) => l.entityType === entityType && l.entityId === entityId)) {
+    if (
+      existingLimits.some(
+        (l) => l.entityType === entityType && l.entityId === entityId,
+      )
+    ) {
       continue;
     }
     await api.post("/api/limits", {
@@ -237,11 +251,19 @@ async function seedProviderKeys(
   api: ArchestraApi,
   record: (kind: string, name: string, id: string) => void,
 ): Promise<void> {
-  const existingProviderKeys = items(await api.get<Listed>("/api/llm-provider-api-keys"));
-  const sharedGrants = [{ subject: { type: "organization", id: "*" }, actions: ["read", "use"] }];
+  const existingProviderKeys = items(
+    await api.get<Listed>("/api/llm-provider-api-keys"),
+  );
+  const sharedGrants = [
+    { subject: { type: "organization", id: "*" }, actions: ["read", "use"] },
+  ];
   const providerKeys = [
     ...PROVIDER_KEYS,
-    ...SHARED_PROVIDER_KEYS.map((key) => ({ ...key, shared: true, initialGrants: sharedGrants })),
+    ...SHARED_PROVIDER_KEYS.map((key) => ({
+      ...key,
+      shared: true,
+      initialGrants: sharedGrants,
+    })),
   ];
   for (const providerKey of providerKeys) {
     const created =
@@ -250,13 +272,18 @@ async function seedProviderKeys(
     if (created) {
       record("providerKeys", providerKey.name, created.id);
     } else {
-      console.warn(`Skipped provider key "${providerKey.name}": the provider rejected the fake key.`);
+      console.warn(
+        `Skipped provider key "${providerKey.name}": the provider rejected the fake key.`,
+      );
     }
   }
 }
 
-type AutoRouterResponse = Named & { status: { coldStart: { scorerVersionId: string } } };
-type AutoRouterTier = (typeof AUTO_ROUTER.tiers)[keyof typeof AUTO_ROUTER.tiers];
+type AutoRouterResponse = Named & {
+  status: { coldStart: { scorerVersionId: string } };
+};
+type AutoRouterTier =
+  (typeof AUTO_ROUTER.tiers)[keyof typeof AUTO_ROUTER.tiers];
 type LinkedModel = { id: string; modelId: string; apiKeys: { id: string }[] };
 
 /**
@@ -269,14 +296,22 @@ async function seedAutoRouter(
   state: SeedState,
   record: (kind: string, name: string, id: string) => void,
 ): Promise<void> {
-  const models = await api.get<LinkedModel[]>("/api/llm-models?includeAssignments=false");
+  const models = await api.get<LinkedModel[]>(
+    "/api/llm-models?includeAssignments=false",
+  );
   const { tiers, decisionModel } = AUTO_ROUTER;
   const providerKeys = state.providerKeys ?? {};
   const linked = ({ key, model }: AutoRouterTier) =>
     models.find(
-      (candidate) => candidate.modelId === model && candidate.apiKeys.some((apiKey) => apiKey.id === providerKeys[key]),
+      (candidate) =>
+        candidate.modelId === model &&
+        candidate.apiKeys.some((apiKey) => apiKey.id === providerKeys[key]),
     );
-  const [fast, normal, smart] = [linked(tiers.fast), linked(tiers.normal), linked(tiers.smart)];
+  const [fast, normal, smart] = [
+    linked(tiers.fast),
+    linked(tiers.normal),
+    linked(tiers.smart),
+  ];
   const decisionApiKeyId = providerKeys[decisionModel.key];
   if (!fast || !normal || !smart || !decisionApiKeyId) {
     const missing = [
@@ -285,10 +320,15 @@ async function seedAutoRouter(
         .map(({ key, model }) => `${model} on "${key}"`),
       ...(decisionApiKeyId ? [] : [`the key "${decisionModel.key}"`]),
     ];
-    console.warn(`Skipped the auto router, so its shots will fail: missing ${missing.join(", ")}.`);
+    console.warn(
+      `Skipped the auto router, so its shots will fail: missing ${missing.join(", ")}.`,
+    );
     return;
   }
-  const priced = async ({ key, pricePerMillion }: AutoRouterTier, model: LinkedModel) => {
+  const priced = async (
+    { key, pricePerMillion }: AutoRouterTier,
+    model: LinkedModel,
+  ) => {
     await api.patch(`/api/llm-models/${model.id}`, {
       customPricePerMillionInput: pricePerMillion.input,
       customPricePerMillionOutput: pricePerMillion.output,
@@ -301,9 +341,9 @@ async function seedAutoRouter(
     normal: await priced(tiers.normal, normal),
     smart: await priced(tiers.smart, smart),
   };
-  let router = (await api.get<AutoRouterResponse[]>("/api/auto-routing/routers")).find(
-    (existing) => existing.name === AUTO_ROUTER.name,
-  );
+  let router = (
+    await api.get<AutoRouterResponse[]>("/api/auto-routing/routers")
+  ).find((existing) => existing.name === AUTO_ROUTER.name);
   if (!router) {
     router = await api.post<AutoRouterResponse>("/api/auto-routing/routers", {
       name: AUTO_ROUTER.name,
@@ -313,18 +353,27 @@ async function seedAutoRouter(
     });
   }
   record("autoRouters", AUTO_ROUTER.name, router.id);
-  record("autoRouterScorers", AUTO_ROUTER.name, router.status.coldStart.scorerVersionId);
+  record(
+    "autoRouterScorers",
+    AUTO_ROUTER.name,
+    router.status.coldStart.scorerVersionId,
+  );
 }
 
 /** Fits the router's plan on the sessions the database seed scored. A skipped router has none. */
-export async function planAutoRouter(api: ArchestraApi, state: SeedState): Promise<void> {
+export async function planAutoRouter(
+  api: ArchestraApi,
+  state: SeedState,
+): Promise<void> {
   const routerId = state.autoRouters?.[AUTO_ROUTER.name];
   if (!routerId) return;
-  const { fit } = await api.post<{ fit: { status: string; error?: string } | null }>(
-    `/api/auto-routing/routers/${routerId}/replan`,
-  );
+  const { fit } = await api.post<{
+    fit: { status: string; error?: string } | null;
+  }>(`/api/auto-routing/routers/${routerId}/replan`);
   if (fit?.status !== "active" && fit?.status !== "unchanged") {
-    throw new Error(`The auto router's plan did not fit: ${JSON.stringify(fit)}`);
+    throw new Error(
+      `The auto router's plan did not fit: ${JSON.stringify(fit)}`,
+    );
   }
 }
 
@@ -333,24 +382,39 @@ export async function planAutoRouter(api: ArchestraApi, state: SeedState): Promi
  * Runs after the database seed, because indexing needs the embedding model it
  * sets. A file that already exists is left as it is.
  */
-export async function seedKnowledgeFiles(api: ArchestraApi, state: SeedState): Promise<void> {
+export async function seedKnowledgeFiles(
+  api: ArchestraApi,
+  state: SeedState,
+): Promise<void> {
   const directories: Record<string, string> = {};
   for (const name of KNOWLEDGE_DIRECTORIES) {
     const created = await api.ensureNamed({
       name,
-      list: async () => items(await api.get<Listed>("/api/knowledge-directories")),
+      list: async () =>
+        items(await api.get<Listed>("/api/knowledge-directories")),
       create: () => api.post<Named>("/api/knowledge-directories", { name }),
     });
     directories[name] = created.id;
   }
 
-  type Stored = { id: string; filename: string; knowledgeBases?: { id: string }[] };
-  const stored = async () => items(await api.get<Listed>("/api/knowledge-files?limit=100")) as unknown as Stored[];
+  type Stored = {
+    id: string;
+    filename: string;
+    knowledgeBases?: { id: string }[];
+  };
+  const stored = async () =>
+    items(
+      await api.get<Listed>("/api/knowledge-files?limit=100"),
+    ) as unknown as Stored[];
   const existing = new Set((await stored()).map((file) => file.filename));
   for (const file of KNOWLEDGE_FILES) {
     if (existing.has(file.filename)) continue;
     const pdf = file.filename.endsWith(".pdf");
-    const mimeType = pdf ? "application/pdf" : file.filename.endsWith(".csv") ? "text/csv" : "text/markdown";
+    const mimeType = pdf
+      ? "application/pdf"
+      : file.filename.endsWith(".csv")
+        ? "text/csv"
+        : "text/markdown";
     const bytes = pdf ? textPdf(file.text) : Buffer.from(file.text);
     const upload = {
       filename: file.filename,
@@ -361,7 +425,10 @@ export async function seedKnowledgeFiles(api: ArchestraApi, state: SeedState): P
     // The server's PDF parser sometimes rejects a valid file, so retry it.
     let created: { id: string } | null = null;
     for (let attempt = 0; attempt < 8 && !created; attempt++) {
-      created = await api.tryPost<{ id: string }>("/api/knowledge-files", upload);
+      created = await api.tryPost<{ id: string }>(
+        "/api/knowledge-files",
+        upload,
+      );
     }
     if (!created) throw new Error(`Could not upload ${file.filename}`);
   }
@@ -369,18 +436,29 @@ export async function seedKnowledgeFiles(api: ArchestraApi, state: SeedState): P
   // Index every file that is not yet in its Knowledge Base, new or left by an
   // earlier run. Indexing parses each PDF again, so retry what the parser rejects.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const byName = new Map((await storedEverywhere()).map((file) => [file.filename, file]));
+    const byName = new Map(
+      (await storedEverywhere()).map((file) => [file.filename, file]),
+    );
     const toIndex: Record<string, string[]> = {};
     for (const file of KNOWLEDGE_FILES) {
       const row = byName.get(file.filename);
-      const baseId = file.knowledgeBase && state.knowledgeBases[file.knowledgeBase];
-      if (!row || !baseId || row.knowledgeBases?.some((base) => base.id === baseId)) continue;
+      const baseId =
+        file.knowledgeBase && state.knowledgeBases[file.knowledgeBase];
+      if (
+        !row ||
+        !baseId ||
+        row.knowledgeBases?.some((base) => base.id === baseId)
+      )
+        continue;
       toIndex[baseId] ??= [];
       toIndex[baseId].push(row.id);
     }
     if (Object.keys(toIndex).length === 0) return;
     for (const [knowledgeBaseId, fileIds] of Object.entries(toIndex)) {
-      await api.post("/api/knowledge-files/index", { fileIds, knowledgeBaseId });
+      await api.post("/api/knowledge-files/index", {
+        fileIds,
+        knowledgeBaseId,
+      });
     }
   }
   console.warn("Some Knowledge Files could not be indexed.");
@@ -389,7 +467,12 @@ export async function seedKnowledgeFiles(api: ArchestraApi, state: SeedState): P
   async function storedEverywhere(): Promise<Stored[]> {
     const lists = await Promise.all(
       Object.values(directories).map(
-        async (id) => items(await api.get<Listed>(`/api/knowledge-files?limit=100&directoryId=${id}`)) as unknown as Stored[],
+        async (id) =>
+          items(
+            await api.get<Listed>(
+              `/api/knowledge-files?limit=100&directoryId=${id}`,
+            ),
+          ) as unknown as Stored[],
       ),
     );
     return [...(await stored()), ...lists.flat()];
@@ -435,13 +518,40 @@ export function readSeedState(): SeedState {
 function catalogIcon(name: string): string | null {
   const entry = MCP_CATALOG_ICONS[name];
   if (!entry) return null;
-  const file = path.resolve(__dirname, "../../../../mcp-catalog/data/mcp-evaluations", entry);
-  return (JSON.parse(fs.readFileSync(file, "utf8")) as { icon?: string }).icon ?? null;
+  const file = path.resolve(
+    __dirname,
+    "../../../../mcp-catalog/data/mcp-evaluations",
+    entry,
+  );
+  return (
+    (JSON.parse(fs.readFileSync(file, "utf8")) as { icon?: string }).icon ??
+    null
+  );
+}
+
+/** Saves the organization credential the Google Workspace battery page selects, once. */
+async function seedGoogleWorkspaceKey(api: ArchestraApi): Promise<void> {
+  const { key, name, description } = GOOGLE_WORKSPACE_KEY;
+  const saved = items(await api.get<Listed>("/api/credentials"));
+  if (saved.some((credential) => credential.name === name)) return;
+  await api.post("/api/credentials", {
+    key,
+    name,
+    description,
+    kind: "secret",
+    allowPersonal: false,
+    allowOrganization: true,
+  });
+  await api.put(`/api/credentials/${key}/organization`, {
+    value: '{"type": "service_account"}',
+  });
 }
 
 /** Adds the docs' rules to the Guardrails policy, once. Saving the first policy also turns enforcement on. */
 async function addGuardrailsRules(api: ArchestraApi): Promise<void> {
-  const policy = await api.get<{ content: string; revision: number }>("/api/guardrails-policy");
+  const policy = await api.get<{ content: string; revision: number }>(
+    "/api/guardrails-policy",
+  );
   const rules = GUARDRAILS_POLICY_RULES.trim();
   if (policy.content.includes(rules)) return;
   await api.put("/api/guardrails-policy", {
@@ -452,17 +562,28 @@ async function addGuardrailsRules(api: ArchestraApi): Promise<void> {
 
 /** Saves the docs' validation files and runs them, so each row shows a result. Reruns only after the files change. */
 async function saveValidations(api: ArchestraApi): Promise<void> {
-  const suite = await api.get<{ version: string; files: { path: string; content: string }[] }>(
-    "/api/openappa/policy-tests",
-  );
+  const suite = await api.get<{
+    version: string;
+    files: { path: string; content: string }[];
+  }>("/api/openappa/policy-tests");
   const files = VALIDATIONS.map(({ path, content }) => ({ path, content }));
   const same =
     suite.files.length === files.length &&
-    files.every((file) => suite.files.some((saved) => saved.path === file.path && saved.content === file.content));
+    files.every((file) =>
+      suite.files.some(
+        (saved) => saved.path === file.path && saved.content === file.content,
+      ),
+    );
   if (same) return;
-  const saved = await api.put<{ version: string }>("/api/openappa/policy-tests", {
+  const saved = await api.put<{ version: string }>(
+    "/api/openappa/policy-tests",
+    {
+      files,
+      expectedVersion: suite.version,
+    },
+  );
+  await api.post("/api/openappa/policy-tests/run", {
     files,
-    expectedVersion: suite.version,
+    sourceVersion: saved.version,
   });
-  await api.post("/api/openappa/policy-tests/run", { files, sourceVersion: saved.version });
 }

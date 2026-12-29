@@ -33,6 +33,13 @@ const pages = states.map((level, index) => ({
     ? { level, versionId: level === "published" ? "1.0" : "1.1" }
     : undefined,
 }));
+/** The drive's files are reconciled too; these tests are about pages. */
+function pageScopes(batches: ConnectorSyncBatch[]) {
+  return batches
+    .flatMap((batch) => batch.reconcileScopes ?? [])
+    .filter((scope) => "pageId" in scope.metadataFilter);
+}
+
 describe("SharePoint page publication selection", () => {
   const server = useMswServer();
   let requestedPages: string[];
@@ -132,7 +139,7 @@ describe("SharePoint page publication selection", () => {
         expect(
           batches.flatMap((batch) => batch.documents)[0].content,
         ).toContain("Horizontal text\n\nVertical text");
-        expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
+        expect(pageScopes(batches)).toEqual(
           pages
             .filter((page) => !expected.some((id) => id === `page-${page.id}`))
             .map((page) => ({
@@ -141,12 +148,28 @@ describe("SharePoint page publication selection", () => {
             })),
         );
       } else {
-        expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual(
-          [],
-        );
+        expect(pageScopes(batches)).toEqual([]);
       }
     },
   );
+
+  it("lists every page of the site once, so deleted pages can be removed", async () => {
+    const batches = await collect({
+      connector: new SharePointConnector(0),
+      config,
+    });
+    expect(
+      batches
+        .flatMap((batch) => batch.reconcileScopes ?? [])
+        .filter((scope) => scope.metadataFilter.siteId),
+    ).toEqual([
+      {
+        metadataFilter: { siteId: "site-1" },
+        seenSourceIds: pages.map((page) => `page-${page.id}`),
+        listedUpstream: true,
+      },
+    ]);
+  });
 
   it("retires excluded pages even outside the incremental window", async () => {
     const batches = await collect({
@@ -160,9 +183,7 @@ describe("SharePoint page publication selection", () => {
     expect(batches.flatMap((batch) => batch.documents)).toEqual([]);
     expect(requestedPages).toEqual([]);
     expect(
-      batches
-        .flatMap((batch) => batch.reconcileScopes ?? [])
-        .map((scope) => scope.metadataFilter.pageId),
+      pageScopes(batches).map((scope) => scope.metadataFilter.pageId),
     ).toEqual(["1", "2", "3", "4"]);
     // The finished run commits the time it began.
     expect(
@@ -188,9 +209,7 @@ describe("SharePoint page publication selection", () => {
     });
     expect(batches.flatMap((batch) => batch.documents)).toEqual([]);
     expect(
-      batches
-        .flatMap((batch) => batch.reconcileScopes ?? [])
-        .map((scope) => scope.metadataFilter.pageId),
+      pageScopes(batches).map((scope) => scope.metadataFilter.pageId),
     ).toContain("0");
   });
 
@@ -210,9 +229,7 @@ describe("SharePoint page publication selection", () => {
       expect.objectContaining({ itemId: "0", itemUnavailable: true }),
     ]);
     expect(
-      batches
-        .flatMap((batch) => batch.reconcileScopes ?? [])
-        .map((scope) => scope.metadataFilter.pageId),
+      pageScopes(batches).map((scope) => scope.metadataFilter.pageId),
     ).not.toContain("0");
   });
 
@@ -229,7 +246,7 @@ describe("SharePoint page publication selection", () => {
       }),
     );
     const batches = await collect({ connector, config: selectedConfig });
-    expect(batches.flatMap((batch) => batch.reconcileScopes ?? [])).toEqual([]);
+    expect(pageScopes(batches)).toEqual([]);
     expect(
       await connector.estimateTotalItems({
         config: selectedConfig,

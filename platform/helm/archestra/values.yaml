@@ -886,12 +886,11 @@ archestra:
       # MCP-manager permissions there.
       namespace: ""
 
-      # Namespace for Agent Runtime pods (ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE),
-      # so runs live apart from MCP servers. An Agent's Environment namespace
-      # still wins. Empty keeps runs in the organization's default Environment
-      # namespace, or else the namespace above. Create this namespace before
-      # installing; the chart grants its platform ServiceAccount the same
-      # permissions there.
+      # Deprecated, removed in 1.7.0. Where agent runs go is now chosen in the
+      # app (Settings > Environments > Kubernetes defaults) from
+      # rbac.environmentNamespaces below. The value set here is copied into
+      # that setting at the first start on 1.6 and ignored afterwards; move
+      # the namespace to rbac.environmentNamespaces, then clear this.
       agentRuntimeNamespace: ""
 
       # Namespace for code sandbox pods and their snapshot stores
@@ -900,6 +899,35 @@ archestra:
       # Create this namespace before installing; the chart grants its platform
       # ServiceAccount the same permissions there.
       codeRuntimeNamespace: ""
+
+      # Named node placements ("node pools" in the app). An administrator
+      # chooses among them for one Agent's runs, for an Environment's runs and
+      # MCP servers, and as the organization's defaults (Settings >
+      # Environments > Kubernetes defaults). Pods nothing chose a pool for are
+      # scheduled like any other pod (MCP servers: with the platform pod's
+      # nodeSelector and tolerations). Each entry:
+      #   name:             shown in the environment editor; unique
+      #   nodeSelector:     node labels the pods require. Each pair also
+      #                     becomes a NoSchedule toleration, so taint the pool
+      #                     with the same key=value to keep other pods off it
+      #   runtimeClassName: optional RuntimeClass for the pods, such as gvisor
+      #   allowPrivileged:  whether privileged Agent Runtime runs may land
+      #                     there (default false: they are refused at launch)
+      # The node pool and RuntimeClass must already exist; the platform cannot
+      # read nodes to check. Surfaced to the app as
+      # ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS.
+      #
+      # Example:
+      #   nodePlacements:
+      #     - name: untrusted
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted
+      #       runtimeClassName: gvisor
+      #     - name: untrusted-docker
+      #       nodeSelector:
+      #         archestra.io/pool: untrusted-docker
+      #       allowPrivileged: true
+      nodePlacements: []
 
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local

@@ -91,6 +91,7 @@ test.for([
   { workspaceStorageSize: "50Gi" },
   { workspaceStorageClass: "other-storage" },
   { nodeSelector: { node: "other-pool" } },
+  { runtimeClassName: "gvisor" },
   { imagePullSecrets: ["private-registry"] },
   {
     effectiveNetworkPolicy: {
@@ -289,9 +290,11 @@ test("keeps tier L spares apart: none by default, and no pool slot taken from th
   const candidate = (id: string, tier: "M" | "L") => ({
     id,
     organizationId: "org",
+    ...NO_OWN_PLACEMENT,
     environmentId: null,
     runtime: runtime(tier),
     namespace: "test",
+    placement: null,
     defaultNamespace: null,
     agentPolicy: null,
     environmentPolicy: null,
@@ -420,11 +423,18 @@ test("keeps tier L spares apart: none by default, and no pool slot taken from th
   });
 });
 
-test("pools spares in the Agent Runtime namespace unless the Agent's Environment sets its own", async () => {
-  const candidate = (id: string, namespace: string | null) => ({
+test("pools spares in the Agent's namespace, then its Environment's, then the organization's for agent runs", async () => {
+  const candidate = (
+    id: string,
+    namespace: string | null,
+    agentNamespace: string | null = null,
+  ) => ({
     id,
     organizationId: "org",
+    ...NO_OWN_PLACEMENT,
     environmentId: namespace ? "environment" : null,
+    agentNamespace,
+    organizationRuntimeNamespace: "agent-runtimes",
     runtime: {
       image: "runtime:v1",
       command: null,
@@ -440,6 +450,7 @@ test("pools spares in the Agent Runtime namespace unless the Agent's Environment
       idleTimeoutMinutes: null,
     },
     namespace,
+    placement: null,
     defaultNamespace: "org-default",
     agentPolicy: null,
     environmentPolicy: null,
@@ -450,6 +461,9 @@ test("pools spares in the Agent Runtime namespace unless the Agent's Environment
   vi.spyOn(AgentModel, "listWarmPoolCandidates").mockResolvedValue([
     candidate("no-environment", null),
     candidate("in-environment", "env-team"),
+    candidate("own-namespace", "env-team", "agent-own"),
+    // A launch into a namespace the deployment no longer lists is refused.
+    candidate("unlisted-namespace", "env-team", "retired"),
   ] as Awaited<ReturnType<typeof AgentModel.listWarmPoolCandidates>>);
   vi.spyOn(EnvironmentModel, "listAll").mockResolvedValue([]);
   vi.spyOn(OrganizationModel, "listDefaultEngineTargets").mockResolvedValue([
@@ -493,20 +507,26 @@ test("pools spares in the Agent Runtime namespace unless the Agent's Environment
     }),
   );
   config.agentRuntime.warmPoolSize = 1;
-  config.agentRuntime.warmPoolMaxPools = 2;
-  config.agentRuntime.namespace = "agent-runtimes";
+  config.agentRuntime.warmPoolMaxPools = 4;
+  const previousNamespaces =
+    config.orchestrator.kubernetes.environmentNamespaces;
+  config.orchestrator.kubernetes.environmentNamespaces = [
+    "agent-runtimes",
+    "agent-own",
+  ];
   try {
     await agentWarmPoolManager.reconcile();
   } finally {
-    config.agentRuntime.namespace = undefined;
+    config.orchestrator.kubernetes.environmentNamespaces = previousNamespaces;
   }
-  expect(pooledIn.sort()).toEqual(["agent-runtimes", "env-team"]);
+  expect(pooledIn.sort()).toEqual(["agent-own", "agent-runtimes", "env-team"]);
 });
 
-test("pools privileged spares on the privileged node pool and the rest on the runtime pool", async () => {
+test("pools privileged spares on the organization's node pool for privileged runs and the rest on its node pool for runs", async () => {
   const candidate = (id: string, privileged: boolean) => ({
     id,
     organizationId: "org",
+    ...NO_OWN_PLACEMENT,
     environmentId: null,
     runtime: {
       image: "runtime:v1",
@@ -523,6 +543,9 @@ test("pools privileged spares on the privileged node pool and the rest on the ru
       idleTimeoutMinutes: null,
     },
     namespace: null,
+    placement: null,
+    organizationPlacement: "runs",
+    organizationPrivilegedPlacement: "docker",
     defaultNamespace: null,
     agentPolicy: null,
     environmentPolicy: null,
@@ -601,19 +624,24 @@ test("pools privileged spares on the privileged node pool and the rest on the ru
   config.agentRuntime.warmPoolSize = 1;
   config.agentRuntime.warmPoolMaxPools = 2;
   config.agentRuntime.allowPrivileged = true;
-  config.agentRuntime.namespace = "agent-runtimes";
-  config.agentRuntime.nodeSelector = { "archestra-agent-runtime": "true" };
-  config.agentRuntime.privilegedNodeSelector = {
-    "archestra-agent-runtime-privileged": "true",
-  };
+  const previousPlacements = config.orchestrator.kubernetes.nodePlacements;
+  config.orchestrator.kubernetes.nodePlacements = [
+    {
+      name: "runs",
+      nodeSelector: { "archestra-agent-runtime": "true" },
+      allowPrivileged: false,
+    },
+    {
+      name: "docker",
+      nodeSelector: { "archestra-agent-runtime-privileged": "true" },
+      allowPrivileged: true,
+    },
+  ];
   try {
     await agentWarmPoolManager.reconcile();
   } finally {
     config.agentRuntime.allowPrivileged = previous.allowPrivileged;
-    config.agentRuntime.namespace = previous.namespace;
-    config.agentRuntime.nodeSelector = previous.nodeSelector;
-    config.agentRuntime.privilegedNodeSelector =
-      previous.privilegedNodeSelector;
+    config.orchestrator.kubernetes.nodePlacements = previousPlacements;
   }
   const toleration = (key: string) => [
     { key, operator: "Equal", value: "true", effect: "NoSchedule" },
@@ -629,6 +657,187 @@ test("pools privileged spares on the privileged node pool and the rest on the ru
     nodeSelector: { "archestra-agent-runtime": "true" },
     tolerations: toleration("archestra-agent-runtime"),
   });
+});
+
+test("pools spares on the Agent's node pool, then its Environment's, then the organization's, and none where a launch would be refused", async () => {
+  const candidate = (params: {
+    id: string;
+    privileged: boolean;
+    placement: string | null;
+    agentPlacement?: string;
+  }) => ({
+    id: params.id,
+    organizationId: "org",
+    ...NO_OWN_PLACEMENT,
+    environmentId: params.placement ? `environment-${params.id}` : null,
+    environmentName: params.placement ? `Environment ${params.id}` : null,
+    agentPlacement: params.agentPlacement ?? null,
+    organizationPlacement: "runtime",
+    organizationPrivilegedPlacement: null,
+    runtime: {
+      image: "runtime:v1",
+      command: null,
+      inferenceProtocol: "anthropic" as const,
+      backend: "kubernetes" as const,
+      steerMode: "tmux_keys" as const,
+      privileged: params.privileged,
+      resources: null,
+      tier: "M" as const,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      idleTimeoutMinutes: null,
+    },
+    namespace: null,
+    placement: params.placement,
+    defaultNamespace: null,
+    agentPolicy: null,
+    environmentPolicy: null,
+    defaultPolicy: null,
+    agentRuntimeTiers: null,
+  });
+  vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(true);
+  vi.spyOn(AgentModel, "listWarmPoolCandidates").mockResolvedValue([
+    candidate({ id: "default", privileged: false, placement: null }),
+    candidate({ id: "pooled", privileged: false, placement: "untrusted" }),
+    candidate({ id: "refused", privileged: true, placement: "untrusted" }),
+    candidate({ id: "docker", privileged: true, placement: "docker" }),
+    candidate({ id: "retired", privileged: false, placement: "retired" }),
+    candidate({
+      id: "own",
+      privileged: false,
+      placement: "untrusted",
+      agentPlacement: "own",
+    }),
+  ] as Awaited<ReturnType<typeof AgentModel.listWarmPoolCandidates>>);
+  vi.spyOn(EnvironmentModel, "listAll").mockResolvedValue([]);
+  vi.spyOn(OrganizationModel, "listDefaultEngineTargets").mockResolvedValue([
+    { id: "org", defaultEnvironmentNamespace: null },
+  ] as Awaited<ReturnType<typeof OrganizationModel.listDefaultEngineTargets>>);
+  const kubeConfig = new KubeConfig();
+  kubeConfig.loadFromOptions({
+    clusters: [{ name: "test", server: ORIGIN }],
+    users: [{ name: "test" }],
+    contexts: [{ name: "test", cluster: "test", user: "test" }],
+    currentContext: "test",
+  });
+  Object.assign(agentWarmPoolManager, {
+    clients: createK8sClients(kubeConfig, "test"),
+  });
+  const base = `${ORIGIN}/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/:namespace`;
+  const pools: Array<{
+    privileged: boolean;
+    nodeSelector: unknown;
+    tolerations: unknown;
+    runtimeClassName: unknown;
+  }> = [];
+  server.use(
+    http.get(`${base}/sandboxtemplates`, () =>
+      HttpResponse.json({ items: [] }),
+    ),
+    http.delete(
+      `${ORIGIN}/apis/networking.k8s.io/v1/namespaces/:namespace/networkpolicies/:name`,
+      () => HttpResponse.json({ code: 404 }, { status: 404 }),
+    ),
+    http.get(`${base}/sandboxwarmpools`, () =>
+      HttpResponse.json({ items: [] }),
+    ),
+    http.get(`${base}/sandboxclaims`, () => HttpResponse.json({ items: [] })),
+    http.post(
+      `${ORIGIN}/apis/networking.k8s.io/v1/namespaces/:namespace/networkpolicies`,
+      async ({ request }) =>
+        HttpResponse.json(await request.json(), { status: 201 }),
+    ),
+    http.post(`${base}/sandboxtemplates`, async ({ request }) => {
+      const body = (await request.json()) as {
+        spec: {
+          podTemplate: {
+            spec: {
+              nodeSelector?: unknown;
+              tolerations?: unknown;
+              runtimeClassName?: unknown;
+              containers: Array<{ securityContext?: { privileged?: boolean } }>;
+            };
+          };
+        };
+      };
+      const pod = body.spec.podTemplate.spec;
+      pools.push({
+        privileged: pod.containers.some(
+          (container) => container.securityContext?.privileged,
+        ),
+        nodeSelector: pod.nodeSelector,
+        tolerations: pod.tolerations,
+        runtimeClassName: pod.runtimeClassName,
+      });
+      return HttpResponse.json(body, { status: 201 });
+    }),
+    http.post(`${base}/sandboxwarmpools`, async ({ request }) =>
+      HttpResponse.json(await request.json(), { status: 201 }),
+    ),
+  );
+  const previous = { ...config.agentRuntime };
+  const previousPlacements = config.orchestrator.kubernetes.nodePlacements;
+  config.agentRuntime.warmPoolSize = 1;
+  config.agentRuntime.warmPoolMaxPools = 6;
+  config.agentRuntime.allowPrivileged = true;
+  config.orchestrator.kubernetes.nodePlacements = [
+    {
+      name: "runtime",
+      nodeSelector: { pool: "runtime" },
+      runtimeClassName: "kata-qemu",
+      allowPrivileged: true,
+    },
+    { name: "own", nodeSelector: { pool: "own" }, allowPrivileged: false },
+    {
+      name: "untrusted",
+      nodeSelector: { pool: "untrusted" },
+      runtimeClassName: "gvisor",
+      allowPrivileged: false,
+    },
+    { name: "docker", nodeSelector: { pool: "docker" }, allowPrivileged: true },
+  ];
+  try {
+    await agentWarmPoolManager.reconcile();
+  } finally {
+    config.agentRuntime.allowPrivileged = previous.allowPrivileged;
+    config.orchestrator.kubernetes.nodePlacements = previousPlacements;
+  }
+  const toleration = (value: string) => [
+    { key: "pool", operator: "Equal", value, effect: "NoSchedule" },
+  ];
+  expect(
+    pools.sort((a, b) =>
+      JSON.stringify(a.nodeSelector).localeCompare(
+        JSON.stringify(b.nodeSelector),
+      ),
+    ),
+  ).toEqual([
+    {
+      privileged: true,
+      nodeSelector: { pool: "docker" },
+      tolerations: toleration("docker"),
+      runtimeClassName: undefined,
+    },
+    {
+      privileged: false,
+      nodeSelector: { pool: "own" },
+      tolerations: toleration("own"),
+      runtimeClassName: undefined,
+    },
+    {
+      privileged: false,
+      nodeSelector: { pool: "runtime" },
+      tolerations: toleration("runtime"),
+      runtimeClassName: "kata-qemu",
+    },
+    {
+      privileged: false,
+      nodeSelector: { pool: "untrusted" },
+      tolerations: toleration("untrusted"),
+      runtimeClassName: "gvisor",
+    },
+  ]);
 });
 
 test("defers without a warning when the Kubernetes API asks to retry", async () => {
@@ -651,6 +860,7 @@ test("removes templates and the warm-workspace policy a moved pool left behind",
   const candidate = {
     id: "agent",
     organizationId: "org",
+    ...NO_OWN_PLACEMENT,
     environmentId: null,
     runtime: {
       image: "runtime:v1",
@@ -667,6 +877,8 @@ test("removes templates and the warm-workspace policy a moved pool left behind",
       idleTimeoutMinutes: null,
     },
     namespace: null,
+    organizationRuntimeNamespace: "agent-runtimes",
+    placement: null,
     defaultNamespace: null,
     agentPolicy: null,
     environmentPolicy: null,
@@ -980,6 +1192,15 @@ test("readWorkspaceSandbox reports a terminating SandboxClaim when includeDeleti
 });
 
 const ORIGIN = "https://kubernetes.example.test";
+// A candidate whose Agent and organization choose no namespace or node pool.
+const NO_OWN_PLACEMENT = {
+  agentNamespace: null,
+  agentPlacement: null,
+  environmentName: null,
+  organizationRuntimeNamespace: null,
+  organizationPlacement: null,
+  organizationPrivilegedPlacement: null,
+};
 function api() {
   const kubeConfig = new KubeConfig();
   kubeConfig.loadFromOptions({

@@ -17,6 +17,7 @@ import type {
   PermissionSnapshotYield,
   PermissionSyncParams,
   ResolveMappedEmail,
+  UpstreamListing,
 } from "@/types";
 import { GithubConfigSchema } from "@/types";
 import {
@@ -213,6 +214,67 @@ export class GithubConnector extends BaseConnector {
         "Failed to estimate total items",
       );
       return null;
+    }
+  }
+
+  async *listUpstream(params: {
+    config: Record<string, unknown>;
+    credentials: ConnectorCredentials;
+  }): AsyncGenerator<UpstreamListing> {
+    const config = parseGithubConfig(params.config);
+    if (!config) throw new Error("Invalid GitHub configuration");
+    const octokit = await createOctokit(config, params.credentials, this.log);
+    for (const repo of await getRepos(octokit, config)) {
+      const settings = resolveGithubRepositorySettings(config, repo);
+      const kinds = [
+        ...(settings.includeIssues ? ["issue"] : []),
+        ...(settings.includePullRequests ? ["pr"] : []),
+      ];
+      if (kinds.length === 0) continue;
+
+      // GitHub lists issues and pull requests together.
+      const sourceIds: string[] = [];
+      try {
+        for await (const { data } of octokit.paginate.iterator(
+          octokit.rest.issues.listForRepo,
+          {
+            owner: repo.owner,
+            repo: repo.name,
+            state: "all",
+            sort: "created",
+            direction: "asc",
+            per_page: 100,
+          },
+        )) {
+          sourceIds.push(
+            ...data.map((item) => githubItemSourceId(repo.name, item.number)),
+          );
+          await this.rateLimit();
+        }
+      } catch (error) {
+        // As in sync: a repository without issues must not stop the others.
+        if ((error as { status?: number }).status === 404) continue;
+        throw error;
+      }
+
+      for (const kind of kinds) {
+        yield {
+          metadataFilter: { repo: `${repo.owner}/${repo.name}`, kind },
+          sourceIds,
+          // Page numbers shift while the listing is read.
+          confirmDeleted: async (documents) => {
+            const deleted: string[] = [];
+            for (const { sourceId } of documents) {
+              await this.rateLimit();
+              const number = Number(sourceId.split("#").at(-1));
+              if (!(await issueExists(octokit, repo, number))) {
+                deleted.push(sourceId);
+              }
+            }
+            return deleted;
+          },
+        };
+      }
     }
   }
 
@@ -474,6 +536,7 @@ export class GithubConnector extends BaseConnector {
     );
 
     let treeItems: RepositoryFile[];
+    let reconcileScopes: ConnectorSyncBatch["reconcileScopes"];
     let rulesFile: RepositoryFile | undefined;
     try {
       const treeResponse = await octokit.rest.git.getTree({
@@ -524,6 +587,16 @@ export class GithubConnector extends BaseConnector {
           { repo: repoFullName, branch, treeSha },
           "Repository tree was truncated by GitHub, some files will not be indexed",
         );
+      } else {
+        reconcileScopes = [
+          {
+            metadataFilter: { repo: repoFullName, kind: "repository_file" },
+            seenSourceIds: treeItems.map((file) =>
+              githubFileSourceId(repo.name, file.path),
+            ),
+            listedUpstream: true,
+          },
+        ];
       }
 
       this.log.info(
@@ -556,6 +629,7 @@ export class GithubConnector extends BaseConnector {
       yield {
         documents: [],
         failures: this.flushFailures(),
+        reconcileScopes,
       };
       return;
     }
@@ -668,6 +742,7 @@ export class GithubConnector extends BaseConnector {
         documents,
         failures,
         skipped,
+        ...(hasMoreFiles ? {} : { reconcileScopes }),
       };
     }
   }
@@ -1102,6 +1177,29 @@ export class GithubConnector extends BaseConnector {
 // ===== Module-level helpers =====
 
 const GITHUB_READBACK_PAGE_SIZE = 200;
+
+/** False once an issue is deleted, or transferred to another repository. */
+async function issueExists(
+  octokit: Octokit,
+  repo: { owner: string; name: string },
+  number: number,
+): Promise<boolean> {
+  try {
+    const { data } = await octokit.rest.issues.get({
+      owner: repo.owner,
+      repo: repo.name,
+      issue_number: number,
+    });
+    // GitHub redirects a transferred issue to its new repository.
+    return data.repository_url
+      .toLowerCase()
+      .endsWith(`/${repo.owner}/${repo.name}`.toLowerCase());
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status === 404 || status === 410) return false;
+    throw error;
+  }
+}
 
 function githubItemSourceId(repoName: string, itemNumber: number): string {
   return `${repoName}#${itemNumber}`;

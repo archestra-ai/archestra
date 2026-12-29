@@ -203,7 +203,8 @@ class AgentRuntimeManager {
   async launch(spec: AgentRunLaunchSpec): Promise<void> {
     await this.assertSandboxApiInstalled();
     await agentRuntimeClassDetector.assertUsable({
-      privileged: spec.privileged,
+      runtimeClassName: spec.runtimeClassName,
+      namespace: spec.runtimeScope,
     });
     const clients = this.requireClients();
     const names = agentRuntimeNames(spec.frozenName);

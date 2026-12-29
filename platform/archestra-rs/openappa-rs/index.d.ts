@@ -536,7 +536,11 @@ export interface RecordedRemedy {
 export declare function replayOpenappaPolicy(input: string, onProgress?: (((arg: string) => void)) | undefined | null): Promise<string>
 
 export interface ReportingOptions {
-  endpoint: string
+  /**
+   * The DSN of the Sentry project a report is sent to when a dispatch names
+   * no capture listener of its own.
+   */
+  dsn: string
   hostname?: string
 }
 

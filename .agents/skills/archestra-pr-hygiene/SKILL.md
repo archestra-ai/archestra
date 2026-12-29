@@ -15,8 +15,6 @@ owns queue execution and follow-through; this skill owns PR metadata.
 
 Follow the organization rules in `archestra-ai/.github` (`actions/lint-pr-title/commitlint.config.js`): use a conventional-commit title such as `feat(scope): add runtime credentials`, choose one of its allowed types, omit a trailing period, and stay within its 100-character limit. Keep the title focused on the PR's primary outcome.
 
-Never mark a breaking change with `!` in the title or a `BREAKING CHANGE:` line in the description: Release Please would bump the major version, and the PR Title Linter rejects both on `main`. Describe the break in the upgrade guide instead.
-
 ## Description
 
 Keep the body concise and concrete. Cover:

@@ -27,28 +27,3 @@ jobs:
     steps:
       - name: Lint PR title
         uses: archestra-ai/.github/actions/lint-pr-title@v1.52.0
-
-      # Release Please bumps the major version for a breaking marker, and has no
-      # setting that turns this off. Main releases X.Y.0-rc.N; a major version
-      # is set by hand. The squashed commit is the PR title and body, so both
-      # are checked. Release lines always bump the patch version.
-      - name: Reject breaking-change markers
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        shell: bash
-        run: |
-          failed=false
-          if [[ "$PR_TITLE" =~ ^[A-Za-z]+(\([^\)]*\))?!: ]]; then
-            echo "::error::Remove the '!' from the PR title: Release Please would bump the major version."
-            failed=true
-          fi
-          if grep -Eq '^BREAKING[ -]CHANGE:' <<< "$PR_BODY"; then
-            echo "::error::Remove the 'BREAKING CHANGE:' line from the PR description: Release Please would bump the major version."
-            failed=true
-          fi
-          if [ "$failed" = true ]; then
-            echo "Describe a breaking change in the upgrade guide instead (docs/pages/admin/upgrade-v*.md)."
-            exit 1
-          fi

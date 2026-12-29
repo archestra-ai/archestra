@@ -1641,6 +1641,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeletePendingSignupMember]: { member: ["delete"] }, // Delete auto-provisioned member who hasn't signed up
   // SCIM 2.0 user provisioning, called by an identity provider with a service-account token
   [RouteId.ScimGetServiceProviderConfig]: { member: ["read"] },
+  [RouteId.ScimListSchemas]: { member: ["read"] },
+  [RouteId.ScimGetSchema]: { member: ["read"] },
+  [RouteId.ScimListResourceTypes]: { member: ["read"] },
+  [RouteId.ScimGetResourceType]: { member: ["read"] },
   [RouteId.ScimListUsers]: { member: ["read"] },
   [RouteId.ScimGetUser]: { member: ["read"] },
   [RouteId.ScimCreateUser]: { member: ["create"] },

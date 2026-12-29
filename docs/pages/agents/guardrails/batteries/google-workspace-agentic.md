@@ -38,7 +38,7 @@ The battery has no settings, and Archestra refuses a `hint` on its annotators. C
   effects = ["google-workspace.changed"]
   ```
 
-- **New files that the whole company can open:** require data that the company may see. Do the same for `copy_file`.
+- **New files that the whole company can open:** require data that the company may see. Do the same for the server's tool that copies a file.
 
   ```toml
   [[policy.tool]]

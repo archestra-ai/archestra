@@ -1723,7 +1723,12 @@ describe("organization routes", () => {
       const [audit] = await db
         .select()
         .from(schema.auditLogsTable)
-        .where(eq(schema.auditLogsTable.action, "organization.updated"));
+        .where(
+          eq(
+            schema.auditLogsTable.action,
+            "organization.security_settings_updated",
+          ),
+        );
       expect(audit?.before).toMatchObject({ allowChatFileUploads: true });
       expect(audit?.after).toMatchObject({ allowChatFileUploads: false });
       expect(audit?.after).not.toHaveProperty("appsHackathonRecorderEnabled");

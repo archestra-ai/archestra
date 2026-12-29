@@ -90,7 +90,8 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/mcp-servers-installing_install",
-    route: () => "/mcp/registry",
+    // The registry shows ten servers a page; search so Stripe is on the first.
+    route: () => "/mcp/registry?search=Stripe",
     prepare: async (page) => {
       await page.getByRole("button", { name: "Install Stripe" }).click();
     },

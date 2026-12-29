@@ -43,7 +43,11 @@ type InteractionFactory = (interaction: Interaction) => InteractionUtils;
 
 const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openai:chatCompletions": (i) => new OpenAiChatCompletionInteraction(i),
+  // Another Archestra's proxy speaks the OpenAI wire format.
+  "archestra:chatCompletions": (i) => new OpenAiChatCompletionInteraction(i),
   "openai:responses": (i) => new OpenAiResponsesInteraction(i),
+  // A native Grok subscription session speaks the OpenAI Responses format.
+  "xai:responses": (i) => new OpenAiResponsesInteraction(i),
   "perplexity:responses": (i) => new PerplexityResponsesInteraction(i),
   "openai:embeddings": (i) => new OpenAiEmbeddingInteraction(i),
   // Gemini embeddings use the OpenAI-compatible embedding shape.
@@ -52,6 +56,8 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "bedrock:embeddings": (i) => new OpenAiEmbeddingInteraction(i),
   // Cohere (direct) embeddings are normalized to the OpenAI embedding shape.
   "cohere:embeddings": (i) => new OpenAiEmbeddingInteraction(i),
+  // Voyage embeddings are normalized to the OpenAI embedding shape.
+  "voyage:embeddings": (i) => new OpenAiEmbeddingInteraction(i),
   "openrouter:chatCompletions": (i) =>
     new OpenrouterChatCompletionInteraction(i),
   "anthropic:messages": (i) => new AnthropicMessagesInteraction(i),

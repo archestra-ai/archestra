@@ -14,7 +14,8 @@ type OpenAiResponsesArm = Extract<
       | "azure:responses"
       | "github-copilot:responses"
       | "openai:responses"
-      | "perplexity:responses";
+      | "perplexity:responses"
+      | "xai:responses";
   }
 >;
 

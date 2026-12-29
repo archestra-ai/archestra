@@ -5,6 +5,7 @@ import {
   isEncryptedChatUnavailableContent,
   LogArchivedSchema,
   LogContentNotStoredSchema,
+  type SupportedProviderDiscriminator,
   SupportedProvidersDiscriminatorSchema,
 } from "@archestra/shared";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
@@ -557,7 +558,8 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["openai:responses"]),
+    // A native Grok subscription session speaks the OpenAI Responses format.
+    type: z.enum(["openai:responses", "xai:responses"]),
     request: withReadFallback(OpenAi.API.ResponsesRequestSchema),
     processedRequest: withReadFallback(OpenAi.API.ResponsesRequestSchema)
       .nullable()
@@ -602,9 +604,10 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
       .optional(),
     response: withErrorResponse(EmbeddingInteractionResponseSchema),
   }),
-  // Cohere (direct) embeddings are normalized to the OpenAI embedding shape.
+  // Cohere (direct) and Voyage embeddings are normalized to the OpenAI
+  // embedding shape.
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["cohere:embeddings"]),
+    type: z.enum(["cohere:embeddings", "voyage:embeddings"]),
     request: withReadFallback(OpenAi.API.EmbeddingRequestSchema),
     processedRequest: withReadFallback(OpenAi.API.EmbeddingRequestSchema)
       .nullable()
@@ -709,6 +712,19 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
       .nullable()
       .optional(),
     response: withErrorResponse(Xai.API.ChatCompletionResponseSchema),
+    requestType: RequestTypeSchema.optional(),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  // Another Archestra's proxy, reached as the "archestra" provider, speaks the
+  // OpenAI wire format.
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["archestra:chatCompletions"]),
+    request: withReadFallback(OpenAi.API.ChatCompletionRequestSchema),
+    processedRequest: withReadFallback(OpenAi.API.ChatCompletionRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(OpenAi.API.ChatCompletionResponseSchema),
     requestType: RequestTypeSchema.optional(),
     /** Resolved prompt name if externalAgentId matches a prompt ID */
     externalAgentIdLabel: z.string().nullable().optional(),
@@ -970,14 +986,29 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
+ * Every type a row can be logged under needs an arm above: a single row of a
+ * type without one fails the whole interactions list. Fails to compile, naming
+ * the missing types, when a type is added to the discriminator alone.
+ */
+type InteractionTypeWithoutReadArm = Exclude<
+  SupportedProviderDiscriminator,
+  z.infer<typeof SelectInteractionSchema>["type"]
+>;
+true satisfies [InteractionTypeWithoutReadArm] extends [never]
+  ? true
+  : InteractionTypeWithoutReadArm;
+
+/**
  * Per-`type` read schema for the `response` field, derived from the
  * discriminated union above so it can never drift from the arms.
  */
 const responseSchemaByInteractionType = new Map<string, z.ZodTypeAny>(
-  SelectInteractionSchema.options.map((arm) => [
-    arm.shape.type.options[0],
-    arm.shape.response,
-  ]),
+  SelectInteractionSchema.options.flatMap((arm) =>
+    arm.shape.type.options.map((type): [string, z.ZodTypeAny] => [
+      type,
+      arm.shape.response,
+    ]),
+  ),
 );
 
 /**

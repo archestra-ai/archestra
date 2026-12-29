@@ -128,4 +128,4 @@ To see why the edit stopped, open this chat in Archestra **Logs → LLM Proxy**:
 
 After the Google Drive search, the audience changes to **Self**: only you may see what the agent found. But the contractor can open the launch plan, so Archestra blocks the update until you approve it. In the log, the blocked update appears as [`get_remedy_plans`](/docs/reference/archestra-mcp-server#get_remedy_plans).
 
-For exact rules and sensitivity labels, see the [Google Workspace battery reference](https://www.openappa.com/battery-google-workspace).
+For exact rules, see the [Google Workspace battery reference](https://www.openappa.com/battery-google-workspace).

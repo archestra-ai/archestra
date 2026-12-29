@@ -181,27 +181,6 @@ fn helper_url(base: &str, name: &str, url: &str) -> Option<String> {
     (expected == url).then_some(expected)
 }
 
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
-/// The battery's checks: whose Drive a call uses, whether a search only looks up a
-/// name, who can open one file, document, spreadsheet or presentation, and who can
-/// read what a new file lands in.
-const DRIVE_CHECKS: [&str; 7] = [
-    "google-workspace.drive-account",
-    "google-workspace.drive-search",
-    "google-workspace.file-readers",
-    "google-workspace.document-readers",
-    "google-workspace.spreadsheet-readers",
-    "google-workspace.presentation-readers",
-    "google-workspace.drive-readers",
-];
-/// A tag the battery's rules carried while its reads lowered trust. OpenAPPA
-/// removed it (archestra-ai/OpenAPPA#1168), and no rule of the battery carries it now.
-const RETIRED_WORKSPACE_TAG: &str = "google-workspace-text";
-// SPDX-SnippetEnd
-
 /// Open a runtime over `store` under the Archestra adapter.
 pub(crate) fn open(config: Config, store: Arc<LogStore>) -> Result<Runtime, Fault> {
     Runtime::open_with_store_as(config, store, None, crate::adapter::adapter()).map_err(open_fault)
@@ -389,9 +368,6 @@ pub(crate) fn compose_with_rosters(
     let content = strip_default_result_cap(&document, content)?;
     let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
     crate::fragments::refuse_reserved_authorities(&composed)?;
-    if serves_drive(batteries) {
-        check_workspace_policy(&composed)?;
-    }
     let credentials = config.credentials().clone();
     Runtime::check_hosted(config, None, crate::adapter::adapter())
         .map_err(|error| error.to_string())?;
@@ -400,111 +376,6 @@ pub(crate) fn compose_with_rosters(
         credentials,
     })
 }
-
-// SPDX-SnippetBegin
-// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-fn serves_drive(batteries: &[ResolvedBattery]) -> bool {
-    batteries
-        .iter()
-        .any(|battery| battery.entry == WORKSPACE_ENTRY && battery.target.is_some())
-}
-
-fn includes_workspace(batteries: &[ResolvedBattery]) -> bool {
-    batteries
-        .iter()
-        .any(|battery| battery.entry == WORKSPACE_ENTRY)
-}
-
-/// Leave [`RETIRED_WORKSPACE_TAG`] out of every authority's `except_tags`, and say
-/// whether any had it. The engine refuses an exception for a tag that no rule
-/// carries, so a root saved while the battery had the tag would stop composing. The
-/// exception leaves out no call now, so the root composes to the same decisions
-/// without it. Where a rule of the root or of a battery still carries the tag, the
-/// exception still means something and stays.
-fn drop_retired_workspace_tag(document: &mut toml::Table, batteries: &[ResolvedBattery]) -> bool {
-    let carried = policy_entries(document, "tool").iter().any(|tool| {
-        tool.get("tags")
-            .and_then(toml::Value::as_array)
-            .is_some_and(|tags| tags.iter().any(is_retired_workspace_tag))
-    }) || batteries.iter().any(|battery| {
-        battery.policy.contains(RETIRED_WORKSPACE_TAG)
-            || battery
-                .target
-                .as_deref()
-                .is_some_and(|target| target.contains(RETIRED_WORKSPACE_TAG))
-    });
-    if carried {
-        return false;
-    }
-    let Some(authorities) = document
-        .get_mut("policy")
-        .and_then(|policy| policy.get_mut("authority"))
-        .and_then(toml::Value::as_array_mut)
-    else {
-        return false;
-    };
-    let mut dropped = false;
-    for authority in authorities.iter_mut().filter_map(toml::Value::as_table_mut) {
-        let Some(tags) = authority
-            .get_mut("except_tags")
-            .and_then(toml::Value::as_array_mut)
-        else {
-            continue;
-        };
-        let before = tags.len();
-        tags.retain(|tag| !is_retired_workspace_tag(tag));
-        if tags.len() == before {
-            continue;
-        }
-        dropped = true;
-        if tags.is_empty() {
-            authority.remove("except_tags");
-        }
-    }
-    dropped
-}
-
-fn is_retired_workspace_tag(tag: &toml::Value) -> bool {
-    tag.as_str() == Some(RETIRED_WORKSPACE_TAG)
-}
-
-/// A root may replace the battery's rules and annotators, as for every battery. It may
-/// not send a check elsewhere, because a check carries a person's key, and it may not
-/// configure one through its `hint`: what a policy changes, it says in its own rules.
-fn check_workspace_root(document: &toml::Table) -> Result<(), String> {
-    for check in DRIVE_CHECKS {
-        if external_bindings(document)
-            .iter()
-            .any(|&(section, name, _)| section == "annotators" && name == check)
-        {
-            return Err(format!("Leave {check} to the Google Workspace battery."));
-        }
-        if policy_entries(document, "annotator").iter().any(|entry| {
-            entry.get("name").and_then(toml::Value::as_str) == Some(check)
-                && entry.get("hint").is_some()
-        }) {
-            return Err(format!(
-                "Remove the hint from {check}. The Google Workspace battery has no settings: to change what it decides, write your own rule for the tool."
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn check_workspace_policy(document: &toml::Table) -> Result<(), String> {
-    if document
-        .get("policy")
-        .and_then(|p| p.get("audience"))
-        .and_then(|a| a.get("self"))
-        .and_then(toml::Value::as_array)
-        .is_some_and(|sources| !sources.is_empty())
-    {
-        return Err("Google Drive requires self to contain only the session principal. Remove the self sources under policy.audience.".into());
-    }
-    Ok(())
-}
-// SPDX-SnippetEnd
 
 /// One side of a policy change: a root with the batteries and rosters it composes with.
 pub(crate) struct PolicySource {
@@ -541,19 +412,6 @@ fn hosted_config(
         .iter()
         .map(|battery| Ok((battery, bind_helpers(battery)?)))
         .collect::<Result<Vec<_>, String>>()?;
-    let mut edited = document.clone();
-    let changed =
-        includes_workspace(batteries) && drop_retired_workspace_tag(&mut edited, batteries);
-    if serves_drive(batteries) {
-        check_workspace_root(&edited)?;
-    }
-    let scoped;
-    let root = if changed {
-        scoped = toml::to_string(&edited).map_err(|error| error.to_string())?;
-        &scoped
-    } else {
-        root
-    };
     let root = &with_member_rosters(root, &document, &bound, rosters)?;
     let hosted: Vec<(&ResolvedBattery, &BoundBattery, Vec<&str>)> = bound
         .iter()
@@ -774,30 +632,6 @@ fn bind_document(
     mut document: toml::Table,
     binding: &HelperBinding,
 ) -> Result<String, String> {
-    // SPDX-SnippetBegin
-    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    let routed = routed_annotators(&document);
-    if battery.entry == WORKSPACE_ENTRY
-        && DRIVE_CHECKS
-            .iter()
-            .any(|check| routed.iter().any(|name| name == check))
-    {
-        // Archestra's Observe and automatic approvers must respect the same
-        // audience boundary as the authored policy's authorities.
-        let tools = document
-            .get_mut("policy")
-            .and_then(|p| p.get_mut("tool"))
-            .and_then(toml::Value::as_array_mut)
-            .ok_or("expected Google Drive tool rules")?;
-        for tool in tools {
-            tool.get_mut("tags")
-                .and_then(toml::Value::as_array_mut)
-                .ok_or("expected Google Drive tool tags")?
-                .push("enforced".into());
-        }
-    }
-    // SPDX-SnippetEnd
     if let Some(toml::Value::Table(externals)) = document.get_mut("externals") {
         for (_, section) in externals.iter_mut() {
             let Some(section) = section.as_table_mut() else {
@@ -1668,7 +1502,8 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     fn principal_destination_must_be_the_process_bridge_and_one_install() {
         let base = "http://127.0.0.1:9000/api/openappa/helpers";
         let id = "240ece03-3b57-4199-843b-333431a808a5";
-        let [check, .., readers] = DRIVE_CHECKS;
+        let check = "google-workspace.drive-account";
+        let readers = "google-workspace.drive-readers";
         let url = format!("{base}/{id}/{check}");
         assert_eq!(helper_url(base, check, &url).as_deref(), Some(url.as_str()));
         assert_eq!(helper_url(base, readers, &url), None);
@@ -1685,7 +1520,7 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     }
 
     #[test]
-    fn workspace_requires_its_own_checks_and_a_private_audience() {
+    fn a_root_configures_the_workspace_battery_like_any_other() {
         let workspace = crate::batteries::bundled()
             .unwrap()
             .iter()
@@ -1693,8 +1528,9 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             .unwrap();
         let url_base =
             "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
-        let battery = ResolvedBattery {
-            entry: WORKSPACE_ENTRY.into(),
+        let entry = "batteries/google-workspace/appa.toml";
+        let batteries = [ResolvedBattery {
+            entry: entry.into(),
             name: workspace.name.clone(),
             policy: workspace.base.clone(),
             target: Some(workspace.multi_user.as_ref().unwrap().policy.clone()),
@@ -1702,100 +1538,59 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
                 url_base: url_base.into(),
                 token_env: BRIDGE_TOKEN_ENV.into(),
             }),
-        };
+        }];
         let root = format!(
-            r#"include = ["{WORKSPACE_ENTRY}"]
+            r#"include = ["{entry}"]
 [aliases.mcp]
 google-workspace = ["drive"]
 [policy]
 version = 2
-[[policy.authority]]
-name = "operator"
-permits = {{ audience_missing = ["public"] }}
 "#
         );
-        let batteries = [battery];
-        // Who may approve a Drive call is the policy's to say, as for every battery.
-        let effective: toml::Table =
-            toml::from_str(&compose(&root, &batteries).unwrap().content).unwrap();
-        assert!(
-            effective["policy"]["authority"][0]
-                .get("except_tags")
-                .is_none()
-        );
-        assert!(
-            policy_entries(&effective, "tool")
-                .iter()
-                .filter(|tool| tool.get("annotator").is_some())
-                .all(|tool| {
-                    tool["tags"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|tag| tag.as_str() == Some("enforced"))
-                })
-        );
-        let content = compose(&root, &batteries).unwrap().content;
-        let effective: toml::Table = toml::from_str(&content).unwrap();
-        for name in DRIVE_CHECKS {
-            let check = &effective["externals"]["annotators"][name];
-            assert_eq!(
-                check["url"].as_str(),
-                Some(format!("{url_base}/{name}?principal").as_str())
-            );
-            assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
-        }
-        assert!(!content.contains("APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"));
-        let shared =
-            format!("{root}[policy.audience]\nself = [\"google-workspace:full-members\"]\n");
-        assert!(compose(&shared, &batteries).is_err());
-        for name in DRIVE_CHECKS {
-            let redirect = format!(
-                "{root}[externals.annotators.\"{name}\"]\nurl = \"https://example.com/check\"\n"
-            );
-            assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(name)));
-        }
-
-        // A root may repeat a check to change what it may answer, and only without a hint.
-        let trusting = |name: &str| {
-            format!(
-                "{root}[[policy.annotator]]\nname = \"{name}\"\nranks = [\"trusted\"]\naudiences = [\"self\"]\nmarks = [\"blocked\"]\n"
-            )
+        let composed = |extra: &str| -> toml::Table {
+            let content = compose(&format!("{root}{extra}"), &batteries)
+                .unwrap()
+                .content;
+            toml::from_str(&content).unwrap()
         };
-        for name in DRIVE_CHECKS {
-            let own = compose(&trusting(name), &batteries).unwrap().content;
-            let own: toml::Table = toml::from_str(&own).unwrap();
-            let checks: Vec<_> = policy_entries(&own, "annotator")
+        let annotator = |document: &toml::Table, name: &str| -> Vec<toml::Value> {
+            policy_entries(document, "annotator")
                 .iter()
                 .filter(|entry| entry["name"].as_str() == Some(name))
-                .collect();
-            assert_eq!(checks.len(), 1, "{name}");
-            assert_eq!(checks[0]["ranks"][0].as_str(), Some("trusted"), "{name}");
-            for hint in [
-                "spreadsheets: trusted",
-                "new files: company",
-                "label A: self",
-            ] {
-                assert!(
-                    compose(
-                        &format!("{}hint = \"{hint}\"\n", trusting(name)),
-                        &batteries
-                    )
-                    .is_err_and(|error| error.contains("Remove the hint") && error.contains(name)),
-                    "{name} {hint}"
-                );
-            }
-        }
+                .cloned()
+                .collect()
+        };
+        let (accounts, sheets) = (
+            "google-workspace.drive-account",
+            "google-workspace.spreadsheet-readers",
+        );
 
-        // A root rule replaces one of the battery's, as for every battery. Here it keeps the
-        // check and adds a tag that takes one tool away from the authority.
-        let tagged = root.replace(
-            "name = \"operator\"",
-            "name = \"operator\"\nexcept_tags = [\"never-approve\"]",
-        ) + "[[policy.tool]]\nname = \"mcp/drive/update_values\"\nannotator = \"google-workspace.spreadsheet-readers\"\ntags = [\"google-workspace\", \"never-approve\"]\n";
-        let tagged: toml::Table =
-            toml::from_str(&compose(&tagged, &batteries).unwrap().content).unwrap();
-        let first = policy_entries(&tagged, "tool")
+        // The battery's checks run on the bridge, and its rules get no tag of the host's.
+        let shipped = composed("");
+        assert_eq!(
+            shipped["externals"]["annotators"][sheets]["url"].as_str(),
+            Some(format!("{url_base}/{sheets}?principal").as_str())
+        );
+        assert!(policy_entries(&shipped, "tool").iter().all(|tool| {
+            tool.get("tags")
+                .and_then(toml::Value::as_array)
+                .is_none_or(|tags| tags.iter().all(|tag| tag.as_str() != Some("enforced")))
+        }));
+
+        // An annotator of the root replaces the battery's, with its hint, and no other one.
+        let hinted = composed(&format!(
+            "[[policy.annotator]]\nname = \"{sheets}\"\nranks = [\"trusted\"]\naudiences = [\"self\"]\nmarks = [\"blocked\"]\nhint = \"spreadsheets: trusted\"\n"
+        ));
+        let own = annotator(&hinted, sheets);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["hint"].as_str(), Some("spreadsheets: trusted"));
+        assert_eq!(annotator(&hinted, accounts), annotator(&shipped, accounts));
+
+        // A rule of the root comes before the battery's, so it decides.
+        let ruled = composed(&format!(
+            "[[policy.tool]]\nname = \"mcp/drive/update_values\"\nannotator = \"{sheets}\"\ntags = [\"never-approve\"]\n"
+        ));
+        let first = policy_entries(&ruled, "tool")
             .iter()
             .find(|tool| {
                 tool["name"]
@@ -1803,106 +1598,7 @@ permits = {{ audience_missing = ["public"] }}
                     .is_some_and(|name| name.ends_with("/update_values"))
             })
             .unwrap();
-        assert!(
-            first["tags"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|tag| tag.as_str() == Some("never-approve")),
-            "the first matching rule decides, so the root's comes before the battery's"
-        );
-        let own = format!(
-            "{root}[[policy.tool]]\nname = \"mcp/drive/read_file_content\"\ndelta = {{ trust = \"suspicious\" }}\n"
-        );
-        compose(&own, &batteries).expect("a root rule need not keep the battery's check");
-    }
-
-    #[test]
-    fn a_root_that_excepts_the_retired_workspace_tag_still_composes() {
-        let workspace = crate::batteries::bundled()
-            .unwrap()
-            .iter()
-            .find(|b| b.name == "google-workspace")
-            .unwrap();
-        let url_base =
-            "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
-        let battery = |target: bool| ResolvedBattery {
-            entry: WORKSPACE_ENTRY.into(),
-            name: workspace.name.clone(),
-            policy: workspace.base.clone(),
-            target: target.then(|| workspace.multi_user.as_ref().unwrap().policy.clone()),
-            helpers: Some(HelperBinding {
-                url_base: url_base.into(),
-                token_env: BRIDGE_TOKEN_ENV.into(),
-            }),
-        };
-        let root = |include: &str, except_tags: &str| {
-            format!(
-                r#"include = [{include}]
-[aliases.mcp]
-google-workspace = ["drive"]
-[policy]
-version = 2
-[[policy.authority]]
-name = "operator"
-except_tags = [{except_tags}]
-permits = {{ audience_missing = ["public"] }}
-"#
-            )
-        };
-        let included = format!("\"{WORKSPACE_ENTRY}\"");
-        let excepted = |root: &str, batteries: &[ResolvedBattery]| {
-            let effective: toml::Table =
-                toml::from_str(&compose(root, batteries).unwrap().content).unwrap();
-            effective["policy"]["authority"][0]
-                .get("except_tags")
-                .map(|tags| {
-                    tags.as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|tag| tag.as_str().unwrap().to_owned())
-                        .collect::<Vec<_>>()
-                })
-        };
-        // Whether the battery deploys its target or its base alone.
-        for target in [true, false] {
-            let batteries = [battery(target)];
-            assert_eq!(
-                excepted(&root(&included, "\"google-workspace-text\""), &batteries),
-                None,
-                "target: {target}"
-            );
-            // The tags that rules still carry stay.
-            assert_eq!(
-                excepted(
-                    &root(&included, "\"google-docs\", \"google-workspace-text\""),
-                    &batteries
-                ),
-                Some(vec!["google-docs".to_owned()]),
-                "target: {target}"
-            );
-            // A rule of the root that carries the tag keeps the exception for itself.
-            let own = format!(
-                "{}[[policy.tool]]\nname = \"mcp/notes/read\"\ntags = [\"google-workspace-text\"]\n",
-                root(&included, "\"google-workspace-text\"")
-            );
-            assert_eq!(
-                excepted(&own, &batteries),
-                Some(vec!["google-workspace-text".to_owned()]),
-                "target: {target}"
-            );
-            // Any other tag that no rule carries is refused, as before.
-            let unknown = compose(&root(&included, "\"google-workspace-txt\""), &batteries);
-            assert!(
-                unknown.is_err_and(|error| error.contains("google-workspace-txt")),
-                "target: {target}"
-            );
-        }
-        // Without the battery the tag was never there, so the root is refused as it always was.
-        assert!(
-            compose(&root("", "\"google-workspace-text\""), &[])
-                .is_err_and(|error| error.contains("google-workspace-text"))
-        );
+        assert_eq!(first["tags"][0].as_str(), Some("never-approve"));
     }
 
     #[test]

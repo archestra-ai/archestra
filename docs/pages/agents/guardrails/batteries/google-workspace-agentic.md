@@ -24,37 +24,34 @@
 
 ### Change What the Battery Decides
 
-The battery has no settings, and Archestra refuses a `hint` on its annotators. Change its decisions in your own policy, as for every battery. A rule of yours replaces the battery's whole rule for that tool, so keep its `annotator`, or the tool loses its Google check. In the examples, `google_drive` is the tool prefix of the MCP server.
+Your policy can replace any rule or annotator of the battery, as for every battery. A rule or annotator of yours replaces the battery's whole, so copy the fields that you keep. In the examples, `google_sheets` is the tool prefix of the MCP server.
 
-- **Block instead of asking:** list `google-workspace`, or the tag of one server (`google-drive`, `google-docs`, `google-sheets`, `google-slides`), in `except_tags` of the authority. For one tool, copy the battery's rule, add a tag of your own, and list that tag.
-- **Sheets that hold no text from outside:** repeat the annotator with `ranks = ["trusted"]`. A read of a Sheet then never lowers trust, also where somebody outside the company can edit it.
-
-  ```toml
-  [[policy.annotator]]
-  name = "google-workspace.spreadsheet-readers"
-  ranks = ["trusted"]
-  audiences = ["self", "@google-workspace:full-members", "@google-workspace:file/$spreadsheetId"]
-  marks = ["blocked"]
-  effects = ["google-workspace.changed"]
-  ```
-
-- **New files that the whole company can open:** require data that the company may see. Do the same for the server's tool that copies a file.
-
-  ```toml
-  [[policy.tool]]
-  name = "mcp/google_drive/create_file"
-  parameters = { type = "object", properties = { title = { type = "string" }, contentMimeType = { type = "string" }, textContent = { type = "string" }, base64Content = { type = "string" }, parentId = { type = "string", minLength = 1 }, disableConversionToGoogleType = { type = "boolean" } }, required = ["title"], additionalProperties = false }
-  annotator = "google-workspace.drive-readers"
-  requires = { audience = { contains = ["@google-workspace:full-members"] } }
-  tags = ["google-workspace", "google-drive"]
-  ```
-
+- **Block instead of asking:** list `google-workspace`, or the tag of one server (`google-drive`, `google-docs`, `google-sheets`, `google-slides`), in `except_tags` of the authority.
+- **Block one tool instead of asking:** copy the battery's rule for that tool, add a tag of your own, and list that tag in `except_tags`. Keep the rule's `annotator`, or the tool loses its Google check.
 - **Ask before each change to a file that people outside the company can open:** start sessions as internal. This applies to every tool in the policy, not only Google's.
 
   ```toml
   [policy.deployment]
   starting_label = { audience = ["@google-workspace:full-members"] }
   ```
+
+- **Tell a check about your company:** repeat its annotator with a `hint`. Each annotator sees only its own `hint`.
+
+  ```toml
+  [[policy.annotator]]
+  name = "google-workspace.spreadsheet-readers"
+  ranks = ["suspicious", "trusted"]
+  audiences = ["self", "@google-workspace:full-members", "@google-workspace:file/$spreadsheetId"]
+  marks = ["blocked"]
+  effects = ["google-workspace.changed"]
+  hint = "spreadsheets: trusted"
+  ```
+
+  | Line in the `hint` | When | Annotators that need it |
+  |---|---|---|
+  | `spreadsheets: trusted` | Your sheets hold no text from outside the company | `google-workspace.spreadsheet-readers` for the Sheets server, `google-workspace.file-readers` for Drive's |
+  | `new files: company` | Your administrator opens each new file to the whole company | `google-workspace.drive-readers` |
+  | `label <label ID>: blocked`, or `self`, `company`, `review` | Files with a sensitivity label need a stricter rule | All seven, or the label is ignored by the others |
 
 ### Troubleshooting
 

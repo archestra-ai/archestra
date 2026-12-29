@@ -490,7 +490,7 @@ export class DockerApiError extends Error {
   }
 }
 
-export function isDockerNotFoundError(error: unknown): boolean {
+function isDockerNotFoundError(error: unknown): boolean {
   return error instanceof DockerApiError && error.status === 404;
 }
 

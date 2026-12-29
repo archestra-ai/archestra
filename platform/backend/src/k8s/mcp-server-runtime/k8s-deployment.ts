@@ -85,6 +85,7 @@ import {
 } from "./hibernation-state-machine.ee";
 import { getMcpImagePullPolicy } from "./image-pull-policy";
 // SPDX-SnippetEnd
+import { createK8sExecSession } from "./k8s-exec-session";
 import {
   customYamlToDeployment,
   findDockerImagePlaceholderContainer,
@@ -112,6 +113,7 @@ import {
 } from "./platform-credential-guard";
 import { resolveRuntimeOwnerReferences } from "./runtime-owner";
 import type { K8sDeploymentStatusSummary } from "./schemas";
+import type { ExecSession } from "./workload";
 
 const {
   orchestrator: { mcpServerBaseImage },
@@ -6400,42 +6402,36 @@ export default class K8sDeployment {
 
   /**
    * Exec into the container, spawning an interactive shell.
-   * Returns the K8s WebSocket for the caller to bridge to a browser WebSocket.
    */
   async execIntoContainer(
     stdin: import("node:stream").Readable,
     stdout: import("node:stream").Writable,
     stderr: import("node:stream").Writable,
-    options: {
-      command?: string[];
-      /**
-       * Invoked with the K8s exec status when the session ends. A `Failure`
-       * status carries the real reason (e.g. `/bin/sh` not found on a
-       * distroless image), which is otherwise dropped on the floor.
-       */
-      onStatus?: (status: k8s.V1Status) => void;
-    } = {},
-  ) {
-    const { command = ["/bin/sh"], onStatus } = options;
+  ): Promise<ExecSession> {
     const pod = await this.findPodForDeployment();
     if (!pod?.metadata?.name) {
       throw new Error("No running pod found for this deployment");
     }
 
     const podName = pod.metadata.name;
+    // A `Failure` status carries the real reason a session ended (e.g.
+    // `/bin/sh` not found on a distroless image). It arrives before the close.
+    let status: k8s.V1Status | undefined;
     const k8sWs = await this.k8sExec.exec(
       this.namespace,
       podName,
       "mcp-server",
-      command,
+      ["/bin/sh"],
       stdout,
       stderr,
       stdin,
       true, // tty
-      onStatus,
+      (ended) => {
+        status = ended;
+      },
     );
 
-    return { k8sWs, podName };
+    return createK8sExecSession({ k8sWs, podName, getStatus: () => status });
   }
 }
 

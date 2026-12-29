@@ -117,6 +117,7 @@ import {
   McpServerWakeError,
   McpServerWakePendingError,
 } from "./wake-errors.ee";
+import type { ExecSession } from "./workload";
 
 // SPDX-SnippetEnd
 
@@ -2585,21 +2586,19 @@ export class McpServerRuntimeManager {
   }
 
   /**
-   * Exec into an MCP server pod, spawning an interactive shell.
-   * Returns the K8s WebSocket for bridging to a browser WebSocket.
+   * Exec into an MCP server's container, spawning an interactive shell.
    */
   async execIntoMcpServer(
     mcpServerId: string,
     stdin: import("node:stream").Readable,
     stdout: import("node:stream").Writable,
     stderr: import("node:stream").Writable,
-    onStatus?: (status: k8s.V1Status) => void,
-  ) {
+  ): Promise<ExecSession> {
     const k8sDeployment = await this.getOrLoadDeployment(mcpServerId);
     if (!k8sDeployment) {
       throw new Error("MCP server not found");
     }
-    return k8sDeployment.execIntoContainer(stdin, stdout, stderr, { onStatus });
+    return k8sDeployment.execIntoContainer(stdin, stdout, stderr);
   }
 
   /**

@@ -17,3 +17,22 @@ export interface StdioTarget {
   name: string;
   open(io: { stdin: Readable; stdout: Writable }): Promise<StdioStream>;
 }
+
+/** How an interactive command inside a container ended. */
+export interface ExecStatus {
+  failed: boolean;
+  /** The runtime's own reason, such as a shell missing from the image. */
+  message?: string;
+}
+
+/** An interactive command running inside an MCP server's container. */
+export interface ExecSession {
+  /** The pod or container it runs in. */
+  targetName: string;
+  resize(size: { cols: number; rows: number }): void;
+  /** Ends the session. Does nothing once it has ended. */
+  close(): void;
+  /** The status is missing when the runtime never reported one. */
+  onClose(listener: (status: ExecStatus | undefined) => void): void;
+  onError(listener: (error: unknown) => void): void;
+}

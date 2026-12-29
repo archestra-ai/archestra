@@ -88,6 +88,7 @@ import config, {
   parseShutdownSeconds,
   parseSpiffeTrustDomain,
   parseSreApiServerCidrs,
+  parseStallTimeoutMinutes,
   parseTrustProxy,
   parseVirtualKeyDefaultExpiration,
   resolveAllowedOrigins,
@@ -2592,6 +2593,25 @@ describe("parseVirtualKeyDefaultExpiration", () => {
 
   test("should cap value just over 1 year", () => {
     expect(parseVirtualKeyDefaultExpiration("31536001")).toBe(31_536_000);
+  });
+});
+
+describe("parseStallTimeoutMinutes", () => {
+  test("defaults to two hours when unset or invalid", () => {
+    expect(parseStallTimeoutMinutes(undefined)).toBe(120);
+    expect(parseStallTimeoutMinutes("")).toBe(120);
+    expect(parseStallTimeoutMinutes("soon")).toBe(120);
+    expect(parseStallTimeoutMinutes("-5")).toBe(120);
+    expect(parseStallTimeoutMinutes("1.5")).toBe(120);
+  });
+
+  test("takes a whole number of minutes", () => {
+    expect(parseStallTimeoutMinutes("45")).toBe(45);
+    expect(parseStallTimeoutMinutes(" 300 ")).toBe(300);
+  });
+
+  test("keeps 0, which turns the check off", () => {
+    expect(parseStallTimeoutMinutes("0")).toBe(0);
   });
 });
 

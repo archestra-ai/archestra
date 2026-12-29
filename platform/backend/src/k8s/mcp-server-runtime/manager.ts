@@ -117,9 +117,8 @@ import {
   McpServerWakeError,
   McpServerWakePendingError,
 } from "./wake-errors.ee";
-import type { ExecSession } from "./workload";
-
 // SPDX-SnippetEnd
+import type { ExecSession } from "./workload";
 
 type CatalogItem = Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>;
 type EnvironmentRow = Awaited<ReturnType<typeof EnvironmentModel.findById>>;

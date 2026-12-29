@@ -109,6 +109,26 @@ describe("SiteAnnouncement", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows long text in full, with no Show more, when it can't collapse", () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
+    render(
+      <SiteAnnouncement
+        content={"Long text ".repeat(40)}
+        tone="warning"
+        collapsible={false}
+      />,
+    );
+    expect(
+      screen
+        .getByRole("status")
+        .querySelector("[data-slot=site-announcement-text]"),
+    ).not.toHaveClass("line-clamp-2");
+    expect(
+      screen.queryByRole("button", { name: "Show more" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("previews silently: no live region", () => {
     render(<SiteAnnouncement preview content="Draft" tone="critical" />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

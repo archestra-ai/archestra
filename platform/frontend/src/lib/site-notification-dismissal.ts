@@ -4,6 +4,8 @@
  */
 
 const STORAGE_PREFIX = "site-notification-dismissed:";
+/** Stored for a dismissal with no end; a timed one stores when it ends. */
+const FOREVER = "true";
 
 /**
  * The id a dismissal is remembered under: a hash of everything the reader
@@ -25,20 +27,33 @@ export function siteAnnouncementId(announcement: {
 }
 
 export function isSiteNotificationDismissed(notificationId: string): boolean {
-  if (pageDismissals.has(notificationId)) return true;
+  const now = Date.now();
+  if ((pageDismissals.get(notificationId) ?? 0) > now) return true;
   try {
-    return localStorage.getItem(storageKey(notificationId)) === "true";
+    const stored = localStorage.getItem(storageKey(notificationId));
+    return stored === FOREVER || Number(stored) > now;
   } catch {
     return false;
   }
 }
 
-export function dismissSiteNotification(notificationId: string): void {
+/** Dismisses for good, or for `durationMs` when given. */
+export function dismissSiteNotification(
+  notificationId: string,
+  durationMs?: number,
+): void {
+  const until =
+    durationMs === undefined
+      ? Number.POSITIVE_INFINITY
+      : Date.now() + durationMs;
   // Remembered for this page too, so the bar hides even when storage is
   // blocked.
-  pageDismissals.add(notificationId);
+  pageDismissals.set(notificationId, until);
   try {
-    localStorage.setItem(storageKey(notificationId), "true");
+    localStorage.setItem(
+      storageKey(notificationId),
+      durationMs === undefined ? FOREVER : String(until),
+    );
   } catch {
     // Storage blocked: the dismissal lasts until the page reloads.
   }
@@ -75,4 +90,5 @@ function storageKey(notificationId: string) {
 }
 
 const listeners = new Set<() => void>();
-const pageDismissals = new Set<string>();
+/** When each dismissal made on this page ends. */
+const pageDismissals = new Map<string, number>();

@@ -265,6 +265,27 @@ describe("McpServerRuntimeManager with the Docker backend", () => {
     expect([...engine.containers.keys()]).toEqual(before);
   });
 
+  test("a process that looked before the server ran finds its address later", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    engine.images.add(IMAGE);
+    const { id: catalogId } = await makeInternalMcpCatalog({
+      organizationId: catalogItem.organizationId ?? undefined,
+      serverType: "local",
+      localConfig: { dockerImage: IMAGE, transportType: "streamable-http" },
+    });
+    const http = (await makeMcpServer({ catalogId })) as McpServer;
+    const worker = new McpServerRuntimeManager();
+    expect(await worker.getHttpEndpointUrl(http.id)).toBeUndefined();
+
+    await manager.startServer(http);
+
+    expect(await worker.getHttpEndpointUrl(http.id)).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+\/mcp$/,
+    );
+  });
+
   test("installs of a shared server use one container, which goes with the last of them", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

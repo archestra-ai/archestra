@@ -2148,6 +2148,11 @@ export class McpServerRuntimeManager {
     if (!workload) {
       return undefined;
     }
+    if (!this.kubernetes && !workload.getHttpEndpointUrl()) {
+      // The container could not be reached when this process first looked, or
+      // another process created it since.
+      await workload.resolveHttpEndpoint();
+    }
     return workload.getHttpEndpointUrl();
   }
 

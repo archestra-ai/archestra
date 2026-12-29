@@ -120,7 +120,7 @@ describe("PUT /api/nocturne/settings/admin", () => {
       expect(
         rows.data.some(
           (row) =>
-            row.action === "organization.updated" &&
+            row.action === "organization.nocturne_settings_updated" &&
             row.resourceId === ctx.organizationId &&
             row.before?.decision === null &&
             row.after?.instructions === expected.instructions,

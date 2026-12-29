@@ -61,7 +61,7 @@ describe("PUT /api/nocturne/settings/repo-access", () => {
       expect(
         rows.data.some(
           (row) =>
-            row.action === "organization.updated" &&
+            row.action === "organization.nocturne_settings_updated" &&
             row.resourceId === ctx.organizationId &&
             row.after?.githubAppConfigId === app.id,
         ),

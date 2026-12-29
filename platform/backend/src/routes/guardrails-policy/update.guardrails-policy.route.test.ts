@@ -521,7 +521,7 @@ describe("guardrails policy authoring", () => {
     expect(
       rows.data.some(
         (row) =>
-          row.action === "organization.updated" &&
+          row.action === "organization.guardrails_settings_updated" &&
           row.actorId === userId &&
           row.after?.enabled === true,
       ),

@@ -143,7 +143,7 @@ describe("Agent Runtime tiers: GET /api/organization/agent-runtime-tiers and PAT
       });
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.agent_runtime_settings_updated",
         outcome: "success",
         before: { agentRuntimeTiers: null },
         after: {

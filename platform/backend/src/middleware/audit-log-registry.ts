@@ -77,6 +77,17 @@ type ResolvedAuditableRoute = {
   viaWalkUp: boolean;
 };
 
+/** One group of organization settings, saved on the organization's record. */
+function organizationSettings(action: AuditEventName): AuditableRouteConfig {
+  return {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action,
+    fetchById: (id, organizationId) =>
+      OrganizationModel.findByIdForAudit(id, organizationId),
+  };
+}
+
 /**
  * Derives a dotted audit event name from a resource type and HTTP method.
  * Returns null when the candidate name is not in the closed AuditEventNameSchema
@@ -129,14 +140,14 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   "/api/nocturne/settings/repo-access": {
     resourceType: "organization",
     resourceIdSource: "organizationContext",
-    action: "organization.updated",
+    action: "organization.nocturne_settings_updated",
     fetchById: (id) => NocturneSettingsModel.findRepoAccessForAudit(id),
   },
   // The steering and decision key of every run: audited like an org setting.
   "/api/nocturne/settings/admin": {
     resourceType: "organization",
     resourceIdSource: "organizationContext",
-    action: "organization.updated",
+    action: "organization.nocturne_settings_updated",
     fetchById: (id) => NocturneSettingsModel.findAdminSettingsForAudit(id),
   },
   "/api/guardrails-policy": {
@@ -250,14 +261,14 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   "/api/agent-runtime-templates/settings": {
     resourceType: "organization",
     resourceIdSource: "organizationContext",
-    action: "organization.updated",
+    action: "organization.agent_runtime_settings_updated",
     fetchById: (id) => AgentRuntimeTemplateModel.findByIdForAudit(id),
   },
   // The handler records which agents took the runtime's settings.
   "/api/agent-runtime-templates/:id/apply-to-agents": {
     resourceType: "organization",
     resourceIdSource: "organizationContext",
-    action: "organization.updated",
+    action: "organization.agent_runtime_settings_updated",
   },
   // Agents
   "/api/agents": {
@@ -952,26 +963,26 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   // Enabling skill slash commands patches the org record — audit as org-level change.
   "/api/skills/enable-defaults": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.skills_settings_updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
   },
   "/api/guardrails-deployment": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_settings_updated",
     resourceIdSource: "organizationContext",
     fetchById: () => GuardrailsDeploymentModel.findByIdForAudit(),
   },
   "/api/openappa/github-sync": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
   },
   "/api/openappa/github-sync/repository": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
@@ -1166,7 +1177,7 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   // The latest notification is one organization settings slot, including inactive drafts.
   "/api/site-notification": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.site_notification_updated",
     resourceIdSource: "organizationContext",
     fetchById: async (_id, orgId) =>
       (await SiteNotificationModel.getLatest(orgId)) ?? null,
@@ -1178,6 +1189,50 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
   },
+  // Each settings group names its own event, so the log says which settings
+  // changed; a route without an entry here records the general one above.
+  "/api/organization/default-model": organizationSettings(
+    "organization.agent_settings_updated",
+  ),
+  "/api/organization/agent-settings": organizationSettings(
+    "organization.agent_settings_updated",
+  ),
+  "/api/organization/appearance-settings": organizationSettings(
+    "organization.appearance_settings_updated",
+  ),
+  "/api/organization/security-settings": organizationSettings(
+    "organization.security_settings_updated",
+  ),
+  "/api/organization/auth-settings": organizationSettings(
+    "organization.auth_settings_updated",
+  ),
+  "/api/organization/mcp-settings": organizationSettings(
+    "organization.mcp_settings_updated",
+  ),
+  "/api/organization/mcp-runtime-tiers": organizationSettings(
+    "organization.mcp_settings_updated",
+  ),
+  "/api/organization/skills-settings": organizationSettings(
+    "organization.skills_settings_updated",
+  ),
+  "/api/organization/agent-runtime-tiers": organizationSettings(
+    "organization.agent_runtime_settings_updated",
+  ),
+  "/api/organization/connection-settings": organizationSettings(
+    "organization.connection_settings_updated",
+  ),
+  "/api/organization/integration-settings": organizationSettings(
+    "organization.integration_settings_updated",
+  ),
+  "/api/organization/default-environment": organizationSettings(
+    "organization.environment_settings_updated",
+  ),
+  "/api/organization/workload-placement": organizationSettings(
+    "organization.environment_settings_updated",
+  ),
+  "/api/organization/knowledge-settings": organizationSettings(
+    "organization.knowledge_settings_updated",
+  ),
   "/api/organization/members/:userId/pending-signup": {
     resourceType: "member",
     resourceIdParam: "userId",
@@ -1655,19 +1710,19 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   // Org-scoped admin actions that mutate organization state.
   "/api/organization/knowledge-settings/drop-embedding": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.knowledge_settings_updated",
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
   },
   "/api/organization/log-archive": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.log_archive_settings_updated",
     resourceIdSource: "organizationContext",
     fetchById: (_id, orgId) => LogArchiveModel.findByIdForAudit(orgId, orgId),
   },
   "/api/organization/complete-onboarding": {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.onboarding_completed",
     resourceIdSource: "organizationContext",
     fetchById: (id, _orgId) => OrganizationModel.findByIdForAudit(id, _orgId),
   },

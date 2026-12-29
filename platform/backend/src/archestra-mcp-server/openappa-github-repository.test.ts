@@ -136,7 +136,7 @@ describe("connect_guardrails_repository", () => {
       });
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
-        action: "organization.updated",
+        action: "organization.guardrails_git_sync_updated",
         after: { repo: "example/existing-policy", hasPolicy: true },
       });
       expect(data[0].after).not.toHaveProperty("content");

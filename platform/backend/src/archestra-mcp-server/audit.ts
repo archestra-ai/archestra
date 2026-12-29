@@ -349,13 +349,15 @@ const agentCreateSpec: ArchestraToolAuditSpec = {
   idFromResult: (s) => str(s?.id),
   fetchById: agentFetch,
 };
-/** A settings group's PATCH, as the routes record it under /api/organization. */
-const organizationSettingsSpec: ArchestraToolAuditSpec = {
+/** A settings group's PATCH, as its route records it under /api/organization. */
+const organizationSettingsSpec = (
+  action: AuditEventName,
+): ArchestraToolAuditSpec => ({
   resourceType: "organization",
-  action: "organization.updated",
+  action,
   useOrganizationAsResource: true,
   fetchById: (id, orgId) => OrganizationModel.findByIdForAudit(id, orgId),
-};
+});
 
 const agentEditSpec: ArchestraToolAuditSpec = {
   resourceType: "agent",
@@ -430,21 +432,21 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   },
   create_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
   },
   connect_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
   },
   sync_guardrails_repository: {
     resourceType: "organization",
-    action: "organization.updated",
+    action: "organization.guardrails_git_sync_updated",
     useOrganizationAsResource: true,
     fetchById: (id, orgId) =>
       OpenAppaGithubSyncModel.findByIdForAudit(id, orgId),
@@ -613,15 +615,33 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   },
 
   // Organization settings
-  update_skills_settings: organizationSettingsSpec,
-  update_connection_settings: organizationSettingsSpec,
-  update_knowledge_settings: organizationSettingsSpec,
-  update_mcp_settings: organizationSettingsSpec,
-  update_security_settings: organizationSettingsSpec,
-  update_auth_settings: organizationSettingsSpec,
-  update_agent_settings: organizationSettingsSpec,
-  update_integration_settings: organizationSettingsSpec,
-  update_default_environment: organizationSettingsSpec,
+  update_skills_settings: organizationSettingsSpec(
+    "organization.skills_settings_updated",
+  ),
+  update_connection_settings: organizationSettingsSpec(
+    "organization.connection_settings_updated",
+  ),
+  update_knowledge_settings: organizationSettingsSpec(
+    "organization.knowledge_settings_updated",
+  ),
+  update_mcp_settings: organizationSettingsSpec(
+    "organization.mcp_settings_updated",
+  ),
+  update_security_settings: organizationSettingsSpec(
+    "organization.security_settings_updated",
+  ),
+  update_auth_settings: organizationSettingsSpec(
+    "organization.auth_settings_updated",
+  ),
+  update_agent_settings: organizationSettingsSpec(
+    "organization.agent_settings_updated",
+  ),
+  update_integration_settings: organizationSettingsSpec(
+    "organization.integration_settings_updated",
+  ),
+  update_default_environment: organizationSettingsSpec(
+    "organization.environment_settings_updated",
+  ),
 
   // OAuth clients
   update_oauth_client: {

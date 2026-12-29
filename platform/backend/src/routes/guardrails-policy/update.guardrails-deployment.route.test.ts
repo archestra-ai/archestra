@@ -118,7 +118,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
         .where(eq(schema.auditLogsTable.organizationId, organizationId));
       expect(rows).toContainEqual(
         expect.objectContaining({
-          action: "organization.updated",
+          action: "organization.guardrails_settings_updated",
           before: expect.objectContaining({
             unsupportedClientAction: "bypass",
           }),
@@ -168,7 +168,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
         .where(eq(schema.auditLogsTable.organizationId, organizationId));
       expect(rows).toContainEqual(
         expect.objectContaining({
-          action: "organization.updated",
+          action: "organization.guardrails_settings_updated",
           before: expect.objectContaining({ humanApprovalMode: "block" }),
           after: expect.objectContaining({
             personApproval: "auto_everywhere",
@@ -616,7 +616,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
         .where(eq(schema.auditLogsTable.organizationId, organizationId));
       expect(rows).toContainEqual(
         expect.objectContaining({
-          action: "organization.updated",
+          action: "organization.guardrails_settings_updated",
           before: expect.objectContaining({ annotatorModelId: null }),
           after: expect.objectContaining({ annotatorModelId: own.modelId }),
         }),
@@ -722,7 +722,7 @@ describe("Deployment-wide Guardrails v2 switch", () => {
         .where(eq(schema.auditLogsTable.organizationId, originalOrg));
       expect(rows).toContainEqual(
         expect.objectContaining({
-          action: "organization.updated",
+          action: "organization.guardrails_settings_updated",
           before: expect.objectContaining({ enabled: false }),
           after: expect.objectContaining({ enabled: true }),
         }),

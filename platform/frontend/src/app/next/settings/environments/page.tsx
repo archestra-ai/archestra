@@ -280,11 +280,13 @@ function EnvironmentListRow({
   // Without its own, an environment uses the organization's MCP server
   // namespace, then the platform's.
   const defaultEnvironment = useDefaultEnvironment();
-  const namespace =
-    row.namespace ??
-    defaultEnvironment.namespace ??
-    (runtimeEnabled ? orchestratorNamespace : null);
-  const placement = row.kind === "environment" ? row.placement : null;
+  const namespace = isDocker
+    ? null
+    : (row.namespace ??
+      defaultEnvironment.namespace ??
+      (runtimeEnabled ? orchestratorNamespace : null));
+  const placement =
+    row.kind === "environment" && !isDocker ? row.placement : null;
   const placementMissing =
     placement !== null &&
     !nodePlacements.some(({ name }) => name === placement);

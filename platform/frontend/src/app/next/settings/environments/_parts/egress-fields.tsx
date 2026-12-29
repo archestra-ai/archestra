@@ -60,7 +60,9 @@ export function EgressFields({
         hint={
           egressMode === "restricted"
             ? "An allowlist needs Kubernetes. Servers here don't start until you choose another."
-            : undefined
+            : egressMode === "unrestricted"
+              ? "Everything the Docker host can reach, private networks too."
+              : undefined
         }
       >
         <Select

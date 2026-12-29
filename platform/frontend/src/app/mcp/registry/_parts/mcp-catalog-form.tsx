@@ -1364,8 +1364,10 @@ export function McpCatalogForm({
                             </FormControl>
                             <FieldDescription>
                               Always picks up a new image behind the same tag on
-                              restart. IfNotPresent reuses the node&apos;s copy,
-                              so pods start while the registry is down.
+                              restart.{" "}
+                              {isDocker
+                                ? "IfNotPresent reuses the host's copy, so servers start while the registry is down."
+                                : "IfNotPresent reuses the node's copy, so pods start while the registry is down."}
                             </FieldDescription>
                             <FormMessage />
                           </FormItem>

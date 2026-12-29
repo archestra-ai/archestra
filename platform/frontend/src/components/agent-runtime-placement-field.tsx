@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 
 /**
  * Where an agent's own runs start, when that should differ from its
@@ -32,6 +33,7 @@ export function AgentRuntimePlacementField({
   onPlacementChange: (value: string | null) => void;
   disabled: boolean;
 }) {
+  const { isDocker } = useOrchestrator();
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const nodePlacements = useFeature("nodePlacements") || [];
   const { data: canUpdateEnvironments } = useHasPermissions({
@@ -61,7 +63,8 @@ export function AgentRuntimePlacementField({
   ];
   const showNamespace = workloadNamespaces.length > 1 || namespace !== null;
   const showPlacement = nodePlacements.length > 0 || placement !== null;
-  if (!showNamespace && !showPlacement) return null;
+  // Agent Runtime does not run on Docker. What is stored is kept.
+  if (isDocker || (!showNamespace && !showPlacement)) return null;
   // One line above both selects, so a warning never pushes one label out of
   // line with the other.
   const missing = [

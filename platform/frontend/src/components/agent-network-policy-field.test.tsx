@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
 import { useK8sCapabilities } from "@/lib/environment.query";
 import { AgentNetworkPolicyField } from "./agent-network-policy-field";
 
@@ -40,6 +41,7 @@ function Harness({
 
 describe("AgentNetworkPolicyField", () => {
   beforeEach(() => {
+    vi.mocked(useFeature).mockReturnValue(undefined as never);
     vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
     vi.mocked(useK8sCapabilities).mockReturnValue({
       data: {
@@ -56,6 +58,19 @@ describe("AgentNetworkPolicyField", () => {
 
     expect(screen.getByText("Inherit from environment")).toBeInTheDocument();
     expect(screen.queryByLabelText("Allowed domains")).not.toBeInTheDocument();
+  });
+
+  test("Docker has nothing the policy applies to, so a stored one is hidden and kept", () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "orchestratorBackend" ? "docker" : undefined) as never);
+    const onChange = vi.fn();
+
+    const { container } = render(
+      <Harness initial={CUSTOM} onChange={onChange} />,
+    );
+
+    expect(container).toBeEmptyDOMElement();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   test("typed domains reach the policy parsed, while the text keeps what was typed", () => {

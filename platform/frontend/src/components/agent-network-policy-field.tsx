@@ -45,7 +45,7 @@ export function AgentNetworkPolicyField({
   // The capabilities route needs the same permission; asking without it is a
   // 403 the user sees as an error toast.
   const { data: capabilities } = useK8sCapabilities(
-    canUpdateEnvironments === true,
+    canUpdateEnvironments === true && !isDocker,
   );
   // The textareas keep what was typed (blank lines, a half-typed entry); the
   // policy handed up is the parsed list.
@@ -77,7 +77,8 @@ export function AgentNetworkPolicyField({
   };
 
   // It governs the Agent Runtime and code sandbox, which Docker does not have.
-  if (isDocker && !value) return null;
+  // A stored policy is kept: it blocks nothing and works again on Kubernetes.
+  if (isDocker) return null;
 
   return (
     <div className="space-y-4">

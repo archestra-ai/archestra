@@ -2710,10 +2710,10 @@ function heldBackRemedy(battery: HeldBackBattery): string {
 // revisions (v14), rows composed before client web_search aliases and
 // session-local built-in rules were supplied to saved revisions (v15), and
 // rows composed before Kilo Code built-ins, background_process management
-// selectors and posture-gated subagent parity rules were supplied (v16), and
-// rows refused for an exception of the retired `google-workspace-text` tag,
-// which composition now leaves out (v17).
-const COMPOSITION_VERSION = "v17:";
+// selectors and posture-gated subagent parity rules were supplied (v16), rows
+// refused for an exception of a tag its battery retired (v17), and rows that
+// hold the host's own changes to one battery's rules and annotators (v18).
+const COMPOSITION_VERSION = "v18:";
 
 /**
  * Whether a stored composition answers `root`. Revision zero is shipped policy

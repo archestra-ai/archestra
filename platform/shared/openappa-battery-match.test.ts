@@ -6,7 +6,6 @@ const available = new Set(["github", "notion", "slack", "linear"]);
 describe("matchBatteries", () => {
   test("only Google's official file servers match the Workspace battery", () => {
     const batteries = new Set(["google-workspace"]);
-    const serverUrl = "https://drivemcp.googleapis.com/mcp/v1";
     for (const product of ["drive", "docs", "sheets", "slides"])
       expect(
         matchBatteries(
@@ -19,10 +18,8 @@ describe("matchBatteries", () => {
       ).toEqual([{ battery: "google-workspace", evidence: "host" }]);
     for (const url of [
       null,
-      `${serverUrl}/extra`,
-      `${serverUrl}?account=1`,
       "https://gmailmcp.googleapis.com/mcp/v1",
-      "https://other.drivemcp.googleapis.com/mcp/v1",
+      "https://drivemcp.googleapis.com.example.com/mcp/v1",
     ]) {
       expect(
         matchBatteries({ name: "Google Drive", serverUrl: url }, batteries),

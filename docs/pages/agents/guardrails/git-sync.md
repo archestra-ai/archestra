@@ -13,7 +13,7 @@ enterprise: "Guardrails"
 
 # Git Sync
 
-Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](/docs/agents/guardrails/policies#write-your-own-battery) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
+Git sync stores your Guardrails policy (`appa.toml`) and [validations](/docs/agents/guardrails/policies#validating-the-policy) (`traces/`) in a GitHub or GitLab repository you own, so every policy change goes through a pull request enabling proper GitOps flow. It also lets you upload [custom batteries](/docs/agents/guardrails/batteries#write-your-own-battery) (`batteries/`). Configure and monitor it under **Settings → Guardrails** in the **Git sync** card.
 
 ## How Sync Works
 

@@ -16,6 +16,11 @@ export interface Shot {
   prepare?: (page: Page, seed: SeedState) => Promise<void>;
   /** The element to capture; defaults to the whole viewport. */
   target?: (page: Page) => Locator;
+  /**
+   * Capture the target as a plain rectangle: its corners are squared for the
+   * shot, so a dialog keeps none of the dimmed app behind its rounded corners.
+   */
+  flat?: boolean;
   /** Use the calendar shared with SQL fixtures for date-dependent scenes. */
   fixedTime?: boolean;
   viewport?: { width: number; height: number };

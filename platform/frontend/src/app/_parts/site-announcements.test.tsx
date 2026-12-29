@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePublicConfig } from "@/lib/config/config.query";
 import type { SiteNotification } from "@/lib/site-notification.query";
 import { EnvSiteAnnouncement, SiteAnnouncements } from "./site-announcements";
@@ -11,6 +11,10 @@ describe("SiteAnnouncements", () => {
   beforeEach(() => {
     localStorage.clear();
     mockPublicConfig(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("remembers a dismissal per message: a changed text, tone or link shows it again", async () => {
@@ -93,24 +97,50 @@ describe("SiteAnnouncements", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("warns on a release candidate with its release notes, and shows again on the next one", async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<SiteAnnouncements version="v1.6.0-rc.3" />);
+  it("warns on a release candidate in full and advises the stable version", () => {
+    render(<SiteAnnouncements version="v1.6.0-rc.3" />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Release candidate v1.6.0-rc.3. Features may change before the stable release. Release notes",
+      "v1.6.0-rc.3 is an unstable release candidate, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version. Release notes",
     );
     expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute(
       "href",
       "https://github.com/archestra-ai/archestra/releases/tag/platform-v1.6.0-rc.3",
     );
+    expect(
+      screen
+        .getByRole("status")
+        .querySelector("[data-slot=site-announcement-text]"),
+    ).not.toHaveClass("line-clamp-2");
+  });
 
+  it("brings a dismissed release-candidate warning back after a day", async () => {
+    const user = userEvent.setup();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const { rerender } = render(<SiteAnnouncements version="v1.6.0-rc.4" />);
     await dismiss(user);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
+    const day = 24 * 60 * 60 * 1000;
+    now.mockReturnValue(1_000_000 + day - 1);
     rerender(<SiteAnnouncements version="v1.6.0-rc.4" />);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Release candidate v1.6.0-rc.4.",
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    now.mockReturnValue(1_000_000 + day);
+    rerender(<SiteAnnouncements version="v1.6.0-rc.4" />);
+    expect(screen.getByRole("status")).toHaveTextContent("v1.6.0-rc.4");
+  });
+
+  it("keeps other dismissals for good", async () => {
+    const user = userEvent.setup();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const notification = makeNotification({ content: "Dismissed for good" });
+    const { rerender } = render(
+      <SiteAnnouncements notification={notification} />,
     );
+    await dismiss(user);
+    now.mockReturnValue(1_000_000 + 365 * 24 * 60 * 60 * 1000);
+    rerender(<SiteAnnouncements notification={{ ...notification }} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it.each(["v1.6.0", "1.5.12", "dev", undefined])(

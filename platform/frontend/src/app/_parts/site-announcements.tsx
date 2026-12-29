@@ -76,6 +76,9 @@ interface Announcement {
   tone: SiteAnnouncementTone;
   link?: SiteAnnouncementLink | null;
   dismissible: boolean;
+  /** How long a dismissal lasts; for good when absent. */
+  dismissalMs?: number;
+  collapsible?: boolean;
 }
 
 function AnnouncementStack({
@@ -112,7 +115,10 @@ function AnnouncementStack({
           tone={announcement.tone}
           link={announcement.link}
           dismissible={canDismiss(announcement)}
-          onDismiss={() => dismissSiteNotification(id)}
+          collapsible={announcement.collapsible}
+          onDismiss={() =>
+            dismissSiteNotification(id, announcement.dismissalMs)
+          }
         />
       ))}
     </div>
@@ -130,8 +136,9 @@ function useEnvAnnouncementMessage() {
 }
 
 /**
- * Warns that the running build is a release candidate. Its id hashes the
- * version, so the next release candidate shows it again.
+ * Warns that the running build is a release candidate. It never folds, and a
+ * dismissal lasts one day: everyone on an unstable build should keep being
+ * reminded that it is one.
  */
 function releaseCandidateAnnouncement(
   version: string | undefined,
@@ -143,7 +150,7 @@ function releaseCandidateAnnouncement(
   const hideReleaseLink = config.enterpriseFeatures.fullWhiteLabeling;
   // SPDX-SnippetEnd
   return {
-    content: `Release candidate ${version}. Features may change before the stable release.`,
+    content: `**${version} is an unstable release candidate**, a playground for rough tests of upcoming features. Features may change or disappear, and the risk of data loss is high. We strongly advise using the latest stable version.`,
     tone: "warning",
     link: hideReleaseLink
       ? null
@@ -152,10 +159,14 @@ function releaseCandidateAnnouncement(
           url: `${RELEASES_URL}/platform-v${version.replace(/^v/, "")}`,
         },
     dismissible: true,
+    dismissalMs: ONE_DAY_MS,
+    collapsible: false,
   };
 }
 
 // Release candidates are tagged X.Y.Z-rc.N (with or without a leading v).
 const RC_VERSION = /^v?\d+\.\d+\.\d+-rc\.\d+$/;
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 const RELEASES_URL = "https://github.com/archestra-ai/archestra/releases/tag";

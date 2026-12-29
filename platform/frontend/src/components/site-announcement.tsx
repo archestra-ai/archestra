@@ -39,6 +39,7 @@ export function SiteAnnouncement({
   tone,
   link,
   dismissible = true,
+  collapsible = true,
   onDismiss,
   preview = false,
 }: {
@@ -47,6 +48,8 @@ export function SiteAnnouncement({
   link?: SiteAnnouncementLink | null;
   /** Ignored for Critical, which can never be dismissed. */
   dismissible?: boolean;
+  /** `false` always shows the whole text, with no "Show more". */
+  collapsible?: boolean;
   onDismiss?: () => void;
   preview?: boolean;
 }) {
@@ -61,14 +64,14 @@ export function SiteAnnouncement({
   // clamped; once expanded the toggle stays to fold it back.
   useLayoutEffect(() => {
     const element = text.current;
-    if (!element || expanded) return;
+    if (!element || expanded || !collapsible) return;
     const measure = () =>
       setOverflowing(element.scrollHeight > element.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [expanded]);
+  }, [expanded, collapsible]);
 
   return (
     <div
@@ -92,7 +95,7 @@ export function SiteAnnouncement({
         }}
         className={cn(
           "min-w-0 flex-1 wrap-anywhere",
-          !expanded && "line-clamp-2",
+          collapsible && !expanded && "line-clamp-2",
         )}
       >
         {/* Plain text shows at once while the markdown renderer loads, so
@@ -114,7 +117,7 @@ export function SiteAnnouncement({
           </span>
         )}
       </div>
-      {(overflowing || expanded) && (
+      {collapsible && (overflowing || expanded) && (
         <UnstyledButton
           aria-expanded={expanded}
           aria-controls={textId}

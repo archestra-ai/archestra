@@ -12,27 +12,31 @@ import {
 } from "@/lib/organization.query";
 
 /**
- * The namespace and node pools the organization's pods use when neither the
- * agent nor its environment sets one. Each choice saves as it is made,
- * except the MCP server node pool, which asks first: changing it restarts
- * the servers that follow it.
+ * The namespace and node pool the organization's agent runs and self-hosted
+ * MCP servers use when neither the agent nor its environment chooses. Each
+ * choice saves as it is made, except the two for MCP servers, which ask
+ * first: changing them restarts servers.
  */
 export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
   const { data: organization } = useOrganization();
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const nodePlacements = useFeature("nodePlacements") || [];
+  const platformNamespace = useFeature("orchestratorK8sNamespace");
   const update = useUpdateWorkloadPlacement();
-  // The MCP server node pool waiting for its restart to be confirmed.
-  const [pendingMcpPool, setPendingMcpPool] = useState<
-    { value: string | null } | undefined
+  // The MCP server change waiting for its restart to be confirmed.
+  const [pendingRestart, setPendingRestart] = useState<
+    | { key: "mcpServerNamespace" | "mcpServerPlacement"; value: string | null }
+    | undefined
   >();
   const saved = {
     agentRuntimeNamespace: organization?.agentRuntimeNamespace ?? null,
     agentRuntimePlacement: organization?.agentRuntimePlacement ?? null,
     agentRuntimePrivilegedPlacement:
       organization?.agentRuntimePrivilegedPlacement ?? null,
+    mcpServerNamespace: organization?.defaultEnvironmentNamespace ?? null,
     mcpServerPlacement: organization?.mcpServerPlacement ?? null,
   };
+  const pending = update.isPending;
 
   // A saved value the deployment no longer declares stays listed, so the
   // row shows what is stored rather than a blank field.
@@ -55,20 +59,26 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
       ? [{ value, label: value, badge: "Not available" }]
       : []),
   ];
-  const namespaceOptions = [
-    { value: NONE, label: "Environment's namespace" },
-    ...workloadNamespaces.map((name) => ({ value: name, label: name })),
-    ...(saved.agentRuntimeNamespace &&
-    !workloadNamespaces.includes(saved.agentRuntimeNamespace)
-      ? [
-          {
-            value: saved.agentRuntimeNamespace,
-            label: saved.agentRuntimeNamespace,
-            badge: "Not available",
-          },
-        ]
+  const namespaceOptions = (value: string | null, none: string) => [
+    { value: NONE, label: none },
+    ...workloadNamespaces
+      .filter((name) => name !== platformNamespace)
+      .map((name) => ({ value: name, label: name })),
+    ...(value &&
+    value !== platformNamespace &&
+    !workloadNamespaces.includes(value)
+      ? [{ value, label: value, badge: "Not available" }]
       : []),
   ];
+  const showNamespaces =
+    workloadNamespaces.length > 1 ||
+    !!saved.agentRuntimeNamespace ||
+    !!saved.mcpServerNamespace;
+  const save = (key: keyof typeof saved, value: string | null) => {
+    if (key === "mcpServerNamespace" || key === "mcpServerPlacement")
+      setPendingRestart({ key, value });
+    else update.mutate({ [key]: value });
+  };
   const row = (
     key: keyof typeof saved,
     title: string,
@@ -85,12 +95,10 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
           className="w-56"
           options={options}
           value={saved[key] ?? NONE}
-          disabled={!canEdit || update.isPending}
+          disabled={!canEdit || pending}
           onValueChange={(next) => {
             const value = next === NONE ? null : next;
-            if (value === saved[key]) return;
-            if (key === "mcpServerPlacement") setPendingMcpPool({ value });
-            else update.mutate({ [key]: value });
+            if (value !== saved[key]) save(key, value);
           }}
         />
       }
@@ -100,16 +108,19 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
   return (
     <Section
       title="Kubernetes defaults"
-      description="Used when neither the agent nor its environment sets one."
+      description="Where agent runs and self-hosted MCP servers go by default. An agent or an environment can choose its own."
     >
       <RowList aria-label="Kubernetes defaults">
         {[
-          workloadNamespaces.length > 1 || saved.agentRuntimeNamespace
+          showNamespaces
             ? row(
                 "agentRuntimeNamespace",
                 "Agent run namespace",
-                "Keeps agent runs apart from MCP servers.",
-                namespaceOptions,
+                "Pick one to keep agent runs out of the MCP servers' namespace.",
+                namespaceOptions(
+                  saved.agentRuntimeNamespace,
+                  "Same as MCP servers",
+                ),
               )
             : null,
           row(
@@ -121,38 +132,54 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
           row(
             "agentRuntimePrivilegedPlacement",
             "Privileged run node pool",
-            "For runs that need nested Docker.",
+            "For agents with Privileged mode on. Their containers can reach the node, so give them nodes of their own.",
             poolOptions(
               saved.agentRuntimePrivilegedPlacement,
               "Same as agent runs",
               "privileged",
             ),
           ),
+          showNamespaces
+            ? row(
+                "mcpServerNamespace",
+                "MCP server namespace",
+                "The namespace self-hosted MCP servers and code sandboxes start in. Changing it restarts them.",
+                namespaceOptions(
+                  saved.mcpServerNamespace,
+                  "Same as the platform",
+                ),
+              )
+            : null,
           row(
             "mcpServerPlacement",
             "MCP server node pool",
-            "For self-hosted MCP servers. Changing it restarts them.",
+            "The nodes self-hosted MCP servers start on. Changing it restarts them.",
             poolOptions(saved.mcpServerPlacement, "Same as the platform"),
           ),
         ].filter(Boolean)}
       </RowList>
       <ConfirmDialog
-        open={pendingMcpPool !== undefined}
+        open={pendingRestart !== undefined}
         onOpenChange={(open) => {
-          if (!open) setPendingMcpPool(undefined);
+          if (!open) setPendingRestart(undefined);
         }}
         title="Restart MCP servers?"
-        description={`Self-hosted MCP servers that use this default will restart on ${pendingMcpPool?.value ?? "the platform's nodes"}.`}
+        description={
+          pendingRestart?.key === "mcpServerNamespace"
+            ? `Self-hosted MCP servers that use this default will restart in ${pendingRestart.value ?? "the platform's namespace"}.`
+            : `Self-hosted MCP servers that use this default will restart on ${pendingRestart?.value ?? "the platform's nodes"}.`
+        }
         confirmLabel="Change and restart"
         variant="primary"
         pendingLabel="Saving…"
-        isPending={update.isPending}
-        onConfirm={() =>
+        isPending={pending}
+        onConfirm={() => {
+          if (!pendingRestart) return;
           update.mutate(
-            { mcpServerPlacement: pendingMcpPool?.value ?? null },
-            { onSuccess: () => setPendingMcpPool(undefined) },
-          )
-        }
+            { [pendingRestart.key]: pendingRestart.value },
+            { onSuccess: () => setPendingRestart(undefined) },
+          );
+        }}
       />
     </Section>
   );

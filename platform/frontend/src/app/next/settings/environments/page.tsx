@@ -272,8 +272,13 @@ function EnvironmentListRow({
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
   const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
   const nodePlacements = useFeature("nodePlacements") || [];
+  // Without its own, an environment uses the organization's MCP server
+  // namespace, then the platform's.
+  const defaultEnvironment = useDefaultEnvironment();
   const namespace =
-    row.namespace ?? (runtimeEnabled ? orchestratorNamespace : null);
+    row.namespace ??
+    defaultEnvironment.namespace ??
+    (runtimeEnabled ? orchestratorNamespace : null);
   const placement = row.kind === "environment" ? row.placement : null;
   const placementMissing =
     placement !== null &&

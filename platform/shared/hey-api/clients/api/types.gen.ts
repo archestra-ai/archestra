@@ -141534,7 +141534,7 @@ export type UpdateDefaultEnvironmentResponse = UpdateDefaultEnvironmentResponses
 export type UpdateWorkloadPlacementData = {
     body: {
         /**
-         * Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows the Default environment's namespace.
+         * Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.
          */
         agentRuntimeNamespace?: string | null;
         /**
@@ -141545,6 +141545,10 @@ export type UpdateWorkloadPlacementData = {
          * Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.
          */
         agentRuntimePrivilegedPlacement?: string | null;
+        /**
+         * Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.
+         */
+        mcpServerNamespace?: string | null;
         /**
          * Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.
          */

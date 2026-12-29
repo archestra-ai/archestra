@@ -225,9 +225,10 @@ Required RBAC permission: [`environment:update`](/docs/reference/permissions#env
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `agentRuntimeNamespace` | `string \| null` | No | Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows the Default environment's namespace. |
+| `agentRuntimeNamespace` | `string \| null` | No | Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace. |
 | `agentRuntimePlacement` | `string \| null` | No | Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling. |
 | `agentRuntimePrivilegedPlacement` | `string \| null` | No | Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement. |
+| `mcpServerNamespace` | `string \| null` | No | Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers. |
 | `mcpServerPlacement` | `string \| null` | No | Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling. |
 
 

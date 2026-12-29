@@ -68,10 +68,10 @@ describe("AgentRuntimePlacementField", () => {
     expect(onNamespaceChange).toHaveBeenCalledWith(null);
   });
 
-  test("warns above the select when the deployment no longer has the saved node pool", () => {
+  test("warns above both selects when the deployment no longer has the saved node pool", () => {
     setup({ placement: "retired" });
     expect(
-      screen.getByText("This deployment no longer has the node pool retired"),
+      screen.getByText("Node pool retired is no longer available"),
     ).toBeVisible();
     expect(
       screen.getByRole("combobox", { name: "Node pool" }),

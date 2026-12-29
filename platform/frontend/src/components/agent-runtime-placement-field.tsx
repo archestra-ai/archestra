@@ -62,6 +62,12 @@ export function AgentRuntimePlacementField({
   const showNamespace = workloadNamespaces.length > 1 || namespace !== null;
   const showPlacement = nodePlacements.length > 0 || placement !== null;
   if (!showNamespace && !showPlacement) return null;
+  // One line above both selects, so a warning never pushes one label out of
+  // line with the other.
+  const missing = [
+    ...(namespaceMissing ? [`Namespace ${namespace}`] : []),
+    ...(placementMissing ? [`Node pool ${placement}`] : []),
+  ];
 
   return (
     <div className="space-y-4">
@@ -72,7 +78,17 @@ export function AgentRuntimePlacementField({
           knowledge and network egress still come from the environment.
         </FieldDescription>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
+      {missing.length > 0 && (
+        <InlineNotice>
+          <span className="font-medium">
+            {`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} no longer available`}
+          </span>
+          <InlineNoticeText>
+            Runs are refused until you choose another.
+          </InlineNoticeText>
+        </InlineNotice>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
         {showNamespace && (
           <PlacementSelect
             id="agent-runtime-namespace"
@@ -81,14 +97,6 @@ export function AgentRuntimePlacementField({
             options={namespaceOptions}
             onChange={onNamespaceChange}
             disabled={locked}
-            warning={
-              namespaceMissing
-                ? {
-                    title: `This deployment no longer lists the namespace ${namespace}`,
-                    text: "Runs are refused until you choose another.",
-                  }
-                : null
-            }
           />
         )}
         {showPlacement && (
@@ -99,14 +107,6 @@ export function AgentRuntimePlacementField({
             options={placementOptions}
             onChange={onPlacementChange}
             disabled={locked}
-            warning={
-              placementMissing
-                ? {
-                    title: `This deployment no longer has the node pool ${placement}`,
-                    text: "Runs are refused until you choose another.",
-                  }
-                : null
-            }
           />
         )}
       </div>
@@ -130,7 +130,6 @@ function PlacementSelect({
   options,
   onChange,
   disabled,
-  warning,
 }: {
   id: string;
   label: string;
@@ -138,17 +137,10 @@ function PlacementSelect({
   options: { name: string; note: string | null }[];
   onChange: (value: string | null) => void;
   disabled: boolean;
-  warning: { title: string; text: string } | null;
 }) {
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
-      {warning && (
-        <InlineNotice>
-          <span className="font-medium">{warning.title}</span>
-          <InlineNoticeText>{warning.text}</InlineNoticeText>
-        </InlineNotice>
-      )}
       <Select
         value={value ?? INHERIT}
         onValueChange={(next) => onChange(next === INHERIT ? null : next)}

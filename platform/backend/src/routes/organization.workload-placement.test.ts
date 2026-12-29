@@ -143,6 +143,34 @@ describe("PATCH /api/organization/workload-placement", () => {
     });
   });
 
+  test("the MCP server namespace is saved as the default environment's, and only a listed one is taken", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const organization = await makeOrganization();
+    app = await buildApp(await makeUser(), organization.id);
+
+    const refused = await patch({ mcpServerNamespace: "kube-system" });
+    expect(refused.statusCode).toBe(400);
+
+    const saved = await patch({
+      mcpServerNamespace: "agent-runs",
+      agentRuntimePlacement: "runs",
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toMatchObject({
+      defaultEnvironmentNamespace: "agent-runs",
+      agentRuntimePlacement: "runs",
+    });
+
+    const cleared = await patch({ mcpServerNamespace: null });
+    expect(cleared.statusCode).toBe(200);
+    expect(await OrganizationModel.getById(organization.id)).toMatchObject({
+      defaultEnvironmentNamespace: null,
+      agentRuntimePlacement: "runs",
+    });
+  });
+
   test("a value the operator has since removed can stay while another default changes", async ({
     makeUser,
     makeOrganization,

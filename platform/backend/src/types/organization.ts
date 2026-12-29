@@ -799,7 +799,7 @@ export const UpdateWorkloadPlacementSchema = z.object({
   agentRuntimeNamespace: KubernetesNamespaceSchema.nullable()
     .optional()
     .describe(
-      "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows the Default environment's namespace.",
+      "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
     ),
   agentRuntimePlacement: NodePoolNameSchema.nullable()
     .optional()
@@ -810,6 +810,11 @@ export const UpdateWorkloadPlacementSchema = z.object({
     .optional()
     .describe(
       "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+    ),
+  mcpServerNamespace: KubernetesNamespaceSchema.nullable()
+    .optional()
+    .describe(
+      "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
     ),
   mcpServerPlacement: NodePoolNameSchema.nullable()
     .optional()

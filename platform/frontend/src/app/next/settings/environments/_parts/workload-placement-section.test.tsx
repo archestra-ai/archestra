@@ -28,6 +28,7 @@ function setup(
       agentRuntimeNamespace: null,
       agentRuntimePlacement: null,
       agentRuntimePrivilegedPlacement: null,
+      defaultEnvironmentNamespace: null,
       mcpServerPlacement: null,
       ...organization,
     },
@@ -86,6 +87,19 @@ describe("WorkloadPlacementSection", () => {
     );
   });
 
+  test("the MCP server namespace asks before it restarts the servers", async () => {
+    const user = setup();
+    await pick(user, "MCP server namespace", "agent-runs");
+    expect(mutate).not.toHaveBeenCalled();
+    await user.click(
+      await screen.findByRole("button", { name: "Change and restart" }),
+    );
+    expect(mutate).toHaveBeenCalledWith(
+      { mcpServerNamespace: "agent-runs" },
+      expect.anything(),
+    );
+  });
+
   test("privileged runs only offer pools that allow them", async () => {
     const user = setup();
     await user.click(
@@ -105,7 +119,7 @@ describe("WorkloadPlacementSection", () => {
     ).toBeVisible();
   });
 
-  test("the namespace row is left out when the deployment has only one", () => {
+  test("the namespace rows are left out when the deployment has only one", () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
       name === "nodePlacements"
         ? [{ name: "untrusted", allowPrivileged: false }]
@@ -113,6 +127,9 @@ describe("WorkloadPlacementSection", () => {
     setup();
     expect(
       screen.queryByRole("combobox", { name: "Agent run namespace" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "MCP server namespace" }),
     ).toBeNull();
     expect(
       screen.getByRole("combobox", { name: "Agent run node pool" }),

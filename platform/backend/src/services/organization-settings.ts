@@ -587,8 +587,13 @@ export async function updateDefaultEnvironment(params: {
  * Where the organization's pods run when neither an Agent nor an environment
  * says. A changed value must be one the deployment declares; an unchanged
  * one is kept as it is, so the other fields still save after the operator
- * removes a node pool. A new MCP server node pool restarts the servers that
- * follow it; agent runs pick the new values up on their next launch.
+ * removes a node pool. A new MCP server namespace or node pool restarts the
+ * servers that follow it; agent runs pick the new values up on their next
+ * launch.
+ *
+ * The MCP server namespace is stored as the organization's default
+ * environment namespace, which the default-environment route also writes:
+ * one value, so moving it goes through the same teardown and restart.
  */
 export async function updateWorkloadPlacement(params: {
   organizationId: string;
@@ -607,6 +612,13 @@ export async function updateWorkloadPlacement(params: {
     data[field] = value;
   }
 
+  const mcpServerNamespace =
+    body.mcpServerNamespace !== undefined &&
+    body.mcpServerNamespace !== (current.defaultEnvironmentNamespace ?? null)
+      ? { value: body.mcpServerNamespace }
+      : null;
+  if (mcpServerNamespace?.value)
+    assertWorkloadNamespaceListed(mcpServerNamespace.value);
   if (data.agentRuntimeNamespace) {
     assertWorkloadNamespaceListed(data.agentRuntimeNamespace);
     await assertNamespaceDeployable(data.agentRuntimeNamespace);
@@ -624,7 +636,14 @@ export async function updateWorkloadPlacement(params: {
     );
   }
 
-  if (Object.keys(data).length === 0) return current;
+  // After every check above, so a refused field leaves nothing half saved.
+  const moved = mcpServerNamespace
+    ? await updateDefaultEnvironment({
+        organizationId,
+        body: { namespace: mcpServerNamespace.value },
+      })
+    : current;
+  if (Object.keys(data).length === 0) return moved;
   const organization = await OrganizationModel.patch(organizationId, data);
   if (!organization) throw new ApiError(404, "Organization not found");
 

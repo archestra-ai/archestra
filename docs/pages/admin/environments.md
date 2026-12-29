@@ -27,7 +27,7 @@ Create an environment before assigning resources to it; existing resources stay 
 
 ## The Default Environment
 
-An unset environment means **Default**, a peer of named environments rather than access to all of them. Default can have its own namespace and network policy.
+An unset environment means **Default**, a peer of named environments rather than access to all of them. Default has its own network policy, and runs on the organization's [Kubernetes defaults](#node-pools).
 
 Tools and knowledge in Default do not automatically become available to production agents. [MCP Apps](/docs/chat/apps) are the exception: they accept Default-environment tools alongside their own environment's tools.
 
@@ -82,7 +82,7 @@ Give pods nodes of their own, for example to keep agents that read public issues
 | --- | --- |
 | An agent, under **Environment → Where runs start** | That agent's [Agent Runtime](/docs/agents/runtime) runs. Takes a namespace, a node pool, or both. |
 | An environment, under **Node pool** | Runs and self-hosted MCP servers in that environment. Its MCP servers restart. |
-| **Settings → Environments → Kubernetes defaults** | Everything that chose nothing: a namespace and node pool for agent runs, a node pool for privileged runs, and a node pool for MCP servers. |
+| **Settings → Environments → Kubernetes defaults** | Everything that chose nothing: a namespace and node pool for agent runs, a node pool for privileged runs, and a namespace and node pool for MCP servers. |
 
 An agent that runs elsewhere stays in its environment: it keeps that environment's tools, knowledge, and network egress. So an agent that reads untrusted input can use production tools from nodes of its own. Setting it takes [`environment:update`](/docs/reference/permissions#environment:update).
 

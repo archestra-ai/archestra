@@ -553939,7 +553939,7 @@
                 "type": "object",
                 "properties": {
                   "agentRuntimeNamespace": {
-                    "description": "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows the Default environment's namespace.",
+                    "description": "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
                     "nullable": true,
                     "type": "string",
                     "minLength": 1,
@@ -553959,6 +553959,14 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 63
+                  },
+                  "mcpServerNamespace": {
+                    "description": "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
                   "mcpServerPlacement": {
                     "description": "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",

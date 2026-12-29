@@ -126,11 +126,15 @@ An environment without a policy uses the policy of the default environment. If t
 
 Your cluster must [enforce network policies](/docs/admin/deployment/networking#enforce-workload-egress). Creating a policy alone does not prevent MCP servers, agents, and code sandboxes from reaching an address that the policy blocks.
 
+<span id="egress-on-docker"></span>
+
+> **On Docker** there are two choices: **Block all** and **Any address**. Any address applies when no policy is set, and it includes your internal network and the cloud metadata service. A **Public internet** policy saved earlier works as **Any address**, so review your policies before you switch. A server under an **Allowlist** does not start. Servers can reach others in their own environment, but not in another one, as long as Archestra itself runs in a container. Archestra gives a server with **Block all** a closed network of its own, where it can reach only Archestra. This needs Docker 28 or newer, and for an HTTP server, Archestra itself in a container. See [Run on Docker without Kubernetes](/docs/mcp/servers/self-hosted#run-on-docker-without-kubernetes).
+
 ### Built-in Default Policy
 
 <span id="the-public-internet-floor"></span>
 
-By default, Archestra applies a built-in network policy. MCP servers, agents, and code sandboxes can reach the public internet, but not your internal network. For example, an MCP server can call `api.github.com`, but it can't connect to your database or get the cloud credentials of the machine it runs on.
+By default, Archestra applies a built-in network policy in Kubernetes. MCP servers, agents, and code sandboxes can reach the public internet, but not your internal network. For example, an MCP server can call `api.github.com`, but it can't connect to your database or get the cloud credentials of the machine it runs on.
 
 It blocks the addresses below:
 

@@ -1,6 +1,6 @@
 ---
 title: Self-Hosted Servers
-description: Run MCP server processes in Kubernetes and manage their runtime
+description: Run MCP server processes in Kubernetes or Docker and manage their runtime
 order: 4
 ---
 
@@ -21,6 +21,43 @@ With the quickstart or the Helm chart, there is nothing to set up. Go straight t
 - **[Quickstart](/docs/get-started#run-archestra):** Archestra runs its own small Kubernetes cluster inside Docker. That is why the command mounts the Docker socket.
 - **[Helm chart](/docs/admin/deployment/helm#install):** Archestra runs servers in the cluster it is installed in. The chart creates the service account and permissions it needs.
 - **Anything else:** mount a kubeconfig for the target cluster, and set [`ARCHESTRA_ORCHESTRATOR_KUBECONFIG`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_KUBECONFIG) to its path.
+- **No Kubernetes:** [run the servers on Docker](#run-on-docker-without-kubernetes).
+
+## Run on Docker without Kubernetes
+
+You have one machine with Docker on it, and a cluster is more than you need. Set [`ARCHESTRA_ORCHESTRATOR_BACKEND=docker`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_BACKEND), and each server runs as a plain container next to Archestra. For a shared production instance, use [Helm](/docs/admin/deployment/helm).
+
+> **Use this only on a machine where you trust every Archestra admin.** Archestra needs the Docker socket, and whoever controls the socket is effectively root on the host. Unless you [block their egress](/docs/admin/environments#egress-on-docker), servers can also reach your internal network and, on a cloud machine, the metadata service that can hand out its credentials.
+
+```bash
+docker run -d --name archestra --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v archestra-postgres-data:/var/lib/postgresql/data \
+  -v archestra-app-data:/app/data \
+  -e ARCHESTRA_ORCHESTRATOR_BACKEND=docker \
+  archestra/platform
+```
+
+Open `http://localhost:3000` and [add a server](/docs/mcp/servers/adding#self-hosted-servers). Containers come back after a restart of Docker or Archestra. You need Docker 25 or newer.
+
+- **Leave out [`ARCHESTRA_QUICKSTART`](/docs/admin/deployment/configuration#ARCHESTRA_QUICKSTART).** It starts a Kubernetes cluster that nothing would use.
+- **The `-slim` image** has no database and does not run as root. Set [`ARCHESTRA_DATABASE_URL`](/docs/admin/deployment/configuration#ARCHESTRA_DATABASE_URL), and give it the socket's group: `--group-add "$(stat -c %g /var/run/docker.sock)"`.
+- **Moving from Kubernetes:** Archestra does not move servers. With a new database, install them again. With the same database, it starts them on Docker from their saved settings, but data in their volumes stays behind, and you remove the old Deployments yourself.
+
+### What Docker Does Not Do
+
+Some features need Kubernetes. Archestra hides them. If a server already uses one, it does not start, and a message names the setting to remove.
+
+| Not available | Instead |
+| --- | --- |
+| [Agent Runtime](/docs/agents/runtime), [code sandbox](/docs/agents#code-sandbox), Perforce permission sync, the built-in SRE agent | Use Kubernetes. |
+| Variables from existing Secrets or ConfigMaps | Set variables and secret files on the server itself. |
+| Custom deployment YAML (including volume mounts), service accounts, namespaces, node pools, node ports | Remove them, or stay on Kubernetes if the server needs them. |
+| Existing image pull secrets | Save the registry's address, username, and password on the server. |
+| An egress **Allowlist** | Choose **Block all** or **Any address** in the [environment](/docs/admin/environments#egress-on-docker). |
+| SSH keys and credentials limited to certain hosts: those with [allowed hosts](/docs/admin/credentials#allowed-hosts), and those whose provider sets the hosts, like GitHub | Use a credential without hosts, only for a server you trust with it. The server sees its value. |
+| Idle hibernation | Servers keep running. |
 
 ## Change How It Runs
 

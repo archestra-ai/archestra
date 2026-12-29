@@ -1118,7 +1118,22 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
   - A long command does not count as a stall while the agent keeps calling its model between commands. Typing in the run's terminal counts as activity.
   - Runs whose model requests do not pass through Archestra are never stopped this way.
 
-- **Runtime tiers** - A run's pod gets the CPU and memory of its [runtime tier](/docs/agents/runtime/setup#runtime-tiers). The tiers are stored with the organization, not in environment variables. The pod sees its tier in `ARCHESTRA_AGENT_RUNTIME_TIER`, the agent's scaleup tier in `ARCHESTRA_AGENT_RUNTIME_MAX_TIER`, the tiers it may move to with their sizes as JSON in `ARCHESTRA_AGENT_RUNTIME_TIERS`, and its size in `ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_CPU_LIMIT` (set only when the tier has a CPU limit), `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_REQUEST` and `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT`. `ARCHESTRA_AGENT_RUNTIME_POD_CPUS` is the number of whole CPUs to work in parallel: the CPU limit, else the request, rounded up. A pod with no CPU limit sees every CPU of its node, so the pod also gets `GOMAXPROCS`, `CARGO_BUILD_JOBS` and `RAYON_NUM_THREADS` set to that number, for Go programs such as the TypeScript 7 compiler, and for Cargo and Rayon. An agent's own environment can set these three to other values; `ARCHESTRA_AGENT_RUNTIME_SIZED_ENV` lists the ones the platform set. When a run is served from a larger tier's warm pool, the pod's values and the listed toolchain values follow the larger tier, and the agent's own values stay. The former `ARCHESTRA_AGENT_RUNTIME_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_MEMORY_REQUEST` and `ARCHESTRA_AGENT_RUNTIME_MEMORY_LIMIT` variables are no longer read.
+- **Runtime tiers** - A run's pod gets the CPU and memory of its [runtime tier](/docs/agents/runtime/setup#runtime-tiers). The tiers are stored with the organization, not in environment variables.
+  - The pod sees its tier in these variables:
+    - `ARCHESTRA_AGENT_RUNTIME_TIER`: the run's tier.
+    - `ARCHESTRA_AGENT_RUNTIME_MAX_TIER`: the agent's scaleup tier.
+    - `ARCHESTRA_AGENT_RUNTIME_TIERS`: the tiers the run may move to, with their sizes, as JSON.
+  - The pod sees its size in these variables:
+    - `ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST`
+    - `ARCHESTRA_AGENT_RUNTIME_POD_CPU_LIMIT`: set only when the tier has a CPU limit.
+    - `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_REQUEST`
+    - `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT`
+    - `ARCHESTRA_AGENT_RUNTIME_POD_CPUS`: the number of whole CPUs to work in parallel. It is the CPU limit, else the request, rounded up.
+  - A pod with no CPU limit sees every CPU of its node. So the pod also gets `GOMAXPROCS`, `CARGO_BUILD_JOBS` and `RAYON_NUM_THREADS` set to that number, for Go programs such as the TypeScript 7 compiler, and for Cargo and Rayon.
+    - An agent's own environment can set these three to other values.
+    - `ARCHESTRA_AGENT_RUNTIME_SIZED_ENV` lists the ones the platform set.
+  - When a run is served from a larger tier's warm pool, the pod's values and the listed toolchain values follow the larger tier. The agent's own values stay.
+  - The former `ARCHESTRA_AGENT_RUNTIME_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_MEMORY_REQUEST` and `ARCHESTRA_AGENT_RUNTIME_MEMORY_LIMIT` variables are no longer read.
 
 - **`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_SIZE`** - Size of a run's persistent volume, which holds `/home/node` and, for privileged runs, `/var/lib/docker`. A [runtime tier](/docs/agents/runtime/setup#runtime-tiers) with a **Workspace** size of its own overrides it for that tier's runs.
   - Default: `20Gi`

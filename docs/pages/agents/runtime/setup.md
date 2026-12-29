@@ -77,6 +77,14 @@ Tiers set each run's CPU, memory, and disk. Edit them in **Settings â†’ Agents â
 
 Each agent picks a [**Default tier**](/docs/agents/runtime#limits) and an optional **Scaleup tier**, the largest a run may request. **Disable autoscaling** keeps it on the default.
 
+A run's pod sees its tier in environment variables:
+
+- `ARCHESTRA_AGENT_RUNTIME_TIER`, `ARCHESTRA_AGENT_RUNTIME_MAX_TIER`, `ARCHESTRA_AGENT_RUNTIME_TIERS`: its tier, the agent's scaleup tier, and the tiers it may move to (JSON, with sizes).
+- `ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_CPU_LIMIT`, `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT`: its size. The CPU limit is set only when the tier has one.
+- `ARCHESTRA_AGENT_RUNTIME_POD_CPUS`: whole CPUs to work in parallel (the CPU limit, else the request, rounded up).
+- `GOMAXPROCS`, `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`: set to that CPU count unless the agent sets its own. `ARCHESTRA_AGENT_RUNTIME_SIZED_ENV` lists the ones the platform set.
+- A run served from a larger tier's warm pool gets the larger tier's values.
+
 ## Warm Pools
 
 Spare pods make runs start faster. Set [`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE) to the spares per pool (`0` removes unused spares).

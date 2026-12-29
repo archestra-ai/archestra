@@ -1118,13 +1118,6 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
   - A long command does not count as a stall while the agent keeps calling its model between commands. Typing in the run's terminal counts as activity.
   - Runs whose model requests do not pass through Archestra are never stopped this way.
 
-- **Runtime tiers** - A run's pod gets the CPU and memory of its [runtime tier](/docs/agents/runtime/setup#runtime-tiers). Tiers are stored with the organization, not in environment variables. The pod sees:
-  - `ARCHESTRA_AGENT_RUNTIME_TIER`, `ARCHESTRA_AGENT_RUNTIME_MAX_TIER`, `ARCHESTRA_AGENT_RUNTIME_TIERS`: its tier, the agent's scaleup tier, and the tiers it may move to (JSON, with sizes).
-  - `ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_CPU_LIMIT`, `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT`: its size. The CPU limit is set only when the tier has one.
-  - `ARCHESTRA_AGENT_RUNTIME_POD_CPUS`: whole CPUs to work in parallel (the CPU limit, else the request, rounded up).
-  - `GOMAXPROCS`, `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`: set to that CPU count unless the agent sets its own. `ARCHESTRA_AGENT_RUNTIME_SIZED_ENV` lists the ones the platform set.
-  - A run served from a larger tier's warm pool gets the larger tier's values.
-
 - **`ARCHESTRA_AGENT_RUNTIME_WORKSPACE_STORAGE_SIZE`** - Size of a run's persistent volume, which holds `/home/node` and, for privileged runs, `/var/lib/docker`. A [runtime tier](/docs/agents/runtime/setup#runtime-tiers) with a **Workspace** size of its own overrides it for that tier's runs.
   - Default: `20Gi`
   - Values: Kubernetes quantity

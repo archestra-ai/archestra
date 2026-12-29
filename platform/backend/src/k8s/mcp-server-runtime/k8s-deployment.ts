@@ -3771,7 +3771,7 @@ export default class K8sDeployment {
             runtimeResources,
           ),
         );
-        const podSpec = deploymentSpec.spec?.template.spec;
+        const podSpec = deploymentSpec.spec?.template?.spec;
         if (nodePlacement && podSpec) {
           applyNodePlacement(podSpec, nodePlacement);
         }

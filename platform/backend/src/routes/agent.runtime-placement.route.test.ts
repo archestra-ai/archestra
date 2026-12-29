@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import config from "@/config";
+import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import AgentModel from "@/models/agent";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useRouteTestApp } from "@/test/route-test-app";
@@ -23,10 +24,15 @@ describe("an agent's own namespace and node pool", () => {
       },
     ];
     config.orchestrator.kubernetes.environmentNamespaces = ["untrusted-runs"];
+    // The cluster is the boundary: whether the platform can deploy into a
+    // namespace is its answer, and CI has no cluster to ask.
+    vi.spyOn(mcpServerRuntimeManager, "isEnabled", "get").mockReturnValue(true);
+    vi.spyOn(mcpServerRuntimeManager, "validateNamespace").mockResolvedValue();
   });
 
   afterEach(() => {
     Object.assign(config.orchestrator.kubernetes, previous);
+    vi.restoreAllMocks();
   });
 
   const create = (payload: Record<string, unknown>) =>
@@ -51,6 +57,9 @@ describe("an agent's own namespace and node pool", () => {
       runtimeNamespace: "untrusted-runs",
       runtimePlacement: "untrusted",
     });
+    expect(mcpServerRuntimeManager.validateNamespace).toHaveBeenCalledWith(
+      "untrusted-runs",
+    );
 
     const cleared = await update(created.json().id, { runtimePlacement: null });
     expect(cleared.statusCode, cleared.body).toBe(200);

@@ -21,7 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 
 # The `claude` feature's: the tools over MCP on loopback HTTP, for Claude Code.
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio"] }
-getrandom = { version = "0.3", optional = true }
+getrandom = { version = "0.4", optional = true }
 
 [features]
 # TypeScript declarations of the wire types, for the `wire.ts` of `nocturne_rs`.

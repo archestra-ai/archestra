@@ -16,6 +16,7 @@ import {
   userHasPermission,
 } from "@/auth/utils";
 import config from "@/config";
+import { assertOrchestratorSupportsEnvironment } from "@/docker/settings-check";
 import {
   enterpriseTier,
   MCP_IDLE_HIBERNATION_ENTERPRISE_MESSAGE,
@@ -441,6 +442,18 @@ export async function updateDefaultEnvironment(params: {
   const namespaceChanging = "namespace" in body;
   const networkPolicyChanging = "networkPolicy" in body;
 
+  const currentOrganization =
+    namespaceChanging || networkPolicyChanging
+      ? await OrganizationModel.getById(organizationId)
+      : null;
+  assertOrchestratorSupportsEnvironment({
+    next: { namespace: body.namespace, networkPolicy: body.networkPolicy },
+    previous: {
+      namespace: currentOrganization?.defaultEnvironmentNamespace,
+      networkPolicy: currentOrganization?.defaultNetworkPolicy,
+    },
+  });
+
   // Validate that the new namespace actually exists in the cluster before
   // touching the DB — mirrors the environment PATCH route, avoiding a
   // state where the DB names a namespace pods can never start in.
@@ -459,10 +472,6 @@ export async function updateDefaultEnvironment(params: {
     }
   }
 
-  const currentOrganization =
-    namespaceChanging || networkPolicyChanging
-      ? await OrganizationModel.getById(organizationId)
-      : null;
   const namespaceActuallyChanging =
     namespaceChanging &&
     currentOrganization !== null &&
@@ -540,9 +549,13 @@ export async function updateDefaultEnvironment(params: {
     const catalogs =
       catalogsToReconcile.length > 0
         ? catalogsToReconcile
-        : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
-            organizationId,
-          );
+        : config.orchestrator.dockerEnabled
+          ? await InternalMcpCatalogModel.findLocalCatalogsOnDefaultNetworkPolicy(
+              organizationId,
+            )
+          : await InternalMcpCatalogModel.findDefaultEnvironmentLocalCatalogs(
+              organizationId,
+            );
     await reconcileCatalogDeployments({
       catalogs,
       reason: namespaceActuallyChanging
@@ -617,6 +630,12 @@ export async function updateWorkloadPlacement(params: {
     body.mcpServerNamespace !== (current.defaultEnvironmentNamespace ?? null)
       ? { value: body.mcpServerNamespace }
       : null;
+  assertOrchestratorSupportsEnvironment({
+    next: {
+      namespace: mcpServerNamespace?.value,
+      nodePool: data.mcpServerPlacement,
+    },
+  });
   if (mcpServerNamespace?.value)
     assertWorkloadNamespaceListed(mcpServerNamespace.value);
   if (data.agentRuntimeNamespace) {

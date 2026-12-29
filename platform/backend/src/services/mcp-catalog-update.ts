@@ -13,6 +13,7 @@ import {
   withCatalogTeamFkErrorMapped,
 } from "@/auth/mcp-catalog-permissions";
 import config from "@/config";
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -792,6 +793,23 @@ export async function updateMcpCatalogItem(params: {
         ],
       });
     }
+
+    await assertOrchestratorSupportsServer({
+      next: {
+        ...originalCatalogItem,
+        environmentId: governingEnvironmentId,
+        ...(restBody.serverType !== undefined && {
+          serverType: restBody.serverType,
+        }),
+        ...(restBody.localConfig !== undefined && {
+          localConfig: restBody.localConfig,
+        }),
+        ...(restBody.deploymentSpecYaml !== undefined && {
+          deploymentSpecYaml: restBody.deploymentSpecYaml,
+        }),
+      },
+      previous: originalCatalogItem,
+    });
 
     // Re-validate a remote server's URL against its environment's egress
     // policy when the URL, server type, or environment changes. Unchanged

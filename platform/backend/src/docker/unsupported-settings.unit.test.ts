@@ -1,27 +1,25 @@
 import { describe, expect, test } from "vitest";
-import { findUnsupportedDockerSettings } from "./unsupported-settings";
+import {
+  findUnsupportedEnvironmentSettings,
+  findUnsupportedServerSettings,
+} from "./unsupported-settings";
 
-type Params = Parameters<typeof findUnsupportedDockerSettings>[0];
+type Server = Parameters<typeof findUnsupportedServerSettings>[0];
 
-function find({
-  localConfig,
-  deploymentSpecYaml = null,
-  ...rest
-}: Partial<Omit<Params, "catalogItem">> &
-  Partial<Params["catalogItem"]>): string[] {
-  return findUnsupportedDockerSettings({
-    catalogItem: {
-      deploymentSpecYaml,
-      localConfig: { command: "node", ...localConfig },
-    },
-    placement: {},
-    networkPolicy: null,
+function find(
+  settings: Partial<Omit<Server, "localConfig">> & {
+    localConfig?: Partial<NonNullable<Server["localConfig"]>>;
+  },
+): string[] {
+  return findUnsupportedServerSettings({
+    deploymentSpecYaml: null,
     hasHostBoundCredentials: false,
-    ...rest,
+    ...settings,
+    localConfig: { command: "node", ...settings.localConfig },
   });
 }
 
-describe("findUnsupportedDockerSettings", () => {
+describe("findUnsupportedServerSettings", () => {
   test.each<[string, Parameters<typeof find>[0], RegExp]>([
     [
       "a custom deployment YAML",
@@ -48,21 +46,6 @@ describe("findUnsupportedDockerSettings", () => {
       /username and password/,
     ],
     ["a node port", { localConfig: { nodePort: 30_000 } }, /node port/],
-    [
-      "a namespace",
-      { placement: { namespace: "team-a" } },
-      /namespace "team-a"/,
-    ],
-    [
-      "a node pool",
-      { placement: { nodePool: "untrusted" } },
-      /node pool "untrusted"/,
-    ],
-    [
-      "restricted egress",
-      { networkPolicy: { egressMode: "restricted" } },
-      /unrestricted or off/,
-    ],
     [
       "a credential bound to hosts",
       { hasHostBoundCredentials: true },
@@ -96,8 +79,35 @@ describe("findUnsupportedDockerSettings", () => {
             { source: "credentials", server: "ghcr.io", username: "bot" },
           ],
         },
-        networkPolicy: { egressMode: "off" },
       }),
     ).toEqual([]);
+  });
+});
+
+describe("findUnsupportedEnvironmentSettings", () => {
+  test.each<
+    [string, Parameters<typeof findUnsupportedEnvironmentSettings>[0], RegExp]
+  >([
+    ["a namespace", { namespace: "team-a" }, /namespace "team-a"/],
+    ["a node pool", { nodePool: "untrusted" }, /node pool "untrusted"/],
+    [
+      "restricted egress",
+      { networkPolicy: { egressMode: "restricted" } },
+      /unrestricted or off/,
+    ],
+  ])("names %s", (_, settings, message) => {
+    const found = findUnsupportedEnvironmentSettings(settings);
+
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(message);
+    expect(found[0]).toMatch(/needs Kubernetes/);
+  });
+
+  test("accepts open and closed egress", () => {
+    for (const egressMode of ["unrestricted", "off"] as const) {
+      expect(
+        findUnsupportedEnvironmentSettings({ networkPolicy: { egressMode } }),
+      ).toEqual([]);
+    }
   });
 });

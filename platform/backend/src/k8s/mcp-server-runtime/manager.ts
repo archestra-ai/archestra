@@ -328,10 +328,8 @@ export class McpServerRuntimeManager {
   }
 
   async validateNamespace(namespaceName: string): Promise<void> {
-    if (!this.kubernetes) {
-      throw new Error("Namespaces need the Kubernetes runtime");
-    }
-    await this.kubernetes.validateNamespace(namespaceName);
+    // Without Kubernetes a namespace is refused by name when it is saved.
+    await this.kubernetes?.validateNamespace(namespaceName);
   }
 
   /** Archestra-managed registry secrets the caller may reuse. */
@@ -355,7 +353,7 @@ export class McpServerRuntimeManager {
       if (outcome !== "loaded") return;
     }
     if (!this.backend.isReady) {
-      throw new Error("Kubernetes API client not initialized");
+      throw new Error(`${this.runtimeName} API client not initialized`);
     }
 
     try {
@@ -647,7 +645,7 @@ export class McpServerRuntimeManager {
       throw new Error("The built-in browser MCP is disabled");
     }
     if (!this.backend.isReady) {
-      throw new Error("Kubernetes API client not initialized");
+      throw new Error(`${this.runtimeName} API client not initialized`);
     }
 
     const { id, name } = mcpServer;
@@ -931,7 +929,7 @@ export class McpServerRuntimeManager {
     if (!workload) {
       if (options?.strictCleanup)
         throw new Error(
-          "Cannot verify browser runtime teardown: Kubernetes deployment is unavailable",
+          `Cannot verify browser runtime teardown: ${this.runtimeName} deployment is unavailable`,
         );
       return;
     }
@@ -1252,7 +1250,7 @@ export class McpServerRuntimeManager {
     const workload = await this.getOrLoadDeployment(representative.id);
     if (!workload) {
       throw new Error(
-        `Shared catalog ${catalogId} has no Kubernetes deployment to reinstall`,
+        `Shared catalog ${catalogId} has no ${this.runtimeName} deployment to reinstall`,
       );
     }
 
@@ -1451,7 +1449,7 @@ export class McpServerRuntimeManager {
       const workload = await this.getOrLoadDeployment(mcpServerId);
       if (!workload) {
         throw new Error(
-          `MCP server ${mcpServerId} has no Kubernetes deployment to restart`,
+          `MCP server ${mcpServerId} has no ${this.runtimeName} deployment to restart`,
         );
       }
       await this.prepareImage({
@@ -1526,7 +1524,7 @@ export class McpServerRuntimeManager {
   async hardResetDeployment(mcpServerId: string): Promise<McpServerHardReset> {
     if (!this.isEnabled) {
       throw new Error(
-        "Kubernetes runtime is not available; cannot hard-reset a deployment",
+        `${this.runtimeName} runtime is not available; cannot hard-reset a deployment`,
       );
     }
 
@@ -1564,7 +1562,7 @@ export class McpServerRuntimeManager {
     const deployment = await this.getOrLoadDeployment(mcpServerId);
     if (!deployment) {
       throw new Error(
-        `MCP server ${mcpServerId} has no Kubernetes deployment to reset`,
+        `MCP server ${mcpServerId} has no ${this.runtimeName} deployment to reset`,
       );
     }
 
@@ -3462,7 +3460,7 @@ export class McpServerRuntimeManager {
 
     const reason = this.backend.isReady
       ? "Deployment not loaded in runtime."
-      : "Kubernetes runtime is not configured on this instance.";
+      : `${this.runtimeName} runtime is not configured on this instance.`;
     const command = await this.getMcpServerDescribeCommand(mcpServerId);
     const message = [
       "Unable to stream logs for this MCP server.",
@@ -3513,7 +3511,7 @@ export class McpServerRuntimeManager {
     this.status = "error";
     this.rejectDeploymentNamesAdopted(
       new Error(
-        "Kubernetes runtime failed to initialize; deployment names were not adopted",
+        `${this.runtimeName} runtime failed to initialize; deployment names were not adopted`,
       ),
     );
   }
@@ -3585,6 +3583,10 @@ export class McpServerRuntimeManager {
       }
       throw error;
     }
+  }
+
+  private get runtimeName(): string {
+    return this.kubernetes ? "Kubernetes" : "Docker";
   }
 
   /** Hibernation and credential renewal exist only on Kubernetes. */

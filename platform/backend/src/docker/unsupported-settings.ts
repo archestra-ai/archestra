@@ -5,21 +5,15 @@ import type { InternalMcpCatalog, NetworkPolicy } from "@/types";
  * sentence each. A setting is never dropped silently: the server would run
  * without something its owner relies on.
  */
-export function findUnsupportedDockerSettings({
-  catalogItem,
-  placement,
-  networkPolicy,
+export function findUnsupportedServerSettings({
+  deploymentSpecYaml,
+  localConfig,
   hasHostBoundCredentials,
-}: {
-  catalogItem: Pick<InternalMcpCatalog, "deploymentSpecYaml" | "localConfig">;
-  /** Of the item's environment, or the organization's defaults. */
-  placement: { namespace?: string | null; nodePool?: string | null };
-  networkPolicy: Pick<NetworkPolicy, "egressMode"> | null | undefined;
+}: Pick<InternalMcpCatalog, "deploymentSpecYaml" | "localConfig"> & {
   /** Credentials for named hosts, and SSH keys, never enter the container. */
   hasHostBoundCredentials: boolean;
 }): string[] {
-  const { deploymentSpecYaml, localConfig } = catalogItem;
-  const found: Array<[boolean, string]> = [
+  return messagesOf([
     [
       Boolean(deploymentSpecYaml?.trim()),
       "A custom deployment YAML needs Kubernetes. Remove it.",
@@ -42,23 +36,44 @@ export function findUnsupportedDockerSettings({
     ],
     [localConfig?.nodePort != null, "A node port needs Kubernetes. Remove it."],
     [
-      Boolean(placement.namespace),
-      `The environment's namespace "${placement.namespace}" needs Kubernetes. Remove it from the environment.`,
+      hasHostBoundCredentials,
+      "Saved credentials limited to certain hosts, and SSH keys, need Kubernetes. Use a credential without hosts.",
+    ],
+  ]);
+}
+
+/** The same for the server's environment, or the organization's defaults. */
+export function findUnsupportedEnvironmentSettings({
+  namespace,
+  nodePool,
+  networkPolicy,
+}: {
+  namespace?: string | null;
+  nodePool?: string | null;
+  networkPolicy?: Pick<NetworkPolicy, "egressMode"> | null;
+}): string[] {
+  return messagesOf([
+    [
+      Boolean(namespace),
+      `The environment's namespace "${namespace}" needs Kubernetes. Remove it from the environment.`,
     ],
     [
-      Boolean(placement.nodePool),
-      `The environment's node pool "${placement.nodePool}" needs Kubernetes. Remove it from the environment.`,
+      Boolean(nodePool),
+      `The environment's node pool "${nodePool}" needs Kubernetes. Remove it from the environment.`,
     ],
     [
       networkPolicy?.egressMode === "restricted",
       "Limiting egress to chosen domains or addresses needs Kubernetes. Set egress to unrestricted or off.",
     ],
-    [
-      hasHostBoundCredentials,
-      "Saved credentials limited to certain hosts, and SSH keys, need Kubernetes. Use a credential without hosts.",
-    ],
-  ];
-  return found.filter(([isSet]) => isSet).map(([, message]) => message);
+  ]);
+}
+
+// =============================================================================
+// Internal helpers
+// =============================================================================
+
+function messagesOf(settings: Array<[boolean, string]>): string[] {
+  return settings.filter(([isSet]) => isSet).map(([, message]) => message);
 }
 
 /** Every namespace has this one, so it asks for nothing. */

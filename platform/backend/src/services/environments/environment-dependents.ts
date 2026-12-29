@@ -5,6 +5,7 @@ import {
   serviceAccountEmail,
 } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import {
   AgentModel,
   AppModel,
@@ -450,6 +451,15 @@ async function catalogRefusal(params: {
     };
   }
   try {
+    await assertOrchestratorSupportsServer({
+      // Its own settings stay as they are. Only the destination's are new.
+      next: {
+        ...catalog,
+        localConfig: null,
+        deploymentSpecYaml: null,
+        environmentId,
+      },
+    });
     await assertValuesMatchEnvironmentRegex({
       environmentId,
       organizationId,

@@ -1,4 +1,5 @@
 import { assertNotManaged } from "@/auth/iac-managed-lock";
+import { assertOrchestratorSupportsEnvironment } from "@/docker/settings-check";
 import { assertNodePlacementDeclared } from "@/k8s/environment-node-placement";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import {
@@ -69,6 +70,13 @@ export async function createEnvironmentForUser(params: {
   userId: string;
   data: CreateEnvironment;
 }): Promise<Environment> {
+  assertOrchestratorSupportsEnvironment({
+    next: {
+      namespace: params.data.namespace,
+      nodePool: params.data.placement,
+      networkPolicy: params.data.networkPolicy,
+    },
+  });
   assertNodePlacementDeclared(params.data.placement);
   if (params.data.namespace != null) {
     await assertNamespaceExists(params.data.namespace);
@@ -138,15 +146,27 @@ export async function updateEnvironmentAndReconcile(params: {
   const networkPolicyChanging = data.networkPolicy !== undefined;
   const placementChanging = data.placement !== undefined;
 
-  if (namespaceChanging && data.namespace != null) {
-    await assertNamespaceExists(data.namespace);
-  }
-
   // Capture old namespace before the update.
   const currentEnv =
     namespaceChanging || networkPolicyChanging || placementChanging
       ? await EnvironmentModel.findByIdForOrganization(id, organizationId)
       : null;
+
+  assertOrchestratorSupportsEnvironment({
+    next: {
+      namespace: data.namespace,
+      nodePool: data.placement,
+      networkPolicy: data.networkPolicy,
+    },
+    previous: {
+      namespace: currentEnv?.namespace,
+      nodePool: currentEnv?.placement,
+      networkPolicy: currentEnv?.networkPolicy,
+    },
+  });
+  if (namespaceChanging && data.namespace != null) {
+    await assertNamespaceExists(data.namespace);
+  }
 
   const namespaceActuallyChanging =
     namespaceChanging &&

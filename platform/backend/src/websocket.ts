@@ -1644,7 +1644,10 @@ export class WebSocketService {
         if (ws.readyState === WS.OPEN) {
           this.sendToClient(ws, {
             type: "mcp_exec_error",
-            payload: { serverId, error: "K8s connection error" },
+            payload: {
+              serverId,
+              error: "Lost the connection to the server's shell",
+            },
           });
         }
         this.unsubscribeMcpExec(ws);
@@ -1656,7 +1659,7 @@ export class WebSocketService {
       if (opening.signal.aborted) return;
       logger.error({ error, serverId }, "Failed to start exec session");
 
-      let errorMsg = "Failed to exec into pod";
+      let errorMsg = "Failed to open a shell";
       if (error instanceof Error) {
         errorMsg = error.message;
       } else if (

@@ -27,6 +27,7 @@ import {
   isMcpInstallationAdmin,
 } from "@/auth/mcp-catalog-permissions";
 import { userHasPermission } from "@/auth/utils";
+import { assertOrchestratorSupportsServer } from "@/docker/settings-check";
 import McpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import logger from "@/logging";
 import {
@@ -1339,6 +1340,15 @@ async function handleCreateMcpServer(
     // As on POST /api/internal_mcp_catalog: the environment's allowlist regex
     // governs the static values stored, and its egress policy the remote URL.
     try {
+      await assertOrchestratorSupportsServer({
+        next: {
+          serverType: validatedParams.serverType,
+          localConfig: validatedParams.localConfig ?? null,
+          deploymentSpecYaml: validatedParams.deploymentSpecYaml ?? null,
+          environmentId: targetEnvironmentId,
+          organizationId,
+        },
+      });
       await assertValuesMatchEnvironmentRegex({
         environmentId: targetEnvironmentId,
         organizationId,

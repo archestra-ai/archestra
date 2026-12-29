@@ -197,7 +197,7 @@ workflows:
         - 'helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
     '.github/workflows/pr-title-linter.yml':
-        - 'archestra-ai/.github@v1.52.0'
+        - 'archestra-ai/.github@v2.3.0'
     '.github/workflows/previous-release-published.yml':
         - 'archestra-ai/.github@v1.52.0'
     '.github/workflows/publish-docs-on-main.yml': []
@@ -456,6 +456,13 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+    'archestra-ai/.github@v2.3.0':
+        ref: 'v2.3.0'
+        commit: 'sha1-6d59ec84ed54da2106209677f2c87c59976acf91'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'grafana/shared-workflows@70c40e5b6522c854a55334124545261cae3d4c73'
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':
         ref: 'v10.4.2'
         commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'

@@ -11,6 +11,7 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 
@@ -72,19 +73,32 @@ class McpServerToolDescriptionModel {
   }
 
   /**
-   * The subset of `toolIds` for which at least one installation reported a
-   * description that differs from the shared `tools` row. Only these tools
-   * need a per-caller description; for every other tool the shared row
-   * already says what each installation says.
+   * Which of `toolIds` need a look at the caller's installation, because the
+   * shared `tools` row does not say what every installation says. For every
+   * other tool the shared row is right for each of them. One query for both
+   * answers, because every tools/list asks:
+   *
+   * - `divergentToolIds`: at least one installation reported a description
+   *   that differs from the shared row.
+   * - `installsLackingTool`: tool id -> the installations known not to offer
+   *   it. Leaves out enterprise-managed catalog items: each caller signs in to
+   *   those with a credential of their own, so what the installation listed
+   *   does not say what the caller has.
    */
-  static async findToolIdsWithDivergentDescriptions(
-    toolIds: string[],
-  ): Promise<Set<string>> {
+  static async findInstallSpecificTools(toolIds: string[]): Promise<{
+    divergentToolIds: Set<string>;
+    installsLackingTool: Map<string, Set<string>>;
+  }> {
+    const divergentToolIds = new Set<string>();
+    const installsLackingTool = new Map<string, Set<string>>();
     if (toolIds.length === 0) {
-      return new Set();
+      return { divergentToolIds, installsLackingTool };
     }
-    const rows = await db
-      .selectDistinct({ toolId: schema.mcpServerToolDescriptionsTable.toolId })
+    const divergent = db
+      .selectDistinct({
+        toolId: schema.toolsTable.id,
+        lackingInstallId: sql<string | null>`null::uuid`,
+      })
       .from(schema.mcpServerToolDescriptionsTable)
       .innerJoin(
         schema.toolsTable,
@@ -96,7 +110,38 @@ class McpServerToolDescriptionModel {
           sql`${schema.mcpServerToolDescriptionsTable.description} is distinct from ${schema.toolsTable.description}`,
         ),
       );
-    return new Set(rows.map((row) => row.toolId));
+    const lacking = db
+      .select({
+        toolId: schema.toolsTable.id,
+        lackingInstallId: sql<string | null>`${schema.mcpServersTable.id}`,
+      })
+      .from(schema.toolsTable)
+      .innerJoin(
+        schema.internalMcpCatalogTable,
+        eq(schema.internalMcpCatalogTable.id, schema.toolsTable.catalogId),
+      )
+      .innerJoin(
+        schema.mcpServersTable,
+        eq(schema.mcpServersTable.catalogId, schema.toolsTable.catalogId),
+      )
+      .where(
+        and(
+          inArray(schema.toolsTable.id, toolIds),
+          isNull(schema.internalMcpCatalogTable.enterpriseManagedConfig),
+          notDeleted(schema.mcpServersTable),
+          lacksTool(),
+        ),
+      );
+    for (const row of await unionAll(divergent, lacking)) {
+      if (row.lackingInstallId === null) {
+        divergentToolIds.add(row.toolId);
+        continue;
+      }
+      const installs = installsLackingTool.get(row.toolId) ?? new Set();
+      installs.add(row.lackingInstallId);
+      installsLackingTool.set(row.toolId, installs);
+    }
+    return { divergentToolIds, installsLackingTool };
   }
 
   /**
@@ -139,52 +184,6 @@ class McpServerToolDescriptionModel {
         ),
       );
     return new Set(rows.map((row) => row.toolId));
-  }
-
-  /**
-   * The installations that are known not to offer a tool their catalog item
-   * has, as tool id -> installation ids. Tools every installation offers are
-   * absent.
-   *
-   * Leaves out enterprise-managed catalog items: each caller signs in to those
-   * with a credential of their own, so what the installation listed does not
-   * say what the caller has.
-   */
-  static async findInstallsLackingTools(
-    toolIds: string[],
-  ): Promise<Map<string, Set<string>>> {
-    const lacking = new Map<string, Set<string>>();
-    if (toolIds.length === 0) {
-      return lacking;
-    }
-    const rows = await db
-      .select({
-        toolId: schema.toolsTable.id,
-        mcpServerId: schema.mcpServersTable.id,
-      })
-      .from(schema.toolsTable)
-      .innerJoin(
-        schema.internalMcpCatalogTable,
-        eq(schema.internalMcpCatalogTable.id, schema.toolsTable.catalogId),
-      )
-      .innerJoin(
-        schema.mcpServersTable,
-        eq(schema.mcpServersTable.catalogId, schema.toolsTable.catalogId),
-      )
-      .where(
-        and(
-          inArray(schema.toolsTable.id, toolIds),
-          isNull(schema.internalMcpCatalogTable.enterpriseManagedConfig),
-          notDeleted(schema.mcpServersTable),
-          lacksTool(),
-        ),
-      );
-    for (const row of rows) {
-      const installs = lacking.get(row.toolId) ?? new Set();
-      installs.add(row.mcpServerId);
-      lacking.set(row.toolId, installs);
-    }
-    return lacking;
   }
 
   /**

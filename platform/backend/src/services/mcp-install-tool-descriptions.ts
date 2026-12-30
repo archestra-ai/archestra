@@ -63,20 +63,15 @@ export async function listToolsForCaller<
   installByToolName?: ReadonlyMap<string, string>;
 }): Promise<T[]> {
   const { tools, agentId, tokenAuth } = params;
-  const catalogToolIds = tools.flatMap((tool) =>
-    tool.catalogId ? [tool.id] : [],
-  );
-  const [divergentToolIds, installsLackingTool] = await Promise.all([
-    McpServerToolDescriptionModel.findToolIdsWithDivergentDescriptions(
-      catalogToolIds,
-    ),
-    McpServerToolDescriptionModel.findInstallsLackingTools(catalogToolIds),
-  ]);
+  const { divergentToolIds, installsLackingTool } =
+    await McpServerToolDescriptionModel.findInstallSpecificTools(
+      tools.flatMap((tool) => (tool.catalogId ? [tool.id] : [])),
+    );
   if (divergentToolIds.size === 0 && installsLackingTool.size === 0) {
     return tools;
   }
 
-  const divergentTools = tools.filter(
+  const installSpecificTools = tools.filter(
     (tool) => divergentToolIds.has(tool.id) || installsLackingTool.has(tool.id),
   );
   let { installByToolName } = params;
@@ -86,11 +81,11 @@ export async function listToolsForCaller<
     const resolved = await mcpClient.resolveToolInstallsForCaller({
       agentId,
       tokenAuth,
-      tools: divergentTools,
+      tools: installSpecificTools,
     });
     installByToolName = resolved.installByToolName;
   }
-  const pairs = divergentTools.flatMap((tool) => {
+  const pairs = installSpecificTools.flatMap((tool) => {
     const mcpServerId = installByToolName.get(tool.name);
     return mcpServerId ? [{ mcpServerId, toolId: tool.id }] : [];
   });

@@ -846,14 +846,14 @@ export function useUpdateDefaultEnvironment(
  * Update where the organization's pods run by default: the namespace and
  * node pools for agent runs and the node pool for MCP servers.
  */
-export function useUpdateWorkloadPlacement() {
+export function useUpdateKubernetesDefaults() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (
-      data: archestraApiTypes.UpdateWorkloadPlacementData["body"],
+      data: archestraApiTypes.UpdateKubernetesDefaultsData["body"],
     ) => {
       const { data: updatedOrganization, error } =
-        await archestraApiSdk.updateWorkloadPlacement({ body: data });
+        await archestraApiSdk.updateKubernetesDefaults({ body: data });
       if (error) {
         handleApiError(error);
         throw toApiError(error);

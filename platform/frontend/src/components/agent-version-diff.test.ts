@@ -39,7 +39,7 @@ function makeSnapshot(
     environmentId: null,
     networkPolicy: null,
     runtimeNamespace: null,
-    runtimePlacement: null,
+    runtimeNodePool: null,
     subagentLoadBalancing: null,
     tools: [
       {
@@ -662,7 +662,7 @@ const SNAPSHOT_KEY_HOMES: Record<
   environmentId: { field: "Environment" },
   networkPolicy: { field: "Network egress" },
   runtimeNamespace: { field: "Namespace for runs" },
-  runtimePlacement: { field: "Node pool for runs" },
+  runtimeNodePool: { field: "Node pool for runs" },
   subagentLoadBalancing: { field: "Subagent load balancing" },
   builtInAgentConfig: { field: "Built-in configuration" },
   systemPrompt: { section: "system-prompt" },
@@ -690,7 +690,7 @@ describe("snapshot coverage", () => {
     identityProviderId: "idp1",
     environmentId: "env1",
     runtimeNamespace: "untrusted-runs",
-    runtimePlacement: "untrusted",
+    runtimeNodePool: "untrusted",
     networkPolicy: {
       egressMode: "restricted",
       domainPreset: "none",

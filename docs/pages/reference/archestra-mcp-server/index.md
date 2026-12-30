@@ -298,7 +298,7 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="update_agent_settings"></span>[`update_agent_settings`](/docs/reference/archestra-mcp-server/organization#update_agent_settings)
 - <span id="update_integration_settings"></span>[`update_integration_settings`](/docs/reference/archestra-mcp-server/organization#update_integration_settings)
 - <span id="update_default_environment"></span>[`update_default_environment`](/docs/reference/archestra-mcp-server/organization#update_default_environment)
-- <span id="update_workload_placement"></span>[`update_workload_placement`](/docs/reference/archestra-mcp-server/organization#update_workload_placement)
+- <span id="update_kubernetes_defaults"></span>[`update_kubernetes_defaults`](/docs/reference/archestra-mcp-server/organization#update_kubernetes_defaults)
 - <span id="update_security_settings"></span>[`update_security_settings`](/docs/reference/archestra-mcp-server/organization#update_security_settings)
 - <span id="update_auth_settings"></span>[`update_auth_settings`](/docs/reference/archestra-mcp-server/organization#update_auth_settings)
 - <span id="list_identity_providers"></span>[`list_identity_providers`](/docs/reference/archestra-mcp-server/organization#list_identity_providers)

@@ -900,7 +900,7 @@ archestra:
       # ServiceAccount the same permissions there.
       codeRuntimeNamespace: ""
 
-      # Named node placements ("node pools" in the app). An administrator
+      # Named node pools. An administrator
       # chooses among them for one Agent's runs, for an Environment's runs and
       # MCP servers, and as the organization's defaults (Settings >
       # Environments > Kubernetes defaults). Pods nothing chose a pool for are
@@ -915,10 +915,10 @@ archestra:
       #                     there (default false: they are refused at launch)
       # The node pool and RuntimeClass must already exist; the platform cannot
       # read nodes to check. Surfaced to the app as
-      # ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS.
+      # ARCHESTRA_ORCHESTRATOR_NODE_POOLS.
       #
       # Example:
-      #   nodePlacements:
+      #   nodePools:
       #     - name: untrusted
       #       nodeSelector:
       #         archestra.io/pool: untrusted
@@ -927,7 +927,7 @@ archestra:
       #       nodeSelector:
       #         archestra.io/pool: untrusted-docker
       #       allowPrivileged: true
-      nodePlacements: []
+      nodePools: []
 
       # Kubernetes cluster DNS domain for internal service URL construction (streamable-http MCP servers)
       # If not set, defaults to cluster.local

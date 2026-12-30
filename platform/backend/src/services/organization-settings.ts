@@ -26,9 +26,9 @@ import {
 } from "@/enterprise-tier";
 import { codeSandboxManager } from "@/k8s/code-sandbox/manager";
 import {
-  assertNodePlacementDeclared,
-  findNodePlacement,
-} from "@/k8s/environment-node-placement";
+  assertNodePoolDeclared,
+  findNodePool,
+} from "@/k8s/environment-node-pool";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import { assertWorkloadNamespaceListed } from "@/k8s/workload-namespaces";
 import logger from "@/logging";
@@ -54,7 +54,7 @@ import type {
   UpdateKnowledgeSettingsSchema,
   UpdateSkillsSettingsSchema,
   UpdateDefaultEnvironmentSchema,
-  UpdateWorkloadPlacement,
+  UpdateKubernetesDefaults,
   UpdateMcpSettingsSchema,
   UpdateAuthSettingsSchema,
   UpdateSecuritySettingsSchema,
@@ -614,18 +614,18 @@ export async function updateDefaultEnvironment(params: {
  * environment namespace, which the default-environment route also writes:
  * one value, so moving it goes through the same teardown and restart.
  */
-export async function updateWorkloadPlacement(params: {
+export async function updateKubernetesDefaults(params: {
   organizationId: string;
-  body: UpdateWorkloadPlacement;
+  body: UpdateKubernetesDefaults;
 }) {
   const { organizationId, body } = params;
   const current = await OrganizationModel.getById(organizationId);
   if (!current) throw new ApiError(404, "Organization not found");
 
   const data: Partial<
-    Pick<Organization, (typeof WORKLOAD_PLACEMENT_FIELDS)[number]>
+    Pick<Organization, (typeof KUBERNETES_DEFAULTS_FIELDS)[number]>
   > = {};
-  for (const field of WORKLOAD_PLACEMENT_FIELDS) {
+  for (const field of KUBERNETES_DEFAULTS_FIELDS) {
     const value = body[field];
     if (value === undefined || value === current[field]) continue;
     data[field] = value;
@@ -639,7 +639,7 @@ export async function updateWorkloadPlacement(params: {
   assertOrchestratorSupportsEnvironment({
     next: {
       namespace: mcpServerNamespace?.value,
-      nodePool: data.mcpServerPlacement,
+      nodePool: data.mcpServerNodePool,
     },
   });
   if (mcpServerNamespace?.value)
@@ -648,16 +648,16 @@ export async function updateWorkloadPlacement(params: {
     assertWorkloadNamespaceListed(data.agentRuntimeNamespace);
     await assertNamespaceDeployable(data.agentRuntimeNamespace);
   }
-  assertNodePlacementDeclared(data.agentRuntimePlacement);
-  assertNodePlacementDeclared(data.agentRuntimePrivilegedPlacement);
-  assertNodePlacementDeclared(data.mcpServerPlacement);
+  assertNodePoolDeclared(data.agentRuntimeNodePool);
+  assertNodePoolDeclared(data.agentRuntimePrivilegedNodePool);
+  assertNodePoolDeclared(data.mcpServerNodePool);
   if (
-    data.agentRuntimePrivilegedPlacement &&
-    !findNodePlacement(data.agentRuntimePrivilegedPlacement)?.allowPrivileged
+    data.agentRuntimePrivilegedNodePool &&
+    !findNodePool(data.agentRuntimePrivilegedNodePool)?.allowPrivileged
   ) {
     throw new ApiError(
       400,
-      `The node pool "${data.agentRuntimePrivilegedPlacement}" does not take privileged runs. Choose one that does, or ask the deployment operator to allow them on it.`,
+      `The node pool "${data.agentRuntimePrivilegedNodePool}" does not take privileged runs. Choose one that does, or ask the deployment operator to allow them on it.`,
     );
   }
 
@@ -672,10 +672,10 @@ export async function updateWorkloadPlacement(params: {
   const organization = await OrganizationModel.patch(organizationId, data);
   if (!organization) throw new ApiError(404, "Organization not found");
 
-  if ("mcpServerPlacement" in data && mcpServerRuntimeManager.isEnabled) {
+  if ("mcpServerNodePool" in data && mcpServerRuntimeManager.isEnabled) {
     await reconcileCatalogDeployments({
       catalogs:
-        await InternalMcpCatalogModel.findLocalCatalogsOnDefaultPlacement(
+        await InternalMcpCatalogModel.findLocalCatalogsOnDefaultNodePool(
           organizationId,
         ),
       reason: "default MCP server node pool change",
@@ -684,11 +684,11 @@ export async function updateWorkloadPlacement(params: {
   return organization;
 }
 
-const WORKLOAD_PLACEMENT_FIELDS = [
+const KUBERNETES_DEFAULTS_FIELDS = [
   "agentRuntimeNamespace",
-  "agentRuntimePlacement",
-  "agentRuntimePrivilegedPlacement",
-  "mcpServerPlacement",
+  "agentRuntimeNodePool",
+  "agentRuntimePrivilegedNodePool",
+  "mcpServerNodePool",
 ] as const;
 
 /** A namespace the platform cannot deploy into would leave every run stuck. */

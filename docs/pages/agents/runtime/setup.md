@@ -44,7 +44,7 @@ Add a [Pod Sandboxing](https://learn.microsoft.com/en-us/azure/aks/use-pod-sandb
 archestra:
   orchestrator:
     kubernetes:
-      nodePlacements:
+      nodePools:
         - name: sandboxed
           nodeSelector:
             archestra.io/pool: sandboxed

@@ -2178,7 +2178,7 @@ describe("parseServiceAccountBootstrap", () => {
   });
 });
 
-describe("legacyAgentRuntimePlacements", () => {
+describe("legacyAgentRuntimeNodePools", () => {
   const none = {
     nodeSelector: undefined,
     privilegedNodeSelector: undefined,
@@ -2187,14 +2187,14 @@ describe("legacyAgentRuntimePlacements", () => {
   };
 
   test("makes no node pool when no variable is set", async () => {
-    const { legacyAgentRuntimePlacements } = await import("./config");
-    expect(legacyAgentRuntimePlacements(none)).toEqual([]);
+    const { legacyAgentRuntimeNodePools } = await import("./config");
+    expect(legacyAgentRuntimeNodePools(none)).toEqual([]);
   });
 
   test("makes a node pool from the selector and RuntimeClass, and one for privileged runs from their selector", async () => {
-    const { legacyAgentRuntimePlacements } = await import("./config");
+    const { legacyAgentRuntimeNodePools } = await import("./config");
     expect(
-      legacyAgentRuntimePlacements({
+      legacyAgentRuntimeNodePools({
         ...none,
         nodeSelector: "pool=agents",
         privilegedNodeSelector: "pool=docker",
@@ -2216,7 +2216,7 @@ describe("legacyAgentRuntimePlacements", () => {
     ]);
     // A RuntimeClass alone still needs a pool to carry it.
     expect(
-      legacyAgentRuntimePlacements({ ...none, runtimeClassName: "kata-qemu" }),
+      legacyAgentRuntimeNodePools({ ...none, runtimeClassName: "kata-qemu" }),
     ).toEqual([
       {
         name: "agent-runtime",
@@ -2228,21 +2228,21 @@ describe("legacyAgentRuntimePlacements", () => {
   });
 
   test("lets the operator declare the same node pool, and refuses a different one under the name", async () => {
-    const { legacyAgentRuntimePlacements } = await import("./config");
+    const { legacyAgentRuntimeNodePools } = await import("./config");
     const declared = {
       name: "agent-runtime",
       nodeSelector: { pool: "agents" },
       allowPrivileged: false,
     };
     expect(
-      legacyAgentRuntimePlacements({
+      legacyAgentRuntimeNodePools({
         ...none,
         nodeSelector: "pool=agents",
         declared: [declared],
       }),
     ).toEqual([]);
     expect(() =>
-      legacyAgentRuntimePlacements({
+      legacyAgentRuntimeNodePools({
         ...none,
         nodeSelector: "pool=other",
         declared: [declared],
@@ -2251,18 +2251,30 @@ describe("legacyAgentRuntimePlacements", () => {
   });
 });
 
-describe("parseNodePlacements", () => {
-  test("declares none when unset or empty", async () => {
-    const { parseNodePlacements } = await import("./config");
-    expect(parseNodePlacements(undefined)).toEqual([]);
-    expect(parseNodePlacements("  ")).toEqual([]);
-    expect(parseNodePlacements("[]")).toEqual([]);
+describe("parseNodePools", () => {
+  test("still reads the 1.6 release candidates' name for the variable", async () => {
+    const pools = '[{"name":"untrusted","nodeSelector":{"pool":"untrusted"}}]';
+    vi.resetModules();
+    vi.stubEnv("ARCHESTRA_ORCHESTRATOR_NODE_POOLS", undefined);
+    vi.stubEnv("ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS", pools);
+    const { default: config } = await import("./config");
+    expect(
+      config.orchestrator.kubernetes.nodePools.map(({ name }) => name),
+    ).toContain("untrusted");
+    vi.unstubAllEnvs();
   });
 
-  test("returns the declared placements, privileged runs off unless allowed", async () => {
-    const { parseNodePlacements } = await import("./config");
+  test("declares none when unset or empty", async () => {
+    const { parseNodePools } = await import("./config");
+    expect(parseNodePools(undefined)).toEqual([]);
+    expect(parseNodePools("  ")).toEqual([]);
+    expect(parseNodePools("[]")).toEqual([]);
+  });
+
+  test("returns the declared node pools, privileged runs off unless allowed", async () => {
+    const { parseNodePools } = await import("./config");
     expect(
-      parseNodePlacements(
+      parseNodePools(
         JSON.stringify([
           {
             name: "untrusted",
@@ -2292,10 +2304,10 @@ describe("parseNodePlacements", () => {
   });
 
   test("fails startup on a value that is not a JSON array", async () => {
-    const { parseNodePlacements } = await import("./config");
+    const { parseNodePools } = await import("./config");
     for (const raw of ["not json", '{"name":"untrusted"}']) {
-      expect(() => parseNodePlacements(raw)).toThrow(
-        /ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be/,
+      expect(() => parseNodePools(raw)).toThrow(
+        /ARCHESTRA_ORCHESTRATOR_NODE_POOLS must be/,
       );
     }
   });
@@ -2329,14 +2341,14 @@ describe("parseNodePlacements", () => {
       /entry 1.*runtimeClass/,
     ],
   ])("fails startup on %s", async (_case, entry, message) => {
-    const { parseNodePlacements } = await import("./config");
-    expect(() => parseNodePlacements(JSON.stringify([entry]))).toThrow(message);
+    const { parseNodePools } = await import("./config");
+    expect(() => parseNodePools(JSON.stringify([entry]))).toThrow(message);
   });
 
-  test("fails startup when two placements share a name", async () => {
-    const { parseNodePlacements } = await import("./config");
+  test("fails startup when two node pools share a name", async () => {
+    const { parseNodePools } = await import("./config");
     expect(() =>
-      parseNodePlacements(
+      parseNodePools(
         JSON.stringify([
           { name: "untrusted", nodeSelector: { pool: "a" } },
           { name: "untrusted", nodeSelector: { pool: "b" } },

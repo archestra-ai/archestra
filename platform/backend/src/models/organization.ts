@@ -504,26 +504,26 @@ class OrganizationModel {
    * has no use for. Its egress policy is read separately, per target.
    */
   /** The node pool an organization's MCP servers run on by default, if any. */
-  static async getMcpServerPlacement(id: string): Promise<string | null> {
+  static async getMcpServerNodePool(id: string): Promise<string | null> {
     const [row] = await db
-      .select({ placement: schema.organizationsTable.mcpServerPlacement })
+      .select({ nodePool: schema.organizationsTable.mcpServerNodePool })
       .from(schema.organizationsTable)
       .where(eq(schema.organizationsTable.id, id))
       .limit(1);
-    return row?.placement ?? null;
+    return row?.nodePool ?? null;
   }
 
   /**
    * The node pool each organization's agent runs go to by default, without
    * repeats; null stands for an organization that names none.
    */
-  static async listAgentRuntimePlacements(): Promise<(string | null)[]> {
+  static async listAgentRuntimeNodePools(): Promise<(string | null)[]> {
     const rows = await db
       .selectDistinct({
-        placement: schema.organizationsTable.agentRuntimePlacement,
+        nodePool: schema.organizationsTable.agentRuntimeNodePool,
       })
       .from(schema.organizationsTable);
-    return rows.map(({ placement }) => placement);
+    return rows.map(({ nodePool }) => nodePool);
   }
 
   static async listDefaultEngineTargets(): Promise<
@@ -1072,9 +1072,9 @@ class OrganizationModel {
       agentRuntimeTiers: org.agentRuntimeTiers,
       mcpRuntimeTiers: org.mcpRuntimeTiers,
       agentRuntimeNamespace: org.agentRuntimeNamespace,
-      agentRuntimePlacement: org.agentRuntimePlacement,
-      agentRuntimePrivilegedPlacement: org.agentRuntimePrivilegedPlacement,
-      mcpServerPlacement: org.mcpServerPlacement,
+      agentRuntimeNodePool: org.agentRuntimeNodePool,
+      agentRuntimePrivilegedNodePool: org.agentRuntimePrivilegedNodePool,
+      mcpServerNodePool: org.mcpServerNodePool,
       embeddingModel: org.embeddingModel ?? null,
       kbContextualRetrievalMode: org.kbContextualRetrievalMode ?? null,
       defaultModel: defaultModelRows[0]?.externalId ?? null,

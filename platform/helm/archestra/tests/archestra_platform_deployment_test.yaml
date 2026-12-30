@@ -3555,10 +3555,10 @@ tests:
             name: ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES
             value: "staging,prod-ns"
 
-  - it: should inject ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS as JSON from nodePlacements
+  - it: should inject ARCHESTRA_ORCHESTRATOR_NODE_POOLS as JSON from nodePools
     documentIndex: 1
     set:
-      archestra.orchestrator.kubernetes.nodePlacements:
+      archestra.orchestrator.kubernetes.nodePools:
         - name: untrusted
           nodeSelector:
             archestra.io/pool: untrusted
@@ -3571,14 +3571,28 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS
+            name: ARCHESTRA_ORCHESTRATOR_NODE_POOLS
             value: '[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"},"runtimeClassName":"gvisor"},{"allowPrivileged":true,"name":"untrusted-docker","nodeSelector":{"archestra.io/pool":"untrusted-docker"}}]'
 
-  - it: should not inject ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS when none are declared
+  - it: should still read nodePlacements, the 1.6 release candidates' name for nodePools
+    documentIndex: 1
+    set:
+      archestra.orchestrator.kubernetes.nodePlacements:
+        - name: untrusted
+          nodeSelector:
+            archestra.io/pool: untrusted
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_ORCHESTRATOR_NODE_POOLS
+            value: '[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"}}]'
+
+  - it: should not inject ARCHESTRA_ORCHESTRATOR_NODE_POOLS when none are declared
     documentIndex: 1
     asserts:
       - notExists:
-          path: spec.template.spec.containers[0].env[?(@.name == "ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS")]
+          path: spec.template.spec.containers[0].env[?(@.name == "ARCHESTRA_ORCHESTRATOR_NODE_POOLS")]
 
   - it: should inject ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES from rbac.retiredNamespaces
     documentIndex: 1

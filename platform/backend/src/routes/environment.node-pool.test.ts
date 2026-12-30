@@ -33,7 +33,7 @@ describe("Environment node pool", () => {
   overrideConfig({
     orchestrator: {
       kubernetes: {
-        nodePlacements: [
+        nodePools: [
           {
             name: "untrusted",
             nodeSelector: { pool: "untrusted" },
@@ -80,27 +80,27 @@ describe("Environment node pool", () => {
   test("an environment has no node pool unless it is given a declared one", async () => {
     const plain = await create({ name: "staging" });
     expect(plain.statusCode).toBe(200);
-    expect(plain.json().placement).toBeNull();
+    expect(plain.json().nodePool).toBeNull();
 
-    const pooled = await create({ name: "public", placement: "untrusted" });
+    const pooled = await create({ name: "public", nodePool: "untrusted" });
     expect(pooled.statusCode).toBe(200);
-    expect(pooled.json().placement).toBe("untrusted");
+    expect(pooled.json().nodePool).toBe("untrusted");
 
     const list = await app.inject({ method: "GET", url: "/api/environments" });
     expect(
       Object.fromEntries(
         list
           .json()
-          .environments.map((e: { name: string; placement: string | null }) => [
+          .environments.map((e: { name: string; nodePool: string | null }) => [
             e.name,
-            e.placement,
+            e.nodePool,
           ]),
       ),
     ).toEqual({ staging: null, public: "untrusted" });
   });
 
   test("creating an environment on an undeclared node pool is refused, naming the declared ones", async () => {
-    const res = await create({ name: "public", placement: "elsewhere" });
+    const res = await create({ name: "public", nodePool: "elsewhere" });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toMatch(
       /"elsewhere".*untrusted, untrusted-docker/,
@@ -112,44 +112,44 @@ describe("Environment node pool", () => {
   test("PATCH moves an environment to another declared node pool, clears it, and refuses an undeclared one", async () => {
     const { id } = (await create({ name: "public" })).json();
 
-    const moved = await patch(id, { placement: "untrusted-docker" });
+    const moved = await patch(id, { nodePool: "untrusted-docker" });
     expect(moved.statusCode).toBe(200);
-    expect(moved.json().placement).toBe("untrusted-docker");
+    expect(moved.json().nodePool).toBe("untrusted-docker");
 
-    const refused = await patch(id, { placement: "elsewhere" });
+    const refused = await patch(id, { nodePool: "elsewhere" });
     expect(refused.statusCode).toBe(400);
 
     // A save that leaves the node pool out keeps it.
     const renamed = await patch(id, { name: "public-issues" });
-    expect(renamed.json().placement).toBe("untrusted-docker");
+    expect(renamed.json().nodePool).toBe("untrusted-docker");
 
-    const cleared = await patch(id, { placement: null });
+    const cleared = await patch(id, { nodePool: null });
     expect(cleared.statusCode).toBe(200);
-    expect(cleared.json().placement).toBeNull();
+    expect(cleared.json().nodePool).toBeNull();
   });
 
   test("an environment keeps a node pool the deployment stopped declaring until it is changed", async () => {
     const { id } = (
-      await create({ name: "public", placement: "untrusted" })
+      await create({ name: "public", nodePool: "untrusted" })
     ).json();
-    // The operator removes the placement from the deployment's values.
-    config.orchestrator.kubernetes.nodePlacements = [];
+    // The operator removes the node pool from the deployment's values.
+    config.orchestrator.kubernetes.nodePools = [];
 
     const sameName = await patch(id, {
       description: "Agents that read public issues",
-      placement: "untrusted",
+      nodePool: "untrusted",
     });
     expect(sameName.statusCode).toBe(200);
-    expect(sameName.json().placement).toBe("untrusted");
+    expect(sameName.json().nodePool).toBe("untrusted");
 
-    expect((await patch(id, { placement: "other" })).statusCode).toBe(400);
+    expect((await patch(id, { nodePool: "other" })).statusCode).toBe(400);
   });
 
   test("changing the node pool restarts the environment's MCP servers; saving the same one does not", async ({
     makeMcpServer,
   }) => {
     const { id } = (
-      await create({ name: "public", placement: "untrusted" })
+      await create({ name: "public", nodePool: "untrusted" })
     ).json();
     const catalog = await InternalMcpCatalogModel.create(
       {
@@ -164,10 +164,10 @@ describe("Environment node pool", () => {
     );
     const server = await makeMcpServer({ catalogId: catalog.id });
 
-    await patch(id, { placement: "untrusted" });
+    await patch(id, { nodePool: "untrusted" });
     expect(mcpServerRuntimeManager.restartServer).not.toHaveBeenCalled();
 
-    await patch(id, { placement: "untrusted-docker" });
+    await patch(id, { nodePool: "untrusted-docker" });
     expect(mcpServerRuntimeManager.restartServer).toHaveBeenCalledWith(
       server.id,
     );

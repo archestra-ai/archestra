@@ -432,7 +432,7 @@ export type ResolvedAgentRuntime = Omit<AgentRuntime, "accountLock"> & {
   /** The Agent's own namespace for its runs; absent or null follows the environment. */
   runtimeNamespace?: string | null;
   /** The Agent's own node pool for its runs; absent or null follows the environment. */
-  runtimePlacement?: string | null;
+  runtimeNodePool?: string | null;
 };
 
 export const SelectAgentRunRecordSchema = createSelectSchema(

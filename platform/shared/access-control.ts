@@ -1453,7 +1453,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.UpdateDefaultEnvironment]: {
     environment: ["update"],
   },
-  [RouteId.UpdateWorkloadPlacement]: {
+  [RouteId.UpdateKubernetesDefaults]: {
     environment: ["update"],
   },
   [RouteId.UpdateEnvironmentResourceDefaults]: {

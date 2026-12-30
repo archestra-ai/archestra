@@ -1067,7 +1067,7 @@
     "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",
     "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
   },
-  "update_workload_placement": {
+  "update_kubernetes_defaults": {
     "definitionHash": "4ecf2044347924040c3fc967a982afedccdd6512360e8e70be4021fb98d60242",
     "searchText": "set organization Kubernetes defaults, default namespace and node pool for agent runs, node pool for privileged runs, default namespace and node pool for self-hosted MCP servers, schedule workloads on dedicated nodes, gVisor sandboxed nodes, restart MCP servers"
   },

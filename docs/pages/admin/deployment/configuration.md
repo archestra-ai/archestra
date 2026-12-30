@@ -856,10 +856,10 @@ Archestra creates pods for self-hosted MCP servers, [Agent Runtime](/docs/agents
   - Values: comma-separated namespaces, for example `staging,production,agent-runs`
   - The Helm chart sets it from `archestra.orchestrator.kubernetes.rbac.environmentNamespaces` and gives the platform's service account its permissions in each. Create the namespaces first.
 
-- **`ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`** - The [node pools](/docs/admin/environments#node-pools) admins can choose from: for an environment, for one agent's runs, and as the organization's defaults for agent runs and MCP servers.
+- **`ARCHESTRA_ORCHESTRATOR_NODE_POOLS`** - The [node pools](/docs/admin/environments#node-pools) admins can choose from: for an environment, for one agent's runs, and as the organization's defaults for agent runs and MCP servers.
   - Default: unset (pods are scheduled like any other pod)
   - Values: a JSON array. Each entry has a `name`, a `nodeSelector` map (each pair also adds a matching `NoSchedule` toleration), an optional `runtimeClassName` such as `gvisor`, and `allowPrivileged` (default `false`), for example `[{"name":"untrusted","nodeSelector":{"archestra.io/pool":"untrusted"},"runtimeClassName":"gvisor"}]`.
-  - The Helm chart sets it from `archestra.orchestrator.kubernetes.nodePlacements`. A malformed entry or a repeated name stops the platform at startup.
+  - The Helm chart sets it from `archestra.orchestrator.kubernetes.nodePools`. A malformed entry or a repeated name stops the platform at startup.
   - A [privileged](/docs/agents/runtime/setup#privileged-containers) run leaves out a RuntimeClass whose name contains `gvisor` or `runsc`: gVisor cannot run privileged containers. If a RuntimeClass does not exist, runs that use it fail at once with a reason that names it.
 
 - **`ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES`** - Namespaces workloads ran in before a namespace change. The platform cleans up what it left there.

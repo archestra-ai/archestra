@@ -1255,7 +1255,7 @@ class InternalMcpCatalogModel {
    * node pool for MCP servers: those in the Default environment, and those
    * in an environment that names no node pool of its own.
    */
-  static async findLocalCatalogsOnDefaultPlacement(
+  static async findLocalCatalogsOnDefaultNodePool(
     organizationId: string,
   ): Promise<{ id: string; multitenant: boolean }[]> {
     return db
@@ -1275,7 +1275,7 @@ class InternalMcpCatalogModel {
         and(
           eq(schema.internalMcpCatalogTable.serverType, "local"),
           notDeleted(schema.internalMcpCatalogTable),
-          isNull(schema.environmentsTable.placement),
+          isNull(schema.environmentsTable.nodePool),
           or(
             eq(schema.internalMcpCatalogTable.organizationId, organizationId),
             and(

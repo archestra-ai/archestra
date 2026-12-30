@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
-import { AgentRuntimePlacementField } from "./agent-runtime-placement-field";
+import { AgentRuntimeNodePoolField } from "./agent-runtime-node-pool-field";
 
 // Radix pickers use pointer capture and scrolling APIs that jsdom lacks.
 Element.prototype.scrollIntoView = vi.fn();
@@ -15,17 +15,17 @@ vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
 
 const onNamespaceChange = vi.fn();
-const onPlacementChange = vi.fn();
+const onNodePoolChange = vi.fn();
 
 function setup(
-  props: { namespace?: string | null; placement?: string | null } = {},
+  props: { namespace?: string | null; nodePool?: string | null } = {},
 ) {
   return render(
-    <AgentRuntimePlacementField
+    <AgentRuntimeNodePoolField
       namespace={props.namespace ?? null}
-      placement={props.placement ?? null}
+      nodePool={props.nodePool ?? null}
       onNamespaceChange={onNamespaceChange}
-      onPlacementChange={onPlacementChange}
+      onNodePoolChange={onNodePoolChange}
       disabled={false}
     />,
   );
@@ -33,7 +33,7 @@ function setup(
 
 function mockDeployment(deployment: {
   orchestratorBackend?: string;
-  nodePlacements: { name: string; allowPrivileged: boolean }[];
+  nodePools: { name: string; allowPrivileged: boolean }[];
   workloadNamespaces: string[];
 }) {
   vi.mocked(useFeature).mockImplementation(
@@ -45,7 +45,7 @@ function mockDeployment(deployment: {
 beforeEach(() => {
   vi.clearAllMocks();
   mockDeployment({
-    nodePlacements: [{ name: "untrusted", allowPrivileged: false }],
+    nodePools: [{ name: "untrusted", allowPrivileged: false }],
     workloadNamespaces: ["platform", "untrusted-runs"],
   });
   vi.mocked(useHasPermissions).mockReturnValue({
@@ -53,14 +53,14 @@ beforeEach(() => {
   } as ReturnType<typeof useHasPermissions>);
 });
 
-describe("AgentRuntimePlacementField", () => {
+describe("AgentRuntimeNodePoolField", () => {
   test("chooses a node pool and a namespace, and goes back to the environment's", async () => {
     const user = userEvent.setup();
     setup({ namespace: "untrusted-runs" });
 
     await user.click(screen.getByRole("combobox", { name: "Node pool" }));
     await user.click(await screen.findByRole("option", { name: "untrusted" }));
-    expect(onPlacementChange).toHaveBeenCalledWith("untrusted");
+    expect(onNodePoolChange).toHaveBeenCalledWith("untrusted");
 
     await user.click(screen.getByRole("combobox", { name: "Namespace" }));
     await user.click(
@@ -72,22 +72,22 @@ describe("AgentRuntimePlacementField", () => {
   test("Docker runs no agents, so a stored choice is hidden and kept", () => {
     mockDeployment({
       orchestratorBackend: "docker",
-      nodePlacements: [{ name: "untrusted", allowPrivileged: false }],
+      nodePools: [{ name: "untrusted", allowPrivileged: false }],
       workloadNamespaces: ["platform", "untrusted-runs"],
     });
 
     const { container } = setup({
       namespace: "untrusted-runs",
-      placement: "untrusted",
+      nodePool: "untrusted",
     });
 
     expect(container).toBeEmptyDOMElement();
     expect(onNamespaceChange).not.toHaveBeenCalled();
-    expect(onPlacementChange).not.toHaveBeenCalled();
+    expect(onNodePoolChange).not.toHaveBeenCalled();
   });
 
   test("warns above both selects when the deployment no longer has the saved node pool", () => {
-    setup({ placement: "retired" });
+    setup({ nodePool: "retired" });
     expect(
       screen.getByText("Node pool retired is no longer available"),
     ).toBeVisible();
@@ -110,7 +110,7 @@ describe("AgentRuntimePlacementField", () => {
   });
 
   test("renders nothing when the deployment offers no choice", () => {
-    mockDeployment({ nodePlacements: [], workloadNamespaces: ["platform"] });
+    mockDeployment({ nodePools: [], workloadNamespaces: ["platform"] });
     const { container } = setup();
     expect(container).toBeEmptyDOMElement();
   });

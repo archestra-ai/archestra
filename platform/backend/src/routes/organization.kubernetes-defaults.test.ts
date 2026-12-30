@@ -51,17 +51,17 @@ async function buildApp(user: User, organizationId: string) {
   return app;
 }
 
-describe("PATCH /api/organization/workload-placement", () => {
+describe("PATCH /api/organization/kubernetes-defaults", () => {
   let app: FastifyInstanceWithZod;
   const previous = {
-    nodePlacements: config.orchestrator.kubernetes.nodePlacements,
+    nodePools: config.orchestrator.kubernetes.nodePools,
     environmentNamespaces: config.orchestrator.kubernetes.environmentNamespaces,
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockHasPermission.mockResolvedValue({ success: true, error: null });
-    config.orchestrator.kubernetes.nodePlacements = [
+    config.orchestrator.kubernetes.nodePools = [
       { name: "runs", nodeSelector: { pool: "runs" }, allowPrivileged: false },
       {
         name: "docker",
@@ -81,7 +81,7 @@ describe("PATCH /api/organization/workload-placement", () => {
   const patch = (payload: Record<string, string | null>) =>
     app.inject({
       method: "PATCH",
-      url: "/api/organization/workload-placement",
+      url: "/api/organization/kubernetes-defaults",
       payload,
     });
 
@@ -94,27 +94,27 @@ describe("PATCH /api/organization/workload-placement", () => {
 
     const saved = await patch({
       agentRuntimeNamespace: "agent-runs",
-      agentRuntimePlacement: "runs",
-      agentRuntimePrivilegedPlacement: "docker",
-      mcpServerPlacement: "runs",
+      agentRuntimeNodePool: "runs",
+      agentRuntimePrivilegedNodePool: "docker",
+      mcpServerNodePool: "runs",
     });
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toMatchObject({
       agentRuntimeNamespace: "agent-runs",
-      agentRuntimePlacement: "runs",
-      agentRuntimePrivilegedPlacement: "docker",
-      mcpServerPlacement: "runs",
+      agentRuntimeNodePool: "runs",
+      agentRuntimePrivilegedNodePool: "docker",
+      mcpServerNodePool: "runs",
     });
     expect(mcpServerRuntimeManager.validateNamespace).toHaveBeenCalledWith(
       "agent-runs",
     );
 
-    const cleared = await patch({ agentRuntimePlacement: null });
+    const cleared = await patch({ agentRuntimeNodePool: null });
     expect(cleared.statusCode).toBe(200);
     expect(await OrganizationModel.getById(organization.id)).toMatchObject({
       agentRuntimeNamespace: "agent-runs",
-      agentRuntimePlacement: null,
-      agentRuntimePrivilegedPlacement: "docker",
+      agentRuntimeNodePool: null,
+      agentRuntimePrivilegedNodePool: "docker",
     });
   });
 
@@ -126,10 +126,10 @@ describe("PATCH /api/organization/workload-placement", () => {
     app = await buildApp(await makeUser(), organization.id);
 
     const refused: Record<string, string>[] = [
-      { agentRuntimePlacement: "elsewhere" },
-      { mcpServerPlacement: "elsewhere" },
+      { agentRuntimeNodePool: "elsewhere" },
+      { mcpServerNodePool: "elsewhere" },
       { agentRuntimeNamespace: "kube-system" },
-      { agentRuntimePrivilegedPlacement: "runs" },
+      { agentRuntimePrivilegedNodePool: "runs" },
     ];
     for (const payload of refused) {
       const response = await patch(payload);
@@ -137,9 +137,9 @@ describe("PATCH /api/organization/workload-placement", () => {
     }
     expect(await OrganizationModel.getById(organization.id)).toMatchObject({
       agentRuntimeNamespace: null,
-      agentRuntimePlacement: null,
-      agentRuntimePrivilegedPlacement: null,
-      mcpServerPlacement: null,
+      agentRuntimeNodePool: null,
+      agentRuntimePrivilegedNodePool: null,
+      mcpServerNodePool: null,
     });
   });
 
@@ -155,19 +155,19 @@ describe("PATCH /api/organization/workload-placement", () => {
 
     const saved = await patch({
       mcpServerNamespace: "agent-runs",
-      agentRuntimePlacement: "runs",
+      agentRuntimeNodePool: "runs",
     });
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toMatchObject({
       defaultEnvironmentNamespace: "agent-runs",
-      agentRuntimePlacement: "runs",
+      agentRuntimeNodePool: "runs",
     });
 
     const cleared = await patch({ mcpServerNamespace: null });
     expect(cleared.statusCode).toBe(200);
     expect(await OrganizationModel.getById(organization.id)).toMatchObject({
       defaultEnvironmentNamespace: null,
-      agentRuntimePlacement: "runs",
+      agentRuntimeNodePool: "runs",
     });
   });
 
@@ -177,18 +177,18 @@ describe("PATCH /api/organization/workload-placement", () => {
   }) => {
     const organization = await makeOrganization();
     await OrganizationModel.patch(organization.id, {
-      agentRuntimePlacement: "retired",
+      agentRuntimeNodePool: "retired",
     });
     app = await buildApp(await makeUser(), organization.id);
 
     const response = await patch({
-      agentRuntimePlacement: "retired",
-      mcpServerPlacement: "runs",
+      agentRuntimeNodePool: "retired",
+      mcpServerNodePool: "runs",
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
-      agentRuntimePlacement: "retired",
-      mcpServerPlacement: "runs",
+      agentRuntimeNodePool: "retired",
+      mcpServerNodePool: "runs",
     });
   });
 
@@ -199,12 +199,12 @@ describe("PATCH /api/organization/workload-placement", () => {
     const organization = await makeOrganization();
     app = await buildApp(await makeUser(), organization.id);
     const following = vi
-      .spyOn(InternalMcpCatalogModel, "findLocalCatalogsOnDefaultPlacement")
+      .spyOn(InternalMcpCatalogModel, "findLocalCatalogsOnDefaultNodePool")
       .mockResolvedValue([]);
 
-    await patch({ agentRuntimePlacement: "runs" });
+    await patch({ agentRuntimeNodePool: "runs" });
     expect(following).not.toHaveBeenCalled();
-    await patch({ mcpServerPlacement: "runs" });
+    await patch({ mcpServerNodePool: "runs" });
     expect(following).toHaveBeenCalledWith(organization.id);
   });
 
@@ -216,7 +216,7 @@ describe("PATCH /api/organization/workload-placement", () => {
     const organization = await makeOrganization();
     app = await buildApp(await makeUser(), organization.id);
 
-    const response = await patch({ agentRuntimePlacement: "runs" });
+    const response = await patch({ agentRuntimeNodePool: "runs" });
     expect(response.statusCode).toBe(403);
     expect(mockHasPermission).toHaveBeenCalledWith(
       { environment: ["update"] },

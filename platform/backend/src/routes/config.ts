@@ -185,8 +185,8 @@ export const ConfigResponseSchema = z.strictObject({
      * or the organization's namespace for agent runs may be.
      */
     workloadNamespaces: z.array(z.string()),
-    /** Node placements an Environment may choose, without their selectors. */
-    nodePlacements: z.array(
+    /** Node pools an Environment may choose, without their selectors. */
+    nodePools: z.array(
       z.object({ name: z.string(), allowPrivileged: z.boolean() }),
     ),
     isQuickstart: z.boolean(),
@@ -303,7 +303,7 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       environmentNamespaces:
         config.orchestrator.kubernetes.environmentNamespaces,
       workloadNamespaces: workloadNamespaces(),
-      nodePlacements: config.orchestrator.kubernetes.nodePlacements.map(
+      nodePools: config.orchestrator.kubernetes.nodePools.map(
         ({ name, allowPrivileged }) => ({ name, allowPrivileged }),
       ),
       isQuickstart: config.isQuickstart,

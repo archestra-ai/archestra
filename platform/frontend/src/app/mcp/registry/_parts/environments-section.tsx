@@ -81,7 +81,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
-  useUpdateWorkloadPlacement,
+  useUpdateKubernetesDefaults,
   useUpdateDefaultEnvironment,
 } from "@/lib/organization.query";
 import { DeleteEnvironmentDialog } from "./delete-environment-dialog";
@@ -245,7 +245,7 @@ export function EnvironmentsSection({
   );
   const { isDocker } = useOrchestrator();
   const { data: organization } = useOrganization();
-  const updatePlacement = useUpdateWorkloadPlacement();
+  const updateNodePool = useUpdateKubernetesDefaults();
   const selectedLabels = useSelectedLabels();
   const labelsFilter = searchParams.get("labels") ?? "";
   const normalizedSearch = search.trim().toLowerCase();
@@ -429,11 +429,11 @@ export function EnvironmentsSection({
       "verified-not-enforced" ? (
         <NetworkRulesIgnoredBanner />
       ) : null}
-      {isDocker && organization?.mcpServerPlacement && (
+      {isDocker && organization?.mcpServerNodePool && (
         <NeedsKubernetesNotice
-          setting={`Default node pool ${organization.mcpServerPlacement}`}
-          onRemove={() => updatePlacement.mutate({ mcpServerPlacement: null })}
-          disabled={!canEdit || updatePlacement.isPending}
+          setting={`Default node pool ${organization.mcpServerNodePool}`}
+          onRemove={() => updateNodePool.mutate({ mcpServerNodePool: null })}
+          disabled={!canEdit || updateNodePool.isPending}
         />
       )}
       <CollectionFilters>
@@ -658,8 +658,8 @@ export function NetworkPolicyCell({
 // Sentinel for the "use default" namespace option (maps to a null namespace —
 // the environment inherits the org default). shadcn Select can't use "".
 const NAMESPACE_DEFAULT_VALUE = "__default_namespace__";
-// The same for the "deployment default" node pool (a null placement).
-const PLACEMENT_DEFAULT_VALUE = "__default_placement__";
+// The same for the "deployment default" node pool (null).
+const NODE_POOL_DEFAULT_VALUE = "__default_placement__";
 
 function EnvironmentEditorDialog({
   mode,
@@ -702,12 +702,12 @@ function EnvironmentEditorDialog({
   // These populate the namespace dropdown so an admin can't pick a namespace the
   // platform can't deploy to.
   const environmentNamespaces = useFeature("environmentNamespaces");
-  // Node pools the operator declared (Helm orchestrator.kubernetes.nodePlacements).
-  const nodePlacements = useFeature("nodePlacements") ?? [];
+  // Node pools the operator declared (Helm orchestrator.kubernetes.nodePools).
+  const nodePools = useFeature("nodePools") ?? [];
 
   const [name, setName] = useState("");
   const [namespace, setNamespace] = useState("");
-  const [placement, setPlacement] = useState("");
+  const [nodePool, setNodePool] = useState("");
   const [description, setDescription] = useState("");
   const [egressMode, setEgressMode] = useState<EgressMode>("restricted");
   const [domainPreset, setDomainPreset] = useState<DomainPreset>("none");
@@ -763,7 +763,7 @@ function EnvironmentEditorDialog({
         setLabels([]);
         setName(defaultEnvironment?.name ?? "");
         setNamespace(defaultEnvironment?.namespace ?? "");
-        setPlacement("");
+        setNodePool("");
         setDescription(defaultEnvironment?.description ?? "");
         syncNetworkPolicyDraft(
           resolveEditorDraftPolicy({
@@ -781,7 +781,7 @@ function EnvironmentEditorDialog({
         setLabels(environment?.labels ?? []);
         setName(environment?.name ?? "");
         setNamespace(environment?.namespace ?? "");
-        setPlacement(environment?.placement ?? "");
+        setNodePool(environment?.nodePool ?? "");
         setDescription(environment?.description ?? "");
         syncNetworkPolicyDraft(
           resolveEditorDraftPolicy({
@@ -885,25 +885,25 @@ function EnvironmentEditorDialog({
   // Shown only where the deployment declares node pools, or the environment
   // still names one it no longer declares, which stays listed. The Default
   // environment has no node pool of its own.
-  const placementMissing =
-    placement !== "" && !nodePlacements.some(({ name }) => name === placement);
-  const placementOptions = [
-    ...nodePlacements.map(({ name, allowPrivileged }) => ({
+  const nodePoolMissing =
+    nodePool !== "" && !nodePools.some(({ name }) => name === nodePool);
+  const nodePoolOptions = [
+    ...nodePools.map(({ name, allowPrivileged }) => ({
       name,
       note: allowPrivileged ? "Allows privileged runs" : null,
     })),
-    ...(placementMissing ? [{ name: placement, note: "Not available" }] : []),
+    ...(nodePoolMissing ? [{ name: nodePool, note: "Not available" }] : []),
   ];
-  const showPlacement =
-    mode !== "default" && !isDocker && placementOptions.length > 0;
-  const placementValue = placement === "" ? null : placement;
+  const showNodePool =
+    mode !== "default" && !isDocker && nodePoolOptions.length > 0;
+  const nodePoolValue = nodePool === "" ? null : nodePool;
 
   const willRestart =
     mode === "edit" &&
     environment !== null &&
     environment.assignedCatalogCount > 0 &&
     (trimmedNamespace !== (environment.namespace ?? "") ||
-      placement !== (environment.placement ?? ""));
+      nodePool !== (environment.nodePool ?? ""));
 
   const doSave = async () => {
     try {
@@ -929,7 +929,7 @@ function EnvironmentEditorDialog({
         {
           name: trimmedName,
           namespace: namespaceValue,
-          placement: placementValue,
+          nodePool: nodePoolValue,
           description: descriptionValue,
           ...policyPatch,
           validationRegex: validationRegexValue,
@@ -957,7 +957,7 @@ function EnvironmentEditorDialog({
           body: {
             name: trimmedName,
             namespace: namespaceValue,
-            placement: placementValue,
+            nodePool: nodePoolValue,
             description: descriptionValue,
             ...policyPatch,
             validationRegex: validationRegexValue,
@@ -1082,10 +1082,10 @@ function EnvironmentEditorDialog({
             disabled={isPending}
           />
         )}
-        {isDocker && placement && (
+        {isDocker && nodePool && (
           <NeedsKubernetesNotice
-            setting={`Node pool ${placement}`}
-            onRemove={() => setPlacement("")}
+            setting={`Node pool ${nodePool}`}
+            onRemove={() => setNodePool("")}
             disabled={isPending}
           />
         )}
@@ -1122,13 +1122,13 @@ function EnvironmentEditorDialog({
             </Select>
           </div>
         )}
-        {showPlacement && (
+        {showNodePool && (
           <div className="space-y-2">
-            <Label htmlFor="environment-placement">Node pool</Label>
-            {placementMissing && (
+            <Label htmlFor="environment-nodePool">Node pool</Label>
+            {nodePoolMissing && (
               <InlineNotice>
                 <span className="font-medium">
-                  This deployment no longer has the node pool {placement}
+                  This deployment no longer has the node pool {nodePool}
                 </span>
                 <InlineNoticeText>
                   Agent runs and MCP servers here are refused until you choose
@@ -1137,21 +1137,21 @@ function EnvironmentEditorDialog({
               </InlineNotice>
             )}
             <Select
-              value={placement === "" ? PLACEMENT_DEFAULT_VALUE : placement}
+              value={nodePool === "" ? NODE_POOL_DEFAULT_VALUE : nodePool}
               onValueChange={(value) => {
-                setPlacement(value === PLACEMENT_DEFAULT_VALUE ? "" : value);
+                setNodePool(value === NODE_POOL_DEFAULT_VALUE ? "" : value);
                 setShowConfirm(false);
               }}
               disabled={isPending}
             >
-              <SelectTrigger id="environment-placement" className="w-full">
+              <SelectTrigger id="environment-nodePool" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={PLACEMENT_DEFAULT_VALUE}>
+                <SelectItem value={NODE_POOL_DEFAULT_VALUE}>
                   Organization default
                 </SelectItem>
-                {placementOptions.map(({ name, note }) => (
+                {nodePoolOptions.map(({ name, note }) => (
                   <SelectItem key={name} value={name}>
                     <span>{name}</span>
                     {note && (

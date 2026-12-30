@@ -40,7 +40,7 @@ export const TOOL_ROUTE_TWINS: Partial<
   update_agent_settings: [RouteId.UpdateAgentSettings],
   update_integration_settings: [RouteId.UpdateIntegrationSettings],
   update_default_environment: [RouteId.UpdateDefaultEnvironment],
-  update_workload_placement: [RouteId.UpdateWorkloadPlacement],
+  update_kubernetes_defaults: [RouteId.UpdateKubernetesDefaults],
   list_identity_providers: [RouteId.GetIdentityProviders],
   get_identity_provider: [RouteId.GetIdentityProvider],
   list_oauth_clients: [RouteId.GetOauthClients],

@@ -40,6 +40,7 @@ Required RBAC permission: [`knowledgeSource:query`](/docs/reference/permissions#
 |-----------|------|----------|-------------|
 | `query` | `string` | Yes | The user's original query, passed verbatim without rephrasing or expansion. |
 | `documentFilter` | `object` | No | Optional. Narrows the search to a subset of the indexed documents by their source metadata — for example {"spaceKey": "DEV"} or {"labels": ["release-2.0"]}. Keys are ANDed; a list of values for one key is ORed. Matches both single values and list-valued metadata. A `filePath` ending in "/" matches every file under that folder, for example {"filePath": "docs/"}. Each result's `metadata` shows the keys and values its document carries. Only use this when the user's request or your own instructions explicitly name a subset to search; do NOT infer one from the topic of the question, and do NOT guess key or value names. If a filter matches nothing, the response lists the values that actually exist so the call can be retried with a real one. |
+| `limit` | `integer` | No | Optional. How many results to return. Omit it for the usual number. A result is a passage, so several can come from one document. Ask for more only when the first results did not hold the answer, or when the request needs wide coverage of many documents. A number above the most one search may return is lowered to it, and the response says so. |
 
 #### Output
 

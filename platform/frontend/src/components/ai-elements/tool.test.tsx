@@ -196,6 +196,34 @@ describe("ToolOutput for results that are not plain text", () => {
     expect(screen.queryByText(/_meta|rawContent/)).not.toBeInTheDocument();
   });
 
+  it("shows the whole of a result the model read a part of, and says so", () => {
+    mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
+    const { container } = render(
+      <ToolOutput
+        label="Result"
+        output={{
+          _meta: {
+            "archestra/cappedToolResult": {
+              totalChars: 90_000,
+              path: "/home/sandbox/tool-results/abc.json",
+              sentItems: 1,
+              totalItems: 2,
+            },
+          },
+          content: JSON.stringify({ results: ["first"] }),
+          structuredContent: { results: ["first", "second"] },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "These 2 results were too large to send to the model at once, so it was sent the first 1. It can read the other 1 from a file in its sandbox.",
+      ),
+    ).toBeVisible();
+    expect(container).toHaveTextContent('"second"');
+  });
+
   it("shows an image the tool returned, with a marker where it stood in the text", () => {
     mockUseTheme.mockReturnValue({ resolvedTheme: "light" });
     render(

@@ -11,7 +11,11 @@ import {
   MAX_TOOL_RESULT_CONTEXT_BYTES,
   readCappedToolResult,
 } from "@/utils/tool-result-cap";
-import { capChatToolResult, saveEmbeddedFiles } from "./tool-result-spill";
+import {
+  capChatToolResult,
+  saveEmbeddedFiles,
+  saveLeftOutToolResult,
+} from "./tool-result-spill";
 
 interface SpillContext {
   organizationId: string;
@@ -114,6 +118,42 @@ describe("capChatToolResult", () => {
       }),
     ).toBe(rich);
   });
+
+  sandboxTest(
+    "saves what a tool left out of its result to its own file in the sandbox",
+    async ({ spillContext: context }) => {
+      const path = await saveLeftOutToolResult({
+        text: JSON.stringify({ results: ["every hit"] }),
+        context,
+        toolCallId: "call-left-out",
+      });
+
+      expect(path).toMatch(
+        new RegExp(`^${SKILL_SANDBOX_HOME}/tool-results/.+\\.json$`),
+      );
+      // An oversized result of the same call does not take the same file.
+      const capped = await capChatToolResult({
+        result: oversized,
+        hookFeedback: null,
+        context,
+        toolCallId: "call-left-out",
+      });
+      expect(capped).not.toContain(path ?? "missing");
+    },
+  );
+
+  sandboxTest(
+    "saves nothing a tool left out in an encrypted chat",
+    async ({ spillContext: context }) => {
+      expect(
+        await saveLeftOutToolResult({
+          text: "every hit",
+          context: { ...context, suppressContentLogging: true },
+          toolCallId: "call-left-out",
+        }),
+      ).toBeNull();
+    },
+  );
 
   sandboxTest(
     "saves an oversized result to the conversation sandbox and caps what the model sees",

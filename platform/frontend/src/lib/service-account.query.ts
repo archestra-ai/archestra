@@ -138,16 +138,28 @@ export function useUpdateServiceAccount() {
  * owner, and how much is deleted with it.
  */
 export function useServiceAccountOwnedResources(id: string) {
-  return useQuery({
+  return useQuery(serviceAccountOwnedResourcesQuery(id));
+}
+
+/** The query behind {@link useServiceAccountOwnedResources}, for asking about several accounts. */
+export function serviceAccountOwnedResourcesQuery(id: string) {
+  return {
     queryKey: ["service-account", id, "owned-resources"] as const,
     queryFn: async () => {
       const { data, error } = await getServiceAccountOwnedResources({
         path: { id },
       });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { shared: [], deleted: [], blockedReason: null };
+      return (
+        data ?? {
+          shared: [],
+          deleted: [],
+          blockedReason: null,
+          missingPermissions: [],
+        }
+      );
     },
-  });
+  };
 }
 
 /**

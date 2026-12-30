@@ -202,16 +202,18 @@ export async function describeServiceAccountOwnedResources(params: {
     }),
     ServiceAccountModel.countDeletedWith(params.id),
   ]);
+  const block =
+    shared.length > 0
+      ? await findHandoffBlock({
+          organizationId,
+          userId,
+          principal: { kind: "serviceAccount", account },
+        })
+      : null;
   return {
     shared,
-    blockedReason:
-      shared.length > 0
-        ? await findHandoffBlock({
-            organizationId,
-            userId,
-            principal: { kind: "serviceAccount", account },
-          })
-        : null,
+    blockedReason: block?.reason ?? null,
+    missingPermissions: block?.missingPermissions ?? [],
     deleted: Object.entries(counts)
       .filter(([, count]) => count > 0)
       .map(([kind, count]) => ({
@@ -256,7 +258,7 @@ export async function deleteServiceAccount(params: {
       userId,
       principal: { kind: "serviceAccount", account },
     });
-    if (blocked) throw new ApiError(403, blocked);
+    if (blocked) throw new ApiError(403, blocked.reason);
   }
   if (params.newOwnerId)
     await assertEligibleNewOwner({

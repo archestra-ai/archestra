@@ -115,6 +115,7 @@ describe("service account object grants", () => {
       url: `/api/service-accounts/${account.id}/owned-resources`,
     });
     expect(owned.json().blockedReason).toBe(refused.json().error.message);
+    expect(owned.json().missingPermissions.length).toBeGreaterThan(0);
     expect(
       await ServiceAccountModel.findAccount(account.id, organizationId),
     ).not.toBeNull();

@@ -186,12 +186,15 @@ describe("GET /api/members/:userId/owned-resources", () => {
       url: `/api/members/${departing.id}/owned-resources`,
     });
     expect(asAdmin.json().blockedReason).toBeNull();
+    expect(asAdmin.json().missingPermissions).toEqual([]);
 
     user = offboarder;
     const owned = await app.inject({
       url: `/api/members/${departing.id}/owned-resources`,
     });
     expect(owned.json().blockedReason).toContain("Ask an administrator");
+    expect(owned.json().missingPermissions).toContain("agent:read");
+    expect(owned.json().missingPermissions).not.toContain("member:delete");
 
     const removal = await app.inject({
       method: "DELETE",

@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
 import { AssignedRoles } from "@/components/assigned-roles";
+import { useBulkHandoffBlocks } from "@/components/bulk-handoff-blocks";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import {
   CollectionFilters,
@@ -412,6 +413,16 @@ function MembersTab({
   const defaultNewOwner = useDefaultNewOwner(
     selectedMembers.map((member) => member.userId),
   );
+  const bulkBlocks = useBulkHandoffBlocks({
+    kind: "member",
+    targets: selectedMembers
+      .filter((member) => !pendingSignupFor(member))
+      .map((member) => ({
+        id: member.userId,
+        name: member.name || member.email,
+      })),
+    enabled: bulkRemoveOpen,
+  });
 
   const selectableTotal = allMatchingMembers
     ? allMatchingMembers.filter((row) => !isSelf(row)).length
@@ -764,7 +775,10 @@ function MembersTab({
           }}
           confirmLabel="Remove users"
           pendingLabel="Removing..."
-        />
+          confirmDisabled={bulkBlocks.allBlocked}
+        >
+          {bulkBlocks.notice}
+        </DeleteConfirmDialog>
       )}
 
       {removingMember && (

@@ -5,6 +5,7 @@ import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
 import {
   HandoffBlockedReasonSchema,
+  HandoffMissingPermissionsSchema,
   MovingOwnedResourceSchema,
 } from "./owned-resource";
 
@@ -168,6 +169,7 @@ export const ServiceAccountOwnedResourcesSchema = z.object({
       "What the service account created, the projects it owns, and the scheduled tasks that run as it. They move to the new owner; the tasks are paused. For a team, sharedWith.people counts its members.",
     ),
   blockedReason: HandoffBlockedReasonSchema,
+  missingPermissions: HandoffMissingPermissionsSchema,
   deleted: z
     .array(
       z.object({

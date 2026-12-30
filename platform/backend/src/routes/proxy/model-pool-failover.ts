@@ -10,9 +10,12 @@
  * member of the same order, up to the pool's retry count (2 unless set), then
  * the request moves on to the next order. So is a
  * member that is silent too long while another member is left to try (see
- * `MODEL_POOL_FIRST_CHUNK_TIMEOUT_MS`), and one whose key can't be loaded. Once
- * output has reached the client, a failure goes to the client as before,
- * because it cannot accept a second answer in its place.
+ * `MODEL_POOL_FIRST_CHUNK_TIMEOUT_MS`), and one whose key can't be loaded. A
+ * provider that opens a stream and reports the failure inside it is no
+ * different, as long as the stream has carried none of the model's output.
+ * Once output has reached the client, a failure goes to the client as before,
+ * because it cannot accept a second answer in its place; the member is still
+ * benched, so the client's next request starts elsewhere.
  */
 import { createHash, randomInt } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -50,6 +53,14 @@ import {
 export const MODEL_POOL_FIRST_CHUNK_TIMEOUT_MS = 30_000;
 
 /**
+ * How long a pooled stream's opening chunks are kept back while its first
+ * output is awaited. A member that reports a failure in that time is replaced
+ * without the client seeing any of it. Past it, the chunks go out and the
+ * member's answer is the request's answer.
+ */
+export const MODEL_POOL_PREAMBLE_HOLD_MS = 5_000;
+
+/**
  * The same for a non-streaming call, which only answers once the whole
  * response is ready, so it gets longer. This is the floor: a request that lets
  * the model write more gets `MODEL_POOL_MS_PER_OUTPUT_TOKEN` per token on top,
@@ -75,6 +86,8 @@ export interface UpstreamAttempt {
   requestedModel?: string;
   providerApiKeyId?: string;
   modelPoolId?: string;
+  /** The pool member this attempt went to. */
+  modelPoolMemberId?: string;
   trackPoolUsage?: boolean;
   poolUsageModelId?: string;
   attempt?: number;
@@ -282,6 +295,32 @@ export async function planModelPool(params: {
   };
 }
 
+/**
+ * Benches the member whose answer failed after it had begun. The request
+ * cannot move on, but the failure says the same about the member as one before
+ * any output: later requests, the client's retry among them, start elsewhere.
+ */
+export async function benchAnsweringMember(params: {
+  plan: ModelPoolPlan;
+  attempt: UpstreamAttempt;
+  failover: { reason: string; retryAfterMs?: number } | undefined;
+}): Promise<void> {
+  const { plan, attempt, failover } = params;
+  if (
+    !failover ||
+    !attempt.modelPoolMemberId ||
+    failover.reason.startsWith(CONVERSATION_MISMATCH)
+  )
+    return;
+  await benchMember({
+    poolId: plan.poolId,
+    memberId: attempt.modelPoolMemberId,
+    reason: failover.reason,
+    retryAfterMs: failover.retryAfterMs,
+    cooldownMs: plan.cooldownMs,
+  });
+}
+
 /** Each pool with when its benched members come back, for the admin page. */
 export async function withMemberHealth(
   pools: ModelPool[],
@@ -365,10 +404,14 @@ export async function openThroughModelPool<T>(params: {
   prepareAttempt?: (member: PlannedMember) => Promise<void>;
   /** Request-level checks run outside provider timeouts and failover handling. */
   beforeAttempt?: (member: PlannedMember) => Promise<void>;
-  open: (transport: MemberTransport) => Promise<T>;
   /**
-   * How long a member that isn't the last may take for `open` to resolve: the
-   * first chunk of a stream, or the whole answer.
+   * `answering` is for a stream that reads past its first chunk before it
+   * resolves: called at that chunk, it ends the member's timeout.
+   */
+  open: (transport: MemberTransport, answering: () => void) => Promise<T>;
+  /**
+   * How long a member that isn't the last may take for `open` to resolve or
+   * call `answering`: the first chunk of a stream, or the whole answer.
    */
   memberTimeoutMs?: number;
   isRetryable: (error: unknown) => boolean;
@@ -436,6 +479,7 @@ export async function openThroughModelPool<T>(params: {
       continue;
     }
     attempt.providerApiKeyId = member.providerApiKeyId;
+    attempt.modelPoolMemberId = member.memberId;
     attempt.provider = member.provider;
     attempt.modelId = member.modelId;
     attempt.poolUsageModelId = attempt.trackPoolUsage
@@ -481,7 +525,7 @@ export async function openThroughModelPool<T>(params: {
         });
       const timeoutMs = isLast ? undefined : params.memberTimeoutMs;
       const result = await withTimeout(
-        params.open(transport),
+        (answering) => params.open(transport, answering),
         timeoutMs,
         abort,
       );
@@ -878,13 +922,16 @@ class MemberUnavailableError extends Error {
   }
 }
 
-/** `opening`, or a MemberTimeoutError and an aborted call after `ms`. */
+/**
+ * What `open` resolves to, or a MemberTimeoutError and an aborted call when
+ * it neither resolved nor reported the member as answering within `ms`.
+ */
 async function withTimeout<T>(
-  opening: Promise<T>,
+  open: (answering: () => void) => Promise<T>,
   ms: number | undefined,
   abort: AbortController,
 ): Promise<T> {
-  if (ms === undefined) return opening;
+  if (ms === undefined) return open(() => {});
   let timer: NodeJS.Timeout | undefined;
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -894,7 +941,7 @@ async function withTimeout<T>(
     }, ms);
   });
   try {
-    return await Promise.race([opening, timedOut]);
+    return await Promise.race([open(() => clearTimeout(timer)), timedOut]);
   } finally {
     clearTimeout(timer);
   }

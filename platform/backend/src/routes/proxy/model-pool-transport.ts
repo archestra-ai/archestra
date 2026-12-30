@@ -89,6 +89,7 @@ import {
   createOpenaiToConverseStreamTranslator,
   openaiResponseToConverse,
 } from "./adapters/openai-bedrock-translator";
+import { inStreamFailureStatusOf } from "./llm-proxy-helpers";
 import {
   withOpenAiChatToolCallIds,
   withOpenAiResponsesToolCallIds,
@@ -110,6 +111,40 @@ export interface MemberTransport {
     request: unknown,
     onAccepted?: () => void,
   ): Promise<AsyncIterable<unknown>>;
+}
+
+/**
+ * Whether a chunk of a pooled stream only opens the answer: it names the
+ * response and carries none of the model's output. A pooled request can still
+ * move to another member while these are all a member has sent, so they are
+ * kept back until its first output. Anything not recognized counts as output.
+ *
+ * A Responses stream is not handled here: its transport keeps its own two
+ * lifecycle events back (see `bufferResponsesPreamble`).
+ */
+export function isPoolStreamPreamble(wire: PoolWire, chunk: unknown): boolean {
+  const event = asRecord(chunk);
+  if (!event) return false;
+  if (wire === "anthropic")
+    return event.type === "message_start" || event.type === "ping";
+  if (wire === "bedrock-converse") return "messageStart" in event;
+  if (wire !== "openai-chat") return false;
+  if (event.usage || !Array.isArray(event.choices)) return false;
+  return event.choices.every((raw) => {
+    const choice = asRecord(raw);
+    const delta = asRecord(choice?.delta);
+    return (
+      !!delta &&
+      !choice?.finish_reason &&
+      Object.entries(delta).every(
+        ([key, value]) =>
+          key === "role" ||
+          value === null ||
+          value === undefined ||
+          value === "",
+      )
+    );
+  });
 }
 
 /** Whether a pool can send requests to a key on this provider. */
@@ -703,14 +738,18 @@ function assertResponsesAttemptSucceeded(value: unknown): void {
     response.output.length > 0
   )
     return;
-  const error = asRecord(response.error);
-  const status =
-    error?.code === "server_error"
-      ? 500
-      : error?.code === "rate_limit_exceeded" ||
-          error?.code === "insufficient_quota"
-        ? 429
-        : undefined;
+  throwMemberLocalFailure(asRecord(response.error));
+}
+
+/**
+ * Throws the failure a Responses stream reported before any output, with the
+ * status it stands for, when another member could still answer. Returns for
+ * one that would fail anywhere.
+ */
+function throwMemberLocalFailure(
+  error: Record<string, unknown> | undefined,
+): void {
+  const status = inStreamFailureStatusOf(error?.code, error?.type);
   if (status === undefined) return;
   throw Object.assign(
     new Error(
@@ -748,6 +787,9 @@ async function* bufferResponsesPreamble(source: AsyncIterable<unknown>) {
     }
     if (!started && type === "response.failed")
       assertResponsesAttemptSucceeded(response);
+    // The stream's own error event: flat on OpenAI, under `error` on Azure.
+    if (!started && type === "error")
+      throwMemberLocalFailure(asRecord(event?.error) ?? event);
     started = true;
     yield* preamble.values();
     preamble.clear();

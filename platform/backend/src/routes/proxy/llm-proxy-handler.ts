@@ -226,6 +226,7 @@ import {
   isRetryableUpstreamConnectionFailure,
   pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
+  inStreamFailureStatusOf,
   poolFailoverReason,
   recordBlockedToolCallMetrics,
   reportBillableUsageMetrics,
@@ -241,8 +242,10 @@ import {
   MODEL_POOL_FIRST_CHUNK_TIMEOUT_MS,
   MODEL_POOL_MAX_RESPONSE_TIMEOUT_MS,
   MODEL_POOL_MS_PER_OUTPUT_TOKEN,
+  MODEL_POOL_PREAMBLE_HOLD_MS,
   MODEL_POOL_RESPONSE_TIMEOUT_MS,
   type ModelPoolPlan,
+  benchAnsweringMember,
   openThroughModelPool,
   type PlannedMember,
   planModelPool,
@@ -252,6 +255,7 @@ import {
   canReachMember,
   inboundPoolWire,
   isPoolableProvider,
+  isPoolStreamPreamble,
   type MemberTransport,
   memberAdapter,
   memberTransport,
@@ -262,6 +266,7 @@ import { StreamKeepAlive } from "./stream-keepalive";
 import {
   openUpstreamWithRetry,
   withFirstChunk,
+  withFirstOutput,
 } from "./upstream-connection-retry";
 import * as utils from "./utils";
 import { autoRoutingContext } from "./utils/auto-routing-context";
@@ -390,6 +395,8 @@ export interface LLMProxyContext<TRequest> {
 /** How a request is spread across its model pool's members. */
 export interface ModelPoolRouting {
   plan: ModelPoolPlan;
+  /** The wire the request arrived in, which every member answers in. */
+  wire: PoolWire;
   abortSignal?: AbortSignal;
   prepareAttempt: (member: PlannedMember) => Promise<void>;
   checkLimits: (member: PlannedMember) => Promise<void>;
@@ -2576,6 +2583,7 @@ async function handleObservedLLMProxy<
       modelPoolPlan && poolWire
         ? {
             plan: modelPoolPlan,
+            wire: poolWire,
             abortSignal,
             prepareAttempt: async (member) => {
               if (
@@ -3679,14 +3687,21 @@ async function handleStreaming<
           providerName,
           transport: ownTransport(provider, client, onAccepted),
           onAccepted,
-          open: async (transport) => {
+          open: async (transport, answering) => {
             keepAlive.suspendCommit();
             try {
-              return await withFirstChunk(
-                (await transport.executeStream(
-                  request,
-                )) as AsyncIterable<TChunk>,
-              );
+              const chunks = (await transport.executeStream(
+                request,
+              )) as AsyncIterable<TChunk>;
+              const pool = ctx.modelPool;
+              if (!pool) return await withFirstChunk(chunks);
+              // A member's failure before its first output is still this
+              // request's to move elsewhere: read up to that output here.
+              return await withFirstOutput(chunks, {
+                isPreamble: (chunk) => isPoolStreamPreamble(pool.wire, chunk),
+                holdMs: MODEL_POOL_PREAMBLE_HOLD_MS,
+                onFirstChunk: answering,
+              });
             } catch (error) {
               keepAlive.suspendCommit();
               throw error;
@@ -4195,11 +4210,19 @@ async function handleStreaming<
       : error;
     if (ctx.modelPool && ctx.upstreamAttempt.attemptOutcome === "answered") {
       // Opening a pooled stream chose the member; it did not prove the
-      // generation completed. A later failure is terminal, never failover.
+      // generation completed. A later failure is terminal, never failover,
+      // but it benches the member like one before any output.
+      const failover = poolFailoverReason(
+        lifecycleError,
+        ctx.upstreamAttempt.provider,
+      );
       ctx.upstreamAttempt.attemptOutcome = "failed";
-      ctx.upstreamAttempt.failureReason =
-        poolFailoverReason(lifecycleError, ctx.upstreamAttempt.provider)
-          ?.reason ?? "stream_failed";
+      ctx.upstreamAttempt.failureReason = failover?.reason ?? "stream_failed";
+      await benchAnsweringMember({
+        plan: ctx.modelPool.plan,
+        attempt: ctx.upstreamAttempt,
+        failover,
+      });
     }
     streamFailureMessage = upstreamErrorMessage(
       lifecycleError,
@@ -5333,7 +5356,11 @@ async function failResponsesGeneration(params: {
   response: unknown;
   ctx: Pick<
     LLMProxyContext<unknown>,
-    "pluginRegistry" | "pluginContext" | "telemetry" | "upstreamAttempt"
+    | "pluginRegistry"
+    | "pluginContext"
+    | "telemetry"
+    | "upstreamAttempt"
+    | "modelPool"
   >;
   error?: Error;
 }): Promise<boolean> {
@@ -5350,6 +5377,21 @@ async function failResponsesGeneration(params: {
     params.ctx.upstreamAttempt.attemptOutcome = "failed";
     params.ctx.upstreamAttempt.failureReason =
       typeof details?.code === "string" ? details.code : "generation_failed";
+    // The answer had begun, so the request stays here; the member sits out
+    // as it would for the same failure before any output.
+    const status = inStreamFailureStatusOf(details?.code, details?.type);
+    if (params.ctx.modelPool && status !== undefined)
+      await benchAnsweringMember({
+        plan: params.ctx.modelPool.plan,
+        attempt: params.ctx.upstreamAttempt,
+        failover: poolFailoverReason(
+          Object.assign(new Error("Provider generation failed"), {
+            status,
+            error: details,
+          }),
+          params.ctx.upstreamAttempt.provider,
+        ),
+      });
   }
   if (
     response?.status === "incomplete" ||
@@ -5573,7 +5615,8 @@ async function openUpstream<TRequest, T>(params: {
   transport: MemberTransport;
   /** Bound to a routed tier's stream the way `transport` binds its own. */
   onAccepted?: () => void;
-  open: (transport: MemberTransport) => Promise<T>;
+  /** `answering` ends a pool member's timeout; see openThroughModelPool. */
+  open: (transport: MemberTransport, answering: () => void) => Promise<T>;
   /** Moves past a silent pool member; see openThroughModelPool. */
   memberTimeoutMs?: number;
   isRetryable: (error: unknown) => boolean;
@@ -5596,7 +5639,10 @@ async function openUpstream<TRequest, T>(params: {
   ctx.getUpstreamStreamUsage = undefined;
   ctx.getUpstreamUsage = undefined;
   let dispatched = false;
-  const authorizedOpen = async (attemptTransport: MemberTransport) => {
+  const authorizedOpen = async (
+    attemptTransport: MemberTransport,
+    answering: () => void = () => {},
+  ) => {
     await ctx.authorizeA2AOAuthAttempt?.();
     try {
       await ModelModel.assertAvailable({
@@ -5621,7 +5667,7 @@ async function openUpstream<TRequest, T>(params: {
     // Replace on every attempt so a failed member cannot leak usage to its sibling.
     ctx.getUpstreamStreamUsage = attemptTransport.getStreamUsage;
     ctx.getUpstreamUsage = attemptTransport.getUsage;
-    return open(attemptTransport);
+    return open(attemptTransport, answering);
   };
   const routed = ctx.autoRoutedTier;
   if (routed) {

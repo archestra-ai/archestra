@@ -21,7 +21,9 @@ When a provider hits its rate limit or goes down, every client that depends on i
 
 A model pool has a few moving parts: a model, members, and orders.
 
-When creating a pool, you pick the model that clients will ask for. From there, you define members: each member is a provider key and the model ID that key uses for the selected model. Saving a pool refreshes the model list of a key that doesn't list a member's model, so a model you just added at the provider is found. A member whose model still isn't in its key's list shows a note saying so. The pool saves all the same, and requests to that member fail unless the provider serves the model.
+When creating a pool, you pick the model that clients will ask for. From there, you define members: each member is a provider key and the model ID that key uses for the selected model.
+
+A member whose model ID isn't in its key's model list shows a note. The pool still saves, so check the ID for a typo.
 
 Each member has an order: requests go to order 1 and move to order 2 when order 1 can't answer. Members with the same order share its traffic.
 

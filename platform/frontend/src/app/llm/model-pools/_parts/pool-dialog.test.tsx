@@ -287,6 +287,30 @@ describe("PoolDialog", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
+  it("notes a member whose key does not list its model, and still saves", async () => {
+    const user = userEvent.setup();
+    const saved = pool(null);
+    saved.members[1].notListed = true;
+    vi.mocked(useModelPools).mockReturnValue({
+      data: [saved],
+    } as unknown as ReturnType<typeof useModelPools>);
+    render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
+
+    const notes = screen.getAllByText(
+      /Not in this key's model list\..*Refresh models under Model providers/,
+    );
+    expect(notes).toHaveLength(1);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.find((row) => row.contains(notes[0]))).toHaveTextContent(
+      "glm-5-air",
+    );
+
+    const weight = screen.getAllByRole("spinbutton", { name: /Weight/ })[0];
+    await user.clear(weight);
+    await user.type(weight, "5");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
   it("retains another owner's connection without offering it for new members", async () => {
     const user = userEvent.setup();
     const saved = pool(null);

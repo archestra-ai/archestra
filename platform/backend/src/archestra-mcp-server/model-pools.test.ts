@@ -123,17 +123,15 @@ describe("model pool tools", () => {
     }
   });
 
-  test("refuses a member whose Azure key lists other deployments, and keeps one a pool already has", async ({
+  test("says which members name a model their key does not list", async ({
     makeLlmProviderApiKey,
   }) => {
     const key = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "azure",
-      baseUrl: "https://lab-resource.openai.azure.com/openai",
-      name: "azure-lab",
+      provider: "openai",
     });
     const live = await ModelModel.upsert({
-      externalId: "azure/gpt-live",
-      provider: "azure",
+      externalId: "openai/gpt-live",
+      provider: "openai",
       modelId: "gpt-live",
       inputModalities: ["text"],
       outputModalities: ["text"],
@@ -141,33 +139,17 @@ describe("model pool tools", () => {
     });
     await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [live.id]);
 
-    const refused = await call("create_model_pool", {
+    const created = await call("create_model_pool", {
       name: "gpt-ha",
       members: [{ providerApiKeyId: key.id, modelId: "gpt-retired" }],
     });
-    expect(refused.isError).toBe(true);
-    expect(text(refused)).toContain(
-      'Provider key "azure-lab" has no model named "gpt-retired"',
-    );
-    expect(await ModelPoolModel.list(organizationId)).toEqual([]);
-
-    const pool = await ModelPoolModel.create({
-      organizationId,
-      input: {
-        name: "gpt-ha",
-        members: [
-          {
-            providerApiKeyId: key.id,
-            modelId: "gpt-retired",
-            priority: 1,
-            weight: 1,
-            enabled: true,
-          },
-        ],
-      },
+    expect(created.isError, text(created)).toBe(false);
+    expect(created.structuredContent).toMatchObject({
+      members: [{ modelId: "gpt-retired", notListed: true }],
     });
+
     const updated = await call("update_model_pool", {
-      id: pool.id,
+      id: (created.structuredContent as { id: string }).id,
       name: "gpt-ha",
       members: [
         { providerApiKeyId: key.id, modelId: "gpt-retired" },

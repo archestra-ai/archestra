@@ -90,6 +90,14 @@ export function isMemberNotListed(params: {
 export const NOT_LISTED_NOTE =
   "Not in this key's model list. Requests to it will fail if the provider does not serve it. If the model is new, use Refresh models under Model providers.";
 
+/** What the pool list says of a pool that has such a member. */
+export const POOL_NOT_LISTED_NOTE =
+  "A member's model is not in its key's model list. Requests to it will fail if the provider does not serve it.";
+
+export function hasNotListedMember(pool: ModelPool): boolean {
+  return pool.members.some((member) => member.notListed);
+}
+
 /** A member's key and model id, which no two members may share. */
 export function memberKey(member: {
   providerApiKeyId: string;

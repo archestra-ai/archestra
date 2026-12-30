@@ -16,7 +16,7 @@
 
 ## See Which Member Answered
 
-- To see a failover before a real outage, change the order 1 member's model to an ID that doesn't exist and send a request. The log shows the failed try and the answer from order 2. Then put the model back. Pick a member that isn't on Azure AI Foundry for this: such a key can refuse a model it doesn't list.
+- To see a failover before a real outage, change the order 1 member's model to an ID that doesn't exist and send a request. The log shows the failed try and the answer from order 2. Then put the model back.
 
 ## Mixing Providers
 

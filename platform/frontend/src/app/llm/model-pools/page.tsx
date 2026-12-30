@@ -6,7 +6,7 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
+import { Layers, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useState } from "react";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -51,7 +51,11 @@ import {
 } from "@/lib/model-pools.query";
 import { PoolHealth } from "./_parts/member-status";
 import { PoolDialog, type PoolDialogSection } from "./_parts/pool-dialog";
-import { memberSummary } from "./_parts/pool-form";
+import {
+  hasNotListedMember,
+  memberSummary,
+  POOL_NOT_LISTED_NOTE,
+} from "./_parts/pool-form";
 import { PoolProviderIcons, PoolProviders } from "./_parts/pool-providers";
 
 const DESCRIPTION = (
@@ -233,7 +237,9 @@ export default function ModelPoolsPage() {
       header: "Members",
       size: 140,
       cell: ({ row }) => (
-        <span className="text-sm">{memberSummary(row.original)}</span>
+        <span className="text-sm">
+          <MemberCount pool={row.original} />
+        </span>
       ),
     },
     {
@@ -405,7 +411,7 @@ export default function ModelPoolsPage() {
                     <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 text-xs">
                       <dt className="text-muted-foreground">Members</dt>
                       <dd className="min-w-0 truncate">
-                        {memberSummary(pool)}
+                        <MemberCount pool={pool} />
                       </dd>
                     </dl>
                   </TableCard>
@@ -508,6 +514,24 @@ export default function ModelPoolsPage() {
         pendingLabel="Deleting..."
       />
     </PageLayout>
+  );
+}
+
+/** How many members, and a mark when a key does not list one's model. */
+function MemberCount({ pool }: { pool: ModelPool }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {memberSummary(pool)}
+      {hasNotListedMember(pool) ? (
+        <span title={POOL_NOT_LISTED_NOTE}>
+          <TriangleAlert
+            role="img"
+            aria-label={POOL_NOT_LISTED_NOTE}
+            className="size-3.5 text-amber-700 dark:text-amber-400"
+          />
+        </span>
+      ) : null}
+    </span>
   );
 }
 

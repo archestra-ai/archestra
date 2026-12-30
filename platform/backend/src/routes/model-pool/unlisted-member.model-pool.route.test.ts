@@ -1,55 +1,37 @@
 /**
- * A pool refuses a member being added when its key can tell the model does not
- * exist: an Azure resource lists its deployments, and any other name is a 404
- * on every request. The real routes, service and model sync run; only Azure's
- * deployment listing is stubbed.
+ * A pool says which members name a model their key's synced list does not
+ * have, and saves them all the same: a provider's list can leave out a model
+ * the key serves. The real routes and service run against the database.
  */
 import type { SupportedProvider } from "@archestra/shared";
-import { HttpResponse, http } from "msw";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import {
-  LlmProviderApiKeyModelLinkModel,
-  ModelModel,
-  ModelPoolModel,
-} from "@/models";
+import { LlmProviderApiKeyModelLinkModel, ModelModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
-import { setupTestCacheManager } from "@/test/cache-manager";
-import { useMswServer } from "@/test/msw";
 import type { User } from "@/types";
 
-const server = useMswServer();
-setupTestCacheManager();
-
-const RESOURCE = "https://lab-resource.openai.azure.com/openai";
+type Key = { id: string; provider: SupportedProvider };
 
 describe("a pool member whose key does not list its model", () => {
   let app: FastifyInstanceWithZod;
   let organizationId: string;
-  /** What the Azure resource answers its deployment listing with. */
-  let deployed: string[];
-  /** A key of that resource, whose last sync found `gpt-live`. */
-  let key: { id: string; provider: SupportedProvider };
+  /** A key whose last sync found `gpt-live`. */
+  let openai: Key;
+  /** A key on another provider whose last sync found `my-deployment`. */
+  let azure: Key;
+  /** A key that has synced no models. */
+  let unsynced: Key;
 
   beforeEach(
     async ({
       makeOrganization,
       makeUser,
       makeMember,
-      makeSecret,
       makeLlmProviderApiKey,
     }) => {
       organizationId = (await makeOrganization()).id;
       const user = await makeUser();
       await makeMember(user.id, organizationId);
-      deployed = ["gpt-live"];
-      server.use(
-        http.get(`${RESOURCE}/deployments`, () =>
-          HttpResponse.json({
-            data: deployed.map((id) => ({ id, model: "gpt-4.1-mini" })),
-          }),
-        ),
-      );
 
       app = createFastifyInstance();
       app.addHook("onRequest", async (request) => {
@@ -58,12 +40,18 @@ describe("a pool member whose key does not list its model", () => {
       const { default: modelPoolRoutes } = await import("./model-pool.routes");
       await app.register(modelPoolRoutes);
 
-      key = await makeLlmProviderApiKey(
-        organizationId,
-        (await makeSecret({ secret: { apiKey: "azure-key" } })).id,
-        { provider: "azure", baseUrl: RESOURCE, name: "azure-lab" },
-      );
-      await list(key, ["gpt-live"]);
+      openai = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "openai",
+      });
+      await list(openai, ["gpt-live"]);
+      azure = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "azure",
+        baseUrl: "https://lab-resource.openai.azure.com/openai",
+      });
+      await list(azure, ["my-deployment"]);
+      unsynced = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "anthropic",
+      });
     },
   );
 
@@ -72,10 +60,7 @@ describe("a pool member whose key does not list its model", () => {
   });
 
   /** Records what a key's last model sync found. */
-  const list = async (
-    key: { id: string; provider: SupportedProvider },
-    modelIds: string[],
-  ) => {
+  const list = async (key: Key, modelIds: string[]) => {
     const models = await Promise.all(
       modelIds.map((modelId) =>
         ModelModel.upsert({
@@ -104,164 +89,58 @@ describe("a pool member whose key does not list its model", () => {
       payload: { name: "gpt-ha", members },
     });
 
-  test("is refused when a pool is created, naming the key and the model", async () => {
-    const response = await save([
-      { providerApiKeyId: key.id, modelId: "gpt-live" },
-      { providerApiKeyId: key.id, modelId: "gpt-retired" },
-    ]);
+  const read = async () =>
+    (await app.inject({ method: "GET", url: "/api/model-pools" })).json()[0];
 
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.json().error.message).toMatch(
-      /^Provider key "azure-lab" has no model named "gpt-retired"\..*Refresh models.*POST \/api\/llm-models\/sync/,
-    );
-    expect(await ModelPoolModel.list(organizationId)).toEqual([]);
-  });
-
-  test("is refused when it is added to a pool, and the pool keeps its members", async () => {
-    const created = await save([
-      { providerApiKeyId: key.id, modelId: "gpt-live" },
-    ]);
-    expect(created.statusCode, created.body).toBe(200);
-
-    const response = await save(
-      [
-        { providerApiKeyId: key.id, modelId: "gpt-live" },
-        { providerApiKeyId: key.id, modelId: "gpt-retired" },
-      ],
-      created.json().id,
+  const marks = (pool: {
+    members: Array<{ modelId: string; notListed: boolean }>;
+  }) =>
+    Object.fromEntries(
+      pool.members.map((member) => [member.modelId, member.notListed]),
     );
 
-    expect(response.statusCode, response.body).toBe(400);
-    expect(response.json().error.message).toContain(
-      'has no model named "gpt-retired"',
-    );
-    const [pool] = await ModelPoolModel.list(organizationId);
-    expect(pool.members.map((member) => member.modelId)).toEqual(["gpt-live"]);
-  });
-
-  test("still saves when the pool already had it", async () => {
-    const pool = await ModelPoolModel.create({
-      organizationId,
-      input: {
-        name: "gpt-ha",
-        members: [
-          {
-            providerApiKeyId: key.id,
-            modelId: "gpt-retired",
-            priority: 1,
-            weight: 1,
-            enabled: true,
-          },
-        ],
-      },
-    });
-
-    const response = await save(
-      [
-        { providerApiKeyId: key.id, modelId: "gpt-retired" },
-        { providerApiKeyId: key.id, modelId: "gpt-live" },
-      ],
-      pool.id,
-    );
-
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      response
-        .json()
-        .members.map((member: { modelId: string }) => member.modelId),
-    ).toEqual(["gpt-retired", "gpt-live"]);
-  });
-
-  test("is marked on every provider when the pool is read or saved, and a key with no list marks nothing", async ({
-    makeLlmProviderApiKey,
-  }) => {
-    const openai = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "openai",
-    });
-    await list(openai, ["gpt-5.2"]);
-    const unsynced = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "anthropic",
-    });
-    const marks = (pool: {
-      members: Array<{ modelId: string; notListed: boolean }>;
-    }) => pool.members.map((member) => [member.modelId, member.notListed]);
-    const expected = [
-      ["gpt-5.2", false],
-      ["gpt-typo", true],
-      ["claude-anything", false],
+  test("saves, and is marked when the pool is created, updated and read", async () => {
+    const expected = {
+      "gpt-live": false,
+      "gpt-typo": true,
+      "my-deployment": false,
+      "gone-deployment": true,
+    };
+    const members = [
+      { providerApiKeyId: openai.id, modelId: "gpt-live" },
+      { providerApiKeyId: openai.id, modelId: "gpt-typo" },
+      { providerApiKeyId: azure.id, modelId: "my-deployment" },
+      { providerApiKeyId: azure.id, modelId: "gone-deployment" },
     ];
 
-    const created = await save([
-      { providerApiKeyId: openai.id, modelId: "gpt-5.2" },
-      { providerApiKeyId: openai.id, modelId: "gpt-typo" },
-      { providerApiKeyId: unsynced.id, modelId: "claude-anything" },
-    ]);
+    const created = await save(members);
     expect(created.statusCode, created.body).toBe(200);
     expect(marks(created.json())).toEqual(expected);
 
-    const read = await app.inject({ method: "GET", url: "/api/model-pools" });
-    expect(marks(read.json()[0])).toEqual(expected);
+    const updated = await save(members, created.json().id);
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(marks(updated.json())).toEqual(expected);
 
-    // The key lists the model after its next sync: the mark goes.
-    await list(openai, ["gpt-5.2", "gpt-typo"]);
-    const again = await app.inject({ method: "GET", url: "/api/model-pools" });
-    expect(marks(again.json()[0])).toEqual([
-      ["gpt-5.2", false],
-      ["gpt-typo", false],
-      ["claude-anything", false],
-    ]);
+    expect(marks(await read())).toEqual(expected);
   });
 
-  test("is accepted once the resource has the deployment, without a manual refresh", async () => {
-    // Deployed after the key's last sync.
-    deployed = ["gpt-live", "gpt-new"];
-
-    const response = await save([
-      { providerApiKeyId: key.id, modelId: "gpt-new" },
+  test("is not marked when its key has synced no models", async () => {
+    const created = await save([
+      { providerApiKeyId: unsynced.id, modelId: "claude-anything" },
     ]);
 
-    expect(response.statusCode, response.body).toBe(200);
+    expect(created.statusCode, created.body).toBe(200);
+    expect(marks(created.json())).toEqual({ "claude-anything": false });
+    expect(marks(await read())).toEqual({ "claude-anything": false });
   });
 
-  test("is accepted where the key's list cannot say what the key serves", async ({
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    // A provider catalog leaves models out.
-    const openai = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "openai",
-    });
-    await list(openai, ["gpt-5.2"]);
-    // A v1 URL may list the regional catalog instead of the deployments.
-    const v1 = await makeLlmProviderApiKey(
-      organizationId,
-      (await makeSecret({ secret: { apiKey: "azure-key" } })).id,
-      {
-        provider: "azure",
-        baseUrl: "https://lab-resource.openai.azure.com/openai/v1",
-      },
-    );
-    await list(v1, ["gpt-live"]);
-    // Requests go to another endpoint than the one that was listed.
-    const split = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "azure",
-      baseUrl: "https://listing-resource.openai.azure.com/openai",
-      inferenceBaseUrl: "https://serving-resource.openai.azure.com/openai",
-    });
-    await list(split, ["gpt-live"]);
-    // A key whose listing never succeeded.
-    const unsynced = await makeLlmProviderApiKey(organizationId, null, {
-      provider: "azure",
-      baseUrl: "https://other-resource.openai.azure.com/openai",
-    });
+  test("is marked by its own key's list, whatever another key lists, until a sync finds the model", async () => {
+    await save([{ providerApiKeyId: openai.id, modelId: "my-deployment" }]);
+    expect(marks(await read())).toEqual({ "my-deployment": true });
 
-    const response = await save([
-      { providerApiKeyId: openai.id, modelId: "gpt-3.5-turbo-instruct" },
-      { providerApiKeyId: v1.id, modelId: "my-deployment" },
-      { providerApiKeyId: split.id, modelId: "my-deployment" },
-      { providerApiKeyId: unsynced.id, modelId: "my-deployment" },
-    ]);
+    // The key's next sync finds the model.
+    await list(openai, ["gpt-live", "my-deployment"]);
 
-    expect(response.statusCode, response.body).toBe(200);
+    expect(marks(await read())).toEqual({ "my-deployment": false });
   });
 });

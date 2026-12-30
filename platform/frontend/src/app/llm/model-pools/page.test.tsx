@@ -58,7 +58,10 @@ beforeAll(() => {
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-function pool(name: string, members: { enabled: boolean }[]) {
+function pool(
+  name: string,
+  members: { enabled: boolean; notListed?: boolean }[],
+) {
   const now = new Date().toISOString();
   return {
     id: `pool-${name}`,
@@ -80,6 +83,7 @@ function pool(name: string, members: { enabled: boolean }[]) {
       createdAt: now,
       benchedUntil: null,
       benchReason: null,
+      notListed: member.notListed ?? false,
     })),
   };
 }
@@ -308,6 +312,21 @@ describe("ModelPoolsPage", () => {
     renderPage("status=healthy");
     expect(await screen.findByText("glm-5")).toBeInTheDocument();
     expect(screen.queryByText("glm-4.6")).not.toBeInTheDocument();
+  });
+
+  it("marks a pool that has a member its key does not list", async () => {
+    pools = [
+      pool("glm-5", [{ enabled: true }, { enabled: true, notListed: true }]),
+      pool("glm-4.6", [{ enabled: true }]),
+    ];
+    renderPage();
+    await screen.findAllByText("glm-5");
+    const marks = screen.getAllByRole("img", {
+      name: /A member's model is not in its key's model list/,
+    });
+    expect(marks).toHaveLength(1);
+    // The pool with two members, not the one with one.
+    expect(marks[0].closest("dd")).toHaveTextContent("2 members");
   });
 
   it("opens the pool a link names with ?edit=", async () => {

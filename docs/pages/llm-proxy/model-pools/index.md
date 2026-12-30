@@ -21,7 +21,7 @@ When a provider hits its rate limit or goes down, every client that depends on i
 
 A model pool has a few moving parts: a model, members, and orders.
 
-When creating a pool, you pick the model that clients will ask for. From there, you define members: each member is a provider key and the model ID that key uses for the selected model. An Azure AI Foundry key whose URL has no `/v1` and names no deployment lists the resource's deployments, and a member you add on it must name one of them. Other keys take any model ID, because their lists can leave models out.
+When creating a pool, you pick the model that clients will ask for. From there, you define members: each member is a provider key and the model ID that key uses for the selected model. A member whose model isn't in its key's model list shows a note saying so. The pool still saves, and requests to that member fail unless the provider serves the model. If the model is new at the provider, use **Refresh models** under **LLM → Model providers**.
 
 Each member has an order: requests go to order 1 and move to order 2 when order 1 can't answer. Members with the same order share its traffic.
 

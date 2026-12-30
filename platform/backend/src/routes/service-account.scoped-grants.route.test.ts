@@ -109,6 +109,9 @@ describe("service account object grants", () => {
     });
 
     expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json().error.message).toContain(
+      "Ask an administrator to delete it",
+    );
     expect(
       await ServiceAccountModel.findAccount(account.id, organizationId),
     ).not.toBeNull();

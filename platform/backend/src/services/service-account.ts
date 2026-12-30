@@ -296,8 +296,17 @@ export async function deleteServiceAccount(params: {
     userId: serviceAccountUserId(params.id),
     organizationId,
   });
-  if (handedOver.length > 0)
-    await validateActingAuthority({ account, organizationId, userId });
+  if (handedOver.length > 0) {
+    try {
+      await validateActingAuthority({ account, organizationId, userId });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
+      throw new ApiError(
+        403,
+        `${account.name} created things that would move to a new owner, who gets full access to them. Deleting it needs the access ${account.name} itself has. Ask an administrator to delete it.`,
+      );
+    }
+  }
   if (params.newOwnerId)
     await assertEligibleNewOwner({
       candidateId: params.newOwnerId,

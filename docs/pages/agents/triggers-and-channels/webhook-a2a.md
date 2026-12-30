@@ -341,7 +341,7 @@ With the activity extension on, the stream carries extra `statusUpdate` events w
 | `tool.started`, `tool.completed`, `tool.failed` | A tool call began, returned, or could not run |
 | `delegation.started`, `delegation.completed` | A background run on another agent began or finished |
 
-`category` is `platform`, `skill`, `delegation` or `mcp`. An event names the tool, never its arguments or its output. Agents that run in [Agent Runtime](/docs/agents/runtime) report delegation events only.
+`category` is `platform`, `skill`, `delegation` or `mcp`. An event names the tool, never its arguments or its output. An agent that runs in [Agent Runtime](/docs/agents/runtime) reports the tools it calls through Archestra. What its client does inside the container without Archestra, such as a shell command or a file edit, is not reported.
 
 ## Other Methods
 

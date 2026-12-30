@@ -496,6 +496,37 @@ class AgentRunModel {
   }
 
   /**
+   * The run a gateway caller's own credential was issued to: by the run's
+   * ID, or by the gateway token minted for it. Only a run of the given agent
+   * that has not ended. The credential is the proof, so this is the lookup
+   * for acting on a run without trusting an ID the caller sent.
+   */
+  static async findLiveByCredential(params: {
+    agentId: string;
+    runId?: string;
+    gatewayTokenId?: string;
+  }): Promise<AgentRunRecord | null> {
+    const credential = params.runId
+      ? eq(schema.agentRunsTable.id, params.runId)
+      : params.gatewayTokenId
+        ? eq(schema.agentRunsTable.gatewayTokenId, params.gatewayTokenId)
+        : null;
+    if (!credential) return null;
+    const [row] = await db
+      .select()
+      .from(schema.agentRunsTable)
+      .where(
+        and(
+          credential,
+          eq(schema.agentRunsTable.agentId, params.agentId),
+          isNull(schema.agentRunsTable.endedAt),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
    * The current turn's task of a run addressed by its stable run id: the
    * workspace id, or the task id of a run with no workspace. Null when the id
    * names a later turn of a workspace rather than the run. Organization-scoped

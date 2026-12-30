@@ -117,6 +117,25 @@ export function createA2AToolActivityTracker(
   };
 }
 
+/**
+ * The activity for a tool call seen from outside the run's own message
+ * stream: a call an Agent Runtime run made through the MCP gateway.
+ */
+export function buildA2AToolActivity(params: {
+  kind: "tool.started" | "tool.completed" | "tool.failed";
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+}): A2AActivity {
+  const toolName = dispatchedToolName(params.toolName, params.input);
+  return {
+    kind: params.kind,
+    toolCallId: params.toolCallId,
+    toolName,
+    category: categoryOf(toolName),
+  };
+}
+
 // === Internal helpers ===
 
 /**

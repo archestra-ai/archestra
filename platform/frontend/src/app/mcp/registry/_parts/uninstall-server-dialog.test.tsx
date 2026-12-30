@@ -152,6 +152,109 @@ describe("UninstallServerDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["colleague@example.com", "colleague@example.com's connection"],
+    [null, "another user's connection"],
+  ])(
+    "says whose personal connection is removed when its owner is %s",
+    (ownerEmail, connection) => {
+      serveAgents({ "srv-1": [] });
+      renderDialog(
+        <UninstallServerDialog
+          open
+          onClose={vi.fn()}
+          installs={[
+            {
+              server: {
+                ...personalInstall.server,
+                ownedByViewer: false,
+                ownerEmail,
+              },
+            },
+          ]}
+        />,
+      );
+
+      expect(
+        screen.getByText(
+          `Are you sure you want to uninstall ${connection} to "Notes"? Only this personal connection is removed; team and organization connections are not affected.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("names the server by its catalog item, without the install's generated suffix", () => {
+    serveAgents({ "srv-1": [] });
+    renderDialog(
+      <UninstallServerDialog
+        open
+        onClose={vi.fn()}
+        installs={[
+          {
+            server: {
+              id: "srv-1",
+              name: "Shipping Rates-ANIpUKuQoJOiQZV6aIwFZctjxCAwNLOU",
+              catalogName: "Shipping Rates",
+              scope: "personal",
+              ownedByViewer: false,
+              ownerEmail: "kim@example.com",
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /^Are you sure you want to uninstall kim@example\.com's connection to "Shipping Rates"\?/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("marks other users' personal connections in a bulk uninstall", () => {
+    const others = { ownedByViewer: false, ownerEmail: "kim@example.com" };
+    serveAgents({ "srv-1": [], "srv-2": [], "srv-3": [], "srv-4": [] });
+    renderDialog(
+      <UninstallServerDialog
+        open
+        onClose={vi.fn()}
+        installs={[
+          { server: { ...personalInstall.server, ownedByViewer: true } },
+          {
+            server: { id: "srv-2", name: "Wiki", scope: "personal", ...others },
+          },
+          {
+            server: {
+              id: "srv-3",
+              name: "Tracker",
+              scope: "personal",
+              ownedByViewer: false,
+            },
+          },
+          // A team connection records its installer as owner, but is not theirs.
+          {
+            server: {
+              id: "srv-4",
+              name: "Calendar",
+              scope: "team",
+              teamId: "team-1",
+              ...others,
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getAllByRole("listitem").map((entry) => entry.textContent),
+    ).toEqual([
+      "Notes",
+      "Wiki (kim@example.com's connection)",
+      "Tracker (another user's connection)",
+      "Calendar",
+    ]);
+  });
+
   it("holds the uninstall until it knows which agents lose access", async () => {
     let release = () => {};
     const released = new Promise<void>((resolve) => {

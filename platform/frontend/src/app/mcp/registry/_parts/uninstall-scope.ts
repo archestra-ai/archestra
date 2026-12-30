@@ -59,6 +59,35 @@ export function uninstallConsequence(
   }
 }
 
+/**
+ * How to refer to a personal connection that is somebody else's, for the
+ * uninstall confirmation: by its owner when the viewer may see who that is.
+ * Null for the viewer's own connection and for shared ones, whose recorded
+ * owner is only their installer.
+ */
+export function othersConnectionLabel(server: {
+  teamId?: string | null;
+  scope?: InstallScope;
+  ownedByViewer?: boolean;
+  ownerEmail?: string | null;
+}): string | null {
+  if (server.ownedByViewer !== false) return null;
+  if (resolveInstallScope(server) !== "personal") return null;
+  return `${server.ownerEmail?.trim() || "another user"}'s connection`;
+}
+
+/**
+ * The name an install is shown by. A local install is stored under its
+ * catalog item's name plus the id of its owner or team, which means nothing
+ * to a reader, so the catalog item's name is shown when it is known.
+ */
+export function installDisplayName(server: {
+  name: string;
+  catalogName?: string | null;
+}): string {
+  return server.catalogName?.trim() || server.name;
+}
+
 // ===
 
 function resolveInstallScope(server: {

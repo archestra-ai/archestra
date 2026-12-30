@@ -150,7 +150,14 @@ export function serviceAccountOwnedResourcesQuery(id: string) {
         path: { id },
       });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { shared: [], deleted: [], blockedReason: null };
+      return (
+        data ?? {
+          shared: [],
+          deleted: [],
+          blockedReason: null,
+          missingPermissions: [],
+        }
+      );
     },
   };
 }

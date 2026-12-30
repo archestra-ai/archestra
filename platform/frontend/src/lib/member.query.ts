@@ -309,7 +309,14 @@ export function memberOwnedResourcesQuery(userId: string) {
         path: { userId },
       });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { shared: [], personal: [], blockedReason: null };
+      return (
+        data ?? {
+          shared: [],
+          personal: [],
+          blockedReason: null,
+          missingPermissions: [],
+        }
+      );
     },
   };
 }

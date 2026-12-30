@@ -100,16 +100,18 @@ export async function describeMemberOwnedResources(params: {
   const member = await MemberModel.getByUserId(userId, organizationId);
   if (!member) throw new ApiError(404, "Member not found");
   const owned = await describeOwnedResources({ userId, organizationId });
+  const block =
+    owned.shared.length > 0
+      ? await findMemberHandoffBlock({
+          organizationId,
+          callerId: params.callerId,
+          member,
+        })
+      : null;
   return {
     ...owned,
-    blockedReason:
-      owned.shared.length > 0
-        ? await findMemberHandoffBlock({
-            organizationId,
-            callerId: params.callerId,
-            member,
-          })
-        : null,
+    blockedReason: block?.reason ?? null,
+    missingPermissions: block?.missingPermissions ?? [],
   };
 }
 
@@ -117,7 +119,7 @@ async function findMemberHandoffBlock(params: {
   organizationId: string;
   callerId: string;
   member: { userId: string; role: string };
-}): Promise<string | null> {
+}) {
   const { member, organizationId } = params;
   const user = await UserModel.getById(member.userId);
   return findHandoffBlock({
@@ -253,5 +255,5 @@ async function assertMayHandOver(params: {
     callerId: params.callerId,
     member,
   });
-  if (blocked) throw new ApiError(403, blocked);
+  if (blocked) throw new ApiError(403, blocked.reason);
 }

@@ -1,8 +1,16 @@
+import type { RoleAssignmentBlockedDetails } from "@archestra/shared";
 import { getPermissionsForUserContext } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
 import { ApiError, type SelectServiceAccount } from "@/types";
+
+/** Why a caller may not hand over what a principal has, to show and to refuse with. */
+export type HandoffBlock = {
+  reason: string;
+  /** What the principal acts with that the caller lacks, as `resource:action`. */
+  missingPermissions: string[];
+};
 
 /**
  * Why this caller may not delete or remove a principal that has things to
@@ -10,7 +18,8 @@ import { ApiError, type SelectServiceAccount } from "@/types";
  * moves, so being allowed to delete is not enough: the caller must hold what
  * the principal acts with. One rule for a service account and for a member,
  * read by the confirmation dialog before anything is deleted and enforced by
- * the deletion itself.
+ * the deletion itself. Every check runs, so the answer names all that is
+ * missing and not only the first.
  */
 export async function findHandoffBlock(params: {
   organizationId: string;
@@ -22,29 +31,72 @@ export async function findHandoffBlock(params: {
         account: Pick<SelectServiceAccount, "id" | "name" | "role" | "teamId">;
       }
     | { kind: "member"; userId: string; name: string; role: string };
-}): Promise<string | null> {
+}): Promise<HandoffBlock | null> {
   const { principal, ...caller } = params;
-  try {
-    if (principal.kind === "serviceAccount") {
-      await validateActingAuthority({ ...caller, account: principal.account });
-    } else {
-      await validateRoleOrThrow({ ...caller, role: principal.role });
-      // SPDX-SnippetBegin
-      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-      await ResourcePermissions.validateSubjectAssignment({
-        ...caller,
-        subjects: [{ type: "user", id: principal.userId }],
-      });
-      // SPDX-SnippetEnd
+  const missing = new Set<string>();
+  let blocked = false;
+  const attempt = async (check: () => Promise<unknown>) => {
+    try {
+      await check();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
+      blocked = true;
+      for (const permission of missingPermissionsOf(error))
+        missing.add(permission);
     }
-    return null;
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
-    return principal.kind === "serviceAccount"
-      ? `${principal.account.name} created things that move to a new owner, who gets full access to them. Only someone with the access ${principal.account.name} has can delete it. Ask an administrator.`
-      : `${principal.name} shares things that move to a new owner, who gets full access to them. Only someone with the access ${principal.name} has can remove them. Ask an administrator.`;
+  };
+
+  const role =
+    principal.kind === "serviceAccount"
+      ? principal.account.role
+      : principal.role;
+  for (const identifier of new Set(role.split(",").map((part) => part.trim())))
+    await attempt(() => validateRoleOrThrow({ ...caller, role: identifier }));
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await attempt(() =>
+    ResourcePermissions.validateSubjectAssignment({
+      ...caller,
+      subjects: [
+        principal.kind === "serviceAccount"
+          ? { type: "serviceAccount", id: principal.account.id }
+          : { type: "user", id: principal.userId },
+      ],
+    }),
+  );
+  if (principal.kind === "serviceAccount") {
+    const { teamId } = principal.account;
+    if (teamId)
+      await attempt(() =>
+        validateServiceAccountTeamLink({ ...caller, teamId }),
+      );
   }
+  // SPDX-SnippetEnd
+  if (!blocked) return null;
+  return {
+    reason:
+      principal.kind === "serviceAccount"
+        ? `${principal.account.name} created things that move to a new owner, who gets full access to them. Only someone with the access ${principal.account.name} has can delete it. Ask an administrator.`
+        : `${principal.name} shares things that move to a new owner, who gets full access to them. Only someone with the access ${principal.name} has can remove them. Ask an administrator.`,
+    missingPermissions: [...missing],
+  };
+}
+
+/** The permissions a refusal says the caller lacks, from either kind of check. */
+function missingPermissionsOf(error: ApiError): string[] {
+  const details = error.details as
+    | { missingPermissions?: string[] }
+    | Partial<RoleAssignmentBlockedDetails>
+    | undefined;
+  if (!details) return [];
+  if ("missingPermissions" in details && details.missingPermissions)
+    return details.missingPermissions;
+  if ("items" in details && details.items)
+    return details.items.flatMap((item) =>
+      item.missing.map((action) => `${item.resource}:${action}`),
+    );
+  return [];
 }
 
 /**
@@ -122,9 +174,11 @@ export async function validateRoleOrThrow(params: {
       resolvedRole.permission,
     );
   if (!valid) {
-    throw new ApiError(
+    const error = new ApiError(
       403,
       `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
     );
+    error.details = { missingPermissions };
+    throw error;
   }
 }

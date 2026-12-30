@@ -22,6 +22,8 @@ import { desktopRemoveCopy } from "./desktop-mcp-install";
 import { agentOwnerLabel } from "./mcp-server-agent-usage";
 import {
   agentsLosingAccessOnUninstall,
+  installDisplayName,
+  othersConnectionLabel,
   uninstallConsequence,
 } from "./uninstall-scope";
 import { useSeesAllAgents } from "./use-sees-all-agents";
@@ -30,6 +32,11 @@ export interface UninstallServerInstall {
   server: {
     id: string;
     name: string;
+    /**
+     * The name of the catalog item the install belongs to. A local install's
+     * own name carries a generated suffix, so this is the name shown.
+     */
+    catalogName?: string | null;
     scope?: "personal" | "team" | "org";
     teamId?: string | null;
     /** A desktop MCP server is removed from its user's computer. */
@@ -39,6 +46,11 @@ export interface UninstallServerInstall {
      * another user is removed from their computer. Unset reads as own.
      */
     ownedByViewer?: boolean;
+    /**
+     * Who owns the install, to name them when it is another user's personal
+     * connection. Unset or null when the viewer may not see the owner.
+     */
+    ownerEmail?: string | null;
   };
 }
 
@@ -81,6 +93,7 @@ export function UninstallServerDialog({
 
   const server = installs[0]?.server ?? null;
   const servers = installs.map((install) => install.server);
+  const serverName = server ? installDisplayName(server) : "";
   // Server lists leave out each install's agents, so the confirmation reads
   // them for just the installs it removes. Confirm waits for them: the user
   // should see which agents lose access before removing a connection. Once
@@ -113,9 +126,10 @@ export function UninstallServerDialog({
   const computer = !isBulk && server ? desktopComputerOf(server) : undefined;
   const desktopCopy =
     server && computer
-      ? desktopRemoveCopy({ name: server.name, mine: computer === "mine" })
+      ? desktopRemoveCopy({ name: serverName, mine: computer === "mine" })
       : null;
   const isDesktop = desktopCopy !== null;
+  const othersConnection = server ? othersConnectionLabel(server) : null;
 
   const handleConfirm = async () => {
     if (!server || isLoadingAgents) return;
@@ -127,7 +141,7 @@ export function UninstallServerDialog({
     for (const install of installs) {
       await uninstallMutation.mutateAsync({
         id: install.server.id,
-        name: install.server.name,
+        name: installDisplayName(install.server),
         desktop: desktopComputerOf(install.server),
       });
     }
@@ -145,11 +159,11 @@ export function UninstallServerDialog({
   const description =
     desktopCopy?.description ??
     (isCancelingInstallation
-      ? `Are you sure you want to cancel the installation of "${server?.name || ""}"?`
+      ? `Are you sure you want to cancel the installation of "${serverName}"?`
       : isBulk
         ? `Are you sure you want to uninstall ${installs.length} selected MCP server connections?`
         : [
-            `Are you sure you want to uninstall "${server?.name || ""}"?`,
+            `Are you sure you want to uninstall ${othersConnection ? `${othersConnection} to ` : ""}"${serverName}"?`,
             server ? uninstallConsequence(server, !!seesSharedInstalls) : null,
           ]
             .filter(Boolean)
@@ -204,9 +218,15 @@ export function UninstallServerDialog({
             <DialogDescription>{description}</DialogDescription>
             {isBulk && (
               <ul className="max-h-32 space-y-1 overflow-y-auto rounded-md border bg-muted/30 px-3 py-2 text-sm">
-                {servers.map((selectedServer) => (
-                  <li key={selectedServer.id}>{selectedServer.name}</li>
-                ))}
+                {servers.map((selectedServer) => {
+                  const label = othersConnectionLabel(selectedServer);
+                  return (
+                    <li key={selectedServer.id}>
+                      {installDisplayName(selectedServer)}
+                      {label ? ` (${label})` : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {isLoadingAgents && (

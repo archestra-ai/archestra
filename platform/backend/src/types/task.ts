@@ -81,6 +81,8 @@ export const TaskTypeSchema = z.enum([
   "nocturne_run_v2",
   "webhook_trigger_delivery_execute",
   "webhook_trigger_delivery_cleanup",
+  "user_deletion",
+  "user_deletion_sweep",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -160,6 +162,8 @@ export const TASK_LANES = {
     "nocturne_run_v2",
     "webhook_trigger_delivery_execute",
     "webhook_trigger_delivery_cleanup",
+    "user_deletion",
+    "user_deletion_sweep",
   ],
 } as const satisfies Record<string, TaskType[]>;
 

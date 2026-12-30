@@ -47,6 +47,7 @@ const BINDINGS: PortBindings = {
   },
   selfServiceInclude: () => import("@/services/openappa-server-rules"),
   ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
+  userDeletion: () => import("@/services/user-deletion"),
   chatOpsMessageReplay: () => import("@/agents/chatops/chatops-message-replay"),
   nocturneRun: () => import("@/services/nocturne-job"),
   webhookTriggerDelivery: () => import("@/agents/webhook-trigger-delivery"),

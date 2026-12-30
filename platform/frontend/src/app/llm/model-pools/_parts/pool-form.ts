@@ -88,7 +88,7 @@ export function isMemberNotListed(params: {
 
 /** What a member row says when its key does not list its model. */
 export const NOT_LISTED_NOTE =
-  "Not in this key's model list. Requests to it will fail if the provider does not serve it. If the model is new, use Refresh models under Model providers.";
+  "Not in this key's model list. Requests to it will fail if the provider does not serve it.";
 
 /** What the pool list says of a pool that has such a member. */
 export const POOL_NOT_LISTED_NOTE =

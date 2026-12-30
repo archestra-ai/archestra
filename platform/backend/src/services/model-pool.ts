@@ -3,6 +3,7 @@ import { AUTO_MODEL, isAutoModel } from "@/auto-routing/router";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelPoolModel from "@/models/model-pool";
+import { syncApiKeyModelsOnMiss } from "@/services/model-sync-schedule";
 import {
   ApiError,
   type ListedModelPool,
@@ -34,7 +35,7 @@ export async function createModelPool(params: {
   await assertValidMembers({ organizationId, userId, input });
   await assertNameHasNoOtherPool({ organizationId, input });
   const pool = await ModelPoolModel.create({ organizationId, input });
-  return (await withMemberListing([pool]))[0];
+  return withRefreshedMemberListing({ pool, retainedMembers: [] });
 }
 
 export async function updateModelPool(params: {
@@ -56,7 +57,10 @@ export async function updateModelPool(params: {
   await assertNameHasNoOtherPool({ organizationId, input, poolId: id });
   const pool = await ModelPoolModel.update({ organizationId, id, input });
   if (!pool) throw new ApiError(404, "Model pool not found");
-  return (await withMemberListing([pool]))[0];
+  return withRefreshedMemberListing({
+    pool,
+    retainedMembers: existing.members,
+  });
 }
 
 export async function deleteModelPool(params: {
@@ -90,6 +94,39 @@ async function withMemberListing(
         listed.get(member.providerApiKeyId)?.has(member.modelId) === false,
     })),
   }));
+}
+
+/**
+ * A pool that was just saved, with its members marked. A member the save
+ * added or changed may name a model the provider got after the key's last
+ * sync, so a key that does not list such a member is synced first: at most
+ * once per key per cooldown, and a sync that fails leaves the mark as it was.
+ */
+async function withRefreshedMemberListing(params: {
+  pool: ModelPool;
+  retainedMembers: ModelPoolInput["members"];
+}): Promise<ListedModelPool> {
+  const [listed] = await withMemberListing([params.pool]);
+  const retained = new Set(
+    params.retainedMembers.map(
+      (member) => `${member.providerApiKeyId}:${member.modelId}`,
+    ),
+  );
+  const keyIds = new Set(
+    listed.members
+      .filter(
+        (member) =>
+          member.notListed &&
+          !retained.has(`${member.providerApiKeyId}:${member.modelId}`),
+      )
+      .map((member) => member.providerApiKeyId),
+  );
+  if (keyIds.size === 0) return listed;
+  const keys = await LlmProviderApiKeyModel.findByIds([...keyIds]);
+  const synced = await Promise.all(keys.map(syncApiKeyModelsOnMiss));
+  return synced.some(Boolean)
+    ? (await withMemberListing([params.pool]))[0]
+    : listed;
 }
 
 /** "auto" and "auto:<name>" name auto routers, which a pool must not shadow. */

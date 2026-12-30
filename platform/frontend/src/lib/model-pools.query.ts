@@ -1,5 +1,10 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "sonner";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -80,6 +85,16 @@ export function useIsPooledModel(active = true) {
   }, [pools, active]);
 }
 
+/**
+ * After a save: the pools, and the models each key lists, since saving a pool
+ * syncs a key that did not list a member's model.
+ */
+function invalidateAfterSave(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: MODEL_POOLS_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: ["models-with-api-keys"] });
+  queryClient.invalidateQueries({ queryKey: ["llm-models"] });
+}
+
 export function useCreateModelPool() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -93,7 +108,7 @@ export function useCreateModelPool() {
     },
     onSuccess: () => {
       toast.success("Model pool created");
-      queryClient.invalidateQueries({ queryKey: MODEL_POOLS_QUERY_KEY });
+      invalidateAfterSave(queryClient);
     },
   });
 }
@@ -111,7 +126,7 @@ export function useUpdateModelPool() {
     },
     onSuccess: () => {
       toast.success("Model pool saved");
-      queryClient.invalidateQueries({ queryKey: MODEL_POOLS_QUERY_KEY });
+      invalidateAfterSave(queryClient);
     },
   });
 }

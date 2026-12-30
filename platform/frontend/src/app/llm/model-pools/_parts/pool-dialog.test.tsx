@@ -297,7 +297,7 @@ describe("PoolDialog", () => {
     render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
 
     const notes = screen.getAllByText(
-      /Not in this key's model list\..*Refresh models under Model providers/,
+      "Not in this key's model list. Requests to it will fail if the provider does not serve it.",
     );
     expect(notes).toHaveLength(1);
     const rows = screen.getAllByRole("listitem");

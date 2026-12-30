@@ -81875,6 +81875,10 @@ export type GetLlmProxyLogSessionsData = {
          */
         sessionId?: string;
         /**
+         * A session ID, a run ID (X-Archestra-Run-Id; an A2A task ID) or an A2A context ID: lists the session it names, or the newest session holding that run or that context's runs.
+         */
+        sessionOrRunId?: string;
+        /**
          * Filter by start date (ISO 8601 format)
          */
         startDate?: string;

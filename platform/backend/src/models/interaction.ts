@@ -95,6 +95,7 @@ import { repairLoneSurrogateText } from "@/utils/lone-surrogates";
 import { isMediaUsage } from "@/utils/media-usage";
 import { sizedChunks } from "@/utils/sized-chunks";
 import { isUuid, uuidv7 } from "@/utils/uuid";
+import A2ATaskModel from "./a2a/task";
 import AgentModel from "./agent";
 import AgentTeamModel from "./agent-team";
 import AgentUsageModel from "./agent-usage";
@@ -179,6 +180,8 @@ type ThreadChunkRow = {
  * means "no predicates" — returning that for a denial would list everything.
  */
 const SESSION_ACCESS_DENIED = Symbol("session-access-denied");
+/** Newest tasks of an A2A context a session-or-run lookup reads the runs of. */
+const CONTEXT_RUN_LOOKUP_LIMIT = 50;
 
 /**
  * The logs user filter's default list (most active users first) is cached per
@@ -1877,7 +1880,7 @@ class InteractionModel {
     cursorQuery: CursorQuery,
     requestingUserId?: string,
     isAgentAdmin?: boolean,
-    filters?: {
+    listFilters?: {
       organizationId?: string;
       profileId?: string;
       userId?: string;
@@ -1885,6 +1888,11 @@ class InteractionModel {
       client?: ClientFilter;
       externalAgentId?: string;
       sessionId?: string;
+      /**
+       * A session ID, a run ID or an A2A context ID: lists the session it
+       * names, or the newest session holding that run or that context's runs.
+       */
+      sessionOrRunId?: string;
       startDate?: Date;
       endDate?: Date;
     },
@@ -1898,10 +1906,35 @@ class InteractionModel {
       },
     });
 
+    const { sessionOrRunId, ...filters } = listFilters ?? {};
+    if (sessionOrRunId) {
+      // Resolved under the caller's own scope, so a run ID never leads to a
+      // session the caller could not list by its session ID.
+      const scope = await InteractionModel.buildSessionConditions(
+        requestingUserId,
+        isAgentAdmin,
+        { organizationId: filters.organizationId, userId: filters.userId },
+      );
+      if (scope === SESSION_ACCESS_DENIED) {
+        return emptyPage();
+      }
+      filters.sessionId =
+        (await InteractionModel.findNewestRunSessionId(scope, [
+          sessionOrRunId,
+          // An A2A context ID names every task (run) sent in that context.
+          ...(isUuid(sessionOrRunId)
+            ? await A2ATaskModel.findIdsByContextId({
+                contextId: sessionOrRunId,
+                limit: CONTEXT_RUN_LOOKUP_LIMIT,
+              })
+            : []),
+        ])) ?? sessionOrRunId;
+    }
+
     const access = await InteractionModel.buildSessionConditions(
       requestingUserId,
       isAgentAdmin,
-      filters ? { ...filters, organizationId: undefined } : undefined,
+      listFilters ? { ...filters, organizationId: undefined } : undefined,
     );
     if (access === SESSION_ACCESS_DENIED) {
       return emptyPage();
@@ -2388,6 +2421,26 @@ class InteractionModel {
       filled += rows.length;
     }
     return filled;
+  }
+
+  /** The newest session holding a row of any of these runs, within `scope`. */
+  private static async findNewestRunSessionId(
+    scope: SQL | undefined,
+    runIds: string[],
+  ): Promise<string | null> {
+    const [row] = await db
+      .select({ sessionId: schema.interactionsTable.sessionId })
+      .from(schema.interactionsTable)
+      .where(
+        and(
+          scope,
+          inArray(schema.interactionsTable.runId, runIds),
+          isNotNull(schema.interactionsTable.sessionId),
+        ),
+      )
+      .orderBy(desc(schema.interactionsTable.createdAt))
+      .limit(1);
+    return row?.sessionId ?? null;
   }
 
   /**

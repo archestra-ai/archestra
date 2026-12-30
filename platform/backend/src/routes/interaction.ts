@@ -288,6 +288,14 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .describe(
                 "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID.",
               ),
+            sessionOrRunId: z
+              .string()
+              .min(1)
+              .max(1024)
+              .optional()
+              .describe(
+                "A session ID, a run ID (X-Archestra-Run-Id; an A2A task ID) or an A2A context ID: lists the session it names, or the newest session holding that run or that context's runs.",
+              ),
             startDate: z
               .string()
               .datetime()
@@ -313,6 +321,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
           source,
           client,
           sessionId,
+          sessionOrRunId,
           startDate,
           endDate,
           limit,
@@ -360,6 +369,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
           source,
           client,
           sessionId,
+          sessionOrRunId,
           startDate: startDate ? new Date(startDate) : undefined,
           endDate: endDate ? new Date(endDate) : undefined,
         },

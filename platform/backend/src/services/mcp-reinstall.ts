@@ -550,7 +550,9 @@ async function syncToolsForServer(
     rawToolName: tool.name,
   }));
 
-  const syncResult = await ToolModel.syncToolsForCatalog(toolsToSync);
+  const syncResult = await ToolModel.syncToolsForCatalog(toolsToSync, {
+    mcpServerId: server.id,
+  });
   await recordInstallToolDescriptions({
     mcpServerId: server.id,
     syncedTools: [
@@ -594,10 +596,11 @@ async function syncToolsForServer(
  * Re-discover an installed MCP server's tools from the LIVE server and
  * reconcile the `tools` table for its catalog — without recreating the pod.
  * Updates changed schemas/descriptions/raw names, inserts newly-advertised
- * tools, and removes tools the server no longer exposes. Like any tool sync
- * it operates per-catalog, so it cascades to every install sharing the
- * catalog. Throws if the catalog item is missing; propagates the connection
- * error if the live server is unreachable.
+ * tools, and removes tools that neither this install nor another one sharing
+ * the catalog lists. Like any tool sync it operates per-catalog, so changes
+ * to a tool cascade to every install sharing the catalog. Throws if the
+ * catalog item is missing; propagates the connection error if the live server
+ * is unreachable.
  *
  * SPDX-SnippetBegin
  * SPDX-SnippetCopyrightText: 2026 Archestra Inc.

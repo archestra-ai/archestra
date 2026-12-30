@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -449,10 +450,11 @@ class McpServerModel {
 
   /**
    * Installations that have recorded no per-installation tool descriptions
-   * yet, in catalogs with more than one installation (only there can
-   * installations disagree). A random sample, so installations that keep
-   * failing cannot hold the rest back. Skips installations whose OAuth refresh
-   * failed and local installations that are not running.
+   * yet, or none since their catalog item got its newest tool, in catalogs
+   * with more than one installation (only there can installations disagree).
+   * A random sample, so installations that keep failing cannot hold the rest
+   * back. Skips installations whose OAuth refresh failed and local
+   * installations that are not running.
    */
   static async findMissingToolDescriptions(params: {
     limit: number;
@@ -478,9 +480,29 @@ class McpServerModel {
               .select({ one: sql`1` })
               .from(schema.mcpServerToolDescriptionsTable)
               .where(
-                eq(
-                  schema.mcpServerToolDescriptionsTable.mcpServerId,
-                  schema.mcpServersTable.id,
+                and(
+                  eq(
+                    schema.mcpServerToolDescriptionsTable.mcpServerId,
+                    schema.mcpServersTable.id,
+                  ),
+                  notExists(
+                    db
+                      .select({ one: sql`1` })
+                      .from(schema.toolsTable)
+                      .where(
+                        and(
+                          eq(
+                            schema.toolsTable.catalogId,
+                            schema.mcpServersTable.catalogId,
+                          ),
+                          notDeleted(schema.toolsTable),
+                          gt(
+                            schema.toolsTable.createdAt,
+                            schema.mcpServerToolDescriptionsTable.updatedAt,
+                          ),
+                        ),
+                      ),
+                  ),
                 ),
               ),
           ),

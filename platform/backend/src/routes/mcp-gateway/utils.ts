@@ -153,7 +153,7 @@ import {
 import { jwksValidator } from "@/services/jwks-validator";
 import { buildKnowledgeSearchInstruction } from "@/services/knowledge-search-instruction";
 import { buildKnowledgeSourcesDescription } from "@/services/knowledge-sources-description";
-import { describeToolsForCaller } from "@/services/mcp-install-tool-descriptions";
+import { listToolsForCaller } from "@/services/mcp-install-tool-descriptions";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
@@ -438,8 +438,9 @@ export async function buildAgentMcpToolList(params: {
   // definition cannot poison the rest of the list.
   //
   // Each tool is then described the way the installation its tools/call would
-  // run through describes it, not as whichever installation synced last.
-  const mcpTools = await describeToolsForCaller({
+  // run through describes it, not as whichever installation synced last, and
+  // left out when that installation does not offer it.
+  const mcpTools = await listToolsForCaller({
     tools: fetchedMcpTools.filter(
       (tool) =>
         !isToolRejectedForMcpHeaders({

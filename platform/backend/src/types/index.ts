@@ -104,6 +104,7 @@ export * from "./runtime-credential-definition";
 export * from "./schedule-trigger";
 export * from "./secret";
 export * from "./secrets-manager";
+export * from "./owned-resource";
 export * from "./service-account";
 export * from "./session";
 export * from "./skill";

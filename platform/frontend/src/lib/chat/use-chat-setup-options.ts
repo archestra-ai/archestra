@@ -38,7 +38,10 @@ import {
   type LlmProviderApiKey,
   useAvailableLlmProviderApiKeys,
 } from "@/lib/llm-provider-api-keys.query";
-import { useAvailableModelPools } from "@/lib/model-pools.query";
+import {
+  type AvailableModelPool,
+  useAvailableModelPools,
+} from "@/lib/model-pools.query";
 import {
   isOrganizationSubscription,
   organizationSubscriptionSubtitle,
@@ -97,6 +100,11 @@ export function useChatSetupOptions(params: {
   /** The model pool the chat is set to; it stands in for the key and model. */
   modelPoolId?: string | null;
   onModelPoolChange?: (modelPoolId: string | null) => void;
+  /**
+   * Narrows the pools on offer, for a caller that can only run some. Such a
+   * caller sets a pool alone: no auto router is offered.
+   */
+  poolFilter?: (pool: AvailableModelPool) => boolean;
   /** Narrows the keys on offer, for a caller that can only use some. */
   keyFilter?: (key: LlmProviderApiKey) => boolean;
   /** Narrows the models on offer; the selected one keeps its name either way. */
@@ -303,7 +311,16 @@ export function useChatSetupOptions(params: {
   const { data: availablePools = [] } = useAvailableModelPools({
     enabled: poolsSupported,
   });
-  const pools = poolsSupported ? availablePools : NO_POOLS;
+  const { poolFilter } = params;
+  const pools = useMemo(
+    () =>
+      !poolsSupported
+        ? NO_POOLS
+        : poolFilter
+          ? availablePools.filter(poolFilter)
+          : availablePools,
+    [poolsSupported, availablePools, poolFilter],
+  );
   // ---- auto routers: picked in place of a key like a pool
   const organizationDefault = useOrganizationDefaultModel({
     enabled: poolsSupported,
@@ -314,7 +331,7 @@ export function useChatSetupOptions(params: {
     : null;
   const autoSelected = selectedAutoRouterId !== null;
   const autoRouters =
-    poolsSupported && activeAgent?.runtime == null
+    poolsSupported && !poolFilter && activeAgent?.runtime == null
       ? organizationDefault.autoRouters
       : NO_AUTO_ROUTERS;
   const selectedAutoRouter = poolsSupported

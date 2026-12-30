@@ -94,7 +94,11 @@ import {
   withOpenAiResponsesToolCallIds,
 } from "./utils/tool-call-ids";
 
-export { canReachMember, type PoolWire } from "@/utils/model-pool-wire";
+export {
+  canReachMember,
+  canServeMember,
+  type PoolWire,
+} from "@/utils/model-pool-wire";
 
 /** Sends a request in the client's shapes to one member, and answers in them. */
 export interface MemberTransport {
@@ -133,6 +137,7 @@ export function inboundPoolWire(
   )
     return "anthropic";
   if (interactionType === "bedrock:converse") return "bedrock-converse";
+  if (interactionType === "bedrock:invoke") return "bedrock-invoke";
   if (interactionType === "gemini:generateContent") return "gemini";
   const [provider, surface] = interactionType.split(":");
   if (
@@ -219,9 +224,11 @@ function memberTransportOnWire(params: {
   const target =
     claudeOnBedrock || adapter === githubCopilotMessagesAdapterFactory
       ? "anthropic"
-      : inbound === "openai-responses" && adapter
-        ? "openai-responses"
-        : providerChatWire(provider);
+      : adapter === bedrockInvokeAdapterFactory
+        ? "bedrock-invoke"
+        : inbound === "openai-responses" && adapter
+          ? "openai-responses"
+          : providerChatWire(provider);
   if (!adapter || !target) {
     throw new Error(`Provider ${provider} cannot serve a model pool`);
   }
@@ -260,7 +267,7 @@ function memberTransportOnWire(params: {
         ...destinationBody,
         model: modelId,
         messages:
-          target === "anthropic"
+          target === "anthropic" || target === "bedrock-invoke"
             ? withAnthropicToolCallIds(body.messages)
             : withOpenAiChatToolCallIds(body.messages),
       };
@@ -641,15 +648,19 @@ export function memberAdapter(
     modelId !== undefined &&
     isClaudeOnGithubCopilot(modelId)
       ? githubCopilotMessagesAdapterFactory
-      : inbound === "openai-responses"
-        ? provider === "openai"
-          ? openAiResponsesAdapterFactory
-          : provider === "azure"
-            ? azureResponsesAdapterFactory
-            : provider === "github-copilot"
-              ? githubCopilotResponsesAdapterFactory
-              : null
-        : MEMBER_ADAPTERS[provider];
+      : inbound === "bedrock-invoke"
+        ? provider === "bedrock"
+          ? bedrockInvokeAdapterFactory
+          : null
+        : inbound === "openai-responses"
+          ? provider === "openai"
+            ? openAiResponsesAdapterFactory
+            : provider === "azure"
+              ? azureResponsesAdapterFactory
+              : provider === "github-copilot"
+                ? githubCopilotResponsesAdapterFactory
+                : null
+          : MEMBER_ADAPTERS[provider];
   return adapter as MemberAdapter;
 }
 

@@ -63,6 +63,8 @@ export function ReassignDialog({
     /** Helper text under the control; `error` replaces it in red. */
     hint?: ReactNode;
     error?: ReactNode;
+    /** A notice under the control, such as why the move is not allowed. */
+    warning?: ReactNode;
   };
   /** Shown above the picker, such as what the move changes. */
   notice?: ReactNode;
@@ -111,6 +113,7 @@ export function ReassignDialog({
             ) : picker.hint ? (
               <p className="text-muted-foreground text-xs">{picker.hint}</p>
             ) : null}
+            {picker.warning}
           </div>
         )}
 

@@ -266,6 +266,108 @@ describe("CompanyConnectionPickers", () => {
     expect(screen.queryByText("qwen3-32b")).toBeNull();
   });
 
+  it("offers the pools the runtime can run where a pool can be set, and no Auto", async () => {
+    pools.push(
+      {
+        id: "pool-claude",
+        name: "claude-everywhere",
+        providers: ["anthropic"],
+      },
+      { id: "pool-mixed", name: "mixed", providers: ["anthropic", "openai"] },
+    );
+    vi.mocked(useOrganizationDefaultModelSummary).mockReturnValue({
+      data: {
+        model: null,
+        defaultAutoRouterId: null,
+        autoRouters: [
+          {
+            id: "router-a",
+            name: "auto",
+            tiers: {
+              fast: { id: "f", provider: "anthropic", displayName: "Fast" },
+              normal: { id: "n", provider: "anthropic", displayName: "Normal" },
+              smart: { id: "s", provider: "anthropic", displayName: "Smart" },
+            },
+          },
+        ],
+      },
+    } as never);
+    const user = userEvent.setup();
+    const props = renderPickers({
+      apiKeyId: null,
+      modelId: null,
+      modelName: null,
+      onModelPoolChange: vi.fn(),
+      poolFilter: (pool) =>
+        pool.providers.every((provider) => provider === "anthropic"),
+    });
+
+    await user.click(screen.getByRole("button", { name: /^Key/ }));
+
+    expect(screen.getByRole("group", { name: "Model pools" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /mixed/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Auto/ })).toBeNull();
+    await user.click(screen.getByRole("option", { name: /claude-everywhere/ }));
+    expect(props.onModelPoolChange).toHaveBeenCalledWith("pool-claude");
+    expect(props.onApiKeyChange).not.toHaveBeenCalled();
+  });
+
+  it("shows the pool that is set in place of the key, with no model to pick", async () => {
+    pools.push({
+      id: "pool-claude",
+      name: "claude-everywhere",
+      providers: ["anthropic"],
+    });
+    const user = userEvent.setup();
+    const props = renderPickers({
+      modelPoolId: "pool-claude",
+      onModelPoolChange: vi.fn(),
+      onApiKeyClear: vi.fn(),
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Model pool claude-everywhere" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: /^Model (?!pool)/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Key/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear model pool" }));
+    expect(props.onApiKeyClear).toHaveBeenCalledOnce();
+  });
+
+  it("says what a pool means for an agent's runs", () => {
+    pools.push({
+      id: "pool-claude",
+      name: "claude-everywhere",
+      providers: ["anthropic"],
+    });
+    render(
+      <CompanyAccountFields
+        level="agent"
+        keys={keys as never}
+        apiKeyId="key-anthropic"
+        runsOn={(provider) => provider === "anthropic"}
+        modelId="model-sonnet"
+        modelName="Claude Sonnet 4.6"
+        modelProvider="anthropic"
+        modelPoolId="pool-claude"
+        onModelPoolChange={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "A run on this model pool moves to the pool's next model when one fails.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Every run uses this API key and model."),
+    ).toBeNull();
+  });
+
   it("adds a key from the connection menu", async () => {
     const user = userEvent.setup();
     const props = renderPickers();

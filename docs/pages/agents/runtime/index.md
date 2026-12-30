@@ -95,7 +95,7 @@ What to know:
 When a team shares a coding agent, people rarely want the same billing setup: one engineer would rather run tasks on their own Claude or ChatGPT subscription than burn API usage budget, while another needs a shared API key. Archestra resolves who pays in three layers - **runtime → agent → user** - where each layer locks what it sets and passes anything left open to the layer below:
 
 - **Runtime:** in **Settings → Agents → Runtimes**, lock every agent on a runtime to personal subscriptions or API usage, and optionally pin a shared key and model.
-- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model.
+- **Agent:** when the runtime leaves the choice open, the agent editor chooses whether it allows personal subscriptions, a provider API key, or both, and can optionally fix the key and model. In place of a key and model it can pick a [model pool](/docs/llm-proxy/model-pools#use-a-pool), so a run keeps going on the pool's next model when one fails.
 - **User:** when an agent allows both, each user switches their own runs between their personal subscription and an API key on the agent's page, without changing the agent for anyone else.
 
 ### Clone a Private GitHub Repository

@@ -43,6 +43,7 @@ import { DEFAULT_TABLE_LIMIT } from "@/consts";
 import { useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import { useControlledRowSelection } from "@/lib/hooks/use-bulk-selection";
 import {
   useCanImpersonate,
@@ -389,6 +390,9 @@ function MembersTab({
     allMatchingSelected && allMatchingMembers
       ? allMatchingMembers.filter((row) => !isSelf(row))
       : pageSelection;
+  const defaultNewOwner = useDefaultNewOwner(
+    selectedMembers.map((member) => member.userId),
+  );
 
   const selectableTotal = allMatchingMembers
     ? allMatchingMembers.filter((row) => !isSelf(row)).length
@@ -708,7 +712,7 @@ function MembersTab({
           title="Remove users"
           description={`Remove ${selectedMembers.length} ${
             selectedMembers.length === 1 ? "user" : "users"
-          } from the organization? Pending invitations are withdrawn; accepted members lose access.`}
+          } from the organization? Pending invitations are withdrawn; accepted members lose access. What they share with others, and the teams they created, move to ${defaultNewOwner.name}; what only they could see is deleted.`}
           isPending={bulkDeleteMembers.isPending}
           onConfirm={() => {
             const labels = new Map(

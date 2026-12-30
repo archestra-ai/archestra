@@ -49,8 +49,17 @@ export const InsertVirtualApiKeySchema = createInsertSchema(
     scope: ResourceVisibilityScopeSchema.optional(),
   });
 
+/**
+ * A key as the API returns it. The pool of an Agent Runtime run's key is the
+ * launch's own record, not a setting of the key.
+ */
+const PublicVirtualApiKeySchema = SelectVirtualApiKeySchema.omit({
+  modelPoolId: true,
+  modelPoolModel: true,
+});
+
 /** The token is withheld from team leads creating keys on behalf of a member. */
-export const VirtualApiKeyWithValueSchema = SelectVirtualApiKeySchema.extend({
+export const VirtualApiKeyWithValueSchema = PublicVirtualApiKeySchema.extend({
   value: z.string().optional(),
   teams: z.array(VirtualApiKeyTeamSchema),
   authorName: z.string().nullable(),
@@ -61,7 +70,7 @@ export const VirtualApiKeyWithValueSchema = SelectVirtualApiKeySchema.extend({
 
 /** Schema for virtual key listing responses. */
 export const VirtualApiKeyWithParentInfoSchema =
-  SelectVirtualApiKeySchema.extend({
+  PublicVirtualApiKeySchema.extend({
     teams: z.array(VirtualApiKeyTeamSchema),
     authorName: z.string().nullable(),
     createdBy: CreatedByNullableSchema,

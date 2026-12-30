@@ -1421,10 +1421,25 @@ export default class ResourcePermissionPolicyModel {
     organizationId?: string;
     tx?: Transaction;
   }) {
+    return ResourcePermissionPolicyModel.removeSubjectGrants({
+      subject: { type: "user", id: params.userId },
+      organizationId: params.organizationId,
+      tx: params.tx,
+    });
+  }
+
+  /**
+   * {@link removeUserGrants} for any one subject, such as a service account
+   * that is being deleted.
+   */
+  static async removeSubjectGrants(params: {
+    subject: { type: "user" | "serviceAccount"; id: string };
+    organizationId?: string;
+    tx?: Transaction;
+  }) {
     const table = schema.resourcePermissionPoliciesTable;
-    const userGrant = JSON.stringify([
-      { subject: { type: "user", id: params.userId } },
-    ]);
+    const { type, id } = params.subject;
+    const userGrant = JSON.stringify([{ subject: { type, id } }]);
     return (params.tx ?? db)
       .update(table)
       .set({
@@ -1432,8 +1447,8 @@ export default class ResourcePermissionPolicyModel {
           select jsonb_agg(grant_entry order by position)
           from jsonb_array_elements(${table.grants})
             with ordinality as entries(grant_entry, position)
-          where grant_entry->'subject'->>'type' <> 'user'
-            or grant_entry->'subject'->>'id' <> ${params.userId}
+          where grant_entry->'subject'->>'type' <> ${type}
+            or grant_entry->'subject'->>'id' <> ${id}
         ), '[]'::jsonb)`,
         revision: sql`${table.revision} + 1`,
         updatedAt: new Date(),

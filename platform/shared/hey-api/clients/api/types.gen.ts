@@ -86532,7 +86532,7 @@ export type GetLlmProxyLogSessionsData = {
          */
         runId?: string;
         /**
-         * A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole.
+         * A session ID, a run ID or an A2A context ID: lists the session it names, or the sessions holding that run or that context's runs, summarized whole.
          */
         sessionOrRunId?: string;
         /**
@@ -120766,11 +120766,11 @@ export type GetMemberOwnedResourcesResponses = {
      */
     200: {
         /**
-         * Resources others use. They move to the new owner.
+         * Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members.
          */
         shared: Array<{
             id: string;
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
             name: string;
             sharedWith: {
                 organization: boolean;
@@ -120779,10 +120779,14 @@ export type GetMemberOwnedResourcesResponses = {
             };
         }>;
         /**
+         * Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.
+         */
+        blockedReason: string | null;
+        /**
          * Resources only this member can reach, by kind. They are deleted with the member.
          */
         personal: Array<{
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
             count: number;
         }>;
     };
@@ -120803,7 +120807,7 @@ export type BulkDeleteMembersData = {
             id: string;
         }>;
         /**
-         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.
+         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
          */
         newOwnerId?: string;
     };
@@ -142065,6 +142069,9 @@ export type UpdateAuthSettingsData = {
          * One or more organization role identifiers, separated by commas
          */
         defaultMemberRole?: string | null;
+        /**
+         * User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin.
+         */
         departingMemberOwnerId?: string | null;
         iacManagedLabel?: {
             key: string;
@@ -152981,7 +152988,12 @@ export type DeleteServiceAccountData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
+         */
+        newOwnerId?: string;
+    };
     url: '/api/service-accounts/{id}';
 };
 
@@ -153355,6 +153367,10 @@ export type BulkDeleteServiceAccountsData = {
          * Ids to act on. Duplicates are collapsed.
          */
         ids: Array<string>;
+        /**
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
+         */
+        newOwnerId?: string;
     };
     path?: never;
     query?: never;
@@ -153549,6 +153565,117 @@ export type BulkSetServiceAccountsDisabledResponses = {
 };
 
 export type BulkSetServiceAccountsDisabledResponse = BulkSetServiceAccountsDisabledResponses[keyof BulkSetServiceAccountsDisabledResponses];
+
+export type GetServiceAccountOwnedResourcesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/service-accounts/{id}/owned-resources';
+};
+
+export type GetServiceAccountOwnedResourcesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetServiceAccountOwnedResourcesError = GetServiceAccountOwnedResourcesErrors[keyof GetServiceAccountOwnedResourcesErrors];
+
+export type GetServiceAccountOwnedResourcesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        /**
+         * What the service account created, the projects it owns, and the scheduled tasks and webhook triggers that run as it. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its members.
+         */
+        shared: Array<{
+            id: string;
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
+            name: string;
+            sharedWith: {
+                organization: boolean;
+                teams: Array<string>;
+                people: number;
+            };
+        }>;
+        /**
+         * Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.
+         */
+        blockedReason: string | null;
+        /**
+         * What is deleted with the service account, by kind: its API keys, its OAuth clients and federated credentials, and the files it wrote outside any project.
+         */
+        deleted: Array<{
+            kind: 'apiKey' | 'oauthClient' | 'federatedCredential' | 'file';
+            count: number;
+        }>;
+    };
+};
+
+export type GetServiceAccountOwnedResourcesResponse = GetServiceAccountOwnedResourcesResponses[keyof GetServiceAccountOwnedResourcesResponses];
 
 export type CreateServiceAccountTokenData = {
     body: {

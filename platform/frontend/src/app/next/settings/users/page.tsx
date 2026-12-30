@@ -56,6 +56,7 @@ import { SmallTeamTierBanner } from "@/components/small-team-tier-banner";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { type BulkOutcome, reportBulkOutcome } from "@/lib/bulk-action";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import {
   useCanImpersonate,
@@ -245,6 +246,9 @@ function MembersList() {
     allMatching && everyMatching.data
       ? everyMatching.data.filter((member) => !isSelf(member))
       : pageSelection;
+  const defaultNewOwner = useDefaultNewOwner(
+    selected.map((member) => member.userId),
+  );
   const anySelected = allMatching || pageSelection.length > 0;
   const pageAllSelected =
     pageSelectable.length > 0 &&
@@ -482,7 +486,7 @@ function MembersList() {
         open={bulkRemoving}
         onOpenChange={setBulkRemoving}
         title={`Remove ${selected.length === 1 ? "1 user" : `${selected.length} users`}?`}
-        description="Pending invitations are withdrawn, and members lose access."
+        description={`Pending invitations are withdrawn, and members lose access. What they share with others, and the teams they created, move to ${defaultNewOwner.name}; what only they could see is deleted.`}
         confirmLabel="Remove users"
         pendingLabel="Removing…"
         isPending={bulkDelete.isPending}

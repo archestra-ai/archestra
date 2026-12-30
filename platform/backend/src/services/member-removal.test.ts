@@ -1,4 +1,7 @@
-import { AUTO_PROVISIONED_INVITATION_STATUS } from "@archestra/shared";
+import {
+  ADMIN_ROLE_NAME,
+  AUTO_PROVISIONED_INVITATION_STATUS,
+} from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
@@ -7,11 +10,14 @@ import {
   KbDocumentModel,
   KbFileModel,
   MemberModel,
+  ProjectModel,
+  TeamModel,
   UserModel,
   UserTokenModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { describe, expect, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
 
@@ -171,6 +177,102 @@ describe("removeMemberTarget", () => {
       .from(schema.agentsTable)
       .where(eq(schema.agentsTable.id, personalAgent.id));
     expect(agent.deletedAt).not.toBeNull();
+  });
+
+  test("keeps a team the departing member created, with its members and what is shared with it", async ({
+    makeAccount,
+    makeInternalAgent,
+    makeMember,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const actor = await makeUser();
+    const departing = await makeUser();
+    const colleague = await makeUser();
+    await makeMember(actor.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id, {
+      role: ADMIN_ROLE_NAME,
+    });
+    await makeAccount(departing.id);
+    const team = await makeTeam(organization.id, departing.id);
+    await makeTeamMember(team.id, departing.id);
+    await makeTeamMember(team.id, colleague.id);
+    const agent = await makeInternalAgent({
+      organizationId: organization.id,
+      authorId: actor.id,
+      access: { teams: [team.id] },
+    });
+    const colleagueCanUseAgent = () =>
+      ResourcePermissions.allows({
+        userId: colleague.id,
+        organizationId: organization.id,
+        resource: "agent",
+        scope: agent.id,
+        action: "use",
+      });
+    expect(await colleagueCanUseAgent()).toBe(true);
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        actorUserId: actor.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(await UserModel.getById(departing.id)).toBeUndefined();
+    const kept = await TeamModel.findById(team.id);
+    expect(kept?.createdBy).toBe(actor.id);
+    expect(kept?.members?.map((row) => row.userId)).toEqual([colleague.id]);
+    expect(await colleagueCanUseAgent()).toBe(true);
+  });
+
+  test("keeps the user when a project they share cannot be handed over", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const departing = await makeUser();
+    const colleague = await makeUser();
+    // Nobody who stays is an admin, so there is no one to receive the project.
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id, {
+      role: ADMIN_ROLE_NAME,
+    });
+    await makeAccount(departing.id);
+    const project = await ProjectModel.create(
+      {
+        organizationId: organization.id,
+        userId: departing.id,
+        name: "Launch",
+      },
+      {
+        initialPermissionGrants: [
+          {
+            subject: { type: "user", id: colleague.id },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    );
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(
+      await MemberModel.getByUserId(departing.id, organization.id),
+    ).toBeUndefined();
+    expect(await ProjectModel.findById(project.id)).not.toBeNull();
   });
 
   test("revokes only the removed organization's token for a multi-org member", async ({

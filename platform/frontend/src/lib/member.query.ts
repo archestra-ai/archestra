@@ -304,7 +304,7 @@ export function useMemberOwnedResources(
         path: { userId },
       });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { shared: [], personal: [] };
+      return data ?? { shared: [], personal: [], blockedReason: null };
     },
     enabled,
   });
@@ -312,7 +312,8 @@ export function useMemberOwnedResources(
 
 /**
  * Remove one accepted member. Everything they shared with others goes to
- * `newOwnerId`, or to you when it is omitted.
+ * `newOwnerId`; when it is omitted, to the organization's configured new
+ * owner, or else to you.
  */
 export function useRemoveMember() {
   const queryClient = useQueryClient();

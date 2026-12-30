@@ -936,6 +936,20 @@ class A2ATaskModel {
     return task ?? null;
   }
 
+  /** The IDs of a context's tasks, newest first. */
+  static async findIdsByContextId(params: {
+    contextId: string;
+    limit: number;
+  }): Promise<string[]> {
+    const rows = await db
+      .select({ id: schema.a2aTasksTable.id })
+      .from(schema.a2aTasksTable)
+      .where(eq(schema.a2aTasksTable.contextId, params.contextId))
+      .orderBy(desc(schema.a2aTasksTable.createdAt))
+      .limit(params.limit);
+    return rows.map((row) => row.id);
+  }
+
   static async delete(id: string): Promise<void> {
     await db
       .delete(schema.a2aTasksTable)

@@ -30,6 +30,7 @@ import {
   AgentModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
+  ModelPoolModel,
   OrganizationModel,
   ToolModel,
 } from "@/models";
@@ -1676,6 +1677,72 @@ describe("agent runtime and model tools", () => {
       expect(JSON.stringify(denied)).toContain("configure every Agent Runtime");
     }
     expect((await AgentModel.findById(agent.id))?.runtime).toEqual(runtime);
+  });
+
+  test("edit_agent refuses a runtime that cannot run every member of the agent's model pool, as the API does", async ({
+    makeAgent,
+    makeLlmProviderApiKey,
+  }) => {
+    const anthropicKey = await makeLlmProviderApiKey(
+      organizationId,
+      await secretId(),
+      { provider: "anthropic" },
+    );
+    const geminiKey = await makeLlmProviderApiKey(
+      organizationId,
+      await secretId(),
+      { provider: "gemini" },
+    );
+    const claude = await linkModel({
+      keyId: anthropicKey.id,
+      provider: "anthropic",
+      modelId: "claude-sonnet-4-6",
+    });
+    await linkModel({
+      keyId: geminiKey.id,
+      provider: "gemini",
+      modelId: "gemini-3-pro",
+    });
+    const pool = await ModelPoolModel.create({
+      organizationId,
+      input: {
+        name: "mixed-pool",
+        members: [
+          [anthropicKey.id, "claude-sonnet-4-6"],
+          [geminiKey.id, "gemini-3-pro"],
+        ].map(([providerApiKeyId, modelId], index) => ({
+          providerApiKeyId,
+          modelId,
+          priority: index + 1,
+          weight: 1,
+          enabled: true,
+        })),
+      },
+    });
+    const agent = await makeAgent({
+      organizationId,
+      authorId: mockContext.userId,
+      agentType: "agent",
+      llmApiKeyId: anthropicKey.id,
+      modelId: claude.id,
+      modelPoolId: pool.id,
+    });
+
+    const refused = await call(TOOL_EDIT_AGENT_SHORT_NAME, {
+      id: agent.id,
+      runtime: {
+        image: "example.test/worker:v1",
+        inferenceProtocol: "anthropic",
+      },
+    });
+
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("cannot run every model");
+    expect(JSON.stringify(refused)).toContain("gemini-3-pro (");
+    expect(await AgentModel.findById(agent.id)).toMatchObject({
+      runtime: null,
+      modelPoolId: pool.id,
+    });
   });
 
   test("create_agent builds a Claude Code agent the way the catalog card does", async () => {

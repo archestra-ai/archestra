@@ -116,7 +116,7 @@ An app uses a pool once you add the pool to its [standard virtual key](/docs/llm
 Clients ask for the pool's name as the model, the same way they ask for any model on the [LLM Proxy](/docs/llm-proxy#start-using-it). A pool named after a model needs no client change.
 
 - For a pool not named after a Claude model, set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` in Claude Code to the smallest context window among the pool's members, since Claude Code assumes 200k for a model name it doesn't know.
-- An agent on an [Agent Runtime](/docs/agents/runtime) can't pick a pool directly.
+- An agent on an [Agent Runtime](/docs/agents/runtime) picks a pool in its settings, under **Credentials to use**, in place of a key and model. Each run starts on one of the pool's models and moves to the next when that one fails. Every member must be a model the runtime can run. A run on a person's own subscription or key doesn't use the pool.
 
 ## See Which Member Answered
 

@@ -157,7 +157,8 @@ export async function applySharedModelPoolSelection<
  * The organization default's pool, anchored on a member this user may use.
  * Null when the default is not a pool, or none of its members is on a key the
  * user may use: the default then runs on its plain model and key. Agent
- * Runtime agents never follow it: their CLI runs one model from its pod.
+ * Runtime agents never follow it: a run is on a pool only when its agent
+ * picks one.
  */
 export async function resolveOrganizationDefaultModelPool(params: {
   organizationId: string;
@@ -279,7 +280,7 @@ export async function applyAgentAutoRouter(
 /**
  * Applies an agent's model choice in place: a picked pool stores one of its
  * members as the agent's key and model, and picking a key or model leaves the
- * pool.
+ * pool. An Agent Runtime agent's runs start on that member.
  */
 export async function applyAgentModelPool(
   body: {

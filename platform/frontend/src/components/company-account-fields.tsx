@@ -71,6 +71,7 @@ export function CompanyAccountFields({
   // add one: what picking would mean waits until there is one.
   const empty =
     !pickers.compact &&
+    !pickers.modelPoolId &&
     noCompanyConnection({
       keys: pickers.keys,
       apiKeyId: apiKeyId ?? null,
@@ -83,15 +84,17 @@ export function CompanyAccountFields({
   // picks, so no sentence is needed.
   const sentence =
     line ??
-    (modelAlone
-      ? modelId
-        ? text.model
-        : text.modelOpen
-      : !apiKeyId
-        ? text.open
-        : !modelId
-          ? text.connection
-          : text.both);
+    (pickers.modelPoolId
+      ? POOL_SENTENCE
+      : modelAlone
+        ? modelId
+          ? text.model
+          : text.modelOpen
+        : !apiKeyId
+          ? text.open
+          : !modelId
+            ? text.connection
+            : text.both);
   return (
     <>
       <CompanyConnectionPickers
@@ -121,6 +124,10 @@ export function CompanyAccountFields({
 }
 
 // ===
+
+/** An agent's settings alone set a pool. */
+const POOL_SENTENCE =
+  "A run on this model pool moves to the pool's next model when one fails.";
 
 type Sentences = {
   open: string;

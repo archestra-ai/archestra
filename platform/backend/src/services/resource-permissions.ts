@@ -29,6 +29,7 @@ import {
   scopedResourceNouns,
   supportsOauthClientSubject,
   topResourcePermissionPreset,
+  resourcePermissionPresets,
 } from "@archestra/shared";
 import { roleActionResourceFor } from "@archestra/shared/access-control";
 import { assertPermissionPolicyWritable } from "@/auth/iac-managed-lock";
@@ -579,13 +580,25 @@ export class ResourcePermissions {
     ownerId: string;
   }): Promise<void> {
     if (!params.previousOwnerId) return;
-    await ResourcePermissionPolicyModel.copySubjectGrant({
+    const from = subjectForUserId(params.previousOwnerId);
+    const to = { type: "user" as const, id: params.ownerId };
+    const copied = await ResourcePermissionPolicyModel.copySubjectGrant({
       organizationId: params.organizationId,
       resource: params.resource,
       scope: params.scope,
-      from: subjectForUserId(params.previousOwnerId),
-      to: { type: "user", id: params.ownerId },
+      from,
+      to,
     });
+    // Most of what a service account creates carries no grant for it: its
+    // role reaches the object. The person taking over cannot rely on that.
+    if (!copied && from.type === "serviceAccount")
+      await ResourcePermissionPolicyModel.addSubjectGrant({
+        organizationId: params.organizationId,
+        resource: params.resource,
+        scope: params.scope,
+        subject: to,
+        actions: [...resourcePermissionPresets.manage.actions],
+      });
   }
 
   /** Require the Registry grant for an interactive call on an installed server. */

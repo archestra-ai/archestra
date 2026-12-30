@@ -6,8 +6,10 @@
 import { MAX_BULK_IDS } from "@archestra/shared";
 import { z } from "zod";
 import logger from "@/logging";
-import { MemberModel } from "@/models";
+import { MemberModel, UserModel } from "@/models";
+import OwnedResourceModel from "@/models/owned-resource";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { findHandoffBlock } from "@/services/acting-authority";
 import { removeMemberTarget } from "@/services/member-removal";
 import {
   assertEligibleNewOwner,
@@ -36,7 +38,7 @@ export const BulkDeleteMembersBodySchema = z.object({
     .string()
     .optional()
     .describe(
-      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.",
+      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
     ),
 });
 
@@ -91,19 +93,50 @@ export async function getMember(params: {
 export async function describeMemberOwnedResources(params: {
   userId: string;
   organizationId: string;
+  /** Who is asking, to say up front whether they may remove the member. */
+  callerId: string;
 }) {
-  if (!(await MemberModel.getByUserId(params.userId, params.organizationId)))
-    throw new ApiError(404, "Member not found");
-  return describeOwnedResources({
-    userId: params.userId,
-    organizationId: params.organizationId,
+  const { userId, organizationId } = params;
+  const member = await MemberModel.getByUserId(userId, organizationId);
+  if (!member) throw new ApiError(404, "Member not found");
+  const owned = await describeOwnedResources({ userId, organizationId });
+  return {
+    ...owned,
+    blockedReason:
+      owned.shared.length > 0
+        ? await findMemberHandoffBlock({
+            organizationId,
+            callerId: params.callerId,
+            member,
+          })
+        : null,
+  };
+}
+
+async function findMemberHandoffBlock(params: {
+  organizationId: string;
+  callerId: string;
+  member: { userId: string; role: string };
+}): Promise<string | null> {
+  const { member, organizationId } = params;
+  const user = await UserModel.getById(member.userId);
+  return findHandoffBlock({
+    organizationId,
+    userId: params.callerId,
+    principal: {
+      kind: "member",
+      userId: member.userId,
+      name: user?.name || user?.email || "This member",
+      role: member.role,
+    },
   });
 }
 
 /**
  * Remove accepted members and withdraw pending signups, each on its own: one
  * that fails does not stop the rest. What the removed members shared with
- * others moves to `newOwnerId`, or to the actor.
+ * others moves to `newOwnerId`; without one, to the organization's configured
+ * new owner, else to the actor.
  */
 export async function removeMembers(params: {
   organizationId: string;
@@ -138,6 +171,11 @@ export async function removeMembers(params: {
 
   for (const target of targets) {
     try {
+      await assertMayHandOver({
+        organizationId,
+        callerId: params.actorUserId,
+        target,
+      });
       const result = await removeMemberTarget({
         organizationId,
         actorUserId: params.actorUserId,
@@ -158,6 +196,11 @@ export async function removeMembers(params: {
               : "Member not found",
       });
     } catch (error) {
+      // A refusal is the caller's to read; anything else is ours.
+      if (error instanceof ApiError && error.statusCode === 403) {
+        failed.push({ ...target, error: error.message });
+        continue;
+      }
       logger.error(
         { err: error, target, organizationId },
         "members bulk delete: unexpected failure",
@@ -182,4 +225,33 @@ function deduplicateTargets(targets: z.infer<typeof MemberBulkTargetSchema>[]) {
     seen.add(key);
     return true;
   });
+}
+
+/**
+ * Refuse removing an accepted member who has things to hand over when the
+ * caller could not hold what the member holds.
+ */
+async function assertMayHandOver(params: {
+  organizationId: string;
+  callerId: string;
+  target: z.infer<typeof MemberBulkTargetSchema>;
+}) {
+  const { organizationId, target } = params;
+  if (target.kind !== "member") return;
+  const member = await MemberModel.findByIdInOrganization(
+    target.id,
+    organizationId,
+  );
+  if (!member) return;
+  const shared = await OwnedResourceModel.findSharedByOwner({
+    userId: member.userId,
+    organizationId,
+  });
+  if (shared.length === 0) return;
+  const blocked = await findMemberHandoffBlock({
+    organizationId,
+    callerId: params.callerId,
+    member,
+  });
+  if (blocked) throw new ApiError(403, blocked);
 }

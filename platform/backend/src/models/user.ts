@@ -12,6 +12,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   sql,
 } from "drizzle-orm";
 import config from "@/config";
@@ -20,11 +21,13 @@ import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
+import FileModel from "./file";
 import InteractionUserActivityModel from "./interaction-user-activity";
 import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
 import MemberModel from "./member";
 import { retractNocturneUser } from "./nocturne-evidence";
+import OwnedResourceModel from "./owned-resource";
 import { port } from "./ports";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import RoleCompositionModel from "./role-composition";
@@ -339,6 +342,7 @@ class UserModel {
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
       await retractNocturneUser(tx, userId);
+      await keepOrganizationRecords(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -416,17 +420,171 @@ class UserModel {
    * Delete the user row, their nocturne evidence leaving every proposal and
    * label with it, in one transaction: a failure keeps the user rather than
    * half of them. Also the last step of better-auth's deletion hook, whose
-   * own delete then finds no row.
+   * own delete then finds no row. Refuses while the user owns a project
+   * others use, and clears them from the log tables in short batches first.
    */
   static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
+    // `projects.user_id` cascades: with a project others use still theirs,
+    // the row delete would take it and everyone's files in it. Its handoff
+    // comes first on every path, so one left here is a handoff that failed.
+    const stillOwned = await OwnedResourceModel.findSharedProjects({ userId });
+    if (stillOwned.length > 0)
+      throw new Error(
+        `User ${userId} still owns ${stillOwned.length} project(s) that others use; move them to a new owner first`,
+      );
+
+    // Not best-effort: with these rows still pointing at the user, the row
+    // delete below is the statement that times out.
+    while (
+      (await UserModel.detachLogRows({
+        userId,
+        batchSize: LOG_ROW_DETACH_BATCH_SIZE,
+      })) > 0
+    );
+
     const result = await withDbTransaction(async (deleting) => {
       await retractNocturneUser(deleting, userId);
+      await keepOrganizationRecords(deleting, userId);
       return deleting
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
         .returning();
     });
     return result.length > 0;
+  }
+
+  /**
+   * Clear the user from at most `batchSize` rows of each of the largest
+   * tables that reference them, and return how many rows changed. The row
+   * delete would clear them all through `ON DELETE SET NULL`, in one statement
+   * that rewrites every one of the user's LLM and tool-call log rows and can
+   * outlast the statement timeout. Called until it returns 0, each call is a
+   * short statement on its own, and the row delete has nothing left to rewrite
+   * there.
+   */
+  static async detachLogRows(params: {
+    userId: string;
+    batchSize: number;
+  }): Promise<number> {
+    const { userId, batchSize } = params;
+    const interactions = await db
+      .update(schema.interactionsTable)
+      .set({ userId: null })
+      .where(
+        inArray(
+          schema.interactionsTable.id,
+          db
+            .select({ id: schema.interactionsTable.id })
+            .from(schema.interactionsTable)
+            .where(eq(schema.interactionsTable.userId, userId))
+            .limit(batchSize),
+        ),
+      )
+      .returning({ id: schema.interactionsTable.id });
+    const toolCalls = await db
+      .update(schema.mcpToolCallsTable)
+      .set({ userId: null })
+      .where(
+        inArray(
+          schema.mcpToolCallsTable.id,
+          db
+            .select({ id: schema.mcpToolCallsTable.id })
+            .from(schema.mcpToolCallsTable)
+            .where(eq(schema.mcpToolCallsTable.userId, userId))
+            .limit(batchSize),
+        ),
+      )
+      .returning({ id: schema.mcpToolCallsTable.id });
+    return interactions.length + toolCalls.length;
+  }
+
+  /**
+   * Whether more than `limit` rows of the largest tables reference the user.
+   * Reads at most `limit + 1` index entries per table.
+   */
+  static async hasMoreLogRowsThan(params: {
+    userId: string;
+    limit: number;
+  }): Promise<boolean> {
+    const { userId, limit } = params;
+    const interactions = await db
+      .select({ id: schema.interactionsTable.id })
+      .from(schema.interactionsTable)
+      .where(eq(schema.interactionsTable.userId, userId))
+      .limit(limit + 1);
+    if (interactions.length > limit) return true;
+    const toolCalls = await db
+      .select({ id: schema.mcpToolCallsTable.id })
+      .from(schema.mcpToolCallsTable)
+      .where(eq(schema.mcpToolCallsTable.userId, userId))
+      .limit(limit + 1 - interactions.length);
+    return interactions.length + toolCalls.length > limit;
+  }
+
+  /**
+   * Close an account whose deletion finishes in the background, in one
+   * transaction. From here the user cannot sign in or call the API
+   * (`soft_deleted`, as for a user the identity provider deactivated, and
+   * `banned`), has no session and no sign-in method, and their email is free
+   * for a new invitation or sign-up. `ban_reason` is how the deletion sweep
+   * finds the row again. Returns false when the user no longer exists.
+   */
+  static async markPendingDeletion(userId: string): Promise<boolean> {
+    const now = new Date();
+    return withDbTransaction(async (tx) => {
+      const marked = await tx
+        .update(schema.usersTable)
+        .set({
+          softDeleted: sql`coalesce(${schema.usersTable.softDeleted}, ${now})`,
+          banned: true,
+          banReason: PENDING_DELETION_BAN_REASON,
+          banExpires: null,
+          email: `pending-deletion+${userId}@deleted.invalid`,
+          updatedAt: now,
+        })
+        .where(eq(schema.usersTable.id, userId))
+        .returning({ id: schema.usersTable.id });
+      if (marked.length === 0) return false;
+      await tx
+        .delete(schema.sessionsTable)
+        .where(eq(schema.sessionsTable.userId, userId));
+      await tx
+        .delete(schema.accountsTable)
+        .where(eq(schema.accountsTable.userId, userId));
+      return true;
+    });
+  }
+
+  /** Whether the account is closed and waiting for its deletion to finish. */
+  static async isPendingDeletion(userId: string): Promise<boolean> {
+    const [row] = await db
+      .select({ banReason: schema.usersTable.banReason })
+      .from(schema.usersTable)
+      .where(eq(schema.usersTable.id, userId))
+      .limit(1);
+    return row?.banReason === PENDING_DELETION_BAN_REASON;
+  }
+
+  /**
+   * Users closed for deletion before `before` who still exist, oldest first:
+   * the task that was to delete them has had its time.
+   */
+  static async findPendingDeletionIds(params: {
+    before: Date;
+    limit: number;
+  }): Promise<string[]> {
+    const rows = await db
+      .select({ id: schema.usersTable.id })
+      .from(schema.usersTable)
+      .where(
+        and(
+          eq(schema.usersTable.banReason, PENDING_DELETION_BAN_REASON),
+          lt(schema.usersTable.updatedAt, params.before),
+        ),
+      )
+      .orderBy(schema.usersTable.updatedAt)
+      .limit(params.limit);
+    return rows.map((row) => row.id);
   }
 
   /**
@@ -491,3 +649,42 @@ class UserModel {
 }
 
 export default UserModel;
+
+/** `user.ban_reason` of an account whose deletion finishes in the background. */
+const PENDING_DELETION_BAN_REASON = "pending-deletion";
+
+/**
+ * Rows per statement when clearing a user from the log tables. Small enough
+ * that one statement stays far below the statement timeout on tables where
+ * every changed row also rewrites its index entries and fires the usage
+ * rollup triggers.
+ */
+const LOG_ROW_DETACH_BATCH_SIZE = 500;
+
+// ===================================================================
+// Internal helpers
+// ===================================================================
+
+/**
+ * What belongs to the organization outlives the person who made it. Their
+ * foreign keys to the user cascade, so they are cleared before the user row
+ * goes: otherwise a team would go too, with its members, synced groups and
+ * everything shared with it, and so would an identity provider, with
+ * everyone's single sign-on. A team normally has a new owner by now (the
+ * handoff in services/owned-resource-handoff); this covers the one that has
+ * not, such as when no admin is left to take it.
+ */
+async function keepOrganizationRecords(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .update(schema.teamsTable)
+    .set({ createdBy: null })
+    .where(eq(schema.teamsTable.createdBy, userId));
+  await tx
+    .update(schema.identityProvidersTable)
+    .set({ userId: null })
+    .where(eq(schema.identityProvidersTable.userId, userId));
+  await FileModel.keepProjectFiles({ authorId: userId, tx });
+}

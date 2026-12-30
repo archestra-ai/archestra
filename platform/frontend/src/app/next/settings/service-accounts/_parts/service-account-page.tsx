@@ -11,6 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { DeleteServiceAccountDialog } from "@/app/settings/service-accounts/_parts/delete-service-account-dialog";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
 import {
   type ProfileLabel,
@@ -27,7 +28,6 @@ import type { InitialPermissionGrant } from "@/components/initial-resource-permi
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
-import { ConfirmDialog } from "@/components/kit/dialog";
 import { Field, Textarea } from "@/components/kit/field";
 import {
   Menu,
@@ -59,7 +59,6 @@ import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,
   useCreateServiceAccount,
-  useDeleteServiceAccount,
   useUpdateServiceAccount,
 } from "@/lib/service-account.query";
 import { useAssignableTeams, useTeam } from "@/lib/teams/team.query";
@@ -154,7 +153,6 @@ export function ServiceAccountPage({
 
   const create = useCreateServiceAccount();
   const update = useUpdateServiceAccount();
-  const remove = useDeleteServiceAccount();
   const mutationError = isNew ? create.error : update.error;
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -641,22 +639,11 @@ export function ServiceAccountPage({
         {/* SPDX-SnippetEnd */}
       </div>
 
-      {account && (
-        <ConfirmDialog
-          open={confirmDelete}
+      {account && confirmDelete && (
+        <DeleteServiceAccountDialog
+          account={account}
           onOpenChange={setConfirmDelete}
-          title={`Delete ${account.name}?`}
-          description="Its API keys stop working at once. To stop it and keep it, disable it instead."
-          confirmLabel="Delete"
-          pendingLabel="Deleting…"
-          isPending={remove.isPending}
-          onConfirm={() =>
-            remove.mutate(account.id, {
-              onSuccess: (deleted) => {
-                if (deleted) router.push(SERVICE_ACCOUNTS_HREF);
-              },
-            })
-          }
+          onDeleted={() => router.push(SERVICE_ACCOUNTS_HREF)}
         />
       )}
     </>

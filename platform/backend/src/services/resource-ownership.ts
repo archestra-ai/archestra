@@ -14,6 +14,7 @@ import {
   ProjectModel,
   SkillModel,
 } from "@/models";
+import CreatedByModel from "@/models/created-by";
 import { catalogNameAudienceOf } from "@/models/internal-mcp-catalog";
 import SkillTeamModel from "@/models/skill-team";
 import { isBuiltInSkillSourceRef } from "@/skills/built-in-skills";
@@ -145,7 +146,8 @@ export async function handOffResourceOwnership(params: {
     organizationId,
     resource: scoped,
     scope: id,
-    previousOwnerId: authorId,
+    // A service account that created the resource holds the owner's grant.
+    previousOwnerId: CreatedByModel.id(row, authorId) ?? null,
     ownerId,
   });
   // SPDX-SnippetEnd

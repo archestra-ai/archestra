@@ -33,6 +33,7 @@ import { ApiError } from "@/types";
 import { escapeLikePattern } from "@/utils/sql-search";
 import AgentLabelModel from "./agent-label";
 import CreatedByModel from "./created-by";
+import { ownedBy } from "./principal-owner";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import ResourcePermissionSubjectModel from "./resource-permission-subject";
 import TeamLabelModel from "./team-label";
@@ -494,6 +495,38 @@ class TeamModel {
       members,
       labels: await TeamLabelModel.getLabelsForTeam(id),
     };
+  }
+
+  /**
+   * Make another person the creator of a team its creator (a person, or a
+   * service account by the id it acts under) is leaving. Only the record of
+   * who looks after the team changes: nobody joins or leaves it. False when
+   * the team is gone or already has another creator.
+   */
+  static async transferCreator(params: {
+    id: string;
+    organizationId: string;
+    previousCreatorId: string;
+    creatorId: string;
+  }): Promise<boolean> {
+    const rows = await db
+      .update(schema.teamsTable)
+      .set({ createdBy: params.creatorId, createdByServiceAccountId: null })
+      .where(
+        and(
+          eq(schema.teamsTable.id, params.id),
+          eq(schema.teamsTable.organizationId, params.organizationId),
+          ownedBy(
+            {
+              userId: schema.teamsTable.createdBy,
+              serviceAccountId: schema.teamsTable.createdByServiceAccountId,
+            },
+            params.previousCreatorId,
+          ),
+        ),
+      )
+      .returning({ id: schema.teamsTable.id });
+    return rows.length === 1;
   }
 
   /**

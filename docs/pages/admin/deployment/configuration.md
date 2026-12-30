@@ -1215,6 +1215,18 @@ Embedding, reranking, and OCR models for the [Knowledge Base](/docs/knowledge) a
   - Values: `0`–`4`. `0` returns the hit alone.
   - Each step adds up to two chunks per result, so the model reads more tokens.
 
+- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS`** - Number of results a knowledge search returns when the agent names no number.
+  - Default: `10`
+  - Values: `1`–`100`
+  - A result is a passage, not a document, so several results can come from one document.
+  - The reranker scores twice this many candidates with hybrid search, so a larger number costs more per search.
+
+- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS`** - Most results an agent can ask one knowledge search for, with the `limit` argument of [`query_knowledge_sources`](/docs/reference/archestra-mcp-server#query_knowledge_sources).
+  - Default: the value of [`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS`](/docs/admin/deployment/configuration#ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS)
+  - Values: `1`–`100`. A value below the default is raised to it.
+  - A request above this value is lowered to it.
+  - In chat and in headless runs, an agent reads about 32 KB of one search. Results that do not fit are left out, lowest-ranked first, and saved to the [Code Sandbox](/docs/agents/index-agentic#code-sandbox), where the agent reads them from a file. Without the sandbox, or in an encrypted chat, they are not saved.
+
 - **`ARCHESTRA_KNOWLEDGE_BASE_CONTEXTUAL_RETRIEVAL_ENABLED`** - Default [contextual retrieval](/docs/knowledge/settings#contextual-retrieval) mode for organizations that have not chosen one in **Settings → Knowledge**.
   - Default: `false` (no context)
   - Values: `true` (per-document context), `false`

@@ -25,7 +25,7 @@ import {
   TeamModel,
 } from "@/models";
 import { createEnvironment } from "@/services/environments/environment";
-import { beforeEach, describe, expect, test } from "@/test";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { createRestrictedEnvironment } from "@/test/environments";
 import {
   configureKnowledgeSearch,
@@ -464,6 +464,284 @@ describe("knowledge-management tool execution", () => {
       expect(parsed).not.toHaveProperty("omittedResults");
 
       querySpy.mockRestore();
+    });
+
+    describe("results over the caller's size limit", () => {
+      const hits = Array.from({ length: 10 }, (_, index) => ({
+        content: `Passage ${index}. ${"word ".repeat(1_200)}`,
+        ref: `document-${index}#0`,
+      }));
+
+      async function searchWithin(
+        saveLeftOutResult: (text: string) => Promise<string | null>,
+        fixtures: {
+          makeAgent: any;
+          makeOrganization: any;
+          makeUser: any;
+          makeMember: any;
+          makeKnowledgeBase: any;
+          makeKnowledgeBaseConnector: any;
+        },
+      ) {
+        const org = await fixtures.makeOrganization();
+        const user = await fixtures.makeUser();
+        await fixtures.makeMember(user.id, org.id, { role: "admin" });
+        const kb = await fixtures.makeKnowledgeBase(org.id);
+        await fixtures.makeKnowledgeBaseConnector(kb.id, org.id);
+        const agentWithKb = await fixtures.makeAgent({
+          organizationId: org.id,
+          knowledgeBaseIds: [kb.id],
+        });
+        const querySpy = vi
+          .spyOn(queryService, "query")
+          .mockResolvedValueOnce(hits as any);
+        const result = await executeArchestraTool(
+          t("query_knowledge_sources"),
+          { query: "passages" },
+          {
+            agent: { id: agentWithKb.id, name: agentWithKb.name },
+            organizationId: org.id,
+            userId: user.id,
+            maxResultTextBytes: 20_000,
+            saveLeftOutResult,
+          },
+        );
+        querySpy.mockRestore();
+        return {
+          ...JSON.parse((result.content[0] as any).text),
+          structured: result.structuredContent as any,
+          meta: result._meta as any,
+        };
+      }
+
+      test("saves every hit and tells the model where the left-out ones are", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        const saved: string[] = [];
+        const path = "/home/sandbox/tool-results/abc.json";
+
+        const text = await searchWithin(
+          async (full) => {
+            saved.push(full);
+            return path;
+          },
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        const kept = text.results.length;
+        expect(kept).toBeGreaterThan(0);
+        expect(kept).toBeLessThan(hits.length);
+        expect(saved).toHaveLength(1);
+        expect(JSON.parse(saved[0])).toEqual({
+          totalChunks: hits.length,
+          results: hits,
+        });
+        expect(text.omittedResults).toContain(`${hits.length - kept} `);
+        expect(text.omittedResults).toContain(
+          `jq '.results[${kept}:]' ${path}`,
+        );
+        expect(text.omittedResults).toContain(
+          archestraMcpBranding.getToolName("run_command"),
+        );
+        // The page and the quote check get every hit, the model's text does not.
+        expect(text.structured.results).toEqual(hits);
+        expect(text.structured.totalChunks).toBe(hits.length);
+        expect(text.meta["archestra/cappedToolResult"]).toMatchObject({
+          path,
+          sentItems: kept,
+          totalItems: hits.length,
+        });
+      });
+
+      test("asks for a narrower search when the hits could not be saved", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        const text = await searchWithin(async () => null, {
+          makeAgent,
+          makeOrganization,
+          makeUser,
+          makeMember,
+          makeKnowledgeBase,
+          makeKnowledgeBaseConnector,
+        });
+
+        expect(text.results.length).toBeLessThan(hits.length);
+        expect(text.omittedResults).toContain("narrower query");
+        expect(text.omittedResults).not.toContain("sandbox");
+        expect(text.structured.results).toHaveLength(text.results.length);
+        expect(text.meta).toBeUndefined();
+      });
+    });
+
+    describe("number of results", () => {
+      const shipped = { ...config.kb.searchResultCount };
+      afterEach(() => {
+        config.kb.searchResultCount = { ...shipped };
+      });
+
+      async function search(
+        args: Record<string, unknown>,
+        fixtures: {
+          makeAgent: any;
+          makeOrganization: any;
+          makeUser: any;
+          makeMember: any;
+          makeKnowledgeBase: any;
+          makeKnowledgeBaseConnector: any;
+        },
+      ) {
+        const org = await fixtures.makeOrganization();
+        const user = await fixtures.makeUser();
+        await fixtures.makeMember(user.id, org.id, { role: "admin" });
+        const kb = await fixtures.makeKnowledgeBase(org.id);
+        await fixtures.makeKnowledgeBaseConnector(kb.id, org.id);
+        const agentWithKb = await fixtures.makeAgent({
+          organizationId: org.id,
+          knowledgeBaseIds: [kb.id],
+        });
+        const querySpy = vi
+          .spyOn(queryService, "query")
+          .mockResolvedValueOnce([{ content: "Passage", ref: "doc#0" }] as any);
+        const result = await executeArchestraTool(
+          t("query_knowledge_sources"),
+          { query: "passages", ...args },
+          {
+            agent: { id: agentWithKb.id, name: agentWithKb.name },
+            organizationId: org.id,
+            userId: user.id,
+          },
+        );
+        const limit = querySpy.mock.calls[0]?.[0].limit;
+        querySpy.mockRestore();
+        return {
+          limit,
+          result,
+          text: result.isError
+            ? null
+            : JSON.parse((result.content[0] as any).text),
+        };
+      }
+
+      test("searches for the configured default when the caller names none", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        config.kb.searchResultCount = { default: 25, max: 40 };
+
+        const { limit, text } = await search(
+          {},
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        expect(limit).toBe(25);
+        expect(text).not.toHaveProperty("limitNote");
+      });
+
+      test("searches for the number the caller asks for, up to the maximum", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        config.kb.searchResultCount = { default: 10, max: 40 };
+
+        const { limit, text } = await search(
+          { limit: 30 },
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        expect(limit).toBe(30);
+        expect(text).not.toHaveProperty("limitNote");
+      });
+
+      test("lowers a number above the maximum and tells the model", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        config.kb.searchResultCount = { default: 10, max: 40 };
+
+        const { limit, text, result } = await search(
+          { limit: 500 },
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        expect(limit).toBe(40);
+        expect(text.limitNote).toContain("lowered to 40");
+        // The note is for the model: the structured result does not carry it.
+        expect(result.structuredContent).not.toHaveProperty("limitNote");
+      });
+
+      test("refuses a number that is not a positive integer", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        const { result, limit } = await search(
+          { limit: 0 },
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        expect(result.isError).toBe(true);
+        expect(limit).toBeUndefined();
+      });
     });
 
     test("omits the citation instruction when quote verification is disabled", async ({

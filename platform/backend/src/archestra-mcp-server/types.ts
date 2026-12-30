@@ -205,4 +205,10 @@ export interface ArchestraContext {
    * Absent when the caller hands the result back whole, as the gateway does.
    */
   maxResultTextBytes?: number;
+  /**
+   * Saves what a tool leaves out to fit `maxResultTextBytes` where the model
+   * can read it with the sandbox command tool, and returns the path. Null when
+   * nothing could be saved. Absent with `maxResultTextBytes`.
+   */
+  saveLeftOutResult?: (text: string) => Promise<string | null>;
 }

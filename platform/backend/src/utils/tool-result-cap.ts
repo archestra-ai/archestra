@@ -1,3 +1,4 @@
+import { CAPPED_TOOL_RESULT_META_KEY } from "@archestra/shared";
 import type { ChatMessage } from "@/types";
 
 // How much of a chat tool result the model gets to read, in UTF-8 bytes: ~8k
@@ -55,8 +56,7 @@ export function capToolResultText(params: {
   return `${notice}${sliceUtf8(text, headBudget)}${keptSuffix}`;
 }
 
-/** Marker `_meta` key on a rich tool result whose `content` was capped. */
-export const CAPPED_TOOL_RESULT_META_KEY = "archestra/cappedToolResult";
+export { CAPPED_TOOL_RESULT_META_KEY };
 
 export function readCappedToolResult(output: unknown): CappedToolResult | null {
   if (!isRecord(output) || !isRecord(output._meta)) return null;

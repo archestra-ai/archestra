@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.56](https://github.com/archestra-ai/archestra/compare/platform-v1.4.55...platform-v1.4.56) (2026-12-30)
+
+
+### Bug Fixes
+
+* **backend:** list every logged call type, and recover from dropped database  (backport release/1.4) ([#13076](https://github.com/archestra-ai/archestra/issues/13076)) ([6885ead](https://github.com/archestra-ai/archestra/commit/6885eadc8f91b08fd632c0f782030011c70b3bce))
+* leave a database out of connections to the backend's own error report (backport release/1.4) ([#13060](https://github.com/archestra-ai/archestra/issues/13060)) ([121d373](https://github.com/archestra-ai/archestra/commit/121d373d23fbbdb60ed74f0e7972242a3d6796bd))
+* **members:** remove members and pending signups whose ids are not UUIDs (backport release/1.4) ([#13133](https://github.com/archestra-ai/archestra/issues/13133)) ([265f4eb](https://github.com/archestra-ai/archestra/commit/265f4eb505c489c42f4102cbc34b5c0bc269b63a))
+* **observability:** stop reporting a node reboot that erased the container's  (backport release/1.4) ([#13122](https://github.com/archestra-ai/archestra/issues/13122)) ([1f0fbce](https://github.com/archestra-ai/archestra/commit/1f0fbce5bfd077de8328dd885d325dd957b3f5e2))
+
+
+### Dependencies
+
+* bump the base-images group across 2 directories with 1 update ([#13030](https://github.com/archestra-ai/archestra/issues/13030)) ([8482489](https://github.com/archestra-ai/archestra/commit/8482489b05bce46a6dbb525854d524636fa16b5c))
+* bump the rust-dependencies group across 1 directory with 3 updates ([#12993](https://github.com/archestra-ai/archestra/issues/12993)) ([70b9c33](https://github.com/archestra-ai/archestra/commit/70b9c3381134dfcdbb357aab44c91b81317632ff))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#13066](https://github.com/archestra-ai/archestra/issues/13066)) ([346856b](https://github.com/archestra-ai/archestra/commit/346856b0887c04cce0e190ea4ec25937231bb2ca))
+* update client versions (release/1.4) ([#13071](https://github.com/archestra-ai/archestra/issues/13071)) ([3221a09](https://github.com/archestra-ai/archestra/commit/3221a0960733be9643af510ae51fa97e14e7e0dd))
+
 ## [1.4.55](https://github.com/archestra-ai/archestra/compare/platform-v1.4.54...platform-v1.4.55) (2026-12-25)
 
 

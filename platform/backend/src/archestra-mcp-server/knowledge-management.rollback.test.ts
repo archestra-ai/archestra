@@ -466,6 +466,116 @@ describe("knowledge-management tool execution", () => {
       querySpy.mockRestore();
     });
 
+    describe("results over the caller's size limit", () => {
+      const hits = Array.from({ length: 10 }, (_, index) => ({
+        content: `Passage ${index}. ${"word ".repeat(1_200)}`,
+        ref: `document-${index}#0`,
+      }));
+
+      async function searchWithin(
+        saveLeftOutResult: (text: string) => Promise<string | null>,
+        fixtures: {
+          makeAgent: any;
+          makeOrganization: any;
+          makeUser: any;
+          makeMember: any;
+          makeKnowledgeBase: any;
+          makeKnowledgeBaseConnector: any;
+        },
+      ) {
+        const org = await fixtures.makeOrganization();
+        const user = await fixtures.makeUser();
+        await fixtures.makeMember(user.id, org.id, { role: "admin" });
+        const kb = await fixtures.makeKnowledgeBase(org.id);
+        await fixtures.makeKnowledgeBaseConnector(kb.id, org.id);
+        const agentWithKb = await fixtures.makeAgent({
+          organizationId: org.id,
+          knowledgeBaseIds: [kb.id],
+        });
+        const querySpy = vi
+          .spyOn(queryService, "query")
+          .mockResolvedValueOnce(hits as any);
+        const result = await executeArchestraTool(
+          t("query_knowledge_sources"),
+          { query: "passages" },
+          {
+            agent: { id: agentWithKb.id, name: agentWithKb.name },
+            organizationId: org.id,
+            userId: user.id,
+            maxResultTextBytes: 20_000,
+            saveLeftOutResult,
+          },
+        );
+        querySpy.mockRestore();
+        return JSON.parse((result.content[0] as any).text);
+      }
+
+      test("saves every hit and tells the model where the left-out ones are", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        const saved: string[] = [];
+        const path = "/home/sandbox/tool-results/abc.json";
+
+        const text = await searchWithin(
+          async (full) => {
+            saved.push(full);
+            return path;
+          },
+          {
+            makeAgent,
+            makeOrganization,
+            makeUser,
+            makeMember,
+            makeKnowledgeBase,
+            makeKnowledgeBaseConnector,
+          },
+        );
+
+        const kept = text.results.length;
+        expect(kept).toBeGreaterThan(0);
+        expect(kept).toBeLessThan(hits.length);
+        expect(saved).toHaveLength(1);
+        expect(JSON.parse(saved[0])).toEqual({
+          totalChunks: hits.length,
+          results: hits,
+        });
+        expect(text.omittedResults).toContain(`${hits.length - kept} `);
+        expect(text.omittedResults).toContain(
+          `jq '.results[${kept}:]' ${path}`,
+        );
+        expect(text.omittedResults).toContain(
+          archestraMcpBranding.getToolName("run_command"),
+        );
+      });
+
+      test("asks for a narrower search when the hits could not be saved", async ({
+        makeAgent,
+        makeOrganization,
+        makeUser,
+        makeMember,
+        makeKnowledgeBase,
+        makeKnowledgeBaseConnector,
+      }) => {
+        const text = await searchWithin(async () => null, {
+          makeAgent,
+          makeOrganization,
+          makeUser,
+          makeMember,
+          makeKnowledgeBase,
+          makeKnowledgeBaseConnector,
+        });
+
+        expect(text.results.length).toBeLessThan(hits.length);
+        expect(text.omittedResults).toContain("narrower query");
+        expect(text.omittedResults).not.toContain("sandbox");
+      });
+    });
+
     describe("number of results", () => {
       const shipped = { ...config.kb.searchResultCount };
       afterEach(() => {

@@ -67,6 +67,13 @@ const project = {
   sharedWith: { organization: false, teams: ["Field team"], people: 0 },
 };
 
+const schedule = {
+  id: "schedule-1",
+  kind: "scheduledTask",
+  name: "Nightly report",
+  sharedWith: { organization: false, teams: [], people: 0 },
+};
+
 describe("DeleteServiceAccountDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -81,10 +88,10 @@ describe("DeleteServiceAccountDialog", () => {
 
   it("lists what moves and what is deleted, and sends the new owner", async () => {
     owns({
-      shared: [project],
+      shared: [project, schedule],
       deleted: [
         { kind: "apiKey", count: 2 },
-        { kind: "scheduledTask", count: 1 },
+        { kind: "oauthClient", count: 1 },
       ],
     });
     const onDeleted = renderDialog();
@@ -93,7 +100,13 @@ describe("DeleteServiceAccountDialog", () => {
     expect(screen.getByText("Field team")).toBeInTheDocument();
     expect(screen.getByText("Moves to")).toHaveTextContent("Moves to you");
     expect(screen.getByText("API keys")).toBeInTheDocument();
-    expect(screen.getByText("Scheduled task")).toBeInTheDocument();
+    expect(screen.getByText("OAuth client")).toBeInTheDocument();
+    // The scheduled task moves, paused, and the picker says so.
+    expect(screen.getByText("Nightly report")).toBeInTheDocument();
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(
+      screen.getByText(/paused until the new owner turns them back on/),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("New owner")).toBeInTheDocument();
 
     fireEvent.click(

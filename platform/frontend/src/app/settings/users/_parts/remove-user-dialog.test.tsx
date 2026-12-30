@@ -191,4 +191,37 @@ describe("RemoveUserDialog", () => {
       "1 member",
     );
   });
+
+  it("lists the scheduled tasks and webhook triggers that run as them as moving, paused", async () => {
+    getMemberOwnedResources.mockResolvedValue(
+      ownedResources({
+        shared: [
+          {
+            id: "schedule-1",
+            kind: "scheduledTask",
+            name: "Nightly report",
+            sharedWith: { organization: false, teams: [], people: 0 },
+          },
+          {
+            id: "webhook-1",
+            kind: "webhookTrigger",
+            name: "Issue opened",
+            sharedWith: { organization: false, teams: [], people: 0 },
+          },
+        ],
+        personal: [],
+      }),
+    );
+    renderDialog(vi.fn());
+
+    expect(await screen.findByText("Nightly report")).toBeInTheDocument();
+    expect(screen.getByText("Scheduled task")).toBeInTheDocument();
+    expect(screen.getByText("Webhook trigger")).toBeInTheDocument();
+    expect(screen.getByText("Nightly report").closest("li")).toHaveTextContent(
+      "Paused",
+    );
+    expect(
+      screen.getByText(/paused until the new owner turns them back on/),
+    ).toBeInTheDocument();
+  });
 });

@@ -36,7 +36,7 @@ export const BulkDeleteMembersBodySchema = z.object({
     .string()
     .optional()
     .describe(
-      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you.",
+      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.",
     ),
 });
 

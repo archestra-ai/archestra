@@ -24,7 +24,7 @@ const MemberOwnedResourcesSchema = z.object({
   shared: z
     .array(MovingOwnedResourceSchema)
     .describe(
-      "Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members.",
+      "Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members.",
     ),
   personal: z
     .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))

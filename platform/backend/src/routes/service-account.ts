@@ -343,6 +343,7 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
             id,
             organizationId,
             recipientId: newOwnerId ?? request.user.id,
+            actorId: request.user.id,
           }),
         audit: {
           target: request,

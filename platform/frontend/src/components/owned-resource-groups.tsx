@@ -2,6 +2,8 @@ import type { archestraApiTypes } from "@archestra/shared";
 import {
   AppWindow,
   Bot,
+  CalendarClock,
+  CirclePause,
   FolderKanban,
   Globe,
   type LucideIcon,
@@ -11,6 +13,7 @@ import {
   Sparkles,
   Users,
   UsersRound,
+  Webhook,
 } from "lucide-react";
 import type { ReassignGroup } from "@/components/reassign-dialog";
 
@@ -41,7 +44,12 @@ export function groupOwnedResources(
     items: list.map((item) => ({
       id: item.id,
       name: item.name,
-      detail: (
+      detail: isTrigger(item.kind) ? (
+        <>
+          <CirclePause className="size-3" />
+          <span>Paused</span>
+        </>
+      ) : (
         <>
           <Users className="size-3" />
           <span>
@@ -53,6 +61,18 @@ export function groupOwnedResources(
       ),
     })),
   }));
+}
+
+/**
+ * The picker's helper text. Scheduled tasks and webhook triggers change whose
+ * access they run with, so they arrive paused.
+ */
+export function newOwnerHint(items: MovingOwnedResource[]): string {
+  const base =
+    "The new owner can edit and manage each item. People who use them today keep their access.";
+  return items.some((item) => isTrigger(item.kind))
+    ? `${base} Scheduled tasks and webhook triggers are paused until the new owner turns them back on.`
+    : base;
 }
 
 export function ownedResourceKindLabel(
@@ -74,11 +94,17 @@ export const OWNED_RESOURCE_KIND_ICONS: Record<OwnedResourceKind, LucideIcon> =
     remoteAgent: Globe,
     project: FolderKanban,
     team: UsersRound,
+    scheduledTask: CalendarClock,
+    webhookTrigger: Webhook,
   };
 
 // ===================================================================
 // Internal helpers
 // ===================================================================
+
+function isTrigger(kind: OwnedResourceKind): boolean {
+  return kind === "scheduledTask" || kind === "webhookTrigger";
+}
 
 function describeSharedWith(
   sharedWith: MovingOwnedResource["sharedWith"],
@@ -102,4 +128,6 @@ const KIND_LABELS: Record<OwnedResourceKind, { one: string; many: string }> = {
   remoteAgent: { one: "Remote agent", many: "Remote agents" },
   project: { one: "Project", many: "Projects" },
   team: { one: "Team", many: "Teams" },
+  scheduledTask: { one: "Scheduled task", many: "Scheduled tasks" },
+  webhookTrigger: { one: "Webhook trigger", many: "Webhook triggers" },
 };

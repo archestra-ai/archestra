@@ -1,5 +1,17 @@
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
-import { and, count, eq, inArray, ne, not, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  not,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import db, { schema } from "@/database";
@@ -17,7 +29,9 @@ export type OwnedResourceKind =
   | "app"
   | "remoteAgent"
   | "project"
-  | "team";
+  | "team"
+  | "scheduledTask"
+  | "webhookTrigger";
 
 /**
  * One resource a user owns, and whether anyone besides them can reach it. The
@@ -249,6 +263,17 @@ class OwnedResourceModel {
         // it, so the people who run it are the ones using what it made.
         shared: isServiceAccountUserId(userId) || Boolean(r.shared),
       });
+    // What only the owner can reach is deleted with them, and takes the
+    // triggers on it along.
+    const everythingMoves = isServiceAccountUserId(userId);
+    const personalIds = (rows: { id: string; shared: boolean }[]) =>
+      everythingMoves ? [] : rows.filter((r) => !r.shared).map((r) => r.id);
+    const triggerRows = await OwnedResourceModel.findTriggers({
+      userId,
+      organizationId,
+      excludeAgentIds: personalIds(agentRows),
+      excludeProjectIds: personalIds(projectRows),
+    });
     return [
       ...agentRows.map((r) =>
         row(r.agentType === "mcp_gateway" ? "mcpGateway" : "agent")(r),
@@ -266,6 +291,7 @@ class OwnedResourceModel {
         shared: true,
         otherMembers: team.otherMembers,
       })),
+      ...triggerRows,
     ];
   }
 
@@ -338,6 +364,75 @@ class OwnedResourceModel {
         ),
       );
     return rows.map((row) => ({ ...row, shared: Boolean(row.shared) }));
+  }
+
+  /**
+   * The scheduled tasks and webhook triggers that run as a principal, on
+   * agents that still exist. They are never personal: they move to the new
+   * owner, paused. Those on an agent or in a project that is deleted with the
+   * owner are left out and go with it.
+   */
+  private static async findTriggers(params: {
+    userId: string;
+    organizationId: string;
+    excludeAgentIds: string[];
+    excludeProjectIds: string[];
+  }): Promise<OwnedResource[]> {
+    const { userId, organizationId, excludeAgentIds, excludeProjectIds } =
+      params;
+    const schedules = schema.scheduleTriggersTable;
+    const webhooks = schema.webhookTriggersTable;
+    const agents = schema.agentsTable;
+    const runsAs = (table: typeof schedules | typeof webhooks) =>
+      and(
+        eq(table.organizationId, organizationId),
+        ownedByPrincipal(
+          {
+            userId: table.actingUserId,
+            serviceAccountId: table.actingServiceAccountId,
+          },
+          userId,
+        ),
+        excludeAgentIds.length > 0
+          ? notInArray(table.agentId, excludeAgentIds)
+          : undefined,
+      );
+    const onLiveAgent = (table: typeof schedules | typeof webhooks) =>
+      and(eq(table.agentId, agents.id), notDeleted(agents));
+    const [scheduleRows, webhookRows] = await Promise.all([
+      db
+        .select({ id: schedules.id, name: schedules.name })
+        .from(schedules)
+        .innerJoin(agents, onLiveAgent(schedules))
+        .where(
+          and(
+            runsAs(schedules),
+            excludeProjectIds.length > 0
+              ? or(
+                  isNull(schedules.projectId),
+                  notInArray(schedules.projectId, excludeProjectIds),
+                )
+              : undefined,
+          ),
+        ),
+      db
+        .select({ id: webhooks.id, name: webhooks.name })
+        .from(webhooks)
+        .innerJoin(agents, onLiveAgent(webhooks))
+        .where(runsAs(webhooks)),
+    ]);
+    return [
+      ...scheduleRows.map((r) => ({
+        ...r,
+        kind: "scheduledTask" as const,
+        shared: true,
+      })),
+      ...webhookRows.map((r) => ({
+        ...r,
+        kind: "webhookTrigger" as const,
+        shared: true,
+      })),
+    ];
   }
 
   /**

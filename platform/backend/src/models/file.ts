@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   ownerColumnsFromUserId,
   userIdFromOwnerColumns,
@@ -10,7 +10,7 @@ import type {
   SkillSandboxFileStorageProvider,
 } from "@/types";
 import { normalizeByteaField } from "@/utils/normalize-bytea";
-import { ownedBy } from "./principal-owner";
+import { ownedBy, ownerColumnValues } from "./principal-owner";
 
 type PersistedFileMeta = {
   id: string;
@@ -239,6 +239,34 @@ class FileModel {
           ownedBy(schema.filesTable, params.fromUserId),
         ),
       );
+  }
+
+  /**
+   * Before an author's account is deleted: give the files they wrote in
+   * projects owned by someone else to each project's owner. Files go with
+   * their author's account, and a project must not lose files because one of
+   * the people who wrote in it left. Files in the author's own projects are
+   * left alone; those move, or go, with the project.
+   */
+  static async keepProjectFiles(params: {
+    /** A person, or a service account by the id it acts under. */
+    authorId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    const author = ownerColumnValues(params.authorId);
+    await params.tx.execute(sql`
+      UPDATE files
+      SET user_id = project.user_id,
+        service_account_id = project.owner_service_account_id
+      FROM projects project
+      WHERE files.project_id = project.id
+        AND project.owner_id <> ${params.authorId}
+        AND ${
+          author.serviceAccountId
+            ? sql`files.service_account_id = ${author.serviceAccountId}::uuid`
+            : sql`files.user_id = ${author.userId}`
+        }
+    `);
   }
 
   /** Files belonging to one project (newest first), any author; org-scoped. */

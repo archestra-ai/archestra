@@ -11,6 +11,8 @@ export const OwnedResourceKindSchema = z.enum([
   "remoteAgent",
   "project",
   "team",
+  "scheduledTask",
+  "webhookTrigger",
 ]);
 
 /** One resource that moves to a new owner, with who uses it. */

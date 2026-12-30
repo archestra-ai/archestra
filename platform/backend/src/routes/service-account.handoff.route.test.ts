@@ -13,6 +13,7 @@ import {
 } from "@/models";
 import FileModel from "@/models/file";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
 import { deleteServiceAccount } from "@/services/service-account";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -253,7 +254,8 @@ describe("deleting a service account hands over what it created", () => {
     ).not.toBeNull();
   });
 
-  test("reading the account lists what moves and counts what is deleted with it", async ({
+  test("reading the account lists what moves and counts what is deleted with it, and its scheduled tasks move paused", async ({
+    makeInternalAgent,
     makeScheduleTrigger,
     makeSkill,
   }) => {
@@ -264,8 +266,10 @@ describe("deleting a service account hands over what it created", () => {
       name: "deploy-checks",
     });
     const project = await createProjectWithFile(account.id, "Runbooks");
-    await makeScheduleTrigger({
+    const agent = await makeInternalAgent({ organizationId, access: "org" });
+    const schedule = await makeScheduleTrigger({
       organizationId,
+      agentId: agent.id,
       actorUserId: principal,
     });
     await ServiceAccountModel.createToken({
@@ -290,27 +294,138 @@ describe("deleting a service account hands over what it created", () => {
       expect.arrayContaining([
         ["skill", skill.id],
         ["project", project.id],
+        ["scheduledTask", schedule.id],
       ]),
     );
-    expect(ownedResources.shared).toHaveLength(2);
-    expect(ownedResources.deleted).toEqual(
-      expect.arrayContaining([
-        { kind: "scheduledTask", count: 1 },
-        { kind: "apiKey", count: 1 },
-      ]),
-    );
-    expect(ownedResources.deleted).toHaveLength(2);
+    expect(ownedResources.shared).toHaveLength(3);
+    expect(ownedResources.deleted).toEqual([{ kind: "apiKey", count: 1 }]);
 
-    // The row left behind by the trigger must not survive the account.
     await app.inject({
       method: "DELETE",
       url: `/api/service-accounts/${account.id}`,
     });
-    expect(
-      await db
-        .select({ id: schema.scheduleTriggersTable.id })
-        .from(schema.scheduleTriggersTable)
-        .where(eq(schema.scheduleTriggersTable.organizationId, organizationId)),
-    ).toEqual([]);
+    expect(await ScheduleTriggerModel.findById(schedule.id)).toMatchObject({
+      actorUserId: user.id,
+      enabled: false,
+    });
+    const [audit] = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, skill.id));
+    expect(audit).toMatchObject({
+      action: "skill.updated",
+      actorId: user.id,
+      actorType: "user",
+      after: { authorId: user.id },
+    });
+  });
+
+  test("a service account that deletes another is named as the actor in the audit log", async ({
+    makeMember,
+    makeSkill,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    await makeMember(owner.id, organizationId);
+    const automation = await createAccount(ADMIN_ROLE_NAME);
+    const account = await createAccount();
+    const skill = await makeSkill(organizationId, {
+      authorId: serviceAccountUserId(account.id),
+    });
+
+    await deleteServiceAccount({
+      caller: { userId: serviceAccountUserId(automation.id), organizationId },
+      id: account.id,
+      newOwnerId: owner.id,
+    });
+
+    const [audit] = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, skill.id));
+    expect(audit).toMatchObject({
+      actorId: null,
+      actorType: "service_account",
+      actorName: automation.name,
+      after: { authorId: owner.id },
+    });
+  });
+
+  test("files it wrote in someone else's project stay, with the project's owner as their author", async () => {
+    const account = await createAccount();
+    const project = await ProjectModel.create({
+      organizationId,
+      userId: user.id,
+      name: "Launch",
+    });
+    await db.insert(schema.filesTable).values({
+      organizationId,
+      serviceAccountId: account.id,
+      projectId: project.id,
+      filename: "report.md",
+      mimeType: "text/markdown",
+      sizeBytes: 5,
+      storageProvider: "db",
+      data: Buffer.from("notes"),
+    });
+
+    const owned = await app.inject({
+      method: "GET",
+      url: `/api/service-accounts/${account.id}/owned-resources`,
+    });
+    expect(owned.json().deleted).toEqual([]);
+
+    const response = await app.inject({
+      method: "DELETE",
+      url: `/api/service-accounts/${account.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const [file] = await db
+      .select()
+      .from(schema.filesTable)
+      .where(eq(schema.filesTable.projectId, project.id));
+    expect(file).toMatchObject({
+      filename: "report.md",
+      userId: user.id,
+      serviceAccountId: null,
+    });
+  });
+
+  test("its own grants on other objects are removed with it", async ({
+    makeSkill,
+  }) => {
+    const account = await createAccount();
+    const skill = await makeSkill(organizationId, { authorId: user.id });
+    await ResourcePermissionPolicyModel.addSubjectGrant({
+      organizationId,
+      resource: "skill",
+      scope: skill.id,
+      subject: { type: "serviceAccount", id: account.id },
+      actions: ["read", "use"],
+    });
+    const project = await createProjectWithFile(account.id, "Runbooks");
+
+    await app.inject({
+      method: "DELETE",
+      url: `/api/service-accounts/${account.id}`,
+    });
+
+    for (const [resource, scope] of [
+      ["skill", skill.id],
+      ["project", project.id],
+    ] as const) {
+      const policy = await ResourcePermissionPolicyModel.find({
+        organizationId,
+        resource,
+        scope,
+      });
+      expect(
+        policy?.grants.filter(
+          (grant) => grant.subject.type === "serviceAccount",
+        ),
+        resource,
+      ).toEqual([]);
+    }
   });
 });

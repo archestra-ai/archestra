@@ -19,7 +19,7 @@ import type {
   WebhookTriggerFields,
   WebhookTriggerFilters,
 } from "@/types/webhook-trigger";
-import { ownerColumnValues } from "./principal-owner";
+import { ownedBy, ownerColumnValues } from "./principal-owner";
 
 export type WebhookTriggerValues = {
   name: string;
@@ -172,6 +172,42 @@ class WebhookTriggerModel {
         row.previousSecretId ? [row.previousSecretId] : [],
       );
     });
+  }
+
+  /**
+   * Make another person the one a trigger runs as, and pause it: it would
+   * otherwise start running with that person's access before they agreed to
+   * it. False when it no longer runs as `previousActorId`.
+   */
+  static async handOff(params: {
+    id: string;
+    organizationId: string;
+    previousActorId: string;
+    actorId: string;
+  }): Promise<boolean> {
+    const triggers = table;
+    const rows = await db
+      .update(triggers)
+      .set({
+        actingUserId: params.actorId,
+        actingServiceAccountId: null,
+        enabled: false,
+      })
+      .where(
+        and(
+          eq(triggers.id, params.id),
+          eq(triggers.organizationId, params.organizationId),
+          ownedBy(
+            {
+              userId: triggers.actingUserId,
+              serviceAccountId: triggers.actingServiceAccountId,
+            },
+            params.previousActorId,
+          ),
+        ),
+      )
+      .returning({ id: triggers.id });
+    return rows.length === 1;
   }
 
   static async delete(

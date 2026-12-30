@@ -2,7 +2,11 @@ import {
   PROJECT_NAME_MAX_LENGTH,
   type ScopedResource,
 } from "@archestra/shared";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
+import {
+  actorFromUserId,
+  isServiceAccountUserId,
+  serviceAccountEmail,
+} from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
 import FileModel from "@/models/file";
@@ -13,10 +17,13 @@ import OwnedResourceModel, {
 } from "@/models/owned-resource";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import ScheduleTriggerModel from "@/models/schedule-trigger";
+import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
-import { ApiError } from "@/types";
+import { ApiError, type InsertAuditLog } from "@/types";
 import { handOffAgentOwnership } from "./agent-ownership";
 import { handOffResourceOwnership } from "./resource-ownership";
 import { ResourcePermissions } from "./resource-permissions";
@@ -27,6 +34,10 @@ import { ResourcePermissions } from "./resource-permissions";
  * they created to someone who stays, so the people using them keep an owner
  * who can manage them. Resources only the departing member could reach are
  * left alone; they are personal and are deleted with the member.
+ *
+ * Scheduled tasks and webhook triggers that run as the departing member move
+ * too, paused: they would otherwise start running with the new owner's access
+ * before that owner agreed to it.
  *
  * The new owner is `recipientId` (the admin removing the member, or whom they
  * picked) when that is an active member other than the departing one; else
@@ -45,7 +56,14 @@ export async function handOffSharedResources(params: {
   userId: string;
   organizationId: string;
   recipientId?: string | null;
-  /** Named in the audit log when nobody picked the new owner. */
+  /**
+   * Who removed the member or deleted the service account, as the audit log
+   * names them: a person, or a service account by the id it acts under. Left
+   * out when nobody did (the member left, or an identity provider
+   * deactivated them).
+   */
+  actorId?: string | null;
+  /** Named in the audit log when nobody did it. */
   reason?: string;
 }): Promise<{ ownerId: string | null; handedOff: number; skipped: number }> {
   const { userId, organizationId } = params;
@@ -98,7 +116,11 @@ export async function handOffSharedResources(params: {
       );
       return { ownerId: null, handedOff: 0, skipped: resources.length };
     }
-    const actor = explicit ? await UserModel.getById(explicit) : null;
+    const actor = await describeActor({
+      actorId: params.actorId,
+      organizationId,
+      reason: params.reason ?? "Member removal",
+    });
 
     let handedOff = 0;
     for (const resource of resources) {
@@ -123,7 +145,23 @@ export async function handOffSharedResources(params: {
             ownerId,
             organizationId,
           });
-        else
+        else if (
+          resource.kind === "scheduledTask" ||
+          resource.kind === "webhookTrigger"
+        ) {
+          const model =
+            resource.kind === "scheduledTask"
+              ? ScheduleTriggerModel
+              : WebhookTriggerModel;
+          const moved = await model.handOff({
+            id: resource.id,
+            organizationId,
+            previousActorId: userId,
+            actorId: ownerId,
+          });
+          if (!moved)
+            throw new ApiError(409, "The trigger changed. Try again.");
+        } else
           await handOffResourceOwnership({
             kind: resource.kind,
             id: resource.id,
@@ -144,7 +182,6 @@ export async function handOffSharedResources(params: {
         previousOwnerId: userId,
         ownerId,
         actor,
-        reason: params.reason ?? "Member removal",
       });
     }
     logger.info(
@@ -189,11 +226,13 @@ export async function describeOwnedResources(params: {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  // A team is used by its members, not by whoever holds a grant on it.
-  const granted = shared.filter((resource) => resource.kind !== "team");
-  const resources = [
-    ...new Set(granted.map((resource) => SCOPED_RESOURCES[resource.kind])),
-  ];
+  // A team is used by its members, not by whoever holds a grant on it, and a
+  // trigger has no grants of its own.
+  const granted = shared.flatMap((resource) => {
+    const scoped = SCOPED_RESOURCES[resource.kind];
+    return scoped ? [{ id: resource.id, scoped }] : [];
+  });
+  const resources = [...new Set(granted.map((resource) => resource.scoped))];
   const scopes = granted.map((resource) => resource.id);
   const policies = await ResourcePermissionPolicyModel.findObjectPolicies({
     resources,
@@ -275,7 +314,7 @@ const DELETED_WITH_OWNER = new Set<OwnedResourceKind>([
   "project",
 ]);
 
-const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
+const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource | null> = {
   agent: "agent",
   mcpGateway: "mcpGateway",
   skill: "skill",
@@ -284,7 +323,9 @@ const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
   app: "app",
   remoteAgent: "externalAgent",
   project: "project",
-  team: "team",
+  team: null,
+  scheduledTask: null,
+  webhookTrigger: null,
 };
 
 /**
@@ -380,29 +421,80 @@ async function isEligibleRecipient(params: {
   return !(await UserModel.getSoftDeleted(candidateId));
 }
 
+type AuditActor = Pick<
+  InsertAuditLog,
+  "actorId" | "actorType" | "actorName" | "actorEmail"
+>;
+
+/** Who the audit log names for a handoff: whoever caused it, else the system. */
+async function describeActor(params: {
+  actorId?: string | null;
+  organizationId: string;
+  reason: string;
+}): Promise<AuditActor> {
+  const system: AuditActor = {
+    actorId: null,
+    actorType: "system",
+    actorName: params.reason,
+    actorEmail: null,
+  };
+  if (!params.actorId) return system;
+  const actor = actorFromUserId(params.actorId);
+  if (actor.kind === "serviceAccount") {
+    const account = await ServiceAccountModel.findAccount(
+      actor.id,
+      params.organizationId,
+    );
+    return {
+      actorId: null,
+      actorType: "service_account",
+      actorName: account?.name ?? null,
+      actorEmail: serviceAccountEmail(actor.id),
+    };
+  }
+  const user = await UserModel.getById(actor.id);
+  return user
+    ? {
+        actorId: user.id,
+        actorType: "user",
+        actorName: user.name,
+        actorEmail: user.email,
+      }
+    : system;
+}
+
 async function writeAuditRow(params: {
   organizationId: string;
   resource: { kind: OwnedResourceKind; id: string };
   previousOwnerId: string;
   ownerId: string;
-  actor: { id: string; name: string | null; email: string } | null;
-  reason: string;
+  actor: AuditActor;
 }): Promise<void> {
-  const resourceType = AUDIT_RESOURCE_TYPES[params.resource.kind];
-  const ownerField = params.resource.kind === "team" ? "createdBy" : "authorId";
+  const { kind } = params.resource;
+  const resourceType = AUDIT_RESOURCE_TYPES[kind];
+  const trigger = kind === "scheduledTask" || kind === "webhookTrigger";
+  const ownerField = trigger
+    ? "actorUserId"
+    : kind === "team"
+      ? "createdBy"
+      : "authorId";
   try {
     await AuditLogModel.create({
       organizationId: params.organizationId,
-      actorId: params.actor?.id ?? null,
-      actorType: params.actor ? "user" : "system",
-      actorName: params.actor ? params.actor.name : params.reason,
-      actorEmail: params.actor?.email ?? null,
+      ...params.actor,
       action: `${resourceType}.updated`,
       outcome: "success",
       resourceType,
       resourceId: params.resource.id,
-      before: { [ownerField]: params.previousOwnerId },
-      after: { [ownerField]: params.ownerId },
+      // A trigger is paused when it changes hands.
+      before: {
+        [ownerField]: params.previousOwnerId,
+        ...(trigger && { enabled: true }),
+      },
+      after: {
+        [ownerField]: params.ownerId,
+        ...(trigger && { enabled: false }),
+      },
       occurredAt: new Date(),
     });
   } catch (err) {
@@ -425,4 +517,6 @@ const AUDIT_RESOURCE_TYPES = {
   app: "app",
   project: "project",
   team: "team",
+  scheduledTask: "scheduleTrigger",
+  webhookTrigger: "webhookTrigger",
 } as const satisfies Record<OwnedResourceKind, string>;

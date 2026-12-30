@@ -2339,6 +2339,7 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
       await cleanupAfterMembershipRemoval({
         ...stash,
         recipientId: actorUserId,
+        actorId: actorUserId,
       });
       await openappaBatteriesService.recompileOrganizations([
         stash.organizationId,

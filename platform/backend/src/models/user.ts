@@ -22,6 +22,7 @@ import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
+import FileModel from "./file";
 import InteractionUserActivityModel from "./interaction-user-activity";
 import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
@@ -705,4 +706,5 @@ async function keepOrganizationRecords(
     .update(schema.identityProvidersTable)
     .set({ userId: null })
     .where(eq(schema.identityProvidersTable.userId, userId));
+  await FileModel.keepProjectFiles({ authorId: userId, tx });
 }

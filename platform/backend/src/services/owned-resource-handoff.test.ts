@@ -13,8 +13,11 @@ import {
 } from "@/models";
 import FileModel from "@/models/file";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import ScheduleTriggerModel from "@/models/schedule-trigger";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import { describe, expect, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
+import { describeOwnedResources } from "./owned-resource-handoff";
 
 describe("handing off a departing member's shared resources", () => {
   test("an admin who removes a member becomes the owner of everything the member shared, and personal items are still deleted", async ({
@@ -491,5 +494,156 @@ describe("handing off a departing member's shared resources", () => {
     const kept = await TeamModel.findById(team.id);
     expect(kept?.createdBy).toBeNull();
     expect(kept?.members?.map((row) => row.userId)).toEqual([colleague.id]);
+  });
+
+  test("scheduled tasks and webhook triggers that run as the departing member move to the new owner, paused, and the audit log names the admin who removed them", async ({
+    makeAccount,
+    makeInternalAgent,
+    makeMember,
+    makeOrganization,
+    makeScheduleTrigger,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const admin = await makeUser();
+    const picked = await makeUser();
+    const departing = await makeUser();
+    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(picked.id, organization.id);
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    const sharedAgent = await makeInternalAgent({
+      organizationId: organization.id,
+      authorId: admin.id,
+      access: "org",
+    });
+    const personalAgent = await makeInternalAgent({
+      organizationId: organization.id,
+      authorId: departing.id,
+      access: "personal",
+    });
+    const schedule = await makeScheduleTrigger({
+      organizationId: organization.id,
+      agentId: sharedAgent.id,
+      actorUserId: departing.id,
+    });
+    const personalSchedule = await makeScheduleTrigger({
+      organizationId: organization.id,
+      agentId: personalAgent.id,
+      actorUserId: departing.id,
+    });
+    const webhook = await WebhookTriggerModel.create({
+      organizationId: organization.id,
+      name: "Issue opened",
+      agentId: sharedAgent.id,
+      enabled: true,
+      signatureScheme: "hmac_sha256",
+      hmac: {
+        signatureHeader: "x-signature",
+        signaturePrefix: null,
+        timestampHeader: null,
+        deliveryIdHeader: null,
+      },
+      instructions: "Triage the issue.",
+      fields: {},
+      filters: {},
+      dedupWindowSeconds: null,
+      groupFields: [],
+      cooldownSeconds: null,
+      actorUserId: departing.id,
+      secretId: null,
+    });
+
+    const owned = await describeOwnedResources({
+      userId: departing.id,
+      organizationId: organization.id,
+    });
+    expect(
+      owned.shared
+        .filter((item) => item.kind !== "agent")
+        .map((item) => [item.kind, item.id]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["scheduledTask", schedule.id],
+        ["webhookTrigger", webhook.id],
+      ]),
+    );
+    // The one on their private agent goes with that agent.
+    expect(owned.shared.map((item) => item.id)).not.toContain(
+      personalSchedule.id,
+    );
+
+    await removeMemberTarget({
+      organizationId: organization.id,
+      actorUserId: admin.id,
+      newOwnerId: picked.id,
+      target: { kind: "member", id: member?.id ?? "" },
+    });
+
+    expect(await ScheduleTriggerModel.findById(schedule.id)).toMatchObject({
+      actorUserId: picked.id,
+      enabled: false,
+    });
+    expect(await WebhookTriggerModel.findById(webhook.id)).toMatchObject({
+      actorUserId: picked.id,
+      enabled: false,
+    });
+
+    const [audit] = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, schedule.id));
+    expect(audit).toMatchObject({
+      action: "scheduleTrigger.updated",
+      actorId: admin.id,
+      actorType: "user",
+      actorEmail: admin.email,
+      before: { actorUserId: departing.id, enabled: true },
+      after: { actorUserId: picked.id, enabled: false },
+    });
+  });
+
+  test("files the departing member wrote in someone else's project stay, with the project's owner as their author", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const admin = await makeUser();
+    const departing = await makeUser();
+    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    const project = await ProjectModel.create({
+      organizationId: organization.id,
+      userId: admin.id,
+      name: "Launch",
+    });
+    await FileModel.insertRow({
+      organizationId: organization.id,
+      userId: departing.id,
+      projectId: project.id,
+      conversationId: null,
+      filename: "notes.md",
+      mimeType: "text/markdown",
+      sizeBytes: 5,
+      storageProvider: "db",
+      data: Buffer.from("notes"),
+      objectKey: null,
+    });
+
+    await removeMemberTarget({
+      organizationId: organization.id,
+      actorUserId: admin.id,
+      target: { kind: "member", id: member?.id ?? "" },
+    });
+
+    expect(await UserModel.getById(departing.id)).toBeFalsy();
+    const [file] = await db
+      .select()
+      .from(schema.filesTable)
+      .where(eq(schema.filesTable.projectId, project.id));
+    expect(file).toMatchObject({ filename: "notes.md", userId: admin.id });
   });
 });

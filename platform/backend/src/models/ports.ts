@@ -157,6 +157,7 @@ export interface OwnedResourceHandoffPort {
     userId: string;
     organizationId: string;
     recipientId?: string | null;
+    actorId?: string | null;
   }) => Promise<unknown>;
 }
 

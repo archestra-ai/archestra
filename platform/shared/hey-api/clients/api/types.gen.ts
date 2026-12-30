@@ -120766,11 +120766,11 @@ export type GetMemberOwnedResourcesResponses = {
      */
     200: {
         /**
-         * Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members.
+         * Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members.
          */
         shared: Array<{
             id: string;
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
             name: string;
             sharedWith: {
                 organization: boolean;
@@ -120782,7 +120782,7 @@ export type GetMemberOwnedResourcesResponses = {
          * Resources only this member can reach, by kind. They are deleted with the member.
          */
         personal: Array<{
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
             count: number;
         }>;
     };
@@ -120803,7 +120803,7 @@ export type BulkDeleteMembersData = {
             id: string;
         }>;
         /**
-         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you.
+         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.
          */
         newOwnerId?: string;
     };
@@ -152983,7 +152983,7 @@ export type DeleteServiceAccountData = {
     };
     query?: {
         /**
-         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
          */
         newOwnerId?: string;
     };
@@ -153361,7 +153361,7 @@ export type BulkDeleteServiceAccountsData = {
          */
         ids: Array<string>;
         /**
-         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
          */
         newOwnerId?: string;
     };
@@ -153642,11 +153642,11 @@ export type GetServiceAccountOwnedResourcesResponses = {
      */
     200: {
         /**
-         * What the service account created, and the projects it owns. They move to the new owner. For a team, sharedWith.people counts its members.
+         * What the service account created, the projects it owns, and the scheduled tasks and webhook triggers that run as it. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its members.
          */
         shared: Array<{
             id: string;
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team' | 'scheduledTask' | 'webhookTrigger';
             name: string;
             sharedWith: {
                 organization: boolean;
@@ -153655,10 +153655,10 @@ export type GetServiceAccountOwnedResourcesResponses = {
             };
         }>;
         /**
-         * What is deleted with the service account, by kind: its API keys, the scheduled tasks and webhook triggers that run as it, its OAuth clients and federated credentials, and the files it wrote outside the projects it owns.
+         * What is deleted with the service account, by kind: its API keys, its OAuth clients and federated credentials, and the files it wrote outside any project.
          */
         deleted: Array<{
-            kind: 'apiKey' | 'scheduledTask' | 'webhookTrigger' | 'oauthClient' | 'federatedCredential' | 'file';
+            kind: 'apiKey' | 'oauthClient' | 'federatedCredential' | 'file';
             count: number;
         }>;
     };

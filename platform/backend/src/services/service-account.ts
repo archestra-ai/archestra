@@ -293,14 +293,16 @@ export async function deleteServiceAccount(params: {
     id: params.id,
     organizationId,
     recipientId: params.newOwnerId ?? userId,
+    actorId: userId,
   });
 }
 
 /**
  * Delete an account the caller was already allowed to delete, the way a
  * member is removed: what it created (agents, MCP gateways, skills, plugins,
- * MCP registry entries, apps, remote agents, teams) and the projects it owns
- * move to `recipientId` when that is an active member; else to the
+ * MCP registry entries, apps, remote agents, teams), the projects it owns and
+ * the scheduled tasks and webhook triggers that run as it (paused) move to
+ * `recipientId` when that is an active member; else to the
  * organization's configured new owner; else to its longest-standing admin.
  *
  * Deleting the row deletes the projects the account still owns, so the
@@ -310,6 +312,8 @@ export async function handOffAndDeleteServiceAccount(params: {
   id: string;
   organizationId: string;
   recipientId: string;
+  /** Who deletes it, for the audit log. */
+  actorId: string;
 }): Promise<void> {
   const { id, organizationId } = params;
   const principal = serviceAccountUserId(id);
@@ -317,6 +321,7 @@ export async function handOffAndDeleteServiceAccount(params: {
     userId: principal,
     organizationId,
     recipientId: params.recipientId,
+    actorId: params.actorId,
     reason: "Service account deletion",
   });
   if ((await ProjectModel.findNamesByOwners([principal])).size > 0)

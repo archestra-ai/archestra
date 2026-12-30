@@ -1,16 +1,17 @@
 "use client";
 
 import {
-  CalendarClock,
   FileText,
   Fingerprint,
   KeyRound,
   type LucideIcon,
   ShieldCheck,
-  Webhook,
 } from "lucide-react";
 import { useState } from "react";
-import { groupOwnedResources } from "@/components/owned-resource-groups";
+import {
+  groupOwnedResources,
+  newOwnerHint,
+} from "@/components/owned-resource-groups";
 import { ReassignDialog } from "@/components/reassign-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { useSession } from "@/lib/auth/auth.query";
@@ -26,7 +27,8 @@ import {
  * Confirms deleting a service account, the way removing a user is confirmed.
  * What the account created, and the projects it owns, move to a new owner the
  * admin picks (the organization's configured new owner, or themselves, by
- * default); its keys and the automations that run as it are deleted with it.
+ * default), as do the scheduled tasks and webhook triggers that run as it,
+ * paused; its keys are deleted with it.
  */
 export function DeleteServiceAccountDialog({
   account,
@@ -95,12 +97,7 @@ export function DeleteServiceAccountDialog({
                   }
                 />
               ),
-              hint: (
-                <span>
-                  The new owner can edit and manage each item. People who use
-                  them today keep their access.
-                </span>
-              ),
+              hint: <span>{newOwnerHint(shared)}</span>,
             }
           : undefined
       }
@@ -179,8 +176,6 @@ function describeTeamMembers(members: number): string {
 
 const DELETED_LABELS: Record<DeletedKind, { one: string; many: string }> = {
   apiKey: { one: "API key", many: "API keys" },
-  scheduledTask: { one: "Scheduled task", many: "Scheduled tasks" },
-  webhookTrigger: { one: "Webhook trigger", many: "Webhook triggers" },
   oauthClient: { one: "OAuth client", many: "OAuth clients" },
   federatedCredential: {
     one: "Federated credential",
@@ -191,8 +186,6 @@ const DELETED_LABELS: Record<DeletedKind, { one: string; many: string }> = {
 
 const DELETED_ICONS: Record<DeletedKind, LucideIcon> = {
   apiKey: KeyRound,
-  scheduledTask: CalendarClock,
-  webhookTrigger: Webhook,
   oauthClient: ShieldCheck,
   federatedCredential: Fingerprint,
   file: FileText,

@@ -25,6 +25,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import db, { schema, withDbTransaction } from "@/database";
 import type {
   LabelWithDetails,
@@ -37,6 +38,7 @@ import type {
 import { isUniqueConstraintError } from "@/utils/db";
 import CreatedByModel, { lookupCreator } from "./created-by";
 import { ServiceAccountLabelModel } from "./entity-labels";
+import FileModel from "./file";
 import OrganizationRoleModel from "./organization-role";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import ResourcePermissionSubjectModel from "./resource-permission-subject";
@@ -416,6 +418,10 @@ class ServiceAccountModel {
 
   static async delete(id: string, organizationId: string): Promise<boolean> {
     return await withDbTransaction(async (tx) => {
+      await FileModel.keepProjectFiles({
+        authorId: serviceAccountUserId(id),
+        tx,
+      });
       const deleted = await tx
         .delete(schema.serviceAccountsTable)
         .where(
@@ -426,6 +432,12 @@ class ServiceAccountModel {
         )
         .returning({ id: schema.serviceAccountsTable.id });
       if (deleted.length === 0) return false;
+      // Grants are JSON, so no foreign key removes the ones naming it.
+      await ResourcePermissionPolicyModel.removeSubjectGrants({
+        subject: { type: "serviceAccount", id },
+        organizationId,
+        tx,
+      });
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -614,15 +626,12 @@ class ServiceAccountModel {
   }
 
   /**
-   * How many rows of each kind are deleted with the account: its keys, the
-   * scheduled tasks and webhook triggers that run as it, its OAuth clients and
-   * federated credentials, and the files it wrote outside the projects it
-   * owns (those projects move to a new owner and take their files along).
+   * How many rows of each kind are deleted with the account: its keys, its
+   * OAuth clients and federated credentials, and the files it wrote outside
+   * any project (a project's files stay with the project).
    */
   static async countDeletedWith(id: string): Promise<{
     apiKey: number;
-    scheduledTask: number;
-    webhookTrigger: number;
     oauthClient: number;
     federatedCredential: number;
     file: number;
@@ -639,51 +648,19 @@ class ServiceAccountModel {
       return row?.total ?? 0;
     };
     const files = schema.filesTable;
-    const projects = schema.projectsTable;
-    const [
-      apiKey,
-      scheduledTask,
-      webhookTrigger,
-      oauthClient,
-      federatedCredential,
-      file,
-    ] = await Promise.all([
+    const [apiKey, oauthClient, federatedCredential, file] = await Promise.all([
       of(
         schema.serviceAccountTokensTable,
         schema.serviceAccountTokensTable.serviceAccountId,
-      ),
-      of(
-        schema.scheduleTriggersTable,
-        schema.scheduleTriggersTable.actingServiceAccountId,
-      ),
-      of(
-        schema.webhookTriggersTable,
-        schema.webhookTriggersTable.actingServiceAccountId,
       ),
       of(schema.oauthClientsTable, schema.oauthClientsTable.serviceAccountId),
       of(
         schema.serviceAccountFederatedCredentialsTable,
         schema.serviceAccountFederatedCredentialsTable.serviceAccountId,
       ),
-      of(
-        files,
-        files.serviceAccountId,
-        sql`NOT EXISTS (
-          SELECT 1 FROM ${projects}
-          WHERE ${projects.id} = ${files.projectId}
-            AND ${projects.ownerServiceAccountId} = ${id}
-            AND ${projects.deletedAt} IS NULL
-        )`,
-      ),
+      of(files, files.serviceAccountId, isNull(files.projectId)),
     ]);
-    return {
-      apiKey,
-      scheduledTask,
-      webhookTrigger,
-      oauthClient,
-      federatedCredential,
-      file,
-    };
+    return { apiKey, oauthClient, federatedCredential, file };
   }
 
   /** The account row alone, without the keys {@link findById} lists. */

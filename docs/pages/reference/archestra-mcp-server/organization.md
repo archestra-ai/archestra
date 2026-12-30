@@ -549,7 +549,7 @@ Required RBAC permission: [`member:delete`](/docs/reference/permissions#member:d
 | `targets` | `object[]` | Yes | Who to remove: { kind: "member", id } with the membership ID from list_members, or { kind: "pendingSignup", id } with the user ID of a signup that never completed. |
 | `targets[].kind` | `"member" \| "pendingSignup"` | Yes |  |
 | `targets[].id` | `string` | Yes |  |
-| `new_owner_id` | `string` | No | User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you. |
+| `new_owner_id` | `string` | No | User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you. |
 
 
 ### list_environments
@@ -2021,7 +2021,7 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | `string` | Yes |  |
-| `new_owner_id` | `string` | No | User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin. |
+| `new_owner_id` | `string` | No | User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin. |
 
 #### Output
 

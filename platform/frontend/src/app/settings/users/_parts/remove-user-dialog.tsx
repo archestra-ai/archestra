@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   groupOwnedResources,
+  newOwnerHint,
   OWNED_RESOURCE_KIND_ICONS,
   ownedResourceKindLabel,
 } from "@/components/owned-resource-groups";
@@ -96,12 +97,7 @@ export function RemoveUserDialog({
                   }
                 />
               ),
-              hint: (
-                <span>
-                  The new owner can edit and manage each item. People who use
-                  them today keep their access.
-                </span>
-              ),
+              hint: <span>{newOwnerHint(shared)}</span>,
               error: pickedMember ? (
                 <span>Choose someone other than {memberName}.</span>
               ) : undefined,

@@ -476218,7 +476218,9 @@
                               "app",
                               "remoteAgent",
                               "project",
-                              "team"
+                              "team",
+                              "scheduledTask",
+                              "webhookTrigger"
                             ]
                           },
                           "name": {
@@ -476258,7 +476260,7 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members."
+                      "description": "Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members."
                     },
                     "personal": {
                       "type": "array",
@@ -476276,7 +476278,9 @@
                               "app",
                               "remoteAgent",
                               "project",
-                              "team"
+                              "team",
+                              "scheduledTask",
+                              "webhookTrigger"
                             ]
                           },
                           "count": {
@@ -476607,7 +476611,7 @@
                     "description": "Member targets to remove. Duplicates are collapsed by kind and id."
                   },
                   "newOwnerId": {
-                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you.",
+                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.",
                     "type": "string"
                   }
                 },
@@ -599277,7 +599281,7 @@
             "in": "query",
             "name": "newOwnerId",
             "required": false,
-            "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin."
+            "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin."
           },
           {
             "schema": {
@@ -599912,7 +599916,7 @@
                     "description": "Ids to act on. Duplicates are collapsed."
                   },
                   "newOwnerId": {
-                    "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.",
+                    "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.",
                     "type": "string",
                     "minLength": 1
                   }
@@ -600274,7 +600278,9 @@
                               "app",
                               "remoteAgent",
                               "project",
-                              "team"
+                              "team",
+                              "scheduledTask",
+                              "webhookTrigger"
                             ]
                           },
                           "name": {
@@ -600314,7 +600320,7 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "What the service account created, and the projects it owns. They move to the new owner. For a team, sharedWith.people counts its members."
+                      "description": "What the service account created, the projects it owns, and the scheduled tasks and webhook triggers that run as it. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its members."
                     },
                     "deleted": {
                       "type": "array",
@@ -600325,8 +600331,6 @@
                             "type": "string",
                             "enum": [
                               "apiKey",
-                              "scheduledTask",
-                              "webhookTrigger",
                               "oauthClient",
                               "federatedCredential",
                               "file"
@@ -600344,7 +600348,7 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "What is deleted with the service account, by kind: its API keys, the scheduled tasks and webhook triggers that run as it, its OAuth clients and federated credentials, and the files it wrote outside the projects it owns."
+                      "description": "What is deleted with the service account, by kind: its API keys, its OAuth clients and federated credentials, and the files it wrote outside any project."
                     }
                   },
                   "required": [

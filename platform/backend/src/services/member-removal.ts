@@ -101,6 +101,7 @@ export async function removeMemberTarget(params: {
     userId: member.userId,
     organizationId,
     recipientId: params.newOwnerId ?? params.actorUserId,
+    actorId: params.actorUserId,
     deleteUserIfNoMemberships: !accountAfterRemoval || target.kind === "member",
   });
   return { status: "removed" };
@@ -117,6 +118,8 @@ export async function cleanupAfterMembershipRemoval(params: {
   userId: string;
   organizationId: string;
   recipientId?: string | null;
+  /** Who removed the member, for the audit log; nobody when they left. */
+  actorId?: string | null;
   deleteUserIfNoMemberships?: boolean;
 }): Promise<void> {
   const { userId, organizationId } = params;
@@ -128,6 +131,7 @@ export async function cleanupAfterMembershipRemoval(params: {
     userId,
     organizationId,
     recipientId: params.recipientId,
+    actorId: params.actorId,
   });
   try {
     await purgePersonalAppsForUser({ userId, organizationId });

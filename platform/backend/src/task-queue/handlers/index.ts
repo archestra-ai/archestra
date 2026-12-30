@@ -47,6 +47,10 @@ import { handleSkillGithubSync } from "./skill-github-sync-handler";
 import { handleSkillPublicationBackfill } from "./skill-publication-backfill-handler";
 import { handleTaskHistoryCleanup } from "./task-history-cleanup-handler";
 import { reconcileToolSearchTexts } from "./tool-search-text-reconcile-handler";
+import {
+  handleUserDeletion,
+  handleUserDeletionSweep,
+} from "./user-deletion-handler";
 
 export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler("jira_chatops_poll", pollJiraChatOps);
@@ -199,6 +203,11 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     autoRoutingDispatcher.dispatch(),
   );
   taskQueueService.registerHandler("auto_routing_fit", handleAutoRoutingFit);
+  taskQueueService.registerHandler("user_deletion", handleUserDeletion);
+  taskQueueService.registerHandler(
+    "user_deletion_sweep",
+    handleUserDeletionSweep,
+  );
   taskQueueService.registerHandler("auto_routing_backfill", () =>
     runBackfill(),
   );

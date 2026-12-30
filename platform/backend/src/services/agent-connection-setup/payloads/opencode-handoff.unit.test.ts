@@ -310,8 +310,11 @@ foreach ($name in @('OPENCODE_CONFIG_CONTENT', ${Object.keys(callerEnv)
 ${install}
 opencode run 'two words' '$literal'
 if ($LASTEXITCODE -ne 23) { throw 'Client exit status lost' }
+# An empty variable and a missing one are the same caller state: before
+# PowerShell 7.5, assigning '' to a variable removes it, so the wrapper
+# cannot put an empty one back.
 foreach ($name in $archCallerEnv.Keys) {
-  if ([Environment]::GetEnvironmentVariable($name) -cne $archCallerEnv[$name]) { throw ('Caller environment changed: ' + $name) }
+  if ([string][Environment]::GetEnvironmentVariable($name) -cne [string]$archCallerEnv[$name]) { throw ('Caller environment changed: ' + $name) }
 }
 exit 0
 `,

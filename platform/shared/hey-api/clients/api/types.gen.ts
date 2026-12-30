@@ -170187,6 +170187,330 @@ export type ScimGetServiceProviderConfigResponses = {
 
 export type ScimGetServiceProviderConfigResponse = ScimGetServiceProviderConfigResponses[keyof ScimGetServiceProviderConfigResponses];
 
+export type ScimListSchemasData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/scim/v2/Schemas';
+};
+
+export type ScimListSchemasErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+};
+
+export type ScimListSchemasError = ScimListSchemasErrors[keyof ScimListSchemasErrors];
+
+export type ScimListSchemasResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        schemas: Array<string>;
+        totalResults: number;
+        startIndex: number;
+        itemsPerPage: number;
+        Resources: Array<{
+            [key: string]: unknown;
+        }>;
+    };
+};
+
+export type ScimListSchemasResponse = ScimListSchemasResponses[keyof ScimListSchemasResponses];
+
+export type ScimGetSchemaData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/scim/v2/Schemas/{id}';
+};
+
+export type ScimGetSchemaErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+};
+
+export type ScimGetSchemaError = ScimGetSchemaErrors[keyof ScimGetSchemaErrors];
+
+export type ScimGetSchemaResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type ScimGetSchemaResponse = ScimGetSchemaResponses[keyof ScimGetSchemaResponses];
+
+export type ScimListResourceTypesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/scim/v2/ResourceTypes';
+};
+
+export type ScimListResourceTypesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+};
+
+export type ScimListResourceTypesError = ScimListResourceTypesErrors[keyof ScimListResourceTypesErrors];
+
+export type ScimListResourceTypesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        schemas: Array<string>;
+        totalResults: number;
+        startIndex: number;
+        itemsPerPage: number;
+        Resources: Array<{
+            [key: string]: unknown;
+        }>;
+    };
+};
+
+export type ScimListResourceTypesResponse = ScimListResourceTypesResponses[keyof ScimListResourceTypesResponses];
+
+export type ScimGetResourceTypeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/scim/v2/ResourceTypes/{id}';
+};
+
+export type ScimGetResourceTypeErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        schemas: Array<string>;
+        status: string;
+        scimType?: string;
+        detail: string;
+    };
+};
+
+export type ScimGetResourceTypeError = ScimGetResourceTypeErrors[keyof ScimGetResourceTypeErrors];
+
+export type ScimGetResourceTypeResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type ScimGetResourceTypeResponse = ScimGetResourceTypeResponses[keyof ScimGetResourceTypeResponses];
+
 export type ScimListUsersData = {
     body?: never;
     path?: never;

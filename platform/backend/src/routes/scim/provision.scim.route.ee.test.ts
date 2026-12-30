@@ -430,6 +430,215 @@ describe("SCIM /api/scim/v2/Users", () => {
     expectScimError(response, 400, "invalidFilter");
   });
 
+  test("Google Workspace discovers the user attributes to map from /Schemas and /ResourceTypes", async () => {
+    const schemas = await app.inject({
+      method: "GET",
+      url: "/api/scim/v2/Schemas",
+    });
+    expect(schemas.statusCode, schemas.body).toBe(200);
+    expect(schemas.headers["content-type"]).toContain("application/scim+json");
+    const [userSchema] = schemas.json().Resources;
+    expect(schemas.json().totalResults).toBe(1);
+    expect(userSchema.id).toBe("urn:ietf:params:scim:schemas:core:2.0:User");
+    // Every attribute offered for mapping is one a push can carry: a body
+    // built from the discovered schema creates the user.
+    const attributes = new Map<
+      string,
+      { required: boolean; subAttributes?: { name: string }[] }
+    >(
+      userSchema.attributes.map((attribute: { name: string }) => [
+        attribute.name,
+        attribute,
+      ]),
+    );
+    expect(attributes.get("userName")?.required).toBe(true);
+    expect([...attributes.keys()].sort()).toEqual([
+      "active",
+      "displayName",
+      "emails",
+      "name",
+      "userName",
+    ]);
+    expect(
+      attributes.get("name")?.subAttributes?.map((sub) => sub.name),
+    ).toEqual(expect.arrayContaining(["givenName", "familyName"]));
+
+    const byId = await app.inject({
+      method: "GET",
+      url: `/api/scim/v2/Schemas/${userSchema.id}`,
+    });
+    expect(byId.json()).toEqual(userSchema);
+
+    const resourceTypes = await app.inject({
+      method: "GET",
+      url: "/api/scim/v2/ResourceTypes",
+    });
+    expect(resourceTypes.statusCode, resourceTypes.body).toBe(200);
+    expect(resourceTypes.json().Resources).toMatchObject([
+      { id: "User", endpoint: "/Users", schema: userSchema.id },
+    ]);
+    const userType = await app.inject({
+      method: "GET",
+      url: "/api/scim/v2/ResourceTypes/User",
+    });
+    expect(userType.json()).toEqual(resourceTypes.json().Resources[0]);
+
+    for (const url of [
+      "/api/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group",
+      "/api/scim/v2/ResourceTypes/Group",
+    ]) {
+      const missing = await app.inject({ method: "GET", url });
+      expect(missing.statusCode).toBe(404);
+      expectScimError(missing, 404);
+    }
+  });
+
+  test("Google's connection test passes: create, update and delete a user, then provision the same user again", async () => {
+    // Google sends the Primary email as userName, and the names apart.
+    const push = () =>
+      app.inject({
+        method: "POST",
+        url: "/api/scim/v2/Users",
+        headers: {
+          "content-type": "application/scim+json",
+          authorization: "Bearer token",
+        },
+        payload: JSON.stringify({
+          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+          userName: "katherine@example.com",
+          name: { givenName: "Katherine", familyName: "Johnson" },
+          emails: [{ value: "katherine@example.com", primary: true }],
+          active: true,
+        }),
+      });
+    const created = await push();
+    expect(created.statusCode, created.body).toBe(201);
+    const user = created.json();
+    expect(user).toMatchObject({
+      displayName: "Katherine Johnson",
+      active: true,
+    });
+
+    const updated = await app.inject({
+      method: "PATCH",
+      url: `/api/scim/v2/Users/${user.id}`,
+      headers: { "content-type": "application/scim+json" },
+      payload: JSON.stringify({
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [
+          { op: "replace", path: "name.familyName", value: "Goble" },
+        ],
+      }),
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/scim/v2/Users/${user.id}`,
+    });
+    expect(deleted.statusCode).toBe(204);
+    expect(await UserModel.getSoftDeleted(user.id)).toBeInstanceOf(Date);
+
+    // Google has deleted the account as far as it knows, so the real
+    // provisioning run creates it. Archestra kept the user: the push brings
+    // the same one back, with their teams, instead of a conflict.
+    const again = await push();
+    expect(again.statusCode, again.body).toBe(201);
+    expect(again.json()).toMatchObject({ id: user.id, active: true });
+    expect(await UserModel.getSoftDeleted(user.id)).toBeNull();
+
+    // An active user is still a conflict.
+    expect((await push()).statusCode).toBe(409);
+  });
+
+  test("pushing a deactivated user again brings them back and is recorded as a provisioning update", async () => {
+    registerAuditLogHook(app);
+    const user = (await createUser("returning@example.com")).json();
+    await app.inject({
+      method: "DELETE",
+      url: `/api/scim/v2/Users/${user.id}`,
+    });
+
+    // Still deactivated at the identity provider: nothing to bring back.
+    const inactive = await app.inject({
+      method: "POST",
+      url: "/api/scim/v2/Users",
+      headers: { "content-type": "application/scim+json" },
+      payload: JSON.stringify({
+        userName: "returning@example.com",
+        active: false,
+      }),
+    });
+    expect(inactive.statusCode).toBe(409);
+    expect(await UserModel.getSoftDeleted(user.id)).toBeInstanceOf(Date);
+
+    expect((await createUser("returning@example.com")).statusCode).toBe(201);
+
+    const audits = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(eq(schema.auditLogsTable.resourceId, user.id))
+      .orderBy(asc(schema.auditLogsTable.createdAt));
+    expect(audits.map((audit) => audit.action)).toEqual([
+      "member.created",
+      "member.soft_deleted",
+      "member.provisioning_updated",
+    ]);
+  });
+
+  test("a user of another organization with the pushed userName stays a conflict and stays deactivated", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const other = await makeOrganization();
+    const outsider = await makeUser({ email: "outsider@example.com" });
+    await makeMember(outsider.id, other.id);
+    await UserModel.setSoftDeleted({
+      userId: outsider.id,
+      softDeleted: new Date(),
+    });
+
+    expect((await createUser("outsider@example.com")).statusCode).toBe(409);
+    expect(await UserModel.getSoftDeleted(outsider.id)).toBeInstanceOf(Date);
+  });
+
+  test("Google-style suspension deactivates the user, as a PATCH or as the PUT it falls back to", async () => {
+    const user = (await createUser("dorothy@example.com")).json();
+
+    const patched = await app.inject({
+      method: "PATCH",
+      url: `/api/scim/v2/Users/${user.id}`,
+      headers: { "content-type": "application/scim+json" },
+      payload: JSON.stringify({
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [{ op: "replace", value: { active: false } }],
+      }),
+    });
+    expect(patched.statusCode, patched.body).toBe(200);
+    expect(patched.json().active).toBe(false);
+
+    const replace = (active: boolean) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/scim/v2/Users/${user.id}`,
+        headers: { "content-type": "application/scim+json" },
+        payload: JSON.stringify({
+          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+          id: user.id,
+          userName: "dorothy@example.com",
+          name: { givenName: "Dorothy", familyName: "Vaughan" },
+          emails: [{ value: "dorothy@example.com", primary: true }],
+          active,
+        }),
+      });
+    expect((await replace(true)).json().active).toBe(true);
+    const suspended = await replace(false);
+    expect(suspended.statusCode, suspended.body).toBe(200);
+    expect(suspended.json().active).toBe(false);
+    expect(await UserModel.getSoftDeleted(user.id)).toBeInstanceOf(Date);
+  });
+
   function expectScimError(
     response: Awaited<ReturnType<typeof app.inject>>,
     status: number,

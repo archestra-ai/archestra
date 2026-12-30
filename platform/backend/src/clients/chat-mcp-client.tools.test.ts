@@ -45,7 +45,7 @@ import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service
 import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { accessGrants, beforeEach, describe, expect, test } from "@/test";
 import {
-  DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+  MAX_TOOL_RESULT_CONTEXT_BYTES,
   readCappedToolResult,
 } from "@/utils/tool-result-cap";
 import * as chatClient from "./chat-mcp-client";
@@ -393,7 +393,7 @@ describe("getChatMcpTools MCP tool execute pipeline", () => {
           ? { decision: "block", reason: "trim it", runs: [] }
           : { decision: "proceed", runs: [] },
     );
-    const huge = "x".repeat(DEFAULT_TOOL_RESULT_CONTEXT_BYTES * 2);
+    const huge = "x".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2);
     vi.mocked(mcpClient.executeToolCallForOwner).mockResolvedValue({
       content: [{ type: "text", text: huge }],
       structuredContent: { rows: ["for the UI"] },
@@ -407,7 +407,7 @@ describe("getChatMcpTools MCP tool execute pipeline", () => {
     )) as { content: string; structuredContent?: unknown };
 
     expect(result.content.length).toBeLessThanOrEqual(
-      DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+      MAX_TOOL_RESULT_CONTEXT_BYTES,
     );
     expect(result.content.endsWith("[hook feedback] trim it")).toBe(true);
     expect(result.structuredContent).toEqual({ rows: ["for the UI"] });
@@ -984,7 +984,7 @@ describe("getChatMcpTools agent delegation execute pipeline", () => {
     });
     mockExecuteA2AMessage.mockResolvedValue({
       messageId: "child-msg-huge",
-      text: "y".repeat(DEFAULT_TOOL_RESULT_CONTEXT_BYTES * 2),
+      text: "y".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2),
       finishReason: "stop",
     });
 
@@ -999,7 +999,7 @@ describe("getChatMcpTools agent delegation execute pipeline", () => {
 
     expect(typeof result).toBe("string");
     expect((result as string).length).toBeLessThanOrEqual(
-      DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+      MAX_TOOL_RESULT_CONTEXT_BYTES,
     );
     expect((result as string).startsWith("[Tool result too large")).toBe(true);
   });
@@ -1574,7 +1574,7 @@ describe("getChatMcpTools knowledge search over the result size limit", () => {
 
       const text = toolResultContent(result);
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(
-        DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+        MAX_TOOL_RESULT_CONTEXT_BYTES,
       );
       const seenByModel = JSON.parse(text);
       const kept = seenByModel.results.length;
@@ -1595,39 +1595,6 @@ describe("getChatMcpTools knowledge search over the result size limit", () => {
       }
     },
   );
-
-  test("gives the model every hit when the deployment raises the size limit", async ({
-    makeKnowledgeBase,
-    makeKnowledgeBaseConnector,
-  }) => {
-    const shipped = config.chat.toolResultMaxBytes;
-    config.chat.toolResultMaxBytes = DEFAULT_TOOL_RESULT_CONTEXT_BYTES * 4;
-    try {
-      const { agent, org, baseParams } = await setupChatToolEnv({
-        gatewayTools: [externalTool(TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME)],
-      });
-      await f.seedAndAssignArchestraTools(agent.id);
-      const knowledgeBase = await makeKnowledgeBase(org.id);
-      await makeKnowledgeBaseConnector(knowledgeBase.id, org.id);
-      await AgentKnowledgeBaseModel.assign(agent.id, knowledgeBase.id);
-      vi.spyOn(hookDispatcherService, "fire").mockResolvedValue({
-        decision: "proceed",
-        runs: [],
-      });
-      vi.spyOn(queryService, "query").mockResolvedValue(hits);
-
-      const tools = await chatClient.getChatMcpTools(baseParams);
-      const result = await tools[
-        TOOL_QUERY_KNOWLEDGE_SOURCES_FULL_NAME
-      ].execute?.({ query: "passages" }, execOptions("knowledge-raised"));
-
-      const seenByModel = JSON.parse(toolResultContent(result));
-      expect(seenByModel.results).toEqual(hits);
-      expect(seenByModel).not.toHaveProperty("omittedResults");
-    } finally {
-      config.chat.toolResultMaxBytes = shipped;
-    }
-  });
 });
 
 describe("getChatMcpTools validation-error parameter skeleton", () => {

@@ -46,7 +46,7 @@ import {
   type TranscriptEntry,
   type TranscriptToolOutput,
 } from "@/services/context-compaction";
-import { DEFAULT_TOOL_RESULT_CONTEXT_BYTES } from "@/utils/tool-result-cap";
+import { MAX_TOOL_RESULT_CONTEXT_BYTES } from "@/utils/tool-result-cap";
 
 /**
  * Summarizes a step's own messages in context: the same model, system prompt
@@ -70,8 +70,6 @@ export type StepMessagesSummarizer = (params: {
 export function createStepContextGuard(params: {
   model?: LLMModel;
   contextLength: number | null;
-  /** How much of one tool result the model reads, in UTF-8 bytes. */
-  toolResultMaxBytes?: number;
   systemPrompt?: string;
   /** Tokens the step spends on tool definitions, which a summary request repeats. */
   toolTokens?: number;
@@ -171,7 +169,7 @@ export function createStepContextGuard(params: {
   return async ({ messages, steps }) => {
     const capped = capToolResultOutputs(
       orderToolResultsByCall(messages),
-      params.toolResultMaxBytes ?? DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+      MAX_TOOL_RESULT_CONTEXT_BYTES,
     );
     if (!contextLength) return withStepBreakpoint(capped);
 

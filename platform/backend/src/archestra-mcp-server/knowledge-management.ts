@@ -14,6 +14,7 @@ import {
   TOOL_GET_KNOWLEDGE_CONNECTOR_SHORT_NAME,
   TOOL_GET_KNOWLEDGE_CONNECTORS_SHORT_NAME,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
+  TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_BASE_FROM_AGENT_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_AGENT_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_KNOWLEDGE_BASE_SHORT_NAME,
@@ -926,9 +927,26 @@ async function handleQueryKnowledgeSources(params: {
       results: wireResults,
     };
     const omitted = results.length - hits.length;
+    // Every hit, where the model can read the ones left out here. A picture is
+    // only named: the file is text.
+    const savedPath =
+      omitted > 0 && context.saveLeftOutResult
+        ? await context.saveLeftOutResult(
+            JSON.stringify({
+              totalChunks: results.length,
+              results: results.map(({ media: _media, ...rest }) => rest),
+            }),
+          )
+        : null;
     // The notes are for the model alone, so only the text carries them.
     const text = JSON.stringify({
-      ...(omitted > 0 && { omittedResults: omittedResultsNote(omitted) }),
+      ...(omitted > 0 && {
+        omittedResults: omittedResultsNote({
+          omitted,
+          kept: hits.length,
+          savedPath,
+        }),
+      }),
       ...(args.limit !== undefined &&
         args.limit > limit && {
           limitNote: loweredLimitNote(limit),
@@ -1836,7 +1854,11 @@ function leadingHitsWithin<T extends { media?: unknown }>(
   if (maxBytes === undefined) return results;
   let bytes = utf8Length(
     JSON.stringify({
-      omittedResults: omittedResultsNote(results.length),
+      omittedResults: omittedResultsNote({
+        omitted: results.length,
+        kept: results.length,
+        savedPath: LONGEST_SAVED_PATH,
+      }),
       limitNote: loweredLimitNote(results.length),
       citationInstruction: `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`,
       totalChunks: results.length,
@@ -1851,8 +1873,25 @@ function leadingHitsWithin<T extends { media?: unknown }>(
   return end === -1 ? results : results.slice(0, end);
 }
 
-function omittedResultsNote(omitted: number): string {
-  return `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit. Search again with a narrower query to find more.`;
+/** Stands in for a sandbox path when a result is sized before it is saved. */
+const LONGEST_SAVED_PATH = "x".repeat(160);
+
+function omittedResultsNote(params: {
+  omitted: number;
+  /** How many hits the answer keeps: where the left-out ones start in the file. */
+  kept: number;
+  /** The sandbox file with every hit, when one was saved. */
+  savedPath: string | null;
+}): string {
+  const { omitted, kept, savedPath } = params;
+  const leftOut = `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit.`;
+  if (!savedPath) {
+    return `${leftOut} Search again with a narrower query to find more.`;
+  }
+  const inspectTool = archestraMcpBranding.getToolName(
+    TOOL_RUN_COMMAND_SHORT_NAME,
+  );
+  return `${leftOut} All results are saved in the sandbox at ${savedPath}, in rank order. Read the ones left out with ${inspectTool}, for example: jq '.results[${kept}:]' ${savedPath}`;
 }
 
 function loweredLimitNote(limit: number): string {

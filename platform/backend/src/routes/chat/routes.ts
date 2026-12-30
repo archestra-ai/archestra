@@ -1616,7 +1616,6 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   let compactionModel: Promise<LLMModel> | undefined;
                   return createStepContextGuard({
                     contextLength,
-                    toolResultMaxBytes: config.chat.toolResultMaxBytes,
                     systemPrompt,
                     toolTokens: turnTools
                       ? estimateToolsTokens({

@@ -675,7 +675,6 @@ export async function executeA2AMessage(
       }).then((created) => authorizeModel(created.model)));
     const stepContextGuard = createStepContextGuard({
       contextLength,
-      toolResultMaxBytes: config.chat.toolResultMaxBytes,
       systemPrompt,
       abortSignal,
       logContext: { agentId: agent.id, sessionId },

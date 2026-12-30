@@ -62,8 +62,8 @@ import {
   capChatToolResult,
   type SpillContext,
   saveEmbeddedFiles,
+  saveLeftOutToolResult,
 } from "@/clients/tool-result-spill";
-import config from "@/config";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
 import { type CollectedHookRun, toCollectedRuns } from "@/hooks/hook-run-parts";
@@ -87,7 +87,7 @@ import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { Tool as CatalogTool } from "@/types";
 import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
-import { selfSizedResultBytes } from "@/utils/tool-result-cap";
+import { MAX_SELF_SIZED_RESULT_BYTES } from "@/utils/tool-result-cap";
 
 /** Gateway token selected for the current call (see selectMCPGatewayToken). */
 export interface McpGatewayToken {
@@ -359,9 +359,13 @@ export function buildMcpGatewayTool(params: {
                 // — and all of them put the result through this file's
                 // bounded media extraction before a model sees it.
                 deliversMediaAsImageParts: true,
-                maxResultTextBytes: selfSizedResultBytes(
-                  config.chat.toolResultMaxBytes,
-                ),
+                maxResultTextBytes: MAX_SELF_SIZED_RESULT_BYTES,
+                saveLeftOutResult: (text) =>
+                  saveLeftOutToolResult({
+                    text,
+                    context: ctx,
+                    toolCallId: options.toolCallId,
+                  }),
                 // EncryptedChat: a run_tool dispatch persists via mcpClient, so
                 // its stored row needs the same treatment as a direct call —
                 // encrypted under the conversation key, not redacted.

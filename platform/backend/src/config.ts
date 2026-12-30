@@ -67,7 +67,6 @@ import {
   type PrivateDestinationAllowlist,
   parsePrivateDestinationAllowlist,
 } from "@/utils/private-destination-allowlist";
-import { DEFAULT_TOOL_RESULT_CONTEXT_BYTES } from "@/utils/tool-result-cap";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -964,11 +963,6 @@ function parsePoolSize(params: {
 
   return parsed;
 }
-
-// The floor leaves room for the notices a cut result carries; the ceiling keeps
-// one result from filling a context window.
-const MIN_CHAT_TOOL_RESULT_MAX_BYTES = 4_096;
-const MAX_CHAT_TOOL_RESULT_MAX_BYTES = 1_048_576;
 
 /** @public — exported for testability */
 export const isChatMaxOutputTokensConfigured = (envValue?: string): boolean => {
@@ -3865,18 +3859,6 @@ const config = {
     ),
     rateMeteredMaxOutputTokensCeiling: parseChatRateMeteredMaxOutputTokens(
       process.env.ARCHESTRA_CHAT_RATE_METERED_MAX_OUTPUT_TOKENS,
-    ),
-    /**
-     * How much of one tool result the model reads, in UTF-8 bytes. The rest
-     * stays in the sandbox, or is cut when there is none. It bounds model
-     * context only and is independent of the policy's result cap
-     * (`max_body_bytes`).
-     */
-    toolResultMaxBytes: parseClampedInt(
-      process.env.ARCHESTRA_CHAT_TOOL_RESULT_MAX_BYTES,
-      DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
-      MIN_CHAT_TOOL_RESULT_MAX_BYTES,
-      MAX_CHAT_TOOL_RESULT_MAX_BYTES,
     ),
     /**
      * Largest single upload a chat turn may store as a conversation

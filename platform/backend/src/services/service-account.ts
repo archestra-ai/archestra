@@ -5,6 +5,7 @@ import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
+import OwnedResourceModel from "@/models/owned-resource";
 import ProjectModel from "@/models/project";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
@@ -283,8 +284,20 @@ export async function deleteServiceAccount(params: {
     id: params.id,
     action: "delete",
   });
-  if (!(await ServiceAccountModel.findAccount(params.id, organizationId)))
-    throw new ApiError(404, "Service account not found");
+  const account = await ServiceAccountModel.findAccount(
+    params.id,
+    organizationId,
+  );
+  if (!account) throw new ApiError(404, "Service account not found");
+  // The new owner gets full access to what the account created. Being allowed
+  // to delete the account is not being allowed to act as it, so the handoff
+  // asks for what minting one of its keys asks for.
+  const handedOver = await OwnedResourceModel.findSharedByOwner({
+    userId: serviceAccountUserId(params.id),
+    organizationId,
+  });
+  if (handedOver.length > 0)
+    await validateActingAuthority({ account, organizationId, userId });
   if (params.newOwnerId)
     await assertEligibleNewOwner({
       candidateId: params.newOwnerId,

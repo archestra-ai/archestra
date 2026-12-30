@@ -27,6 +27,7 @@ import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
 import MemberModel from "./member";
 import { retractNocturneUser } from "./nocturne-evidence";
+import OwnedResourceModel from "./owned-resource";
 import { port } from "./ports";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import RoleCompositionModel from "./role-composition";
@@ -410,15 +411,6 @@ class UserModel {
       );
     }
 
-    // Not best-effort: with these rows still pointing at the user, the row
-    // delete below is the statement that times out.
-    while (
-      (await UserModel.detachLogRows({
-        userId,
-        batchSize: LOG_ROW_DETACH_BATCH_SIZE,
-      })) > 0
-    );
-
     const deleted = await UserModel.deleteRowWithNocturneEvidence(userId);
     logger.debug({ deleted }, "UserModel.delete: completed");
     return deleted;
@@ -428,9 +420,28 @@ class UserModel {
    * Delete the user row, their nocturne evidence leaving every proposal and
    * label with it, in one transaction: a failure keeps the user rather than
    * half of them. Also the last step of better-auth's deletion hook, whose
-   * own delete then finds no row.
+   * own delete then finds no row. Refuses while the user owns a project
+   * others use, and clears them from the log tables in short batches first.
    */
   static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
+    // `projects.user_id` cascades: with a project others use still theirs,
+    // the row delete would take it and everyone's files in it. Its handoff
+    // comes first on every path, so one left here is a handoff that failed.
+    const stillOwned = await OwnedResourceModel.findSharedProjects({ userId });
+    if (stillOwned.length > 0)
+      throw new Error(
+        `User ${userId} still owns ${stillOwned.length} project(s) that others use; move them to a new owner first`,
+      );
+
+    // Not best-effort: with these rows still pointing at the user, the row
+    // delete below is the statement that times out.
+    while (
+      (await UserModel.detachLogRows({
+        userId,
+        batchSize: LOG_ROW_DETACH_BATCH_SIZE,
+      })) > 0
+    );
+
     const result = await withDbTransaction(async (deleting) => {
       await retractNocturneUser(deleting, userId);
       await keepOrganizationRecords(deleting, userId);

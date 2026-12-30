@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { UserModel } from "@/models";
+import { ProjectModel, UserModel } from "@/models";
 import {
   handleUserDeletion,
   handleUserDeletionSweep,
@@ -183,6 +183,41 @@ describe("UserModel.detachLogRows", () => {
     expect(
       await UserModel.hasMoreLogRowsThan({ userId: other.id, limit: 1 }),
     ).toBe(true);
+  });
+});
+
+describe("deleting a user who still owns a project others use", () => {
+  test("is refused on every path, so the project and its files are not deleted with them", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    // `projects.user_id` cascades. The handoff moves such a project first;
+    // this is the handoff having failed, on the path where a user deletes
+    // their own account (better-auth's hook calls the row delete directly).
+    const organization = await makeOrganization();
+    const owner = await makeUser();
+    const colleague = await makeUser();
+    await makeMember(owner.id, organization.id);
+    await makeMember(colleague.id, organization.id);
+    const project = await ProjectModel.create(
+      { organizationId: organization.id, userId: owner.id, name: "Launch" },
+      {
+        initialPermissionGrants: [
+          {
+            subject: { type: "user", id: colleague.id },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    );
+
+    await expect(
+      UserModel.deleteRowWithNocturneEvidence(owner.id),
+    ).rejects.toThrow("still owns");
+
+    expect(await userRow(owner.id)).toBeDefined();
+    expect(await ProjectModel.findById(project.id)).toBeDefined();
   });
 });
 

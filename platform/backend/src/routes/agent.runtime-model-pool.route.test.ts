@@ -52,13 +52,16 @@ describe("agent routes - an Agent Runtime agent on a model pool", () => {
   const update = (id: string, payload: object) =>
     ctx.app.inject({ method: "PUT", url: `/api/agents/${id}`, payload });
 
-  /** A pool of one member per `[provider, model]`, each on its own key. */
+  /**
+   * A pool of one member per `[provider, model]`, each on its own key, which
+   * lists the model unless the member says `"unlisted"`.
+   */
   const makePool = async (
     fixtures: Pick<TestFixtures, "makeSecret" | "makeLlmProviderApiKey">,
-    members: Array<[SupportedProvider, string]>,
+    members: Array<[SupportedProvider, string, "unlisted"?]>,
   ) => {
     const rows = [];
-    for (const [provider, modelId] of members) {
+    for (const [provider, modelId, unlisted] of members) {
       const key = await fixtures.makeLlmProviderApiKey(
         ctx.organizationId,
         (await fixtures.makeSecret({ secret: { apiKey: "synthetic" } })).id,
@@ -73,9 +76,11 @@ describe("agent routes - an Agent Runtime agent on a model pool", () => {
         supportsToolCalling: true,
         lastSyncedAt: new Date(),
       });
-      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
-        model.id,
-      ]);
+      if (!unlisted) {
+        await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+          model.id,
+        ]);
+      }
       rows.push({ key, model });
     }
     const pool = await ModelPoolModel.create({
@@ -116,6 +121,31 @@ describe("agent routes - an Agent Runtime agent on a model pool", () => {
       modelPoolId: pool.id,
       llmApiKeyId: rows[0].key.id,
       modelId: rows[0].model.id,
+    });
+  });
+
+  test("starts the runs on the first member whose key lists its model", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const { pool, rows } = await makePool(
+      { makeSecret, makeLlmProviderApiKey },
+      [
+        ["openai", "gpt-5.2-retired", "unlisted"],
+        ["openai", "gpt-5.2"],
+      ],
+    );
+
+    const created = await create({
+      runtime: responsesRuntime,
+      modelPoolId: pool.id,
+    });
+
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json()).toMatchObject({
+      modelPoolId: pool.id,
+      llmApiKeyId: rows[1].key.id,
+      modelId: rows[1].model.id,
     });
   });
 

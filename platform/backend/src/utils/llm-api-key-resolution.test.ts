@@ -760,6 +760,44 @@ describe("resolveProviderApiKey endpoint selection by model", () => {
     expect(result.baseUrl).toBe("http://vllm-b:8000/v1");
   });
 
+  test("keeps an agent-pinned key that serves the model when an older key serves it too", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeMember,
+  }) => {
+    const org = await makeOrganization({ legacyPermissions: true });
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const serverA = await makeLlmProviderApiKey(
+      org.id,
+      (await makeSecret({ secret: { apiKey: "EMPTY" } })).id,
+      { provider: "vllm", baseUrl: "http://vllm-a:8000/v1" },
+    );
+    const serverB = await makeLlmProviderApiKey(
+      org.id,
+      (await makeSecret({ secret: { apiKey: "EMPTY" } })).id,
+      { provider: "vllm", baseUrl: "http://vllm-b:8000/v1" },
+    );
+    const qwen = await makeVllmModel("Qwen/Qwen2.5-7B-Instruct");
+    for (const server of [serverA, serverB]) {
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(server.id, [
+        qwen.id,
+      ]);
+    }
+
+    const result = await resolveProviderApiKey({
+      organizationId: org.id,
+      userId: user.id,
+      provider: "vllm",
+      agentLlmApiKeyId: serverB.id,
+      modelName: qwen.modelId,
+    });
+
+    expect(result.chatApiKeyId).toBe(serverB.id);
+  });
+
   test("never crosses a visibility boundary to reach a serving endpoint", async ({
     makeOrganization,
     makeUser,

@@ -16,6 +16,7 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { AssignedRoles } from "@/components/assigned-roles";
+import { useBulkHandoffBlocks } from "@/components/bulk-handoff-blocks";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import {
@@ -203,6 +204,11 @@ export default function ServiceAccountsSettingsPage() {
     matchDescription: hasActiveFilters ? "match these filters" : "exist",
   });
 
+  const bulkBlocks = useBulkHandoffBlocks({
+    kind: "serviceAccount",
+    targets: selectedAccounts,
+    enabled: bulkDeleteOpen,
+  });
   const canUpdateSelected = selectedAccounts.every((account) =>
     canOnAccount(account, "update"),
   );
@@ -578,7 +584,10 @@ export default function ServiceAccountsSettingsPage() {
           }}
           confirmLabel="Delete service accounts"
           pendingLabel="Deleting..."
-        />
+          confirmDisabled={bulkBlocks.allBlocked}
+        >
+          {bulkBlocks.notice}
+        </DeleteConfirmDialog>
       )}
 
       {accountToDelete && (

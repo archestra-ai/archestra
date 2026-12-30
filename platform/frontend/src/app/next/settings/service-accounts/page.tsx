@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { DeleteServiceAccountDialog } from "@/app/settings/service-accounts/_parts/delete-service-account-dialog";
 import { AgentIcon } from "@/components/agent-icon";
 import { AssignedRoles } from "@/components/assigned-roles";
+import { useBulkHandoffBlocks } from "@/components/bulk-handoff-blocks";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -203,6 +204,11 @@ export default function NextServiceAccountsPage() {
   const bulkSetDisabled = useBulkSetServiceAccountsDisabled();
   const [deleting, setDeleting] = useState<ServiceAccount | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const bulkBlocks = useBulkHandoffBlocks({
+    kind: "serviceAccount",
+    targets: selected,
+    enabled: bulkDeleting,
+  });
 
   const setDisabled = (accounts: ServiceAccount[], disabled: boolean) =>
     bulkSetDisabled.mutate(
@@ -466,6 +472,7 @@ export default function NextServiceAccountsPage() {
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         isPending={bulkDelete.isPending}
+        confirmDisabled={bulkBlocks.allBlocked}
         onConfirm={() =>
           bulkDelete.mutate(selected, {
             onSuccess: (outcome) => {
@@ -480,7 +487,9 @@ export default function NextServiceAccountsPage() {
             },
           })
         }
-      />
+      >
+        {bulkBlocks.notice}
+      </ConfirmDialog>
     </div>
   );
 }

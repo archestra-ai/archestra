@@ -297,7 +297,12 @@ export function useMemberOwnedResources(
   userId: string,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
-  return useQuery({
+  return useQuery({ ...memberOwnedResourcesQuery(userId), enabled });
+}
+
+/** The query behind {@link useMemberOwnedResources}, for asking about several members. */
+export function memberOwnedResourcesQuery(userId: string) {
+  return {
     queryKey: [...memberKeys.all, "owned-resources", userId] as const,
     queryFn: async () => {
       const { data, error } = await getMemberOwnedResources({
@@ -306,8 +311,7 @@ export function useMemberOwnedResources(
       throwOnApiError(error, { toastOnError: false });
       return data ?? { shared: [], personal: [], blockedReason: null };
     },
-    enabled,
-  });
+  };
 }
 
 /**

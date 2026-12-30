@@ -13,6 +13,10 @@ vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/member.query", () => ({
+  memberOwnedResourcesQuery: (userId: string) => ({
+    queryKey: ["member-owned-resources", userId],
+    queryFn: async () => ({ shared: [], personal: [], blockedReason: null }),
+  }),
   useAllMatchingMembers: vi.fn(() => ({ data: [], isFetching: false })),
   useBulkDeleteMembers: vi.fn(() => ({
     mutate: mocks.bulkDeleteMembers,

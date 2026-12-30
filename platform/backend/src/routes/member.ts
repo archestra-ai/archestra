@@ -12,9 +12,13 @@ import { openappaBatteriesService } from "@/openappa/batteries";
 import { removeMemberTarget } from "@/services/member-removal";
 import { constructResponseSchema, MemberListItemSchema } from "@/types";
 
+// Member and user ids are text. The ones Better Auth generates (invitations,
+// SSO, sign-up) are 32-character strings, not UUIDs.
+const MemberBulkTargetIdSchema = z.string().min(1);
+
 const MemberBulkTargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("member"), id: z.string().uuid() }),
-  z.object({ kind: z.literal("pendingSignup"), id: z.string().uuid() }),
+  z.object({ kind: z.literal("member"), id: MemberBulkTargetIdSchema }),
+  z.object({ kind: z.literal("pendingSignup"), id: MemberBulkTargetIdSchema }),
 ]);
 
 const BulkDeleteMembersBodySchema = z.object({
@@ -30,12 +34,12 @@ const BulkDeleteMembersBodySchema = z.object({
 const MemberBulkFailedTargetSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("member"),
-    id: z.string().uuid(),
+    id: MemberBulkTargetIdSchema,
     error: z.string(),
   }),
   z.object({
     kind: z.literal("pendingSignup"),
-    id: z.string().uuid(),
+    id: MemberBulkTargetIdSchema,
     error: z.string(),
   }),
 ]);

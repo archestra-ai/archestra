@@ -77,11 +77,11 @@ export async function deleteModelPool(params: {
 async function withMemberListing(
   pools: ModelPool[],
 ): Promise<ListedModelPool[]> {
-  const listed = await LlmProviderApiKeyModelLinkModel.findListedModelIds([
-    ...new Set(
-      pools.flatMap((pool) => pool.members.map((m) => m.providerApiKeyId)),
-    ),
-  ]);
+  const members = pools.flatMap((pool) => pool.members);
+  const listed = await LlmProviderApiKeyModelLinkModel.findListedModelIds({
+    apiKeyIds: [...new Set(members.map((m) => m.providerApiKeyId))],
+    modelIds: [...new Set(members.map((m) => m.modelId))],
+  });
   return pools.map((pool) => ({
     ...pool,
     members: pool.members.map((member) => ({

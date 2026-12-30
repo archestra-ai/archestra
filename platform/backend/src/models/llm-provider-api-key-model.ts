@@ -474,28 +474,38 @@ class LlmProviderApiKeyModelLinkModel {
   }
 
   /**
-   * The model ids each of the given keys lists, ignored models included: a
-   * key that lists none has no entry.
+   * Which of the given model ids each of the given keys lists, ignored models
+   * included. A key that lists no model at all has no entry; one that lists
+   * models, none of them asked about, has an empty one.
    */
-  static async findListedModelIds(
-    apiKeyIds: string[],
-  ): Promise<Map<string, Set<string>>> {
+  static async findListedModelIds(params: {
+    apiKeyIds: string[];
+    modelIds: string[];
+  }): Promise<Map<string, Set<string>>> {
     const listed = new Map<string, Set<string>>();
-    if (apiKeyIds.length === 0) return listed;
+    if (params.apiKeyIds.length === 0) return listed;
     const links = schema.llmProviderApiKeyModelsTable;
-    const rows = await db
-      .select({
-        apiKeyId: links.apiKeyId,
-        modelId: schema.modelsTable.modelId,
-      })
-      .from(links)
-      .innerJoin(schema.modelsTable, eq(links.modelId, schema.modelsTable.id))
-      .where(inArray(links.apiKeyId, apiKeyIds));
-    for (const row of rows) {
-      const models = listed.get(row.apiKeyId) ?? new Set<string>();
-      models.add(row.modelId);
-      listed.set(row.apiKeyId, models);
-    }
+    const ofKeys = inArray(links.apiKeyId, params.apiKeyIds);
+    const [keys, rows] = await Promise.all([
+      db.selectDistinct({ apiKeyId: links.apiKeyId }).from(links).where(ofKeys),
+      params.modelIds.length === 0
+        ? []
+        : db
+            .select({
+              apiKeyId: links.apiKeyId,
+              modelId: schema.modelsTable.modelId,
+            })
+            .from(links)
+            .innerJoin(
+              schema.modelsTable,
+              eq(links.modelId, schema.modelsTable.id),
+            )
+            .where(
+              and(ofKeys, inArray(schema.modelsTable.modelId, params.modelIds)),
+            ),
+    ]);
+    for (const { apiKeyId } of keys) listed.set(apiKeyId, new Set());
+    for (const row of rows) listed.get(row.apiKeyId)?.add(row.modelId);
     return listed;
   }
 

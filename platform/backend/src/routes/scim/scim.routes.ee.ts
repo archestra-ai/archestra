@@ -484,7 +484,7 @@ const USER_SCHEMA = {
       required: true,
       uniqueness: "server",
     }),
-    schemaAttribute("displayName", "The user's name, as shown in Archestra."),
+    schemaAttribute("displayName", "The user's name, as shown in the app."),
     schemaAttribute(
       "name",
       "The parts of the user's name. Used when displayName is not sent.",

@@ -16,6 +16,7 @@ import {
 import {
   constructResponseSchema,
   HandoffBlockedReasonSchema,
+  HandoffMissingPermissionsSchema,
   MemberListItemSchema,
   MovingOwnedResourceSchema,
   OwnedResourceKindSchema,
@@ -28,6 +29,7 @@ const MemberOwnedResourcesSchema = z.object({
       "Resources others use, the teams the member created, and the scheduled tasks that run as the member. They move to the new owner; the tasks are paused. For a team, sharedWith.people counts its other members.",
     ),
   blockedReason: HandoffBlockedReasonSchema,
+  missingPermissions: HandoffMissingPermissionsSchema,
   personal: z
     .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))
     .describe(

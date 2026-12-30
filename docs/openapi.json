@@ -453616,6 +453616,13 @@
                       "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
                       "type": "string"
                     },
+                    "missingPermissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What the caller lacks to hand these resources over, as resource:action; empty when they may."
+                    },
                     "personal": {
                       "type": "array",
                       "items": {
@@ -453654,6 +453661,7 @@
                   "required": [
                     "shared",
                     "blockedReason",
+                    "missingPermissions",
                     "personal"
                   ],
                   "additionalProperties": false
@@ -573811,6 +573819,13 @@
                       "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
                       "type": "string"
                     },
+                    "missingPermissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What the caller lacks to hand these resources over, as resource:action; empty when they may."
+                    },
                     "deleted": {
                       "type": "array",
                       "items": {
@@ -573843,6 +573858,7 @@
                   "required": [
                     "shared",
                     "blockedReason",
+                    "missingPermissions",
                     "deleted"
                   ],
                   "additionalProperties": false

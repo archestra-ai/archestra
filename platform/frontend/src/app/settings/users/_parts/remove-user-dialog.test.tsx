@@ -61,6 +61,7 @@ function ownedResources(data: {
   shared: object[];
   personal: object[];
   blockedReason?: string | null;
+  missingPermissions?: string[];
 }): Awaited<ReturnType<typeof archestraApiSdk.getMemberOwnedResources>> {
   return { data, error: undefined } as unknown as Awaited<
     ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
@@ -217,11 +218,23 @@ describe("RemoveUserDialog", () => {
         ],
         personal: [],
         blockedReason: "Ask an administrator.",
+        missingPermissions: [
+          "agent:admin",
+          "skill:admin",
+          "project:admin",
+          "team:admin",
+          "member:update",
+        ],
       }),
     );
     renderDialog(vi.fn());
 
-    expect(await screen.findByText("Ask an administrator.")).toBeVisible();
+    expect(
+      await screen.findByText(/needs 5 permissions you don't have/),
+    ).toBeVisible();
+    expect(screen.getByText("agent:admin")).toBeVisible();
+    expect(screen.getByText("+1 more")).toBeVisible();
+    expect(screen.queryByText("member:update")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove user" })).toBeDisabled();
     expect(bulkDeleteMembers).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();

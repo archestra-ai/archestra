@@ -40,6 +40,8 @@ export function DeleteServiceAccountDialog({
   const owner = useNewOwnerPicker({
     shared,
     blockedReason: owned.data?.blockedReason,
+    missingPermissions: owned.data?.missingPermissions,
+    target: { kind: "serviceAccount", name: account.name },
   });
   const { ownerName } = owner;
   const canConfirm =

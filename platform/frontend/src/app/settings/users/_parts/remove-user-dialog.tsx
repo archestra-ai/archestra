@@ -34,6 +34,8 @@ export function RemoveUserDialog({
   const owner = useNewOwnerPicker({
     shared,
     blockedReason: owned.data?.blockedReason,
+    missingPermissions: owned.data?.missingPermissions,
+    target: { kind: "member", name: memberName },
     excluded: { userId: member.userId, name: memberName },
   });
   const { ownerName } = owner;

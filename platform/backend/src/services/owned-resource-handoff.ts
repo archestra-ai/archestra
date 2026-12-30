@@ -1,32 +1,51 @@
-import type { ScopedResource } from "@archestra/shared";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
+import {
+  PROJECT_NAME_MAX_LENGTH,
+  type ScopedResource,
+} from "@archestra/shared";
+import {
+  actorFromUserId,
+  isServiceAccountUserId,
+  serviceAccountEmail,
+} from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
+import FileModel from "@/models/file";
 import MemberModel from "@/models/member";
 import OrganizationModel from "@/models/organization";
 import OwnedResourceModel, {
   type OwnedResourceKind,
 } from "@/models/owned-resource";
+import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import ScheduleTriggerModel from "@/models/schedule-trigger";
+import ServiceAccountModel from "@/models/service-account";
+import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
-import { ApiError } from "@/types";
+import { ApiError, type InsertAuditLog } from "@/types";
 import { handOffAgentOwnership } from "./agent-ownership";
 import { handOffResourceOwnership } from "./resource-ownership";
 
 /**
  * Give a departing member's shared resources (agents, MCP gateways, skills,
- * plugins, MCP registry entries, apps, remote agents) to someone who stays, so
- * the teams using them keep an owner who can manage them. Resources only the
- * departing member could reach are left alone; they are personal and are
- * deleted with the member.
+ * plugins, MCP registry entries, apps, remote agents, projects) and the teams
+ * they created to someone who stays, so the people using them keep an owner
+ * who can manage them. Resources only the departing member could reach are
+ * left alone; they are personal and are deleted with the member.
  *
- * The new owner is `recipientId` (the admin removing the member, or whom they
- * picked) when that is an active member other than the departing one; else
- * the organization's configured `departingMemberOwnerId` under the same rule;
- * else the organization's longest-standing active admin. The departing member keeps
- * their own grant on each resource, so restoring a deactivated user gives back
- * their access.
+ * Scheduled tasks that run as the departing member move
+ * too, paused: they would otherwise start running with the new owner's access
+ * before that owner agreed to it.
+ *
+ * The new owner is the first of these who is an active member other than the
+ * one departing: `recipientId`, whom the person removing them picked; the
+ * organization's configured `departingMemberOwnerId`; `actorId`, when a
+ * person removed them; the organization's longest-standing active admin. The
+ * departing member keeps their own grant on each resource, so restoring a
+ * deactivated user gives back their access.
+ *
+ * `userId` may be a service account that is being deleted, by the id it acts
+ * under (`service-account:<id>`): everything it created moves.
  *
  * Never throws: a resource that cannot change hands keeps its owner and is
  * logged, and the rest still move.
@@ -35,6 +54,15 @@ export async function handOffSharedResources(params: {
   userId: string;
   organizationId: string;
   recipientId?: string | null;
+  /**
+   * Who removed the member or deleted the service account, as the audit log
+   * names them: a person, or a service account by the id it acts under. Left
+   * out when nobody did (the member left, or an identity provider
+   * deactivated them).
+   */
+  actorId?: string | null;
+  /** Named in the audit log when nobody did it. */
+  reason?: string;
 }): Promise<{ ownerId: string | null; handedOff: number; skipped: number }> {
   const { userId, organizationId } = params;
   try {
@@ -70,11 +98,24 @@ export async function handOffSharedResources(params: {
     if (configured && !fallback)
       logger.warn(
         { userId, organizationId, configured },
-        "[owned-resource-handoff] the configured new owner cannot take over; using the longest-standing admin",
+        "[owned-resource-handoff] the configured new owner cannot take over; skipping them",
       );
+    // A service account cannot own anything, so one that asks is skipped.
+    const caller =
+      !explicit &&
+      !fallback &&
+      params.actorId &&
+      (await isEligibleRecipient({
+        candidateId: params.actorId,
+        userId,
+        organizationId,
+      }))
+        ? params.actorId
+        : null;
     const ownerId =
       explicit ??
       fallback ??
+      caller ??
       (await MemberModel.findLongestStandingAdmin({
         organizationId,
         excludeUserId: userId,
@@ -86,7 +127,11 @@ export async function handOffSharedResources(params: {
       );
       return { ownerId: null, handedOff: 0, skipped: resources.length };
     }
-    const actor = explicit ? await UserModel.getById(explicit) : null;
+    const actor = await describeActor({
+      actorId: params.actorId,
+      organizationId,
+      reason: params.reason ?? "Member removal",
+    });
 
     let handedOff = 0;
     for (const resource of resources) {
@@ -97,7 +142,30 @@ export async function handOffSharedResources(params: {
             ownerId,
             organizationId,
           });
-        else
+        else if (resource.kind === "project")
+          await handOffProject({
+            projectId: resource.id,
+            previousOwnerId: userId,
+            ownerId,
+            organizationId,
+          });
+        else if (resource.kind === "team")
+          await handOffTeam({
+            teamId: resource.id,
+            previousOwnerId: userId,
+            ownerId,
+            organizationId,
+          });
+        else if (resource.kind === "scheduledTask") {
+          const moved = await ScheduleTriggerModel.handOff({
+            id: resource.id,
+            organizationId,
+            previousActorId: userId,
+            actorId: ownerId,
+          });
+          if (!moved)
+            throw new ApiError(409, "The trigger changed. Try again.");
+        } else
           await handOffResourceOwnership({
             kind: resource.kind,
             id: resource.id,
@@ -136,8 +204,9 @@ export async function handOffSharedResources(params: {
 
 /**
  * What a member owns, as the Remove user dialog shows it: the resources others
- * use (which move to the new owner) with who uses each, and how many personal
- * resources of each kind are deleted with the member.
+ * use and the teams the member created (which move to the new owner) with who
+ * uses each, and how many personal resources of each kind are deleted with
+ * the member.
  */
 export async function describeOwnedResources(params: {
   userId: string;
@@ -161,10 +230,14 @@ export async function describeOwnedResources(params: {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  const resources = [
-    ...new Set(shared.map((resource) => SCOPED_RESOURCES[resource.kind])),
-  ];
-  const scopes = shared.map((resource) => resource.id);
+  // A team is used by its members, not by whoever holds a grant on it, and a
+  // trigger has no grants of its own.
+  const granted = shared.flatMap((resource) => {
+    const scoped = SCOPED_RESOURCES[resource.kind];
+    return scoped ? [{ id: resource.id, scoped }] : [];
+  });
+  const resources = [...new Set(granted.map((resource) => resource.scoped))];
+  const scopes = granted.map((resource) => resource.id);
   const policies = await ResourcePermissionPolicyModel.findObjectPolicies({
     resources,
     scopes,
@@ -194,11 +267,18 @@ export async function describeOwnedResources(params: {
         id: resource.id,
         kind: resource.kind,
         name: resource.name,
-        sharedWith: {
-          organization: organizationWide.has(resource.id),
-          teams: (reach?.teams ?? []).map((team) => team.name),
-          people: reach?.users.length ?? 0,
-        },
+        sharedWith:
+          resource.kind === "team"
+            ? {
+                organization: false,
+                teams: [],
+                people: resource.otherMembers ?? 0,
+              }
+            : {
+                organization: organizationWide.has(resource.id),
+                teams: (reach?.teams ?? []).map((team) => team.name),
+                people: reach?.users.length ?? 0,
+              },
       };
     }),
     personal: [...personal].map(([kind, count]) => ({ kind, count })),
@@ -235,9 +315,10 @@ const DELETED_WITH_OWNER = new Set<OwnedResourceKind>([
   "mcpGateway",
   "skill",
   "app",
+  "project",
 ]);
 
-const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
+const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource | null> = {
   agent: "agent",
   mcpGateway: "mcpGateway",
   skill: "skill",
@@ -245,7 +326,78 @@ const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
   catalog: "mcpRegistry",
   app: "app",
   remoteAgent: "externalAgent",
+  project: "project",
+  team: null,
+  scheduledTask: null,
 };
+
+/**
+ * A team's new owner becomes its creator. They do not join the team: being in
+ * it would give them everything shared with it.
+ */
+async function handOffTeam(params: {
+  teamId: string;
+  previousOwnerId: string;
+  ownerId: string;
+  organizationId: string;
+}): Promise<void> {
+  const { teamId, previousOwnerId, ownerId, organizationId } = params;
+  const moved = await TeamModel.transferCreator({
+    id: teamId,
+    organizationId,
+    previousCreatorId: previousOwnerId,
+    creatorId: ownerId,
+  });
+  if (!moved) throw new ApiError(409, "The team changed. Try again.");
+}
+
+/**
+ * A project takes the files its owner wrote in it along: they would otherwise
+ * go with the owner's account. Project names are unique per owner, so one the
+ * new owner already uses gets a number.
+ */
+async function handOffProject(params: {
+  projectId: string;
+  previousOwnerId: string;
+  ownerId: string;
+  organizationId: string;
+}): Promise<void> {
+  const { projectId, previousOwnerId, ownerId, organizationId } = params;
+  const project = await ProjectModel.findById(projectId);
+  if (!project) throw new ApiError(404, "Project not found");
+  if ((await ProjectModel.findNamesByOwners([ownerId])).has(project.name)) {
+    // The old owner's names count too: the rename happens while they own it.
+    const taken = await ProjectModel.findNamesByOwners([
+      ownerId,
+      previousOwnerId,
+    ]);
+    await ProjectModel.update({
+      id: projectId,
+      fields: { name: numberedProjectName(project.name, taken) },
+    });
+  }
+  await FileModel.reassignProjectAuthor({
+    projectId,
+    fromUserId: previousOwnerId,
+    toUserId: ownerId,
+  });
+  await handOffResourceOwnership({
+    kind: "project",
+    id: projectId,
+    ownerId,
+    organizationId,
+  });
+}
+
+/** `name (2)`, or the first higher number that is not taken. */
+function numberedProjectName(name: string, taken: Set<string>): string {
+  for (let number = 2; ; number++) {
+    const suffix = ` (${number})`;
+    const candidate =
+      name.slice(0, PROJECT_NAME_MAX_LENGTH - suffix.length) + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
 
 async function isEligibleRecipient(params: {
   candidateId: string;
@@ -260,27 +412,80 @@ async function isEligibleRecipient(params: {
   return !(await UserModel.getSoftDeleted(candidateId));
 }
 
+type AuditActor = Pick<
+  InsertAuditLog,
+  "actorId" | "actorType" | "actorName" | "actorEmail"
+>;
+
+/** Who the audit log names for a handoff: whoever caused it, else the system. */
+async function describeActor(params: {
+  actorId?: string | null;
+  organizationId: string;
+  reason: string;
+}): Promise<AuditActor> {
+  const system: AuditActor = {
+    actorId: null,
+    actorType: "system",
+    actorName: params.reason,
+    actorEmail: null,
+  };
+  if (!params.actorId) return system;
+  const actor = actorFromUserId(params.actorId);
+  if (actor.kind === "serviceAccount") {
+    const account = await ServiceAccountModel.findAccount(
+      actor.id,
+      params.organizationId,
+    );
+    return {
+      actorId: null,
+      actorType: "service_account",
+      actorName: account?.name ?? null,
+      actorEmail: serviceAccountEmail(actor.id),
+    };
+  }
+  const user = await UserModel.getById(actor.id);
+  return user
+    ? {
+        actorId: user.id,
+        actorType: "user",
+        actorName: user.name,
+        actorEmail: user.email,
+      }
+    : system;
+}
+
 async function writeAuditRow(params: {
   organizationId: string;
   resource: { kind: OwnedResourceKind; id: string };
   previousOwnerId: string;
   ownerId: string;
-  actor: { id: string; name: string | null; email: string } | null;
+  actor: AuditActor;
 }): Promise<void> {
-  const resourceType = AUDIT_RESOURCE_TYPES[params.resource.kind];
+  const { kind } = params.resource;
+  const resourceType = AUDIT_RESOURCE_TYPES[kind];
+  const trigger = kind === "scheduledTask";
+  const ownerField = trigger
+    ? "actorUserId"
+    : kind === "team"
+      ? "createdBy"
+      : "authorId";
   try {
     await AuditLogModel.create({
       organizationId: params.organizationId,
-      actorId: params.actor?.id ?? null,
-      actorType: params.actor ? "user" : "system",
-      actorName: params.actor ? params.actor.name : "Member removal",
-      actorEmail: params.actor?.email ?? null,
+      ...params.actor,
       action: `${resourceType}.updated`,
       outcome: "success",
       resourceType,
       resourceId: params.resource.id,
-      before: { authorId: params.previousOwnerId },
-      after: { authorId: params.ownerId },
+      // A trigger is paused when it changes hands.
+      before: {
+        [ownerField]: params.previousOwnerId,
+        ...(trigger && { enabled: true }),
+      },
+      after: {
+        [ownerField]: params.ownerId,
+        ...(trigger && { enabled: false }),
+      },
       occurredAt: new Date(),
     });
   } catch (err) {
@@ -301,4 +506,7 @@ const AUDIT_RESOURCE_TYPES = {
   plugin: "plugin",
   catalog: "internalMcpCatalog",
   app: "app",
+  project: "project",
+  team: "team",
+  scheduledTask: "scheduleTrigger",
 } as const satisfies Record<OwnedResourceKind, string>;

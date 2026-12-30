@@ -16,6 +16,7 @@ import {
 } from "@/services/service-account";
 import {
   CreateServiceAccountBodySchema,
+  ServiceAccountNewOwnerIdSchema,
   type ServiceAccountResponse,
   UpdateServiceAccountBodySchema,
   UuidIdSchema,
@@ -192,15 +193,23 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
     title: "Delete Service Account",
-    description:
-      "Delete a service account. Every key of the account stops working at once. Requires delete access to that account.",
-    schema: IdArgsSchema,
+    description: `Delete a service account. Every key of the account stops working at once. What it created and the projects it owns move to new_owner_id. With new_owner_id left out, the organization's configured new owner takes over, else you. Requires delete access to that account.`,
+    schema: z
+      .object({
+        id: UuidIdSchema,
+        new_owner_id: ServiceAccountNewOwnerIdSchema,
+      })
+      .strict(),
     outputSchema: z.object({ success: z.literal(true), id: z.string() }),
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
       return callService("deleting the service account", async () => {
-        await deleteServiceAccount({ caller, id: args.id });
+        await deleteServiceAccount({
+          caller,
+          id: args.id,
+          newOwnerId: args.new_owner_id,
+        });
         return structuredSuccessResult({ success: true as const, id: args.id });
       });
     },

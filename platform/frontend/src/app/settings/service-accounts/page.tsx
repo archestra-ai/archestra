@@ -49,6 +49,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { reportBulkOutcome } from "@/lib/bulk-action";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import {
   useServiceAccountLabelKeys,
   useServiceAccountLabelValues,
@@ -65,12 +66,12 @@ import {
   type ServiceAccount,
   useBulkDeleteServiceAccounts,
   useBulkSetServiceAccountsDisabled,
-  useDeleteServiceAccount,
   useServiceAccounts,
 } from "@/lib/service-account.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { useSetSettingsAction } from "../layout";
 import { CreateServiceAccountDialog } from "./_parts/create-service-account-dialog";
+import { DeleteServiceAccountDialog } from "./_parts/delete-service-account-dialog";
 
 const ALL = "all";
 
@@ -115,9 +116,9 @@ export default function ServiceAccountsSettingsPage() {
     isLoadingError: isServiceAccountsLoadError,
     refetch: refetchServiceAccounts,
   } = useServiceAccounts({ labels: labelsFilter });
-  const deleteMutation = useDeleteServiceAccount();
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const bulkDelete = useBulkDeleteServiceAccounts();
+  const defaultNewOwner = useDefaultNewOwner();
   const bulkSetDisabled = useBulkSetServiceAccountsDisabled();
 
   const [accountToDelete, setAccountToDelete] = useState<ServiceAccount | null>(
@@ -338,12 +339,6 @@ export default function ServiceAccountsSettingsPage() {
     ];
   }, [hasAnyRowActions, renderRowActions]);
 
-  const handleDelete = async () => {
-    if (!accountToDelete) return;
-    await deleteMutation.mutateAsync(accountToDelete.id);
-    setAccountToDelete(null);
-  };
-
   const applyBulkDisabled = (disabled: boolean) =>
     bulkSetDisabled.mutate(
       { accounts: selectedAccounts, disabled },
@@ -548,7 +543,7 @@ export default function ServiceAccountsSettingsPage() {
             selectedAccounts.length === 1
               ? "service account"
               : "service accounts"
-          }? Their keys stop working immediately. To stop them reversibly, disable them instead.`}
+          }? Their keys stop working immediately. What they created, and the projects they own, move to ${defaultNewOwner.name}. To stop them reversibly, disable them instead.`}
           isPending={bulkDelete.isPending}
           onConfirm={() => {
             bulkDelete.mutate(selectedAccounts, {
@@ -569,16 +564,14 @@ export default function ServiceAccountsSettingsPage() {
         />
       )}
 
-      <DeleteConfirmDialog
-        open={!!accountToDelete}
-        onOpenChange={(open) => {
-          if (!open) setAccountToDelete(null);
-        }}
-        title="Delete service account"
-        description="Deleting a service account immediately invalidates all of its API keys. To stop it reversibly, disable it instead."
-        isPending={deleteMutation.isPending}
-        onConfirm={handleDelete}
-      />
+      {accountToDelete && (
+        <DeleteServiceAccountDialog
+          account={accountToDelete}
+          onOpenChange={(open) => {
+            if (!open) setAccountToDelete(null);
+          }}
+        />
+      )}
 
       <CreateServiceAccountDialog
         open={isCreateOpen}

@@ -638,7 +638,14 @@ export const UpdateAuthSettingsSchema = z.object({
   // with others when nobody picks a new owner (SCIM deactivation, leaving or
   // deleting one's own account). `null` falls back to the longest-standing
   // active admin.
-  departingMemberOwnerId: z.string().min(1).nullable().optional(),
+  departingMemberOwnerId: z
+    .string()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe(
+      "User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin.",
+    ),
 });
 
 export const UpdateConnectionSettingsSchema = z.object({

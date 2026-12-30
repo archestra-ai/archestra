@@ -7,10 +7,13 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { ServiceAccountLabelModel } from "@/models";
 import ServiceAccountModel from "@/models/service-account";
+import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
 import {
   createServiceAccount,
   deleteServiceAccount,
+  describeServiceAccountOwnedResources,
   getServiceAccount,
+  handOffAndDeleteServiceAccount,
   listServiceAccounts,
   requireCredentialAuthority,
   updateServiceAccount,
@@ -27,6 +30,8 @@ import {
   DeleteServiceAccountResponseSchema,
   ServiceAccountDetailResponseSchema,
   ServiceAccountIdParamsSchema,
+  ServiceAccountNewOwnerIdSchema,
+  ServiceAccountOwnedResourcesSchema,
   ServiceAccountResponseSchema,
   ServiceAccountTokenIdParamsSchema,
   ServiceAccountTokenResponseSchema,
@@ -242,6 +247,28 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
+  fastify.get(
+    "/api/service-accounts/:id/owned-resources",
+    {
+      schema: {
+        operationId: RouteId.GetServiceAccountOwnedResources,
+        description:
+          "What deleting a service account does to what it made: what it created and the projects it owns, which move to a new owner, and counts of what is deleted with it.",
+        tags: ["Service Accounts"],
+        params: ServiceAccountIdParamsSchema,
+        response: constructResponseSchema(ServiceAccountOwnedResourcesSchema),
+      },
+    },
+    async (request, reply) => {
+      return reply.send(
+        await describeServiceAccountOwnedResources({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      );
+    },
+  );
+
   fastify.delete(
     "/api/service-accounts/bulk",
     {
@@ -249,15 +276,24 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.BulkDeleteServiceAccounts,
         description:
           "Delete several service accounts in one request, along with their " +
-          "tokens. Ids outside the caller's organization are reported in " +
-          "`failed` as not found and leave the rest of the batch applied.",
+          "tokens. What they created, and the projects they own, move to " +
+          "`newOwnerId`. Ids outside the caller's organization are reported " +
+          "in `failed` as not found and leave the rest of the batch applied.",
         tags: ["Service Accounts"],
-        body: BulkDeleteBodySchema,
+        body: BulkDeleteBodySchema.extend({
+          newOwnerId: ServiceAccountNewOwnerIdSchema,
+        }),
         response: constructResponseSchema(BulkOutcomeSchema),
       },
     },
     async (request, reply) => {
       const { organizationId } = request;
+      const { newOwnerId } = request.body;
+      if (newOwnerId)
+        await assertEligibleNewOwner({
+          candidateId: newOwnerId,
+          organizationId,
+        });
 
       const outcome = await runBulk({
         ids: request.body.ids,
@@ -290,12 +326,13 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
           );
         },
         describe: (account) => account.name,
-        applyEach: async (_account, id) => {
-          const deleted = await ServiceAccountModel.delete(id, organizationId);
-          if (!deleted) {
-            throw new ApiError(404, "Service account not found");
-          }
-        },
+        applyEach: (_account, id) =>
+          handOffAndDeleteServiceAccount({
+            id,
+            organizationId,
+            recipientId: newOwnerId,
+            actorId: request.user.id,
+          }),
         audit: {
           target: request,
           snapshot: async (ids) => {
@@ -323,9 +360,11 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
     {
       schema: {
         operationId: RouteId.DeleteServiceAccount,
-        description: "Delete an organization service account",
+        description:
+          "Delete an organization service account. What it created, and the projects it owns, move to `newOwnerId`.",
         tags: ["Service Accounts"],
         params: ServiceAccountIdParamsSchema,
+        querystring: z.object({ newOwnerId: ServiceAccountNewOwnerIdSchema }),
         response: constructResponseSchema(DeleteServiceAccountResponseSchema),
       },
     },
@@ -333,6 +372,7 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
       await deleteServiceAccount({
         caller: callerOf(request),
         id: request.params.id,
+        newOwnerId: request.query.newOwnerId,
       });
       return reply.send({ success: true });
     },

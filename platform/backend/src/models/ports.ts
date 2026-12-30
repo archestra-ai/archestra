@@ -132,6 +132,15 @@ export interface SelfServiceIncludePort {
 }
 
 /**
+ * Deletes a user in the call when that is quick, and otherwise closes the
+ * account and leaves the delete to the task queue (services/user-deletion),
+ * for the member removal paths.
+ */
+export interface UserDeletionPort {
+  deleteUserOrDefer: (userId: string) => Promise<"deleted" | "deferred">;
+}
+
+/**
  * Gives the resources a departing member shared with others to an admin
  * (services/owned-resource-handoff), for the member removal and user
  * deletion paths. Never throws.
@@ -141,6 +150,7 @@ export interface OwnedResourceHandoffPort {
     userId: string;
     organizationId: string;
     recipientId?: string | null;
+    actorId?: string | null;
   }) => Promise<unknown>;
 }
 
@@ -198,6 +208,7 @@ export interface Ports {
   scopedPermissions: ScopedPermissionsPort;
   selfServiceInclude: SelfServiceIncludePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
+  userDeletion: UserDeletionPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
   archivedLogContent: ArchivedLogContentPort;
 }
@@ -260,6 +271,7 @@ const PORT_NAMES = [
   "embeddingFinalization",
   "selfServiceInclude",
   "ownedResourceHandoff",
+  "userDeletion",
   "chatOpsMessageReplay",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];

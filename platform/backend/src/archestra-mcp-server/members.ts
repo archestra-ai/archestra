@@ -102,7 +102,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
     title: "Get Member Owned Resources",
-    description: `What a member owns, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. Requires the member:delete permission.`,
+    description: `What a member owns, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use and the teams they created, which move to the new owner, and how many personal resources are deleted with them. Requires the member:delete permission.`,
     schema: GetMemberOwnedResourcesToolArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
@@ -112,6 +112,7 @@ const registry = defineArchestraTools([
           await describeMemberOwnedResources({
             userId: args.user_id,
             organizationId: caller.organizationId,
+            callerId: caller.userId,
           }),
         ),
       );
@@ -120,7 +121,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_REMOVE_MEMBERS_SHORT_NAME,
     title: "Remove Members",
-    description: `Remove members from the organization, or withdraw pending signups. Check what they own with ${TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME} first: what they shared with others moves to new_owner_id (you, when left out) and their personal resources are deleted. Each target succeeds or fails on its own. You cannot remove yourself. Requires the member:delete permission.`,
+    description: `Remove members from the organization, or withdraw pending signups. Check what they own with ${TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME} first: what they shared with others moves to new_owner_id and their personal resources are deleted. With new_owner_id left out, the organization's configured new owner takes over, else you. Each target succeeds or fails on its own. You cannot remove yourself. Requires the member:delete permission.`,
     schema: z
       .object({
         targets: BulkDeleteMembersBodySchema.shape.targets.describe(

@@ -30,7 +30,7 @@ order: 7
 | [`delete_oauth_client`](#delete_oauth_client) | Delete an OAuth client. | None |
 | [`list_members`](#list_members) | List the organization's members by name, with their role, email, whether two-factor sign-in is on, and whether the identity provider deactivated them. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member`](#get_member) | Read one member of the organization by user ID or email: name, email and role. | [`member:read`](/docs/reference/permissions#member:read) |
-| [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
+| [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use and the teams they created, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`remove_members`](#remove_members) | Remove members from the organization, or withdraw pending signups. | [`member:delete`](/docs/reference/permissions#member:delete) |
 | [`list_environments`](#list_environments) | List the organization's deployment environments, where MCP servers and agents run: each one's namespace, network policy, how many catalog items are assigned to it, and whether you may deploy into it. | [`environment:read`](/docs/reference/permissions#environment:read) |
 | [`get_environment`](#get_environment) | Read a deployment environment with its labels and everything that uses it: agents, MCP gateways, MCP servers, MCP Apps, skills and knowledge connectors. | [`environment:read`](/docs/reference/permissions#environment:read) |
@@ -234,7 +234,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `requireTwoFactor` | `boolean` | No |  |
 | `sessionMaxAgeSeconds` | `integer \| null` | No |  |
 | `defaultMemberRole` | `string \| null` | No |  |
-| `departingMemberOwnerId` | `string \| null` | No |  |
+| `departingMemberOwnerId` | `string \| null` | No | User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin. |
 
 
 ### list_identity_providers
@@ -372,7 +372,7 @@ Required RBAC permission: [`member:delete`](/docs/reference/permissions#member:d
 | `targets` | `object[]` | Yes | Who to remove: { kind: "member", id } with the membership ID from list_members, or { kind: "pendingSignup", id } with the user ID of a signup that never completed. |
 | `targets[].kind` | `"member" \| "pendingSignup"` | Yes |  |
 | `targets[].id` | `string` | Yes |  |
-| `new_owner_id` | `string` | No | User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you. |
+| `new_owner_id` | `string` | No | User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin. |
 
 
 ### list_environments
@@ -1795,6 +1795,7 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | `string` | Yes |  |
+| `new_owner_id` | `string` | No | User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin. |
 
 #### Output
 

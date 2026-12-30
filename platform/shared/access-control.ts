@@ -1245,6 +1245,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetServiceAccountLabelKeys]: { serviceAccount: ["read"] },
   [RouteId.GetServiceAccountLabelValues]: { serviceAccount: ["read"] },
   [RouteId.GetServiceAccount]: {},
+  [RouteId.GetServiceAccountOwnedResources]: {},
   [RouteId.CreateServiceAccount]: {
     serviceAccount: ["create"],
   },

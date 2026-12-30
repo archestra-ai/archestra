@@ -1,22 +1,33 @@
 import { randomUUID } from "node:crypto";
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
-import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
-import OrganizationRoleModel from "@/models/organization-role";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
+import { userHasPermission } from "@/auth/utils";
+import OwnedResourceModel from "@/models/owned-resource";
+import ProjectModel from "@/models/project";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
+// SPDX-SnippetEnd
+import {
+  findHandoffBlock,
+  validateActingAuthority,
+  validateRoleOrThrow,
+} from "@/services/acting-authority";
+import {
+  assertEligibleNewOwner,
+  describeOwnedResources,
+  handOffSharedResources,
+} from "@/services/owned-resource-handoff";
 import { ResourcePermissions } from "@/services/resource-permissions";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
-// SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { canManageTeamMembers } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
-  type SelectServiceAccount,
   type UpdateServiceAccountBodySchema,
 } from "@/types";
 
@@ -164,9 +175,61 @@ export async function requireCredentialAuthority(
   await validateActingAuthority({ account, organizationId, userId });
 }
 
+/**
+ * What deleting the account does to what it made, as the delete dialog shows
+ * it: what moves to a new owner, and how much is deleted with the account.
+ */
+export async function describeServiceAccountOwnedResources(params: {
+  caller: ServiceAccountCaller;
+  id: string;
+}) {
+  const { organizationId, userId } = params.caller;
+  await requireServiceAccountAccess({
+    organizationId,
+    userId,
+    id: params.id,
+    action: "read",
+  });
+  const account = await ServiceAccountModel.findAccount(
+    params.id,
+    organizationId,
+  );
+  if (!account) throw new ApiError(404, "Service account not found");
+  const [{ shared }, counts] = await Promise.all([
+    describeOwnedResources({
+      userId: serviceAccountUserId(params.id),
+      organizationId,
+    }),
+    ServiceAccountModel.countDeletedWith(params.id),
+  ]);
+  return {
+    shared,
+    blockedReason:
+      shared.length > 0
+        ? await findHandoffBlock({
+            organizationId,
+            userId,
+            principal: { kind: "serviceAccount", account },
+          })
+        : null,
+    deleted: Object.entries(counts)
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => ({
+        kind: kind as keyof typeof counts,
+        count,
+      })),
+  };
+}
+
+/**
+ * Delete an account. What it created, and the projects it owns, move to
+ * `newOwnerId`; see {@link handOffAndDeleteServiceAccount} for who takes over
+ * without one.
+ */
 export async function deleteServiceAccount(params: {
   caller: ServiceAccountCaller;
   id: string;
+  newOwnerId?: string;
 }): Promise<void> {
   const { organizationId, userId } = params.caller;
   await requireServiceAccountAccess({
@@ -175,94 +238,78 @@ export async function deleteServiceAccount(params: {
     id: params.id,
     action: "delete",
   });
-  if (!(await ServiceAccountModel.delete(params.id, organizationId))) {
-    throw new ApiError(404, "Service account not found");
+  const account = await ServiceAccountModel.findAccount(
+    params.id,
+    organizationId,
+  );
+  if (!account) throw new ApiError(404, "Service account not found");
+  // The new owner gets full access to what the account created. Being allowed
+  // to delete the account is not being allowed to act as it, so the handoff
+  // asks for what minting one of its keys asks for.
+  const handedOver = await OwnedResourceModel.findSharedByOwner({
+    userId: serviceAccountUserId(params.id),
+    organizationId,
+  });
+  if (handedOver.length > 0) {
+    const blocked = await findHandoffBlock({
+      organizationId,
+      userId,
+      principal: { kind: "serviceAccount", account },
+    });
+    if (blocked) throw new ApiError(403, blocked);
   }
+  if (params.newOwnerId)
+    await assertEligibleNewOwner({
+      candidateId: params.newOwnerId,
+      organizationId,
+    });
+  await handOffAndDeleteServiceAccount({
+    id: params.id,
+    organizationId,
+    recipientId: params.newOwnerId,
+    actorId: userId,
+  });
+}
+
+/**
+ * Delete an account the caller was already allowed to delete, the way a
+ * member is removed: what it created (agents, MCP gateways, skills, plugins,
+ * MCP registry entries, apps, remote agents, teams), the projects it owns and
+ * the scheduled tasks that run as it (paused) move to
+ * `recipientId` when that is an active member; else to the
+ * organization's configured new owner; else to `actorId` when that is a
+ * person; else to its longest-standing admin.
+ *
+ * Deleting the row deletes the projects the account still owns, so the
+ * deletion is refused when one of them could not be moved.
+ */
+export async function handOffAndDeleteServiceAccount(params: {
+  id: string;
+  organizationId: string;
+  /** The new owner the caller named, if any. */
+  recipientId?: string;
+  /** Who deletes it: the new owner of last resort, and the audit log's actor. */
+  actorId: string;
+}): Promise<void> {
+  const { id, organizationId } = params;
+  const principal = serviceAccountUserId(id);
+  await handOffSharedResources({
+    userId: principal,
+    organizationId,
+    recipientId: params.recipientId,
+    actorId: params.actorId,
+    reason: "Service account deletion",
+  });
+  if ((await ProjectModel.findNamesByOwners([principal])).size > 0)
+    throw new ApiError(
+      409,
+      "The projects this service account owns could not be moved to a new owner. Transfer or delete them, then try again.",
+    );
+  if (!(await ServiceAccountModel.delete(id, organizationId)))
+    throw new ApiError(404, "Service account not found");
 }
 
 // === Internal helpers
-
-/**
- * An account acts with its role, the grants made to it, and the grants of its
- * team and that team's ancestors.
- */
-async function validateActingAuthority(params: {
-  account: Pick<SelectServiceAccount, "id" | "role" | "teamId">;
-  organizationId: string;
-  userId: string;
-}) {
-  const { account, ...caller } = params;
-  await validateRoleOrThrow({ ...caller, role: account.role });
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    ...caller,
-    subjects: [{ type: "serviceAccount", id: account.id }],
-  });
-  if (account.teamId) {
-    await validateServiceAccountTeamLink({ ...caller, teamId: account.teamId });
-  }
-  // SPDX-SnippetEnd
-}
-
-/**
- * A service-account token authenticates with the full permission set of the
- * role stored on the account, so assigning a role is granting those
- * permissions to anyone holding a token. Existence alone is therefore not
- * enough to check: predefined roles resolve here too, so without the subset
- * rule below `serviceAccount:create` / `serviceAccount:update` would be enough
- * to mint a token that outranks the caller. The comparison uses the same
- * `validateRolePermissions` rule custom-role authoring uses, and resolves the
- * caller through `getPermissionsForUserContext` so a service-account caller is
- * measured against its own role rather than a synthetic user.
- */
-async function validateRoleOrThrow(params: {
-  role: string;
-  organizationId: string;
-  userId: string;
-}) {
-  if (params.role.includes(",")) {
-    for (const role of new Set(
-      params.role.split(",").map((role) => role.trim()),
-    )) {
-      await validateRoleOrThrow({ ...params, role });
-    }
-    return;
-  }
-  const resolvedRole = await OrganizationRoleModel.getByIdentifier(
-    params.role,
-    params.organizationId,
-  );
-  if (!resolvedRole) {
-    throw new ApiError(400, "Role not found");
-  }
-
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    subjects: [{ type: "role", id: resolvedRole.id }],
-  });
-  // SPDX-SnippetEnd
-  const callerPermissions = await getPermissionsForUserContext({
-    userId: params.userId,
-    organizationId: params.organizationId,
-  });
-  const { valid, missingPermissions } =
-    OrganizationRoleModel.validateRolePermissions(
-      callerPermissions,
-      resolvedRole.permission,
-    );
-  if (!valid) {
-    throw new ApiError(
-      403,
-      `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
-    );
-  }
-}
 
 /**
  * Linking an account to a team hands every holder of its keys the team's

@@ -355,7 +355,7 @@ type InternalAutoRoute = { model: Model; providerApiKeyId: string };
  * usage limits. Records the decision on `request` for the interaction write.
  *
  * Null when the call is not routed: auto routing is off, the router is gone, a tier is out of the
- * user's reach, or `reachable` says the client's wire cannot get to a tier's
+ * caller's reach, or `reachable` says the client's wire cannot get to a tier's
  * provider. The call then runs on the model it names (the normal tier), and no
  * decision is stored that a later call could not follow.
  */
@@ -363,8 +363,9 @@ export async function routeInternalAutoSession(params: {
   request: FastifyRequest;
   organizationId: string;
   routerId: string;
+  /** Whom the call acts as: a user, or a service account's synthetic user id. */
   userId: string;
-  /** The key the call names; a tier it serves is sent on it, not the user's ranked key. */
+  /** The key the call names; a tier it serves is sent on it, not the caller's ranked key. */
   callApiKeyId: string | null;
   sessionId: string | null;
   /** The body as the platform sent it, in OpenAI or Anthropic message shapes. */
@@ -415,7 +416,7 @@ export async function routeInternalAutoSession(params: {
   const ineligible = eligibility.find((tier) => !tier.eligible);
   if (ineligible && !ineligible.eligible) {
     return unroutable(
-      `tier "${ineligible.routedModel}" is not available to the user: ${ineligible.reason}`,
+      `tier "${ineligible.routedModel}" is not available to the caller: ${ineligible.reason}`,
     );
   }
   const tiers = requireEligible(eligibility);

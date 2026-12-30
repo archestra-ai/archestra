@@ -704,10 +704,12 @@ export function ManageUsersContent({
                   server: {
                     id: uninstallTarget.id,
                     name: uninstallTarget.name,
+                    catalogName: uninstallTarget.catalogName,
                     scope: uninstallTarget.scope,
                     teamId: uninstallTarget.teamId,
                     serverType: uninstallTarget.serverType,
                     ownedByViewer: uninstallTarget.ownerId === currentUserId,
+                    ownerEmail: uninstallTarget.ownerEmail,
                   },
                 },
               ]

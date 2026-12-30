@@ -228,10 +228,12 @@ export function RegistryRowActions({
             server: {
               id: install.id,
               name: install.name,
+              catalogName: install.catalogName,
               scope: install.scope,
               teamId: install.teamId,
               serverType: install.serverType,
               ownedByViewer: install.ownerId === currentUserId,
+              ownerEmail: install.ownerEmail,
             },
           },
         ]
@@ -304,7 +306,10 @@ export function RegistryRowActions({
         reason: deleteRefusal,
         onSelect: () => setUninstallOpen(true),
       });
-    } else if (isDesktopMcp) {
+    }
+    // Only the viewer's own connection replaces Install: the alerting one of
+    // somebody else, which the row offers to remove, does not serve them.
+    if (!hasPersonalConnection && isDesktopMcp) {
       const add = desktopAddAction({
         state: desktopState,
         installedForViewer: isInstalledForViewer,
@@ -318,7 +323,11 @@ export function RegistryRowActions({
           onSelect: () => onInstall(item),
         };
       }
-    } else if (!isInstalledForViewer && !(isLocal && awaitingApproval)) {
+    } else if (
+      !hasPersonalConnection &&
+      !isInstalledForViewer &&
+      !(isLocal && awaitingApproval)
+    ) {
       install = {
         key: "install",
         icon: null,

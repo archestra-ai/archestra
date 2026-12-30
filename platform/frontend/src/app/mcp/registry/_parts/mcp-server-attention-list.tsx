@@ -155,8 +155,11 @@ export function McpServerAttentionList({
       server: {
         id: server.id,
         name: server.name,
+        catalogName: server.catalogName,
         scope: server.scope,
         teamId: server.teamId,
+        ownedByViewer: server.ownerId === viewer.userId,
+        ownerEmail: server.ownerEmail,
       },
     }));
   const canRemoveSelected =

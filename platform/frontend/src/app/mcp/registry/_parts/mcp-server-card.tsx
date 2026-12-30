@@ -337,6 +337,7 @@ export function McpServerCard({
             server: {
               id: install.id,
               name: install.name,
+              catalogName: install.catalogName,
               scope: install.scope,
               teamId: install.teamId,
               serverType: install.serverType,

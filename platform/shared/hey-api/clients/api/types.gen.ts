@@ -86532,7 +86532,7 @@ export type GetLlmProxyLogSessionsData = {
          */
         runId?: string;
         /**
-         * A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole.
+         * A session ID, a run ID or an A2A context ID: lists the session it names, or the sessions holding that run or that context's runs, summarized whole.
          */
         sessionOrRunId?: string;
         /**

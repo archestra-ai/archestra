@@ -1248,7 +1248,7 @@ Additional access requirement: Requires a user or service account token. Without
 | `end_date` | `string` | No |  |
 | `session_id` | `string` | No |  |
 | `run_id` | `string` | No | Only this run's requests (an A2A task ID, or the messageId of a send without a task), so each session sums just the run and reports its tool outcomes. |
-| `session_or_run_id` | `string` | No | A session ID or a run ID: lists the session it names, or the sessions holding that run. |
+| `session_or_run_id` | `string` | No | A session ID, a run ID or an A2A context ID: lists the session it names, or the sessions holding that run or that context's runs. |
 | `limit` | `integer` | No |  |
 | `cursor` | `string` | No |  |
 

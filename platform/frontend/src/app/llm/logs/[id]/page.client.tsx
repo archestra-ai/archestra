@@ -72,6 +72,7 @@ import {
 } from "./_parts/session-timeline";
 import { DETAILS_PANE_DEFAULT_HEIGHT } from "./_parts/split-handle";
 import { useLinkedRequest } from "./_parts/use-linked-request";
+import { useRunSessionRedirect } from "./_parts/use-run-session-redirect";
 import { useSessionToolCalls } from "./_parts/use-session-tool-calls";
 
 export default function SessionDetailPage() {
@@ -393,6 +394,12 @@ export default function SessionDetailPage() {
 
   const unavailableSession =
     sessionResponse !== undefined && sessionResponse.data.length === 0;
+  // A link may name a run or an A2A context instead of the session itself.
+  const runSessionRedirect = useRunSessionRedirect({
+    id: sessionId,
+    unknownSession: unavailableSession,
+    query: searchParams.toString(),
+  });
 
   if (sessionLoadingError) {
     return (
@@ -409,6 +416,10 @@ export default function SessionDetailPage() {
         />
       </PageLayout>
     );
+  }
+
+  if (runSessionRedirect.pending) {
+    return null;
   }
 
   if (unavailableSession) {

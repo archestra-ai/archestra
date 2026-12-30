@@ -1,7 +1,7 @@
 "use client";
 
 import type { SupportedProvider } from "@archestra/shared";
-import { BookOpen, GitBranch, GitFork, Sparkles } from "lucide-react";
+import { GitBranch, GitFork, Sparkles } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   describeModelOrigin,
@@ -59,22 +59,6 @@ export type SessionLineage = {
   forksTruncated: boolean;
 };
 
-export type SessionSkillLoad = {
-  mcpServerId: string;
-  uri: string;
-  /** The skill's page ID; null once its server no longer lists the skill. */
-  skillId: string | null;
-  serverName: string | null;
-  skillName: string | null;
-  manifestDigest: string | null;
-  loadedAt: string;
-};
-
-/** A version digest as git shows a commit: its first eight characters. */
-function shortDigest(digest: string): string {
-  return digest.replace(/^sha256:/, "").slice(0, 8);
-}
-
 /**
  * Started, Requests, Tokens, Cost and Models as one tight facts card. With
  * OpenAPPA on, the trajectory identity it bound (the session id, what bound
@@ -92,10 +76,7 @@ export function SessionFacts({
   providerLabel,
   trajectory,
   status,
-  skills = [],
 }: {
-  /** The MCP-served skills the session loaded, oldest first. */
-  skills?: SessionSkillLoad[];
   totals: SessionTotals;
   totalRequests: number;
   /** The requests on this page, for latency figures. */
@@ -172,15 +153,8 @@ export function SessionFacts({
   return (
     <FactsStrip
       label="Session facts"
-      footerLabel={identity ? "Trajectory" : "Skills"}
-      footer={
-        identity || skills.length > 0 ? (
-          <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-4 lg:gap-y-1.5">
-            {identity ? <TrajectoryRow t={identity} /> : null}
-            {skills.length > 0 ? <SkillsPair skills={skills} /> : null}
-          </div>
-        ) : null
-      }
+      footerLabel="Trajectory"
+      footer={identity ? <TrajectoryRow t={identity} /> : null}
     >
       <Fact label="Status">
         <FactValue muted={!outcome}>
@@ -656,66 +630,6 @@ function TrajectoryRow({ t }: { t: Trajectory }) {
         </TrajectoryPair>
       ) : null}
     </div>
-  );
-}
-
-/**
- * The MCP-served skills the session loaded. A session keeps the version of a
- * skill it first loaded, so each name carries that version: short here, whole
- * on hover, with the server it came from.
- */
-function SkillsPair({ skills }: { skills: SessionSkillLoad[] }) {
-  return (
-    <TrajectoryPair
-      label={skills.length === 1 ? "Skill" : "Skills"}
-      hint="Skills this session loaded from an MCP server. A session keeps the version it first loaded, even if the server changes the skill later."
-      icon={<BookOpen className="size-3" aria-hidden="true" />}
-      className="text-xs"
-    >
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        {skills.map((skill) => (
-          <Tooltip key={`${skill.mcpServerId}:${skill.uri}:${skill.loadedAt}`}>
-            <TooltipTrigger asChild>
-              {skill.skillId ? (
-                <Link
-                  href={`/skills/external/${skill.skillId}?mcpServerId=${skill.mcpServerId}`}
-                  className="group/skill inline-flex min-w-0 items-center gap-1.5"
-                >
-                  <span className="truncate underline-offset-2 group-hover/skill:underline">
-                    {skill.skillName ?? skill.uri}
-                  </span>
-                  <SkillVersionChip digest={skill.manifestDigest} />
-                </Link>
-              ) : (
-                <UnstyledButton className="inline-flex min-w-0 cursor-default items-center gap-1.5">
-                  <span className="truncate">
-                    {skill.skillName ?? skill.uri}
-                  </span>
-                  <SkillVersionChip digest={skill.manifestDigest} />
-                </UnstyledButton>
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="max-w-72 space-y-1">
-              {skill.serverName ? (
-                <p>From the MCP server {skill.serverName}</p>
-              ) : null}
-              <p className="font-mono text-[11px] break-all opacity-80">
-                {skill.manifestDigest ?? "Version not recorded"}
-              </p>
-            </TooltipContent>
-          </Tooltip>
-        ))}
-      </span>
-    </TrajectoryPair>
-  );
-}
-
-function SkillVersionChip({ digest }: { digest: string | null }) {
-  if (!digest) return null;
-  return (
-    <span className="shrink-0 rounded-sm bg-muted px-1 font-mono text-[11px] leading-[18px] text-muted-foreground">
-      {shortDigest(digest)}
-    </span>
   );
 }
 

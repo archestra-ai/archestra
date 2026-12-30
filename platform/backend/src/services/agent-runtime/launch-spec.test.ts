@@ -10,10 +10,12 @@ import config from "@/config";
 import { agentEnvironment } from "@/k8s/agent-runtime/manifests";
 import {
   AgentModel,
+  AgentRuntimeUserAccountModel,
   AgentWorkspaceModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
+  ModelPoolModel,
   OAuthAccessTokenModel,
   SkillModel,
   TeamTokenModel,
@@ -22,6 +24,7 @@ import {
   UserTokenModel,
   VirtualApiKeyModel,
 } from "@/models";
+import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import ServiceAccountModel from "@/models/service-account";
 import { storeClaudeSubscription } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
@@ -2458,6 +2461,306 @@ describe("buildAgentRunLaunchSpec", () => {
       message: expect.stringContaining(
         "Remove the CLAUDE_CODE_OAUTH_TOKEN credential",
       ),
+    });
+  });
+
+  describe("an agent on a model pool", () => {
+    /** The agent's own key and model as the first member of a new pool. */
+    const poolOn = async (
+      agent: Agent,
+      modelId = "selected-model",
+      others: Array<{ providerApiKeyId: string; modelId: string }> = [],
+    ) => {
+      assert(agent.llmApiKeyId);
+      const pool = await ModelPoolModel.create({
+        organizationId: agent.organizationId,
+        input: {
+          name: `pool-${crypto.randomUUID()}`,
+          members: [
+            {
+              providerApiKeyId: agent.llmApiKeyId,
+              modelId,
+              priority: 1,
+              weight: 1,
+              enabled: true,
+            },
+            ...others.map((member, index) => ({
+              ...member,
+              priority: index + 2,
+              weight: 1,
+              enabled: true,
+            })),
+          ],
+        },
+      });
+      await AgentModel.update(agent.id, { modelPoolId: pool.id });
+      return pool;
+    };
+
+    test("binds the run's key to the pool, and no key of an agent without one", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const launch = async () => {
+        const { virtualApiKeyId } = await buildAgentRunLaunchSpec(
+          launchParams({
+            setup,
+            runtime: runtime(setup.agent, "anthropic"),
+            actor: "user",
+          }),
+        );
+        assert(virtualApiKeyId);
+        return VirtualApiKeyModel.findById(virtualApiKeyId);
+      };
+
+      expect(await launch()).toMatchObject({
+        modelPoolId: null,
+        modelPoolModel: null,
+      });
+
+      const pool = await poolOn(setup.agent);
+
+      expect(await launch()).toMatchObject({
+        modelPoolId: pool.id,
+        modelPoolModel: "anthropic:selected-model",
+      });
+    });
+
+    test("refuses the run once the pool holds a model the agent's runtime cannot run", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      const openAiKey = await makeLlmProviderApiKey(
+        setup.agent.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-openai-test" } })).id,
+        { provider: "openai" },
+      );
+      const pool = await poolOn(setup.agent, "selected-model", [
+        { providerApiKeyId: openAiKey.id, modelId: "gpt-5.4" },
+      ]);
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({
+            setup,
+            runtime: runtime(setup.agent, "anthropic"),
+            actor: "user",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: `This agent's runtime cannot run every model in the pool "${pool.name}": gpt-5.4 (OpenAI). Someone who can edit the agent must choose another pool, or a single model.`,
+      });
+    });
+
+    test("refuses the run once the pool no longer holds the model the agent starts on", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      await poolOn(setup.agent, "another-model");
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({
+            setup,
+            runtime: runtime(setup.agent, "anthropic"),
+            actor: "user",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining(
+          "model pool no longer includes the model the agent starts on",
+        ),
+      });
+    });
+
+    test("refuses a run that would start on another model than the one its pool starts on", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      // A model the agent's key does not serve: its runs fall back to one the
+      // key does serve, which the pool does not start on.
+      const unserved = await ModelModel.create({
+        externalId: "anthropic/unserved-model",
+        provider: "anthropic",
+        modelId: "unserved-model",
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportsToolCalling: true,
+        lastSyncedAt: new Date(),
+      });
+      await poolOn(setup.agent, "unserved-model");
+      await AgentModel.update(setup.agent.id, { modelId: unserved.id });
+
+      await expect(
+        buildAgentRunLaunchSpec(
+          launchParams({
+            setup,
+            runtime: runtime(setup.agent, "anthropic"),
+            actor: "user",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        message:
+          "This run can't start on the API key and model this agent's model pool starts on. Someone who can edit the agent must choose the pool again.",
+      });
+    });
+
+    test("leaves a run on the connection its runtime sets off the pool", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-6",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      await poolOn(setup.agent, "claude-sonnet-4-6");
+      assert(setup.agent.modelId);
+      const runtimeKey = await makeLlmProviderApiKey(
+        setup.agent.organizationId,
+        (await makeSecret({ secret: { apiKey: "runtime-secret" } })).id,
+        { provider: "anthropic" },
+      );
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(runtimeKey.id, [
+        setup.agent.modelId,
+      ]);
+      await AgentRuntimeTemplateModel.saveSettings({
+        organizationId: setup.agent.organizationId,
+        settings: {
+          revision: 0,
+          templates: [],
+          builtIns: {
+            "claude-code": {
+              settings: {
+                accounts: { kind: "key", llmApiKeyId: runtimeKey.id },
+              },
+            },
+          },
+        },
+        popularAgentOverrides: null,
+      });
+
+      const { virtualApiKeyId, boundLlm } = await buildAgentRunLaunchSpec(
+        launchParams({
+          setup,
+          runtime: {
+            ...runtime(setup.agent, "anthropic"),
+            command: ["archestra-claude-code"],
+          },
+          actor: "user",
+        }),
+      );
+
+      assert(virtualApiKeyId);
+      expect(boundLlm).toMatchObject({ llmApiKeyId: runtimeKey.id });
+      expect(await VirtualApiKeyModel.findById(virtualApiKeyId)).toMatchObject({
+        modelPoolId: null,
+      });
+    });
+
+    test("leaves a run on the account its person chose off the pool", async ({
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    }) => {
+      const setup = await makeConfiguredAgent({
+        provider: "anthropic",
+        makeOrganization,
+        makeAdmin,
+        makeMember,
+        makeSecret,
+        makeLlmProviderApiKey,
+        makeAgent,
+      });
+      await poolOn(setup.agent);
+      // The same connection and model as the agent's, picked by the person.
+      await AgentRuntimeUserAccountModel.upsert({
+        agentId: setup.agent.id,
+        userId: setup.user.id,
+        authentication: "provider",
+        llmApiKeyId: setup.agent.llmApiKeyId,
+        modelId: setup.agent.modelId,
+      });
+
+      const { virtualApiKeyId } = await buildAgentRunLaunchSpec(
+        launchParams({
+          setup,
+          runtime: runtime(setup.agent, "anthropic"),
+          actor: "user",
+        }),
+      );
+
+      assert(virtualApiKeyId);
+      expect(await VirtualApiKeyModel.findById(virtualApiKeyId)).toMatchObject({
+        modelPoolId: null,
+      });
     });
   });
 });

@@ -34,6 +34,10 @@ export type ModelRouterVirtualKeyAuth = {
   virtualKeyId: string;
   virtualKeyIsPersonal: boolean;
   virtualKeyAuthorId: string | null;
+  /** The pool of the Agent Runtime run the key was minted for, if any. */
+  virtualKeyModelPoolId: string | null;
+  /** The model that run starts on, as `provider:model`. */
+  virtualKeyModelPoolModel: string | null;
   billingTeamId: string | null;
   /** In preference order; see `selectMappedProviderKey`. */
   providerApiKeys: ModelRouterMappedProviderKey[];

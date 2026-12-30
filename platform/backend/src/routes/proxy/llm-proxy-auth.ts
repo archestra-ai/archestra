@@ -172,6 +172,8 @@ export interface VirtualKeyValidationResult {
    * the pool the requested model names. No provider key is resolved.
    */
   modelPoolId?: string;
+  /** The pool this request is served by; see `runModelPoolId`. */
+  runModelPoolId?: string;
   /**
    * The key maps no key of this provider and passed only because it was given
    * model pools (see `allowModelPoolListing`): the organization they are in.
@@ -457,7 +459,35 @@ export async function validateVirtualApiKey(params: {
     baseUrl: mappedProviderKey.baseUrl ?? undefined,
     chatApiKeyId: mappedProviderKey.providerApiKeyId,
     ...(await virtualKeyIdentity(resolved.virtualKey)),
+    runModelPoolId: params.allowModelPool
+      ? runModelPoolId({
+          virtualKey: resolved.virtualKey,
+          provider: expectedProvider,
+          requestedModel: params.requestedModel,
+        })
+      : undefined,
   };
+}
+
+/**
+ * The pool that serves a request made with an Agent Runtime run's key. The
+ * launch binds the key to its agent's pool and records the model the run
+ * starts on, which the run's client names; a request for that model on that
+ * provider goes through the pool, whatever its members are by then. Any other
+ * model the client names stays on the key's own provider key.
+ */
+export function runModelPoolId(params: {
+  virtualKey: { modelPoolId: string | null; modelPoolModel: string | null };
+  /** The provider the request is for. */
+  provider: string;
+  requestedModel: string | null | undefined;
+}): string | undefined {
+  const { modelPoolId, modelPoolModel } = params.virtualKey;
+  if (!modelPoolId || !params.requestedModel) return undefined;
+  return `${params.provider}:${stripClaudeContextVariantSuffix(params.requestedModel)}` ===
+    modelPoolModel
+    ? modelPoolId
+    : undefined;
 }
 
 /**

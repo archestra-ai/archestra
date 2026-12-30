@@ -17,7 +17,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { forwardRef, useImperativeHandle } from "react";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import {
   useEnterpriseFeature,
@@ -213,7 +213,13 @@ const {
   useAgentA2aDelegationsMock,
   useSyncAgentA2aDelegationsMock,
   saveChannelChangesMock,
+  useAvailableModelPoolsMock,
 } = vi.hoisted(() => ({
+  useAvailableModelPoolsMock: vi.fn(
+    (): { data: Array<{ id: string; name: string; providers: string[] }> } => ({
+      data: [],
+    }),
+  ),
   /** Stands in for what the agent write hooks reject with once they toasted. */
   ReportedApiError: class ReportedApiError extends Error {
     name = "ReportedApiError";
@@ -547,6 +553,10 @@ vi.mock("@/lib/hooks/use-organization-default-model", () => ({
   useOrganizationDefaultModel: useOrganizationDefaultModelMock,
 }));
 
+vi.mock("@/lib/model-pools.query", () => ({
+  useAvailableModelPools: useAvailableModelPoolsMock,
+}));
+
 vi.mock("@/lib/a2a-remote-agents.query", () => ({
   useA2aRemoteAgents: useA2aRemoteAgentsMock,
   useAgentA2aDelegations: useAgentA2aDelegationsMock,
@@ -866,7 +876,11 @@ vi.mock("@/components/llm-provider-api-key-dropdown", () => ({
     onSelectOrganizationDefault,
     providerFilter,
     autoRouters = [],
+    pools = [],
+    selectedPoolId = null,
   }: {
+    pools?: Array<{ id: string; name: string }>;
+    selectedPoolId?: string | null;
     onAddApiKey?: () => void;
     onSelectKey: (keyId: string) => void;
     onSelectOrganizationDefault?: () => void;
@@ -882,6 +896,13 @@ vi.mock("@/components/llm-provider-api-key-dropdown", () => ({
       <button type="button" onClick={() => onSelectKey("key-1")}>
         Pick API key
       </button>
+      <output data-testid="offered-pools">
+        {pools
+          .map((pool) =>
+            pool.id === selectedPoolId ? `${pool.name} (selected)` : pool.name,
+          )
+          .join(", ")}
+      </output>
       {autoRouters.map((router) => (
         <button
           key={router.id}
@@ -940,7 +961,13 @@ vi.mock("@/components/claude-connection-pickers", () => ({
     onModelClear,
     emptyConnection,
     keys = [],
+    modelPoolId = null,
+    onModelPoolChange,
+    poolFilter,
   }: {
+    modelPoolId?: string | null;
+    onModelPoolChange?: (modelPoolId: string | null) => void;
+    poolFilter?: (pool: { providers: SupportedProvider[] }) => boolean;
     emptyConnection?: string;
     keys?: Array<{ provider: SupportedProvider }>;
     onAddApiKey?: () => void;
@@ -981,6 +1008,24 @@ vi.mock("@/components/claude-connection-pickers", () => ({
         )}
       {lockedConnection && (
         <output data-testid="locked-connection">{lockedConnection.name}</output>
+      )}
+      <output data-testid="selected-pool">{modelPoolId ?? ""}</output>
+      {onModelPoolChange && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onModelPoolChange("pool-1")}
+        >
+          Pick model pool
+        </button>
+      )}
+      {onModelPoolChange && poolFilter && (
+        <output data-testid="runtime-pool-filter">
+          {JSON.stringify({
+            anthropic: poolFilter({ providers: ["anthropic"] }),
+            mixed: poolFilter({ providers: ["anthropic", "openai"] }),
+          })}
+        </output>
       )}
       <output data-testid="selected-model-name">{modelName ?? ""}</output>
       {onAddApiKey && (
@@ -4709,6 +4754,124 @@ describe("AgentForm save payload and failure handling", () => {
 
     await user.click(screen.getByRole("button", { name: "Pick API key" }));
     expect(screen.getByTestId("selected-model")).toBeEmptyDOMElement();
+  });
+
+  describe("an Agent Runtime agent on a model pool", () => {
+    const anthropicRuntime = {
+      image: "example.com/coding-agent:latest",
+      command: null,
+      inferenceProtocol: "anthropic" as const,
+      backend: "kubernetes" as const,
+      steerMode: "pipe" as const,
+      privileged: false,
+      environment: null,
+      credentials: null,
+      ttlHours: null,
+      maxCostUsd: null,
+      idleTimeoutMinutes: null,
+    };
+    const renderOnRuntime = (agent: {
+      llmApiKeyId: string;
+      modelId: string;
+      modelPoolId?: string;
+    }) =>
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={{ ...baseAgent, runtime: anthropicRuntime, ...agent }}
+          sections={["configuration"]}
+        />,
+      );
+
+    const agentRuntimeFeature = (enabled: boolean) =>
+      vi
+        .mocked(useFeature)
+        .mockImplementation(
+          ((flag: string) =>
+            enabled && flag === "agentRuntime") as unknown as typeof useFeature,
+        );
+
+    beforeEach(() => {
+      agentRuntimeFeature(true);
+    });
+
+    afterEach(() => {
+      agentRuntimeFeature(false);
+      useAvailableModelPoolsMock.mockReturnValue({ data: [] });
+    });
+
+    it("shows the pool, among those its runtime can call, where the deployment has Agent Runtime off", () => {
+      agentRuntimeFeature(false);
+      useAvailableModelPoolsMock.mockReturnValue({
+        data: [
+          { id: "pool-1", name: "gpt-pool", providers: ["openai"] },
+          { id: "pool-2", name: "mixed", providers: ["openai", "anthropic"] },
+        ],
+      });
+      render(
+        <AgentForm
+          agentType="agent"
+          agent={{
+            ...baseAgent,
+            runtime: {
+              ...anthropicRuntime,
+              command: ["archestra-codex"],
+              inferenceProtocol: "openai_responses",
+            },
+            llmApiKeyId: "key-1",
+            modelId: "model-1",
+            modelPoolId: "pool-1",
+          }}
+          sections={["configuration"]}
+        />,
+      );
+
+      expect(screen.getByTestId("offered-pools")).toHaveTextContent(
+        /^gpt-pool \(selected\)$/,
+      );
+    });
+
+    it("offers the pools its runtime can call, and saves the picked pool in place of a key and model", async () => {
+      const user = userEvent.setup();
+      renderOnRuntime({ llmApiKeyId: "key-1", modelId: "model-1" });
+
+      expect(screen.getByTestId("runtime-pool-filter")).toHaveTextContent(
+        JSON.stringify({ anthropic: true, mixed: false }),
+      );
+      await user.click(screen.getByRole("button", { name: "Pick model pool" }));
+      expect(screen.getByTestId("selected-pool")).toHaveTextContent("pool-1");
+
+      await user.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() => expect(updateAgent).toHaveBeenCalled());
+      expect(savedBody()).toMatchObject({
+        modelPoolId: "pool-1",
+        llmApiKeyId: null,
+        modelId: null,
+        autoRouterId: null,
+      });
+    });
+
+    it("leaves the pool when the connection is picked or cleared", async () => {
+      const user = userEvent.setup();
+      renderOnRuntime({
+        llmApiKeyId: "key-1",
+        modelId: "model-1",
+        modelPoolId: "pool-1",
+      });
+      expect(screen.getByTestId("selected-pool")).toHaveTextContent("pool-1");
+
+      await user.click(screen.getByRole("button", { name: "Pick API key" }));
+      expect(screen.getByTestId("selected-pool")).toBeEmptyDOMElement();
+
+      await user.click(screen.getByRole("button", { name: "Clear API key" }));
+      await user.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() => expect(updateAgent).toHaveBeenCalled());
+      expect(savedBody()).toMatchObject({
+        modelPoolId: null,
+        llmApiKeyId: null,
+        modelId: null,
+      });
+    });
   });
 
   it("defers key-driven model selection until the model catalog arrives", async () => {

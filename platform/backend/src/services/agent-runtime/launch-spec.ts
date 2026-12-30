@@ -47,6 +47,7 @@ import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { resolveRunAccountUserId } from "@/services/service-account-delegation";
 import { buildSkillDiscoveryPreview } from "@/services/skill-discovery-preview";
 import type {
+  Agent,
   AgentRunInput,
   AgentRunUnavailableCredential,
   AgentRuntimeAccountLock,
@@ -61,6 +62,7 @@ import {
   ApiError,
 } from "@/types";
 import {
+  type AccountFixedBy,
   type AgentRuntimeRunAccount,
   assertRunHonoursAccountLock,
   withResolvedClaudeAccount,
@@ -69,7 +71,7 @@ import type { AgentRunLaunchSpec } from "./backends";
 import { resolveAgentRuntimeCredentials } from "./credentials";
 import { taskWithAgentRunInputs } from "./input-files";
 import { preflightAgentRuntimeModelCompatibility } from "./model-compatibility";
-import { bindRunProviderKey } from "./preflight";
+import { bindRunProviderKey, resolveRunModelPool } from "./preflight";
 import { agentRunUrl } from "./run-handle";
 import {
   AGENT_RUNTIME_CPU_LIMIT_ENV,
@@ -372,12 +374,13 @@ export async function buildAgentRunLaunchSpec(params: {
         actor: params.actor,
         agentId: params.agentId,
         taskId: params.taskId,
-        provider: llm.selectedProvider,
-        model: llm.selectedModel,
+        agent,
+        llm,
         companyConnectionId,
         account,
+        fixedBy: inputs.fixedBy,
         accountLock,
-        runtimeCommand: params.runtime.command?.[0],
+        runtime: params.runtime,
       });
   const { virtualKey } = bound;
   const virtualKeyValue = virtualKey?.value ?? "";
@@ -779,12 +782,18 @@ async function createProviderBackedVirtualKey(params: {
   actor: A2AActor;
   agentId: string;
   taskId: string;
-  provider: SupportedProvider;
-  model: string;
+  agent: Pick<Agent, "llmApiKeyId" | "modelId" | "modelPoolId">;
+  /** The model the run resolved to. */
+  llm: {
+    modelId: string | null;
+    selectedModel: string;
+    selectedProvider: SupportedProvider;
+  };
   companyConnectionId: string | null;
   account: AgentRuntimeRunAccount;
+  fixedBy: Pick<AccountFixedBy, "connection" | "model">;
   accountLock: AgentRuntimeAccountLock | null;
-  runtimeCommand: string | null | undefined;
+  runtime: Pick<ResolvedAgentRuntime, "inferenceProtocol" | "command">;
 }): Promise<{
   virtualKey: Awaited<ReturnType<typeof VirtualApiKeyModel.create>>;
   /** The provider key the run is bound to. */
@@ -802,12 +811,21 @@ async function createProviderBackedVirtualKey(params: {
       actor: params.actor,
       agentId: params.agentId,
     }),
-    provider: params.provider,
-    model: params.model,
+    provider: params.llm.selectedProvider,
+    model: params.llm.selectedModel,
     companyConnectionId: params.companyConnectionId,
     account: params.account,
     accountLock: params.accountLock,
-    runtimeCommand: params.runtimeCommand,
+    runtimeCommand: params.runtime.command?.[0],
+  });
+  const runModelPool = await resolveRunModelPool({
+    organizationId: params.organizationId,
+    agent: params.agent,
+    runtime: params.runtime,
+    account: params.account,
+    fixedBy: params.fixedBy,
+    llm: params.llm,
+    providerApiKey,
   });
 
   return {
@@ -819,10 +837,12 @@ async function createProviderBackedVirtualKey(params: {
       ...virtualKeyVisibility(params.actor),
       providerApiKeys: [
         {
-          provider: params.provider,
+          provider: params.llm.selectedProvider,
           providerApiKeyId: providerApiKey.id,
         },
       ],
+      // The proxy serves the run's model through the agent's pool.
+      runModelPool,
     }),
     providerApiKeyId: providerApiKey.id,
   };

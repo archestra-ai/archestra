@@ -17,6 +17,7 @@ import {
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
+  ModelPoolModel,
 } from "@/models";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { modelSyncService } from "@/services/model-sync";
@@ -30,6 +31,7 @@ import type {
 import { AgentRuntimeCredentialsRequiredError, ApiError } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import {
+  type AccountFixedBy,
   type AgentRuntimeRunAccount,
   assertRunHonoursAccountLock,
   choiceError,
@@ -38,6 +40,7 @@ import {
   requirePersonalSubscriptionKey,
   withResolvedClaudeAccount,
 } from "./account-resolution";
+import { modelPoolMembersRuntimeCannotRun } from "./agent-runtime-access";
 import { prepareAgentRuntimeBackendDriver } from "./backends";
 import { claudeCodeAccountManager } from "./claude-code-account";
 import { preflightAgentRuntimeCredentials } from "./credentials";
@@ -151,7 +154,7 @@ async function ensureProviderApiKeySupportsSelectedModel(params: {
 
 type RuntimeModelReadinessInput = {
   runtime: ResolvedAgentRuntime;
-  agent: Pick<Agent, "llmApiKeyId" | "modelId">;
+  agent: Pick<Agent, "llmApiKeyId" | "modelId" | "modelPoolId">;
   actor: A2AActor;
 };
 
@@ -246,7 +249,7 @@ export async function preflightAgentRuntimeModelReadiness(
     });
     return;
   }
-  await bindRunProviderKey({
+  const providerApiKey = await bindRunProviderKey({
     organizationId: actor.organizationId,
     actor,
     accountUserId: await resolveRunAccountUserId({
@@ -260,6 +263,88 @@ export async function preflightAgentRuntimeModelReadiness(
     accountLock,
     runtimeCommand: runtime.command?.[0],
   });
+  await resolveRunModelPool({
+    organizationId: actor.organizationId,
+    agent,
+    runtime,
+    account,
+    fixedBy: inputs.fixedBy,
+    llm,
+    providerApiKey,
+  });
+}
+
+/**
+ * The model pool that serves a run's model, with that model as
+ * `provider:model`, or null when none does. An agent on a pool stores one of its members as its key and
+ * model, and a run of the agent's own account starts on that pair and is
+ * served by the pool: the run's client keeps naming the member's model, and
+ * the proxy fails over from it. A run on anything else (a person's own
+ * choice, a personal subscription, a connection or model the runtime fixes)
+ * runs on that alone. A run that should start on the stored pair and cannot,
+ * or whose runtime cannot run a member the pool has gained since, is refused,
+ * not started off the pool. A launch and a preflight both resolve it here, so
+ * they refuse the same agents.
+ */
+export async function resolveRunModelPool(params: {
+  organizationId: string;
+  agent: Pick<Agent, "llmApiKeyId" | "modelId" | "modelPoolId">;
+  runtime: Pick<ResolvedAgentRuntime, "inferenceProtocol" | "command">;
+  account: AgentRuntimeRunAccount;
+  /** What the runtime's own rule sets for the run, over the agent's pair. */
+  fixedBy: Pick<AccountFixedBy, "connection" | "model">;
+  /** The model the run resolved to. */
+  llm: { modelId: string | null; selectedModel: string };
+  /** The key the run is bound to. */
+  providerApiKey: Pick<LlmProviderApiKey, "id">;
+}): Promise<{ id: string; model: string } | null> {
+  const { agent, account, fixedBy } = params;
+  if (
+    !agent.modelPoolId ||
+    account.source !== "agent" ||
+    account.subscriptionKind ||
+    fixedBy.connection === "runtime" ||
+    fixedBy.model === "runtime"
+  ) {
+    return null;
+  }
+  if (
+    params.providerApiKey.id !== agent.llmApiKeyId ||
+    params.llm.modelId !== agent.modelId
+  ) {
+    throw new ApiError(
+      409,
+      "This run can't start on the API key and model this agent's model pool starts on. Someone who can edit the agent must choose the pool again.",
+    );
+  }
+  const pool = await ModelPoolModel.findById({
+    organizationId: params.organizationId,
+    id: agent.modelPoolId,
+  });
+  const member = pool?.members.find(
+    (candidate) =>
+      candidate.enabled &&
+      candidate.providerApiKeyId === params.providerApiKey.id &&
+      candidate.modelId === params.llm.selectedModel,
+  );
+  if (!pool || !member) {
+    throw new ApiError(
+      409,
+      "This agent's model pool no longer includes the model the agent starts on. Someone who can edit the agent must choose the pool again.",
+    );
+  }
+  const cannotRun = await modelPoolMembersRuntimeCannotRun({
+    runtime: params.runtime,
+    pool,
+    llmApiKeyId: agent.llmApiKeyId,
+  });
+  if (cannotRun) {
+    throw new ApiError(
+      409,
+      `${cannotRun} Someone who can edit the agent must choose another pool, or a single model.`,
+    );
+  }
+  return { id: pool.id, model: `${member.provider}:${member.modelId}` };
 }
 
 /**

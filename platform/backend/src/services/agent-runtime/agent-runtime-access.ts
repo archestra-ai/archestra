@@ -4,9 +4,12 @@ import {
   agentRuntimePermissionScope,
   type CompanyAccountWords,
   companyAccountWords,
+  getAgentRuntimeModelCompatibility,
   hasScopedPermission,
+  isClaudeCodeRuntimeCommand,
   maintainedImageTagConflict,
   PopularAgentIdSchema,
+  providerDisplayNames,
   startingClaudeAuthentication,
   withAgentRuntimeTemplateSettings,
 } from "@archestra/shared";
@@ -17,6 +20,7 @@ import {
   AgentModel,
   LlmProviderApiKeyModel,
   ModelModel,
+  ModelPoolModel,
   TeamModel,
 } from "@/models";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
@@ -25,13 +29,14 @@ import {
   applyAgentModelPool,
 } from "@/services/chat-model-pools";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import type { AgentRuntime, AgentRuntimeAccountLock } from "@/types";
+import type { AgentRuntime, AgentRuntimeAccountLock, ModelPool } from "@/types";
 import { ApiError } from "@/types";
 import type {
   RuntimeAccountsView,
   RuntimeTemplateEditorSettings,
   RuntimeTemplateSettings,
 } from "@/types/agent-runtime-template";
+import { canServeMember, type PoolWire } from "@/utils/model-pool-wire";
 import {
   type AgentRuntimeTarget,
   accountLockLabel,
@@ -381,7 +386,11 @@ export async function agentCopyAccountLock(params: {
 export async function applyAgentAccountWrite(params: {
   organizationId: string;
   userId: string;
-  previous: { runtime: AgentRuntime | null } | null;
+  previous: {
+    runtime: AgentRuntime | null;
+    modelPoolId: string | null;
+    llmApiKeyId: string | null;
+  } | null;
   runtime: AgentRuntime | null | undefined;
   /** A built-in agent cannot run on an auto router. */
   builtIn?: boolean;
@@ -403,9 +412,47 @@ export async function applyAgentAccountWrite(params: {
     builtIn: params.builtIn,
   });
   await applyAgentModelPool(account, { organizationId, userId });
-  return {
-    runtimeConnection: await runtimeConnectionFor({ organizationId, runtime }),
-  };
+  const runtimeConnection = await runtimeConnectionFor({
+    organizationId,
+    runtime,
+  });
+  // The pool the write leaves the agent on: the one it picks, else the one
+  // the agent keeps. Checked when the write picks the pool or the runtime.
+  const modelPoolId =
+    account.modelPoolId === undefined
+      ? (params.previous?.modelPoolId ?? null)
+      : account.modelPoolId;
+  if (
+    runtime &&
+    modelPoolId &&
+    (account.modelPoolId || params.runtime !== undefined)
+  ) {
+    if (runtimeConnection) {
+      throw new ApiError(
+        400,
+        `The ${runtimeConnection.runtimeName} runtime sets the connection its agents run on, so they cannot run on a model pool.`,
+      );
+    }
+    const pool = await ModelPoolModel.findById({
+      organizationId,
+      id: modelPoolId,
+    });
+    if (!pool) {
+      throw new ApiError(400, "The selected model pool no longer exists.");
+    }
+    const cannotRun = await modelPoolMembersRuntimeCannotRun({
+      runtime,
+      pool,
+      llmApiKeyId: account.llmApiKeyId ?? params.previous?.llmApiKeyId ?? null,
+    });
+    if (cannotRun) {
+      throw new ApiError(
+        400,
+        `${cannotRun} Choose a pool whose members the runtime can all run, or a single model.`,
+      );
+    }
+  }
+  return { runtimeConnection };
 }
 
 /**
@@ -1091,5 +1138,60 @@ function runtimeChanges<Agent extends { runtime: AgentRuntime }>(params: {
       ? []
       : [{ agent, runtime }];
   });
+}
+
+/**
+ * An Agent Runtime agent runs on a pool only when its runtime can run every
+ * enabled member: the run's client starts on one member and the proxy moves
+ * its requests to the others, so each must be a model the runtime runs, in
+ * the request format its client sends. Returns the sentence that names the
+ * members it cannot run, or null when it runs them all. Checked when the pool
+ * is picked and again when a run starts, since a pool's members change after
+ * the agent is saved.
+ */
+export async function modelPoolMembersRuntimeCannotRun(params: {
+  runtime: Pick<AgentRuntime, "inferenceProtocol" | "command">;
+  pool: ModelPool;
+  /** The key of the member the agent starts on. */
+  llmApiKeyId: string | null;
+}): Promise<string | null> {
+  const { runtime, pool } = params;
+  const members = pool.members.filter((member) => member.enabled);
+  // Claude Code reaches a Bedrock model through Bedrock's own InvokeModel
+  // route, and any other model in Anthropic's format.
+  const startsOn = members.find(
+    (member) => member.providerApiKeyId === params.llmApiKeyId,
+  );
+  const wire: PoolWire =
+    runtime.inferenceProtocol === "openai_responses"
+      ? "openai-responses"
+      : runtime.inferenceProtocol === "openai_chat"
+        ? "openai-chat"
+        : isClaudeCodeRuntimeCommand(runtime.command?.[0]) &&
+            startsOn?.provider === "bedrock"
+          ? "bedrock-invoke"
+          : "anthropic";
+  const models = await ModelModel.findByProviderModelIds(members);
+  const cannotRun = members.filter(
+    (member) =>
+      !canServeMember(wire, member) ||
+      !getAgentRuntimeModelCompatibility({
+        inferenceProtocol: runtime.inferenceProtocol,
+        runtimeCommand: runtime.command,
+        provider: member.provider,
+        modelId: member.modelId,
+        supportedEndpoints: models.get(`${member.provider}:${member.modelId}`)
+          ?.supportedEndpoints,
+      }).compatible,
+  );
+  if (cannotRun.length === 0) return null;
+  return `This agent's runtime cannot run every model in the pool "${pool.name}": ${[
+    ...new Set(
+      cannotRun.map(
+        (member) =>
+          `${member.modelId} (${providerDisplayNames[member.provider]})`,
+      ),
+    ),
+  ].join(", ")}.`;
 }
 // SPDX-SnippetEnd

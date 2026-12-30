@@ -8,6 +8,7 @@ import {
   BoxIcon,
   ChevronsUpDownIcon,
   KeyRoundIcon,
+  LayersIcon,
   LockIcon,
   XIcon,
 } from "lucide-react";
@@ -46,6 +47,10 @@ import {
 } from "@/lib/claude-code-account.query";
 import { isPersonalSubscription } from "@/lib/llm-key-subscription";
 import { type LlmModel, useLlmModels } from "@/lib/llm-models.query";
+import {
+  type AvailableModelPool,
+  useAvailableModelPools,
+} from "@/lib/model-pools.query";
 import {
   isOrganizationSubscription,
   organizationSubscriptionName,
@@ -86,6 +91,9 @@ export function CompanyConnectionPickers({
   plan = false,
   emptyConnection = plan ? "Choose a plan" : "Choose an API key",
   emptyModel,
+  modelPoolId = null,
+  onModelPoolChange,
+  poolFilter,
 }: {
   keys: ConnectionKey[];
   apiKeyId: string | null;
@@ -154,8 +162,27 @@ export function CompanyConnectionPickers({
   emptyConnection?: string;
   /** The same for the model, with or without a connection. */
   emptyModel?: string;
+  /**
+   * The model pool set in place of a connection and model: the connection
+   * field shows it, and there is no model to pick.
+   */
+  modelPoolId?: string | null;
+  /**
+   * Given where a pool can be set here: the pools then join the connections
+   * in the list. Null leaves the pool.
+   */
+  onModelPoolChange?: (modelPoolId: string | null) => void;
+  /** Only pools that pass are offered: those the agent's runtime can run. */
+  poolFilter?: (pool: AvailableModelPool) => boolean;
 }) {
   const id = useId();
+  // The name of the pool that is set; the list itself is the menu's to read.
+  const { data: pools = [] } = useAvailableModelPools({
+    enabled: !!modelPoolId,
+  });
+  const pool = modelPoolId
+    ? (pools.find((candidate) => candidate.id === modelPoolId) ?? null)
+    : null;
   const keyFilter = useCallback(
     (key: ConnectionKey) =>
       !isPersonalSubscription(key) &&
@@ -175,6 +202,7 @@ export function CompanyConnectionPickers({
 
   if (
     !compact &&
+    !modelPoolId &&
     noCompanyConnection({
       keys,
       apiKeyId,
@@ -223,6 +251,9 @@ export function CompanyConnectionPickers({
           : undefined
       }
       onAddKey={onAddApiKey}
+      modelPoolId={modelPoolId}
+      onModelPoolChange={onModelPoolChange}
+      poolFilter={poolFilter}
       selectedModel={modelId ?? ""}
       onModelChange={onModelChange}
       modelFilter={modelFilter}
@@ -249,18 +280,21 @@ export function CompanyConnectionPickers({
             id={`${id}-connection`}
             className={compact ? "sr-only" : undefined}
           >
-            {plan ? "Enterprise plan" : "Key"}
+            {plan ? "Enterprise plan" : modelPoolId ? "Model pool" : "Key"}
           </Label>
           <PickerField
             labelId={`${id}-connection`}
-            icon={<KeyRoundIcon />}
-            // A locked connection with no name left shows as none.
+            icon={modelPoolId ? <LayersIcon /> : <KeyRoundIcon />}
+            // A locked connection with no name left shows as none. A pool
+            // the reader cannot pick themselves still shows as one.
             value={
               lockedConnection
                 ? lockedConnection.name || null
-                : ((connection && connectionName(connection)) ??
-                  (companyKeyId ? apiKeyName : null) ??
-                  null)
+                : modelPoolId
+                  ? (pool?.name ?? "Model pool")
+                  : ((connection && connectionName(connection)) ??
+                    (companyKeyId ? apiKeyName : null) ??
+                    null)
             }
             placeholder={emptyConnection}
             disabled={disabled}
@@ -274,13 +308,22 @@ export function CompanyConnectionPickers({
             // A connection that is set can be cleared, including one that no
             // longer exists and so has no name to show.
             onClear={
-              companyKeyId && !lockedConnection ? onApiKeyClear : undefined
+              (companyKeyId || modelPoolId) && !lockedConnection
+                ? onApiKeyClear
+                : undefined
             }
-            clearLabel={plan ? "Clear plan" : "Clear key"}
+            clearLabel={
+              plan
+                ? "Clear plan"
+                : modelPoolId
+                  ? "Clear model pool"
+                  : "Clear key"
+            }
           />
         </div>
       )}
-      {!modelFixed && (
+      {/* A pool picks the model of each request itself. */}
+      {!modelFixed && !modelPoolId && (
         <div
           className={
             compact ? COMPACT_FIELD : "min-w-0 max-w-full space-y-2 sm:max-w-80"

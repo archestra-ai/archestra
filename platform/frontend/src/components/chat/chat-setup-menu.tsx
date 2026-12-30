@@ -121,6 +121,11 @@ export interface ChatSetupMenuProps {
   modelPoolId?: string | null;
   /** Null leaves the pool for the chat's key and model. */
   onModelPoolChange?: (modelPoolId: string | null) => void;
+  /**
+   * Only pools that pass are listed, and no auto router is offered: the
+   * caller names the pools it can run.
+   */
+  poolFilter?: (pool: AvailableModelPool) => boolean;
   toolsUnavailable: boolean;
   notRecommendedForAgents: boolean;
   /**

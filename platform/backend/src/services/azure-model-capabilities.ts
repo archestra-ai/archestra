@@ -4,10 +4,15 @@ import {
   type AzureModelOperation,
   isAzureAnthropicBackingModel,
 } from "@archestra/shared/azure-models";
+import {
+  type ReasoningEffortLevel,
+  toReasoningEffortLevels,
+} from "@archestra/shared/model-constants";
 import { z } from "zod";
 import { buildAzureFoundryAnthropicBaseUrl } from "@/clients/azure-url";
 import config from "@/config";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
+import ModelModel from "@/models/model";
 import { ApiError } from "@/types/api";
 import type { Model } from "@/types/model";
 import { azureCapabilityConfigurationHash } from "@/utils/azure-capability-scope";
@@ -16,7 +21,7 @@ export type AzureModelCapabilities =
   | (AzureModelEvidence & { status: "known" })
   | { status: "unknown" | "stale"; reason: string };
 
-type LinkedCapabilities = Awaited<
+export type LinkedCapabilities = Awaited<
   ReturnType<
     typeof LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels
   >
@@ -109,6 +114,59 @@ export function withListedAzureEvidence<T extends Model>(params: {
     ...model,
     azureCapabilities: evidence?.status === "known" ? evidence : null,
   };
+}
+
+/**
+ * The levels a model's default reasoning effort may be set to, as `links`
+ * (one or more provider keys) can answer.
+ *
+ * An Azure deployment's levels come from its backing model, which each key's
+ * deployment link carries rather than the model row. One deployment name can
+ * back different models on different resources, so this answers every level
+ * any of them takes; the LLM proxy sends the default only on a key whose
+ * deployment takes it. Other providers answer from the row alone.
+ */
+export function listedDefaultReasoningEffortLevels(params: {
+  model: Model;
+  links: LinkedCapabilities[];
+}): ReasoningEffortLevel[] {
+  const { model, links } = params;
+  if (model.provider !== "azure") {
+    return ModelModel.defaultReasoningEffortLevels(model);
+  }
+  return toReasoningEffortLevels(
+    links
+      .filter((link) => link.model.id === model.id)
+      .map(classifyAzureModelCapabilities)
+      .flatMap((evidence) =>
+        evidence.status === "known"
+          ? ModelModel.defaultReasoningEffortLevels({
+              ...model,
+              azureCapabilities: evidence,
+            })
+          : [],
+      ),
+  );
+}
+
+/**
+ * {@link listedDefaultReasoningEffortLevels} across every key that serves the
+ * model. Model rows are global, and so is the default written to one.
+ */
+export async function resolveDefaultReasoningEffortLevels(
+  model: Model,
+): Promise<ReasoningEffortLevel[]> {
+  if (model.provider !== "azure") {
+    return ModelModel.defaultReasoningEffortLevels(model);
+  }
+  const keys = await LlmProviderApiKeyModelLinkModel.getApiKeysForModel(
+    model.id,
+  );
+  const links =
+    await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels(
+      keys.map((key) => key.id),
+    );
+  return listedDefaultReasoningEffortLevels({ model, links });
 }
 
 /** Internal metadata lookup. The caller must authorize the selected provider key first. */

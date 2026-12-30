@@ -62,15 +62,18 @@ function podWithLastState(
   terminated:
     | {
         reason?: string;
+        message?: string;
         exitCode: number;
         containerID?: string;
-        startedAt?: string;
-        finishedAt?: string;
+        startedAt?: string | null;
+        finishedAt?: string | null;
       }
     | undefined,
+  podStartTime?: string,
 ) {
   return {
     status: {
+      startTime: podStartTime,
       containerStatuses: [
         {
           name: "archestra-platform",
@@ -81,6 +84,20 @@ function podWithLastState(
     },
   };
 }
+
+/**
+ * What the kubelet writes for a container that used to run and that the
+ * container runtime no longer knows: a placeholder exit code, no container id,
+ * and Go zero times, which the Kubernetes API serializes as null.
+ */
+const LOST_CONTAINER = {
+  reason: "ContainerStatusUnknown",
+  message:
+    "The container could not be located when the pod was deleted.  The container used to be Running",
+  exitCode: 137,
+  startedAt: null,
+  finishedAt: null,
+};
 
 describe("reportAbnormalPreviousTermination", () => {
   beforeEach(() => {
@@ -156,6 +173,38 @@ describe("reportAbnormalPreviousTermination", () => {
     );
   });
 
+  test("logs, and does not report, a container the runtime lost when its node rebooted", async () => {
+    primeFs(null);
+    // The node booted a minute ago; the pod had run on it for days.
+    vi.spyOn(os, "uptime").mockReturnValue(60);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState(
+        LOST_CONTAINER,
+        new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString(),
+      ),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(captureExceptionSentry).not.toHaveBeenCalled();
+    expect(writeFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("still reports a lost container when the node has been up since before the pod started", async () => {
+    primeFs(null);
+    vi.spyOn(os, "uptime").mockReturnValue(30 * 24 * 3600);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState(
+        LOST_CONTAINER,
+        new Date(Date.now() - 3600 * 1000).toISOString(),
+      ),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(captureExceptionSentry).toHaveBeenCalledTimes(1);
+  });
+
   test("still reports exit code 255 when the node has been up since before the container started", async () => {
     primeFs(null);
     vi.spyOn(os, "uptime").mockReturnValue(30 * 24 * 3600);
@@ -177,12 +226,15 @@ describe("reportAbnormalPreviousTermination", () => {
     primeFs(null);
     vi.spyOn(os, "uptime").mockReturnValue(60);
     readNamespacedPod.mockResolvedValue(
-      podWithLastState({
-        reason: "OOMKilled",
-        exitCode: 137,
-        containerID: "containerd://oom",
-        startedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
-      }),
+      podWithLastState(
+        {
+          reason: "OOMKilled",
+          exitCode: 137,
+          containerID: "containerd://oom",
+          startedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+        },
+        new Date(Date.now() - 7200 * 1000).toISOString(),
+      ),
     );
 
     await reportAbnormalPreviousTermination();

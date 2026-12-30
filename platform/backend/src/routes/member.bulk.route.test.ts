@@ -2,6 +2,7 @@ import {
   ADMIN_ROLE_NAME,
   AUTO_PROVISIONED_INVITATION_STATUS,
   MAX_BULK_IDS,
+  MEMBER_ROLE_NAME,
   RouteId,
 } from "@archestra/shared";
 import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control";
@@ -107,6 +108,50 @@ describe("DELETE /api/members/bulk", () => {
     expect(await MemberModel.getById(acceptedMember.id)).toBeUndefined();
     expect(await UserModel.getById(pendingUser.id)).toBeUndefined();
     expect(await MemberModel.getById(foreignMember.id)).toBeDefined();
+  });
+
+  test("removes members and pending signups whose ids Better Auth generated", async ({
+    makeAccount,
+    makeUser,
+  }) => {
+    // Better Auth creates most memberships and users itself (invitations, SSO,
+    // sign-up) and gives them 32-character ids, not UUIDs.
+    const acceptedUser = await makeUser();
+    await makeAccount(acceptedUser.id);
+    const memberId = "Xk3vQ9pLm2RtYw8ZaB4cD6eF7gH1jN5s";
+    const pendingUserId = "pT7uV2wX9yZ4aB6cD8eF1gH3jK5mN0qR";
+    await db.insert(schema.usersTable).values({
+      id: pendingUserId,
+      name: "Pending Signup",
+      email: "pending-signup@example.com",
+    });
+    await db.insert(schema.membersTable).values([
+      {
+        id: memberId,
+        userId: acceptedUser.id,
+        organizationId,
+        role: MEMBER_ROLE_NAME,
+        createdAt: new Date(),
+      },
+      {
+        id: crypto.randomUUID(),
+        userId: pendingUserId,
+        organizationId,
+        role: MEMBER_ROLE_NAME,
+        createdAt: new Date(),
+      },
+    ]);
+    const targets = [
+      { kind: "member", id: memberId },
+      { kind: "pendingSignup", id: pendingUserId },
+    ];
+
+    const response = await bulkDelete(targets);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ succeeded: targets, failed: [] });
+    expect(await MemberModel.getById(memberId)).toBeUndefined();
+    expect(await UserModel.getById(pendingUserId)).toBeUndefined();
   });
 
   test("guards self-removal and rechecks each target's accepted status", async ({

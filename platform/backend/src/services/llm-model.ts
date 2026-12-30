@@ -7,6 +7,7 @@ import type { z } from "zod";
 import { userHasPermission } from "@/auth/utils";
 import { getEmbeddingClientInputModalities } from "@/knowledge-base/embedding-clients";
 import { ModelLabelModel, ModelModel, OrganizationModel } from "@/models";
+import { resolveDefaultReasoningEffortLevels } from "@/services/azure-model-capabilities";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, type Model, type PatchModelBodySchema } from "@/types";
 
@@ -72,7 +73,7 @@ export async function updateLlmModel(params: {
     );
   }
   if (reasoningEffort !== undefined) {
-    const levels = ModelModel.defaultReasoningEffortLevels(existing);
+    const levels = await resolveDefaultReasoningEffortLevels(existing);
     if (!levels.includes(reasoningEffort)) {
       throw new ApiError(
         400,

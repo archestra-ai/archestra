@@ -1866,8 +1866,10 @@ class ModelModel {
    * - `ollama-native`: Ollama's `think` is on/off, so any level is accepted and
    *   `none` turns it off; the Models page offers only On and Off.
    *
-   * Azure deployments answer `[]` here: their levels come from the backing
-   * model on a key's deployment link, which a model row does not carry.
+   * An Azure deployment's levels come from the backing model on a key's
+   * deployment link, which a model row does not carry: pass that link's
+   * evidence as `azureCapabilities`, or the answer is `[]` (see
+   * `listedDefaultReasoningEffortLevels`).
    */
   static defaultReasoningEffortLevels(
     model: ProviderPricedModel,

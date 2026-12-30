@@ -255,7 +255,6 @@ function gatewaySteps(
       appKeys: [["tools"]],
       value: {
         url: mcp.url,
-        required: true,
         ...(helper ? { http_headers_helper: helper } : {}),
         tools: helperApprovals(mcp),
       },

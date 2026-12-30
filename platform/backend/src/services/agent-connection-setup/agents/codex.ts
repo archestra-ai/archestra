@@ -82,11 +82,10 @@ export const CODEX_HELPER_APPROVALS_NOTICE =
  * gateway's own entry, the way Codex's "Always allow" writes them, so
  * `codex mcp remove` drops them with it and a rerun writes them once.
  *
- * `required = true` is inserted into that same server table, immediately
- * after the header `codex mcp add` wrote. Appending it would land in whatever
- * table is still open at the end of the file. Codex 0.99 and newer then wait
- * before `codex exec`'s first request, and that command stops if the gateway
- * cannot connect. Older Codex ignores the key.
+ * The entry is never `required`: with that key Codex opens no conversation
+ * while the gateway is unreachable, in the terminal and in the desktop app.
+ * Only `codex exec` needs the gateway's tools before its first request, and
+ * the launch wrapper asks for that at launch (`codexExecRequiredGateway`).
  *
  * @public — asserted by the setup script unit tests, which knip --production ignores.
  */
@@ -178,20 +177,11 @@ fi`
     sections.push(`say ${sh(`Adding ${ctx.appName} tools as "${ctx.mcp.serverName}"`)}
 cli codex mcp remove ${sh(ctx.mcp.serverName)} >/dev/null 2>&1 || true${stale ? `\n${stale}` : ""}
 ${register}
-umask 077
-arch_header=${sh(codexMcpServerHeader(ctx.mcp.serverName))}
-awk -v header="$arch_header" '
-  $0 == header { found++; print; if (found == 1) pending=1; next }
-  pending && $0 == "required = true" { pending=0 }
-  pending { print "required = true"; pending=0 }
-  { print }
-  END { if (pending) print "required = true"; if (found != 1) exit 1 }
-' "$CONFIG" > "$CONFIG.archestra-required" || {
-  rm -f "$CONFIG.archestra-required"
-  err "Could not mark the gateway required. Codex did not write the expected gateway entry."
+# The approvals below need the entry: without it they would define a gateway with no address.
+if [ "$(grep -cxF ${sh(codexMcpServerHeader(ctx.mcp.serverName))} "$CONFIG")" != 1 ]; then
+  err "Could not add the gateway's tools. Codex did not write the expected gateway entry."
   exit 1
-}
-mv -f "$CONFIG.archestra-required" "$CONFIG"
+fi
 cat >> "$CONFIG" <<'ARCHESTRA_TOML'
 
 ${codexHelperApprovalTables(ctx.mcp)}
@@ -342,25 +332,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not register the MCP gateway. Fix the er
     sections.push(`Say ${psq(`Adding ${ctx.appName} tools as "${ctx.mcp.serverName}"`)}
 try { codex mcp remove ${psq(ctx.mcp.serverName)} 2>$null | Out-Null } catch { }${stale ? `\n${stale}` : ""}
 ${register}
+# The approvals below need the entry: without it they would define a gateway with no address.
 $arch_header = ${psq(codexMcpServerHeader(ctx.mcp.serverName))}
-$arch_lines = @(Get-Content -Path $arch_config)
-$arch_found = 0
-$arch_next = New-Object System.Collections.Generic.List[string]
-$arch_insert = $false
-foreach ($arch_line in $arch_lines) {
-  if ($arch_insert) {
-    if ($arch_line -ne 'required = true') { $arch_next.Add('required = true') }
-    $arch_insert = $false
-  }
-  $arch_next.Add($arch_line)
-  if ($arch_line -ceq $arch_header) {
-    $arch_found++
-    if ($arch_found -eq 1) { $arch_insert = $true }
-  }
-}
-if ($arch_insert) { $arch_next.Add('required = true') }
-if ($arch_found -ne 1) { throw 'Could not mark the gateway required. Codex did not write the expected gateway entry.' }
-Set-Content -Path $arch_config -Encoding utf8 -Value $arch_next
+if (@(Get-Content -Path $arch_config | Where-Object { $_ -ceq $arch_header }).Count -ne 1) { throw "Could not add the gateway's tools. Codex did not write the expected gateway entry." }
 Add-Content -Path $arch_config -Encoding utf8 -Value @'
 
 ${codexHelperApprovalTables(ctx.mcp)}

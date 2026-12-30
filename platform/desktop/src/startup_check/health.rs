@@ -68,6 +68,13 @@ pub async fn fetch(client: &reqwest::Client, url: reqwest::Url) -> Option<Health
         .flatten()
 }
 
+/// Whether the address answers at all. Any status counts, a `401` included.
+pub async fn answers(client: &reqwest::Client, url: reqwest::Url) -> bool {
+    tokio::time::timeout(REQUEST_TIMEOUT, client.get(url).send())
+        .await
+        .is_ok_and(|response| response.is_ok())
+}
+
 /// What the deployment answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Health {

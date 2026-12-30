@@ -391,9 +391,10 @@ test.each([false, true])(
     expect(manifest.interface.displayName).toBe("Test Platform");
     expect(get("plugin.json")).toBeUndefined(); // Native Codex silently omits the portable transport.
     const servers = JSON.parse(get(".mcp.json") ?? "").mcpServers;
+    // Never required: the desktop app would open no chat while the gateway
+    // is unreachable.
     expect(servers.team_gateway).toEqual({
       url: request.connection?.gatewayUrl,
-      required: true,
     });
     const setup = get(
       manifest.extensions["com.openai"].onboardingSkill.replace(/^\.\//, ""),

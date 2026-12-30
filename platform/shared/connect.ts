@@ -776,8 +776,8 @@ export const CLAUDE_DESKTOP_PROFILE_ID = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "claude-code": 2,
   cursor: 0,
-  codex: 3,
-  chatgpt: 1,
+  codex: 4,
+  chatgpt: 2,
   "claude-desktop": 1,
   antigravity: 1,
   "copilot-cli": 0,

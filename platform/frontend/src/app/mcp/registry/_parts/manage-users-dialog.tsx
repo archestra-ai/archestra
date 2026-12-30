@@ -708,6 +708,7 @@ export function ManageUsersContent({
                     teamId: uninstallTarget.teamId,
                     serverType: uninstallTarget.serverType,
                     ownedByViewer: uninstallTarget.ownerId === currentUserId,
+                    ownerEmail: uninstallTarget.ownerEmail,
                   },
                 },
               ]

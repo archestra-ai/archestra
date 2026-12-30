@@ -326,6 +326,8 @@ export function McpServerIssueNotice({
             name: removableConnection.name,
             scope: removableConnection.scope,
             teamId: removableConnection.teamId,
+            ownedByViewer: removableConnection.ownerId === viewer.userId,
+            ownerEmail: removableConnection.ownerEmail,
           },
         },
       ]

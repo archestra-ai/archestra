@@ -157,6 +157,8 @@ export function McpServerAttentionList({
         name: server.name,
         scope: server.scope,
         teamId: server.teamId,
+        ownedByViewer: server.ownerId === viewer.userId,
+        ownerEmail: server.ownerEmail,
       },
     }));
   const canRemoveSelected =

@@ -22,6 +22,7 @@ import { desktopRemoveCopy } from "./desktop-mcp-install";
 import { agentOwnerLabel } from "./mcp-server-agent-usage";
 import {
   agentsLosingAccessOnUninstall,
+  othersConnectionLabel,
   uninstallConsequence,
 } from "./uninstall-scope";
 import { useSeesAllAgents } from "./use-sees-all-agents";
@@ -39,6 +40,11 @@ export interface UninstallServerInstall {
      * another user is removed from their computer. Unset reads as own.
      */
     ownedByViewer?: boolean;
+    /**
+     * Who owns the install, to name them when it is another user's personal
+     * connection. Unset or null when the viewer may not see the owner.
+     */
+    ownerEmail?: string | null;
   };
 }
 
@@ -116,6 +122,7 @@ export function UninstallServerDialog({
       ? desktopRemoveCopy({ name: server.name, mine: computer === "mine" })
       : null;
   const isDesktop = desktopCopy !== null;
+  const othersConnection = server ? othersConnectionLabel(server) : null;
 
   const handleConfirm = async () => {
     if (!server || isLoadingAgents) return;
@@ -149,7 +156,7 @@ export function UninstallServerDialog({
       : isBulk
         ? `Are you sure you want to uninstall ${installs.length} selected MCP server connections?`
         : [
-            `Are you sure you want to uninstall "${server?.name || ""}"?`,
+            `Are you sure you want to uninstall ${othersConnection ? `${othersConnection} to ` : ""}"${server?.name || ""}"?`,
             server ? uninstallConsequence(server, !!seesSharedInstalls) : null,
           ]
             .filter(Boolean)
@@ -204,9 +211,15 @@ export function UninstallServerDialog({
             <DialogDescription>{description}</DialogDescription>
             {isBulk && (
               <ul className="max-h-32 space-y-1 overflow-y-auto rounded-md border bg-muted/30 px-3 py-2 text-sm">
-                {servers.map((selectedServer) => (
-                  <li key={selectedServer.id}>{selectedServer.name}</li>
-                ))}
+                {servers.map((selectedServer) => {
+                  const label = othersConnectionLabel(selectedServer);
+                  return (
+                    <li key={selectedServer.id}>
+                      {selectedServer.name}
+                      {label ? ` (${label})` : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {isLoadingAgents && (

@@ -59,6 +59,23 @@ export function uninstallConsequence(
   }
 }
 
+/**
+ * How to refer to a personal connection that is somebody else's, for the
+ * uninstall confirmation: by its owner when the viewer may see who that is.
+ * Null for the viewer's own connection and for shared ones, whose recorded
+ * owner is only their installer.
+ */
+export function othersConnectionLabel(server: {
+  teamId?: string | null;
+  scope?: InstallScope;
+  ownedByViewer?: boolean;
+  ownerEmail?: string | null;
+}): string | null {
+  if (server.ownedByViewer !== false) return null;
+  if (resolveInstallScope(server) !== "personal") return null;
+  return `${server.ownerEmail?.trim() || "another user"}'s connection`;
+}
+
 // ===
 
 function resolveInstallScope(server: {

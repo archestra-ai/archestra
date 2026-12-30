@@ -268,6 +268,68 @@ describe("McpServerTable uninstall permission", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers Install beside removing a colleague's failing install, and names its owner", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useFeature).mockReturnValue(
+      true as unknown as ReturnType<typeof useFeature>,
+    );
+    const localItem = registryRow({
+      ...itemFields,
+      id: "cat-local",
+      name: "some-local-server",
+      serverType: "local",
+    });
+    const colleagueInstall = {
+      ...personalInstall,
+      id: "srv-colleague",
+      catalogId: localItem.id,
+      name: localItem.name,
+      serverType: "local",
+      ownerId: "colleague",
+      ownerEmail: "colleague@example.com",
+      canUseCredential: false,
+      users: ["colleague"],
+    } as InstalledServer;
+    const issue = {
+      kind: "failed-to-start",
+      audience: "you",
+      catalogId: localItem.id,
+      serverId: colleagueInstall.id,
+      detail: null,
+      since: null,
+      fingerprint: "v1:failed-to-start:test",
+      muted: false,
+      mutedReason: null,
+    } satisfies McpServerIssue;
+    const onInstall = vi.fn();
+    useMcpServersMock.mockReturnValue({ data: [colleagueInstall] });
+    renderTable(
+      cloneElement(table, {
+        items: [localItem],
+        getServerInfo: () => ({ installedServer: colleagueInstall }),
+        issuesByCatalog: new Map([[localItem.id, [issue]]]),
+        onInstall,
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Install some-local-server" }),
+    );
+    expect(onInstall).toHaveBeenCalledWith(localItem);
+
+    await user.click(
+      screen.getByRole("button", { name: "More actions some-local-server" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Remove this connection" }),
+    );
+    expect(
+      await screen.findByText(
+        /uninstall colleague@example\.com's connection to "some-local-server"\?/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("moves local runtime state to an icon dot and keeps Status installation-only", async () => {
     const user = userEvent.setup();
     const localItem = registryRow({

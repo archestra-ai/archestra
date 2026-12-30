@@ -643,6 +643,7 @@ const McpServerRowActions = memo(function McpServerRowActions({
               teamId: install.teamId,
               serverType: install.serverType,
               ownedByViewer: install.ownerId === currentUserId,
+              ownerEmail: install.ownerEmail,
             },
           },
         ]
@@ -709,15 +710,6 @@ const McpServerRowActions = memo(function McpServerRowActions({
         permissions: { mcpServerInstallation: ["delete"] },
         onClick: () => setUninstallOpen(true),
       });
-    } else if (removableConnection) {
-      // An alert with no exit: before this, an admin looking at somebody
-      // else's broken connection could re-authenticate it or nothing.
-      actions.push({
-        icon: <Trash2 className="h-4 w-4" />,
-        label: "Remove this connection",
-        permissions: { mcpServerInstallation: ["delete"] },
-        onClick: () => setUninstallOpen(true),
-      });
     } else if (isDesktopMcp) {
       // Only the viewer's own installation counts: a colleague's does not
       // run the server on the viewer's computer.
@@ -759,6 +751,17 @@ const McpServerRowActions = memo(function McpServerRowActions({
             <InstallBlockedTooltip blockers={installBlockers} />
           ) : undefined,
         onClick: () => onInstall(item),
+      });
+    }
+    if (!hasPersonalConnection && removableConnection) {
+      // An alert with no exit: before this, an admin looking at somebody
+      // else's broken connection could re-authenticate it or nothing. It
+      // stands beside Install: that connection does not serve the viewer.
+      actions.push({
+        icon: <Trash2 className="h-4 w-4" />,
+        label: "Remove this connection",
+        permissions: { mcpServerInstallation: ["delete"] },
+        onClick: () => setUninstallOpen(true),
       });
     }
   }

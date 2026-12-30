@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-rc.12](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.11...platform-v1.6.0-rc.12) (2026-12-30)
+
+
+### Features
+
+* **mcp:** run local MCP servers on Docker without Kubernetes ([#13101](https://github.com/archestra-ai/archestra/issues/13101)) ([15b85d4](https://github.com/archestra-ai/archestra/commit/15b85d42d0cf74a48b2e5b1ba992bb80f4cec98c))
+
 ## [1.6.0-rc.11](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.10...platform-v1.6.0-rc.11) (2026-12-29)
 
 

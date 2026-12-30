@@ -95,6 +95,7 @@ import AgentToolModel from "./agent-tool";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpServerModel from "./mcp-server";
+import McpServerToolDescriptionModel from "./mcp-server-tool-description";
 import OrganizationModel from "./organization";
 import { port } from "./ports";
 
@@ -3034,6 +3035,14 @@ class ToolModel {
       rawToolName?: string;
       meta?: Record<string, unknown>;
     }>,
+    options?: {
+      /**
+       * The installation that listed `tools`. A tool it does not list stays
+       * while another installation of the catalog item still lists it. Without
+       * this, `tools` is the full list of the catalog item.
+       */
+      mcpServerId?: string;
+    },
   ): Promise<{
     created: Tool[];
     updated: Tool[];
@@ -3247,7 +3256,8 @@ class ToolModel {
 
     // Cleanup: Delete orphaned tools that weren't synced
     // This handles the case where tools were renamed (old name tools are now orphaned)
-    // or tools were removed from the MCP server
+    // or tools were removed from the MCP server. A server can list different
+    // tools for each installation, so a tool another one lists is not orphaned.
     const syncedToolIds = new Set([
       ...created.map((t) => t.id),
       ...updated.map((t) => t.id),
@@ -3263,7 +3273,23 @@ class ToolModel {
       syncedToolsByRawName.set(rawName, tool);
     }
 
-    const orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    const unlistedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    // A second row for a tool that was synced is a leftover, whoever lists it.
+    const isLeftover = (tool: Tool) =>
+      syncedToolsByRawName.has(
+        (tool.rawName ?? ToolModel.unslugifyName(tool.name)).toLowerCase(),
+      );
+    const toolIdsListedElsewhere = options?.mcpServerId
+      ? await McpServerToolDescriptionModel.withdrawTools({
+          mcpServerId: options.mcpServerId,
+          toolIds: unlistedTools
+            .filter((tool) => !isLeftover(tool))
+            .map((tool) => tool.id),
+        })
+      : new Set<string>();
+    const orphanedTools = unlistedTools.filter(
+      (tool) => !toolIdsListedElsewhere.has(tool.id),
+    );
 
     if (orphanedTools.length > 0) {
       // Transfer agent_tools from orphaned tools to their matching synced tools

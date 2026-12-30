@@ -60,7 +60,7 @@ import {
 import { filterToolsByCallerCatalogAccess } from "@/services/caller-catalog-access";
 import { getGuardrailsDeployment } from "@/services/guardrails-deployment";
 import { buildKnowledgeSourcesDescription } from "@/services/knowledge-sources-description";
-import { describeToolsForCaller } from "@/services/mcp-install-tool-descriptions";
+import { listToolsForCaller } from "@/services/mcp-install-tool-descriptions";
 import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import { APP_LAUNCH_TOOL_NAME } from "@/types/app";
 import { archestraMcpBranding } from "./branding";
@@ -555,7 +555,7 @@ async function getSearchableTools(params: {
       },
     });
   }
-  const describedTools = await describeToolsForCaller({
+  const describedTools = await listToolsForCaller({
     ...listing,
     tools,
     installByToolName: installs?.installByToolName,

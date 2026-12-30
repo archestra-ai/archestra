@@ -16,7 +16,8 @@ import type { McpServer } from "@/types";
  * yet: every installation that existed before they were recorded and has not
  * synced since. Until an installation records its own, its callers are served
  * the catalog's shared description, which is whichever installation synced
- * last.
+ * last. Asks an installation again when its catalog gets a new tool, to learn
+ * whether that installation offers it too.
  *
  * Asks each installation for its `tools/list` and records what it reports
  * against the catalog's existing tool rows. It never writes those rows or
@@ -26,7 +27,7 @@ import type { McpServer } from "@/types";
  * Driven by the `mcp_tool_description_backfill` periodic task. Each pass takes
  * a random batch, so installations that keep failing are retried on later
  * passes without holding the rest back. Once every installation in a
- * multi-installation catalog has recorded, a pass is one empty read.
+ * multi-installation catalog is up to date, a pass is one empty read.
  */
 export async function backfillMcpToolDescriptions(): Promise<void> {
   try {

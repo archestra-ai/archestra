@@ -22,6 +22,7 @@ import {
   DEFAULT_CHILD_CHUNK_SIZE_TOKENS,
   DEFAULT_CHUNK_SIZE_TOKENS,
   DEFAULT_CONTEXT_EXPANSION_RADIUS,
+  DEFAULT_SEARCH_RESULT_COUNT,
   DEFAULT_VAULT_TOKEN,
   getAgentCatalogImages,
   gibFromMiB,
@@ -30,6 +31,7 @@ import {
   type LogContentMode,
   MAX_CHUNK_SIZE_TOKENS,
   MAX_CONTEXT_EXPANSION_RADIUS,
+  MAX_SEARCH_RESULT_COUNT,
   MCP_ORCHESTRATOR_DEFAULTS,
   MIN_CHILD_CHUNK_SIZE_TOKENS,
   MIN_CHUNK_SIZE_TOKENS,
@@ -1276,6 +1278,32 @@ export const parseClampedInt = (
   const parsed = Number.parseInt(envValue, 10);
   if (Number.isNaN(parsed)) return defaultValue;
   return Math.min(Math.max(parsed, min), max);
+};
+
+/**
+ * The default and the maximum number of results of one knowledge search. An
+ * unset maximum is the default, so a deployment that sets neither keeps
+ * returning what it always did; a maximum below the default is raised to it.
+ *
+ * @public — exported for testability
+ */
+export const parseSearchResultCount = (params: {
+  defaultValue: string | undefined;
+  maxValue: string | undefined;
+}): { default: number; max: number } => {
+  const defaultCount = parseClampedInt(
+    params.defaultValue,
+    DEFAULT_SEARCH_RESULT_COUNT,
+    1,
+    MAX_SEARCH_RESULT_COUNT,
+  );
+  const maxCount = parseClampedInt(
+    params.maxValue,
+    defaultCount,
+    1,
+    MAX_SEARCH_RESULT_COUNT,
+  );
+  return { default: defaultCount, max: Math.max(defaultCount, maxCount) };
 };
 
 /**
@@ -4303,6 +4331,16 @@ const config = {
       0,
       MAX_CONTEXT_EXPANSION_RADIUS,
     ),
+    /**
+     * How many results a knowledge search returns: the number used when the
+     * caller names none, and the most a caller may ask for. The reranker scores
+     * a candidate window sized from the number returned, so a larger search
+     * costs proportionally more.
+     */
+    searchResultCount: parseSearchResultCount({
+      defaultValue: process.env.ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS,
+      maxValue: process.env.ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS,
+    }),
     /**
      * Contextual retrieval: summarize each document once at ingest and index
      * that summary alongside every one of its chunks, so a chunk that never

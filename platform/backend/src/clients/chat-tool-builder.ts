@@ -62,6 +62,7 @@ import {
   capChatToolResult,
   type SpillContext,
   saveEmbeddedFiles,
+  saveLeftOutToolResult,
 } from "@/clients/tool-result-spill";
 import type { EncryptedChatAuditContext } from "@/content-encryption/encrypted-chat";
 import { hookDispatcherService } from "@/hooks/hook-dispatcher-service";
@@ -86,7 +87,10 @@ import { softDeletedUsers } from "@/services/soft-deleted-users";
 import type { Tool as CatalogTool } from "@/types";
 import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
-import { MAX_SELF_SIZED_RESULT_BYTES } from "@/utils/tool-result-cap";
+import {
+  CAPPED_TOOL_RESULT_META_KEY,
+  MAX_SELF_SIZED_RESULT_BYTES,
+} from "@/utils/tool-result-cap";
 
 /** Gateway token selected for the current call (see selectMCPGatewayToken). */
 export interface McpGatewayToken {
@@ -356,6 +360,12 @@ export function buildMcpGatewayTool(params: {
                 // bounded media extraction before a model sees it.
                 deliversMediaAsImageParts: true,
                 maxResultTextBytes: MAX_SELF_SIZED_RESULT_BYTES,
+                saveLeftOutResult: (text) =>
+                  saveLeftOutToolResult({
+                    text,
+                    context: ctx,
+                    toolCallId: options.toolCallId,
+                  }),
                 // EncryptedChat: a run_tool dispatch persists via mcpClient, so
                 // its stored row needs the same treatment as a direct call —
                 // encrypted under the conversation key, not redacted.
@@ -928,14 +938,22 @@ export async function buildArchestraToolOutput(params: {
     // which its card reads back after a reload; the battery credential card
     // reads its batteries the same way, and a policy change its diff.
     const humanRuling = extractMcpHumanRuling(response);
+    // A tool that left part of its result out of the text keeps the whole of
+    // it in structuredContent, for the page. The marker makes history replay
+    // send the text alone.
+    const capped = isRecord(response._meta)
+      ? response._meta[CAPPED_TOOL_RESULT_META_KEY]
+      : undefined;
     return {
       content: text,
       _meta: {
         ...executedAsMeta,
         ...(humanRuling ? { [MCP_HUMAN_RULING_META_KEY]: humanRuling } : {}),
+        ...(capped ? { [CAPPED_TOOL_RESULT_META_KEY]: capped } : {}),
       },
       ...(targetShortName !== null &&
-      STRUCTURED_RESULT_TOOL_SHORT_NAMES.has(targetShortName) &&
+      (capped !== undefined ||
+        STRUCTURED_RESULT_TOOL_SHORT_NAMES.has(targetShortName)) &&
       isRecord(response.structuredContent)
         ? { structuredContent: response.structuredContent }
         : {}),

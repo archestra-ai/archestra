@@ -84,6 +84,27 @@ export async function capChatToolResult(params: {
 }
 
 /**
+ * Saves text a tool leaves out of its own result, such as the lower-ranked
+ * hits of a search, to the run's default sandbox. Returns the file's path, or
+ * null when there is no sandbox to save to.
+ */
+export async function saveLeftOutToolResult(params: {
+  text: string;
+  context: SpillContext;
+  toolCallId: string | undefined;
+}): Promise<string | null> {
+  const { text, context, toolCallId } = params;
+  return saveToSandbox({
+    context,
+    // Apart from the file an oversized result of the same call is saved to.
+    key: toolCallId && `${toolCallId}:left-out`,
+    fileName: (fileId) => `${fileId}.json`,
+    data: Buffer.from(text, "utf8"),
+    mimeType: "application/json",
+  });
+}
+
+/**
  * Replaces each file a tool returned as an embedded resource (base64 `blob`)
  * with a line of text naming it. The bytes are saved to the run's default
  * sandbox, whatever their size, so the model opens the file by path instead of

@@ -14,6 +14,7 @@ import {
   TOOL_GET_KNOWLEDGE_CONNECTOR_SHORT_NAME,
   TOOL_GET_KNOWLEDGE_CONNECTORS_SHORT_NAME,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
+  TOOL_RUN_COMMAND_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_BASE_FROM_AGENT_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_AGENT_SHORT_NAME,
   TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_KNOWLEDGE_BASE_SHORT_NAME,
@@ -68,7 +69,10 @@ import {
   UpdateKnowledgeBaseSchema,
   UuidIdSchema,
 } from "@/types";
-import { utf8Length } from "@/utils/tool-result-cap";
+import {
+  CAPPED_TOOL_RESULT_META_KEY,
+  utf8Length,
+} from "@/utils/tool-result-cap";
 import { agentAccessDenied } from "./agent-access";
 import { archestraMcpBranding } from "./branding";
 import { dynamicAccessContext } from "./dynamic-tools";
@@ -290,6 +294,14 @@ const QueryKnowledgeSourcesToolArgsSchema = z
         "actually exist so the call can be retried with a real one.",
       ].join(" "),
     ),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "Optional. How many results to return. Omit it for the usual number. A result is a passage, so several can come from one document. Ask for more only when the first results did not hold the answer, or when the request needs wide coverage of many documents. A number above the most one search may return is lowered to it, and the response says so.",
+      ),
   })
   .strict();
 
@@ -821,6 +833,9 @@ async function handleQueryKnowledgeSources(params: {
 
     const bypassAcl = access?.canReadAll ?? false;
     const documentFilter = args.documentFilter;
+    const { default: defaultLimit, max: maxLimit } =
+      config.kb.searchResultCount;
+    const limit = Math.min(args.limit ?? defaultLimit, maxLimit);
     const results = await queryService.query({
       connectorIds,
       organizationId,
@@ -831,7 +846,7 @@ async function handleQueryKnowledgeSources(params: {
       // the chunk search re-checks the connector environment.
       environmentId: agentEnvironmentId,
       metadataFilter: documentFilter,
-      limit: 10,
+      limit,
     });
 
     // A filter that matches nothing is the failure mode worth spending a query
@@ -910,13 +925,59 @@ async function handleQueryKnowledgeSources(params: {
       results: wireResults,
     };
     const omitted = results.length - hits.length;
-    // The note is for the model alone, so only the text carries it.
-    const text = JSON.stringify(
-      omitted > 0
-        ? { omittedResults: omittedResultsNote(omitted), ...output }
+    // Every hit, where the model can read the ones left out here. A picture is
+    // only named: the file is text.
+    const everyResult = {
+      totalChunks: results.length,
+      results: results.map(({ media: _media, ...rest }) => rest),
+    };
+    const savedText = JSON.stringify(everyResult);
+    const savedPath =
+      omitted > 0 && context.saveLeftOutResult
+        ? await context.saveLeftOutResult(savedText)
+        : null;
+    // The notes are for the model alone, so only the text carries them.
+    const text = JSON.stringify({
+      ...(omitted > 0 && {
+        omittedResults: omittedResultsNote({
+          omitted,
+          kept: hits.length,
+          savedPath,
+        }),
+      }),
+      ...(args.limit !== undefined &&
+        args.limit > limit && {
+          limitNote: loweredLimitNote(limit),
+        }),
+      ...output,
+    });
+    // Once the hits left out are saved, the model can read them, so the
+    // structured copy holds every hit: the chat page lists their documents as
+    // sources and the quote check finds a passage quoted from the file.
+    const toolResult = structuredSuccessResult(
+      savedPath
+        ? {
+            ...output,
+            totalChunks: results.length,
+            results: [
+              ...wireResults,
+              ...everyResult.results.slice(hits.length),
+            ],
+          }
         : output,
+      text,
     );
-    const toolResult = structuredSuccessResult(output, text);
+    if (savedPath) {
+      toolResult._meta = {
+        [CAPPED_TOOL_RESULT_META_KEY]: {
+          totalChars: savedText.length,
+          path: savedPath,
+          // For the notice on the tool call card.
+          sentItems: hits.length,
+          totalItems: results.length,
+        },
+      };
+    }
     toolResult.content.push(...imageParts);
     return toolResult;
   } catch (error) {
@@ -1792,7 +1853,12 @@ function leadingHitsWithin<T extends { media?: unknown }>(
   if (maxBytes === undefined) return results;
   let bytes = utf8Length(
     JSON.stringify({
-      omittedResults: omittedResultsNote(results.length),
+      omittedResults: omittedResultsNote({
+        omitted: results.length,
+        kept: results.length,
+        savedPath: LONGEST_SAVED_PATH,
+      }),
+      limitNote: loweredLimitNote(results.length),
       citationInstruction: `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`,
       totalChunks: results.length,
       results: [],
@@ -1806,8 +1872,29 @@ function leadingHitsWithin<T extends { media?: unknown }>(
   return end === -1 ? results : results.slice(0, end);
 }
 
-function omittedResultsNote(omitted: number): string {
-  return `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit. Search again with a narrower query to find more.`;
+/** Stands in for a sandbox path when a result is sized before it is saved. */
+const LONGEST_SAVED_PATH = "x".repeat(160);
+
+function omittedResultsNote(params: {
+  omitted: number;
+  /** How many hits the answer keeps: where the left-out ones start in the file. */
+  kept: number;
+  /** The sandbox file with every hit, when one was saved. */
+  savedPath: string | null;
+}): string {
+  const { omitted, kept, savedPath } = params;
+  const leftOut = `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit.`;
+  if (!savedPath) {
+    return `${leftOut} Search again with a narrower query to find more.`;
+  }
+  const inspectTool = archestraMcpBranding.getToolName(
+    TOOL_RUN_COMMAND_SHORT_NAME,
+  );
+  return `${leftOut} All results are saved in the sandbox at ${savedPath}, in rank order. Read the ones left out with ${inspectTool}, for example: jq '.results[${kept}:]' ${savedPath}`;
+}
+
+function loweredLimitNote(limit: number): string {
+  return `limit was lowered to ${limit}, the most one search returns here.`;
 }
 
 /** At most this many retrieved images ride along as inline image parts. */

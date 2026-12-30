@@ -12,6 +12,7 @@ import MemberModel from "./member";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import SecretModel from "./secret";
 import SkillModel from "./skill";
+import TeamModel from "./team";
 import UserModel from "./user";
 
 describe("UserModel.getProxyIdentity", () => {
@@ -239,6 +240,52 @@ describe("UserModel.delete", () => {
     const foundUser = await UserModel.findByEmail("deleteme2@test.com");
     expect(foundUser).toBeUndefined();
   });
+
+  for (const inTransaction of [false, true])
+    test(`keeps the teams the user created${inTransaction ? " inside a transaction" : ""}`, async ({
+      makeOrganization,
+      makeTeam,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      const team = await makeTeam(organization.id, user.id);
+
+      const deleted = inTransaction
+        ? await withDbTransaction((tx) => UserModel.delete(user.id, tx))
+        : await UserModel.delete(user.id);
+
+      expect(deleted).toBe(true);
+      expect(await TeamModel.findById(team.id)).toMatchObject({
+        id: team.id,
+        createdBy: null,
+      });
+    });
+
+  for (const inTransaction of [false, true])
+    test(`keeps the identity provider the user set up${inTransaction ? " inside a transaction" : ""}`, async ({
+      makeIdentityProvider,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      // Single sign-on setup records the admin who did it.
+      const provider = await makeIdentityProvider(organization.id, {
+        userId: user.id,
+      });
+
+      const deleted = inTransaction
+        ? await withDbTransaction((tx) => UserModel.delete(user.id, tx))
+        : await UserModel.delete(user.id);
+
+      expect(deleted).toBe(true);
+      const [kept] = await db
+        .select()
+        .from(schema.identityProvidersTable)
+        .where(eq(schema.identityProvidersTable.id, provider.id));
+      expect(kept).toMatchObject({ id: provider.id, userId: null });
+    });
 
   test("should return false for non-existent user", async () => {
     const deleted = await UserModel.delete(crypto.randomUUID());

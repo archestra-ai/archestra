@@ -71,6 +71,11 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // refreshes models.dev metadata once a day. The model listing routes only
   // read, so this tick is what keeps the catalog current.
   { taskType: "llm_model_sync", intervalSeconds: 60, payload: {} },
+  // Finishes the user deletions a member removal deferred: accounts closed
+  // for deletion whose own task died. The removal already queues the deletion
+  // it defers, so this is the retry, and each run is a no-op when nothing is
+  // left over.
+  { taskType: "user_deletion_sweep", intervalSeconds: 600, payload: {} },
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
   // Hourly so a busy deployment's backlog drains within the per-tick batch cap.
   { taskType: "headless_sandbox_cleanup", intervalSeconds: 3600, payload: {} },

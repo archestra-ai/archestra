@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { MEMBER_ROLE_NAME } from "@archestra/shared";
+import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
 import { memberPermissions } from "@archestra/shared/access-control";
 import { vi } from "vitest";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import db from "@/database";
 import {
   createFastifyInstance,
@@ -10,6 +11,8 @@ import {
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import MemberModel from "@/models/member";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import ServiceAccountModel from "@/models/service-account";
+import SkillModel from "@/models/skill";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { runScopedResourcePermissionCutover } from "@/services/resource-permissions-cutover";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -81,6 +84,55 @@ describe("service account object grants", () => {
         : [],
     });
   };
+
+  test("a delete grant alone cannot take over what the account created", async ({
+    makeServiceAccount,
+    makeSkill,
+  }) => {
+    // Deleting hands what the account created to a new owner with full
+    // access. The caretaker may delete this account but could not act as it
+    // (it holds the admin role), so the handoff must not reach them.
+    const account = await makeServiceAccount(organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    const principal = serviceAccountUserId(account.id);
+    const skill = await makeSkill(organizationId, { authorId: principal });
+    const empty = await makeServiceAccount(organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    await runScopedResourcePermissionCutover();
+    await grant(account.id, ["read", "delete"]);
+
+    const refused = await app.inject({
+      method: "DELETE",
+      url: `/api/service-accounts/${account.id}`,
+    });
+
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json().error.message).toContain("Ask an administrator");
+    // The dialog learns the same thing before anyone clicks Delete.
+    const owned = await app.inject({
+      url: `/api/service-accounts/${account.id}/owned-resources`,
+    });
+    expect(owned.json().blockedReason).toBe(refused.json().error.message);
+    expect(
+      await ServiceAccountModel.findAccount(account.id, organizationId),
+    ).not.toBeNull();
+    expect((await SkillModel.findById(skill.id))?.authorId).not.toBe(
+      caretaker.id,
+    );
+
+    // With nothing to hand over, the delete grant is enough, as before.
+    await grant(empty.id, ["read", "delete"]);
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/service-accounts/${empty.id}`,
+    });
+    expect(deleted.statusCode, deleted.body).toBeLessThan(300);
+    expect(
+      await ServiceAccountModel.findAccount(empty.id, organizationId),
+    ).toBeNull();
+  });
 
   test("a grant recipient manages the one account it names and no other", async ({
     makeServiceAccount,

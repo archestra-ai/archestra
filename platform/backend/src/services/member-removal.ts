@@ -5,6 +5,7 @@ import AgentModel from "@/models/agent";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
+import OwnedResourceModel from "@/models/owned-resource";
 import { port } from "@/models/ports";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import UserModel from "@/models/user";
@@ -29,7 +30,7 @@ type MemberRemovalResult =
 export async function removeMemberTarget(params: {
   organizationId: string;
   actorUserId?: string;
-  /** Receives the member's shared resources; defaults to the actor. */
+  /** Receives the member's shared resources; see handOffSharedResources. */
   newOwnerId?: string;
   target: MemberRemovalTarget;
 }): Promise<MemberRemovalResult> {
@@ -99,7 +100,8 @@ export async function removeMemberTarget(params: {
   await cleanupAfterMembershipRemoval({
     userId: member.userId,
     organizationId,
-    recipientId: params.newOwnerId ?? params.actorUserId,
+    recipientId: params.newOwnerId,
+    actorId: params.actorUserId,
     deleteUserIfNoMemberships: !accountAfterRemoval || target.kind === "member",
   });
   return { status: "removed" };
@@ -108,14 +110,16 @@ export async function removeMemberTarget(params: {
 /**
  * Cleans up resources that exist only because a user belonged to an
  * organization, and hands the resources they shared with others to
- * `recipientId` (the admin who removed them) or, failing that, the
- * organization's longest-standing admin. The membership must already be gone
+ * `recipientId` or, failing that, whoever handOffSharedResources falls back
+ * to. The membership must already be gone
  * when this runs.
  */
 export async function cleanupAfterMembershipRemoval(params: {
   userId: string;
   organizationId: string;
   recipientId?: string | null;
+  /** Who removed the member, for the audit log; nobody when they left. */
+  actorId?: string | null;
   deleteUserIfNoMemberships?: boolean;
 }): Promise<void> {
   const { userId, organizationId } = params;
@@ -127,6 +131,7 @@ export async function cleanupAfterMembershipRemoval(params: {
     userId,
     organizationId,
     recipientId: params.recipientId,
+    actorId: params.actorId,
   });
   try {
     await purgePersonalAppsForUser({ userId, organizationId });
@@ -157,23 +162,40 @@ export async function cleanupAfterMembershipRemoval(params: {
       "[member-removal] failed to remove the departing member's grants",
     );
   }
-  try {
-    // Known micro-race, accepted: a membership created between this check and
-    // the delete would be cascaded away. The window is a few milliseconds, the
-    // failure mode is bounded and recoverable (re-invite the user), and
-    // closing it would force the transaction-scoped purge variant, which
-    // cannot tear down K8s deployments or Vault-backed secrets — a worse
-    // everyday trade than the race.
-    if (
-      params.deleteUserIfNoMemberships !== false &&
-      !(await MemberModel.hasAnyMembership(userId))
-    ) {
-      await UserModel.delete(userId);
-    }
-  } catch (err) {
-    logger.error(
-      { err, userId, organizationId },
-      "[member-removal] failed to clean up personal resources after membership removal",
-    );
+  // Known micro-race, accepted: a membership created between the membership
+  // check and the delete would be cascaded away. The window is a few
+  // milliseconds, the failure mode is bounded and recoverable (re-invite the
+  // user), and closing it would force the transaction-scoped purge variant,
+  // which cannot tear down K8s deployments or Vault-backed secrets — a worse
+  // everyday trade than the race.
+  //
+  // Not caught: a user who could be neither deleted nor closed for deletion is
+  // a removal that failed, and the caller says so. The deletion sweep finishes
+  // it either way.
+  if (params.deleteUserIfNoMemberships !== false) {
+    await deleteUserWithoutMemberships(userId);
   }
+}
+
+/**
+ * Deletes a user who belongs to no organization, or closes the account and
+ * leaves the delete to the task queue when it is too much for one request
+ * (see services/user-deletion). True when the user is gone or going. A user
+ * who still owns a project others use is kept: its handoff failed, and
+ * deleting the owner would delete the project with everyone's files in it.
+ */
+export async function deleteUserWithoutMemberships(
+  userId: string,
+): Promise<boolean> {
+  if (await MemberModel.hasAnyMembership(userId)) return false;
+  const projects = await OwnedResourceModel.findSharedProjects({ userId });
+  if (projects.length > 0) {
+    logger.error(
+      { userId, projectIds: projects.map((project) => project.id) },
+      "[member-removal] kept the user: they still own projects others use",
+    );
+    return false;
+  }
+  await (await port("userDeletion")).deleteUserOrDefer(userId);
+  return true;
 }

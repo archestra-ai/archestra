@@ -1,5 +1,6 @@
 import { getResourceForAgentType } from "@archestra/shared";
 import { AgentModel, LlmProviderApiKeyModel, TeamModel } from "@/models";
+import CreatedByModel from "@/models/created-by";
 import { ApiError } from "@/types";
 import { assertNoStaticPinsBrokenByTargetChange } from "./mcp-server-assignability";
 import { ResourcePermissions } from "./resource-permissions";
@@ -128,7 +129,8 @@ async function reassignAgent(params: {
     organizationId,
     resource,
     scope: agentId,
-    previousOwnerId: agent.authorId,
+    // A service account that created the agent holds the owner's grant.
+    previousOwnerId: CreatedByModel.id(agent, agent.authorId) ?? null,
     ownerId,
   });
   // SPDX-SnippetEnd

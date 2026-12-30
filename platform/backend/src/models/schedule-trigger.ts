@@ -26,7 +26,7 @@ import {
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
 import { escapeLikePattern } from "@/utils/sql-search";
-import { ownerColumnValues } from "./principal-owner";
+import { ownedBy, ownerColumnValues } from "./principal-owner";
 import { belongsToLiveProject } from "./project";
 
 type ScheduleTriggerListFilters = {
@@ -221,6 +221,58 @@ class ScheduleTriggerModel {
     }
 
     return await ScheduleTriggerModel.findById(updated.id);
+  }
+
+  /** Ids of the schedules a project holds or an agent runs, deleted ones included. */
+  static async findIdsBy(
+    params: { projectId: string } | { agentId: string },
+  ): Promise<string[]> {
+    const table = schema.scheduleTriggersTable;
+    const rows = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        "projectId" in params
+          ? eq(table.projectId, params.projectId)
+          : eq(table.agentId, params.agentId),
+      );
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Make another person the one a trigger runs as, and pause it: it would
+   * otherwise start running with that person's access before they agreed to
+   * it. False when it no longer runs as `previousActorId`.
+   */
+  static async handOff(params: {
+    id: string;
+    organizationId: string;
+    previousActorId: string;
+    actorId: string;
+  }): Promise<boolean> {
+    const triggers = schema.scheduleTriggersTable;
+    const rows = await db
+      .update(triggers)
+      .set({
+        actingUserId: params.actorId,
+        actingServiceAccountId: null,
+        enabled: false,
+      })
+      .where(
+        and(
+          eq(triggers.id, params.id),
+          eq(triggers.organizationId, params.organizationId),
+          ownedBy(
+            {
+              userId: triggers.actingUserId,
+              serviceAccountId: triggers.actingServiceAccountId,
+            },
+            params.previousActorId,
+          ),
+        ),
+      )
+      .returning({ id: triggers.id });
+    return rows.length === 1;
   }
 
   static async delete(id: string): Promise<boolean> {

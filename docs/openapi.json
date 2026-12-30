@@ -453555,7 +453555,10 @@
                               "plugin",
                               "catalog",
                               "app",
-                              "remoteAgent"
+                              "remoteAgent",
+                              "project",
+                              "team",
+                              "scheduledTask"
                             ]
                           },
                           "name": {
@@ -453595,7 +453598,12 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources others use. They move to the new owner."
+                      "description": "Resources others use, the teams the member created, and the scheduled tasks that run as the member. They move to the new owner; the tasks are paused. For a team, sharedWith.people counts its other members."
+                    },
+                    "blockedReason": {
+                      "nullable": true,
+                      "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
+                      "type": "string"
                     },
                     "personal": {
                       "type": "array",
@@ -453611,7 +453619,10 @@
                               "plugin",
                               "catalog",
                               "app",
-                              "remoteAgent"
+                              "remoteAgent",
+                              "project",
+                              "team",
+                              "scheduledTask"
                             ]
                           },
                           "count": {
@@ -453631,6 +453642,7 @@
                   },
                   "required": [
                     "shared",
+                    "blockedReason",
                     "personal"
                   ],
                   "additionalProperties": false
@@ -453942,7 +453954,7 @@
                     "description": "Member targets to remove. Duplicates are collapsed by kind and id."
                   },
                   "newOwnerId": {
-                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.",
+                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
                     "type": "string"
                   }
                 },
@@ -531119,6 +531131,7 @@
                     "description": "One or more organization role identifiers, separated by commas"
                   },
                   "departingMemberOwnerId": {
+                    "description": "User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin.",
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
@@ -572732,8 +572745,18 @@
         "tags": [
           "Service Accounts"
         ],
-        "description": "Delete an organization service account\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Delete an organization service account. What it created, and the projects it owns, move to `newOwnerId`.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query",
+            "name": "newOwnerId",
+            "required": false,
+            "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin."
+          },
           {
             "schema": {
               "type": "string",
@@ -573349,7 +573372,7 @@
         "tags": [
           "Service Accounts"
         ],
-        "description": "Delete several service accounts in one request, along with their tokens. Ids outside the caller's organization are reported in `failed` as not found and leave the rest of the batch applied.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Delete several service accounts in one request, along with their tokens. What they created, and the projects they own, move to `newOwnerId`. Ids outside the caller's organization are reported in `failed` as not found and leave the rest of the batch applied.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -573365,6 +573388,11 @@
                       "type": "string"
                     },
                     "description": "Ids to act on. Duplicates are collapsed."
+                  },
+                  "newOwnerId": {
+                    "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -573432,6 +573460,379 @@
                   "required": [
                     "succeeded",
                     "failed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/service-accounts/{id}/owned-resources": {
+      "get": {
+        "operationId": "getServiceAccountOwnedResources",
+        "tags": [
+          "Service Accounts"
+        ],
+        "description": "What deleting a service account does to what it made: what it created and the projects it owns, which move to a new owner, and counts of what is deleted with it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "shared": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "agent",
+                              "mcpGateway",
+                              "skill",
+                              "plugin",
+                              "catalog",
+                              "app",
+                              "remoteAgent",
+                              "project",
+                              "team",
+                              "scheduledTask"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "sharedWith": {
+                            "type": "object",
+                            "properties": {
+                              "organization": {
+                                "type": "boolean"
+                              },
+                              "teams": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "people": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "organization",
+                              "teams",
+                              "people"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name",
+                          "sharedWith"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What the service account created, the projects it owns, and the scheduled tasks that run as it. They move to the new owner; the tasks are paused. For a team, sharedWith.people counts its members."
+                    },
+                    "blockedReason": {
+                      "nullable": true,
+                      "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
+                      "type": "string"
+                    },
+                    "deleted": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "apiKey",
+                              "oauthClient",
+                              "federatedCredential",
+                              "file"
+                            ]
+                          },
+                          "count": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "What is deleted with the service account, by kind: its API keys, its OAuth clients and federated credentials, and the files it wrote outside any project."
+                    }
+                  },
+                  "required": [
+                    "shared",
+                    "blockedReason",
+                    "deleted"
                   ],
                   "additionalProperties": false
                 }

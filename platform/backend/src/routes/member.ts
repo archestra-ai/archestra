@@ -13,33 +13,21 @@ import {
   MemberBulkTargetSchema,
   removeMembers,
 } from "@/services/organization-member";
-import { constructResponseSchema, MemberListItemSchema } from "@/types";
-
-const OwnedResourceKindSchema = z.enum([
-  "agent",
-  "mcpGateway",
-  "skill",
-  "plugin",
-  "catalog",
-  "app",
-  "remoteAgent",
-]);
+import {
+  constructResponseSchema,
+  HandoffBlockedReasonSchema,
+  MemberListItemSchema,
+  MovingOwnedResourceSchema,
+  OwnedResourceKindSchema,
+} from "@/types";
 
 const MemberOwnedResourcesSchema = z.object({
   shared: z
-    .array(
-      z.object({
-        id: z.string(),
-        kind: OwnedResourceKindSchema,
-        name: z.string(),
-        sharedWith: z.object({
-          organization: z.boolean(),
-          teams: z.array(z.string()),
-          people: z.number().int(),
-        }),
-      }),
-    )
-    .describe("Resources others use. They move to the new owner."),
+    .array(MovingOwnedResourceSchema)
+    .describe(
+      "Resources others use, the teams the member created, and the scheduled tasks that run as the member. They move to the new owner; the tasks are paused. For a team, sharedWith.people counts its other members.",
+    ),
+  blockedReason: HandoffBlockedReasonSchema,
   personal: z
     .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))
     .describe(
@@ -92,11 +80,12 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(MemberOwnedResourcesSchema),
       },
     },
-    async ({ params, organizationId }, reply) => {
+    async ({ params, organizationId, user }, reply) => {
       return reply.send(
         await describeMemberOwnedResources({
           userId: params.userId,
           organizationId,
+          callerId: user.id,
         }),
       );
     },

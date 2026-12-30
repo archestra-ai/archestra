@@ -42,6 +42,7 @@ import {
   exchangeIdentityAssertionForAccessToken,
   MCP_RESOURCE_REFERENCE_PREFIX,
 } from "@/services/identity-providers/enterprise-managed/authorization";
+import { deleteUserWithoutMemberships } from "@/services/member-removal";
 import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-credentials";
 // SPDX-SnippetEnd
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
@@ -258,11 +259,7 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
         // Check if user should be deleted (no remaining memberships)
         try {
-          const hasRemainingMemberships =
-            await MemberModel.hasAnyMembership(userId);
-
-          if (!hasRemainingMemberships) {
-            await UserModel.delete(userId);
+          if (await deleteUserWithoutMemberships(userId)) {
             logger.info(
               `✅ User ${userId} deleted (no remaining organizations)`,
             );

@@ -576,6 +576,17 @@ export const auth = betterAuth({
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),
           );
+          // The row goes here, as `UserModel.delete` does it: refused while
+          // the user owns a project others use, their log rows cleared in
+          // short batches, and the organization's records of them kept.
+          // better-auth's own delete then finds no row. Not swallowed: a
+          // failure stops the deletion.
+          try {
+            await UserModel.deleteRowWithNocturneEvidence(user.id);
+          } catch (error) {
+            organizationsOfDeletedUser.delete(user.id);
+            throw error;
+          }
         },
         // The deleted member leaves the member rosters of their organizations.
         after: async (user: { id: string }) => {
@@ -2300,7 +2311,7 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
       }
       await cleanupAfterMembershipRemoval({
         ...stash,
-        recipientId: actorUserId,
+        actorId: actorUserId,
       });
       await openappaBatteriesService.recompileOrganizations([
         stash.organizationId,

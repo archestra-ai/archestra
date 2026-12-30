@@ -224,17 +224,58 @@ class OwnedResourceModel {
   }
 
   /**
-   * {@link findByOwner}, keeping only what someone besides the owner can read
-   * or use. Resources only the owner can reach are personal and are deleted
-   * with the owner instead.
+   * {@link findByOwner} and the projects a user owns, keeping only what
+   * someone besides the owner can read or use. Resources only the owner can
+   * reach are personal and are deleted with the owner instead.
    */
   static async findSharedByOwner(params: {
     userId: string;
     organizationId: string;
-  }): Promise<{ kind: OwnedResourceKind; id: string }[]> {
-    return (await OwnedResourceModel.findByOwner(params))
-      .filter((resource) => resource.shared)
-      .map(({ kind, id }) => ({ kind, id }));
+  }): Promise<{ kind: OwnedResourceKind | "project"; id: string }[]> {
+    const [resources, projects] = await Promise.all([
+      OwnedResourceModel.findByOwner(params),
+      OwnedResourceModel.findSharedProjects(params),
+    ]);
+    return [
+      ...resources
+        .filter((resource) => resource.shared)
+        .map(({ kind, id }) => ({ kind, id })),
+      ...projects.map(({ id }) => ({ kind: "project" as const, id })),
+    ];
+  }
+
+  /**
+   * The live projects a user owns that someone besides them can read or use,
+   * in one organization or, without one, in all of them. Deleting the owner's
+   * row deletes these projects and everything in them.
+   */
+  static async findSharedProjects(params: {
+    userId: string;
+    organizationId?: string;
+  }): Promise<{ id: string }[]> {
+    const projects = schema.projectsTable;
+    return db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          eq(projects.ownerUserId, params.userId),
+          params.organizationId
+            ? eq(projects.organizationId, params.organizationId)
+            : undefined,
+          notDeleted(projects),
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          sharedWithOthers({
+            organizationId: projects.organizationId,
+            resource: "project",
+            scopeColumn: projects.id,
+            ownerColumn: projects.ownerUserId,
+          }),
+          // SPDX-SnippetEnd
+        ),
+      );
   }
 }
 

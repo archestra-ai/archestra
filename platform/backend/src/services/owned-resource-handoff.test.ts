@@ -6,8 +6,11 @@ import {
   InternalMcpCatalogModel,
   MemberModel,
   OrganizationModel,
+  ProjectModel,
   SkillModel,
+  UserModel,
 } from "@/models";
+import FileModel from "@/models/file";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { describe, expect, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
@@ -275,5 +278,82 @@ describe("handing off a departing member's shared resources", () => {
     });
 
     expect((await AgentModel.findById(teamAgent.id))?.authorId).toBe(admin.id);
+  });
+
+  test("a shared project moves to the new owner with everyone's files, takes a free name, and a private one is deleted", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const admin = await makeUser();
+    const departing = await makeUser();
+    const colleague = await makeUser();
+    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    const createProject = (userId: string, name: string, shared = false) =>
+      ProjectModel.create(
+        { organizationId: organization.id, userId, name },
+        shared
+          ? {
+              initialPermissionGrants: [
+                {
+                  subject: { type: "user", id: colleague.id },
+                  actions: ["read", "use"],
+                },
+              ],
+            }
+          : undefined,
+      );
+    await createProject(admin.id, "Launch");
+    const shared = await createProject(departing.id, "Launch", true);
+    const personal = await createProject(departing.id, "Notes");
+    for (const author of [departing, colleague])
+      await FileModel.insertRow({
+        organizationId: organization.id,
+        userId: author.id,
+        projectId: shared.id,
+        conversationId: null,
+        filename: `${author.id}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        storageProvider: "db",
+        data: Buffer.from("notes"),
+        objectKey: null,
+      });
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        actorUserId: admin.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(await UserModel.getById(departing.id)).toBeUndefined();
+    expect(await ProjectModel.findById(shared.id)).toMatchObject({
+      userId: admin.id,
+      name: "Launch (2)",
+    });
+    const files = await FileModel.listByProject({
+      organizationId: organization.id,
+      projectId: shared.id,
+    });
+    expect(files.map((file) => file.filename).sort()).toEqual(
+      [`${departing.id}.txt`, `${colleague.id}.txt`].sort(),
+    );
+    expect(await ProjectModel.findById(personal.id)).toBeNull();
+
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId: organization.id,
+      resource: "project",
+      scope: shared.id,
+    });
+    expect(policy?.grants.map((grant) => grant.subject.id).sort()).toEqual(
+      [admin.id, colleague.id].sort(),
+    );
   });
 });

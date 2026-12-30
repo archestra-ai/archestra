@@ -5,6 +5,7 @@ import AgentModel from "@/models/agent";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
+import OwnedResourceModel from "@/models/owned-resource";
 import { port } from "@/models/ports";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import UserModel from "@/models/user";
@@ -164,11 +165,8 @@ export async function cleanupAfterMembershipRemoval(params: {
     // closing it would force the transaction-scoped purge variant, which
     // cannot tear down K8s deployments or Vault-backed secrets — a worse
     // everyday trade than the race.
-    if (
-      params.deleteUserIfNoMemberships !== false &&
-      !(await MemberModel.hasAnyMembership(userId))
-    ) {
-      await UserModel.delete(userId);
+    if (params.deleteUserIfNoMemberships !== false) {
+      await deleteUserWithoutMemberships(userId);
     }
   } catch (err) {
     logger.error(
@@ -176,4 +174,24 @@ export async function cleanupAfterMembershipRemoval(params: {
       "[member-removal] failed to clean up personal resources after membership removal",
     );
   }
+}
+
+/**
+ * Deletes a user who belongs to no organization. A user who still owns a
+ * project others use is kept: its handoff failed, and deleting the owner would
+ * delete the project with everyone's files in it.
+ */
+export async function deleteUserWithoutMemberships(
+  userId: string,
+): Promise<boolean> {
+  if (await MemberModel.hasAnyMembership(userId)) return false;
+  const projects = await OwnedResourceModel.findSharedProjects({ userId });
+  if (projects.length > 0) {
+    logger.error(
+      { userId, projectIds: projects.map((project) => project.id) },
+      "[member-removal] kept the user: they still own projects others use",
+    );
+    return false;
+  }
+  return UserModel.delete(userId);
 }

@@ -219,6 +219,27 @@ class FileModel {
     return row ? toPersistedFile(row) : null;
   }
 
+  /**
+   * Make another person the author of the files someone wrote in a project.
+   * Files go with their author's account, so this keeps the project's files
+   * when that account is deleted.
+   */
+  static async reassignProjectAuthor(params: {
+    projectId: string;
+    fromUserId: string;
+    toUserId: string;
+  }): Promise<void> {
+    await db
+      .update(schema.filesTable)
+      .set({ userId: params.toUserId })
+      .where(
+        and(
+          eq(schema.filesTable.projectId, params.projectId),
+          eq(schema.filesTable.userId, params.fromUserId),
+        ),
+      );
+  }
+
   /** Files belonging to one project (newest first), any author; org-scoped. */
   static async listByProject(
     params: {

@@ -339,6 +339,7 @@ class UserModel {
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
       await retractNocturneUser(tx, userId);
+      await keepCreatedTeams(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -421,6 +422,7 @@ class UserModel {
   static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
     const result = await withDbTransaction(async (deleting) => {
       await retractNocturneUser(deleting, userId);
+      await keepCreatedTeams(deleting, userId);
       return deleting
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -491,3 +493,22 @@ class UserModel {
 }
 
 export default UserModel;
+
+// ===================================================================
+// Internal helpers
+// ===================================================================
+
+/**
+ * Teams outlive the person who created them. `team.created_by` cascades, so it
+ * is cleared before the user row goes: otherwise the team would go too, with
+ * its members, synced groups and everything shared with it.
+ */
+async function keepCreatedTeams(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .update(schema.teamsTable)
+    .set({ createdBy: null })
+    .where(eq(schema.teamsTable.createdBy, userId));
+}

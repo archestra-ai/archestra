@@ -12,6 +12,7 @@ import MemberModel from "./member";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import SecretModel from "./secret";
 import SkillModel from "./skill";
+import TeamModel from "./team";
 import UserModel from "./user";
 
 describe("UserModel.getProxyIdentity", () => {
@@ -192,6 +193,27 @@ describe("UserModel.delete", () => {
     const foundUser = await UserModel.findByEmail("deleteme@test.com");
     expect(foundUser).toBeUndefined();
   });
+
+  for (const inTransaction of [false, true])
+    test(`keeps the teams the user created${inTransaction ? " inside a transaction" : ""}`, async ({
+      makeOrganization,
+      makeTeam,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization();
+      const user = await makeUser();
+      const team = await makeTeam(organization.id, user.id);
+
+      const deleted = inTransaction
+        ? await withDbTransaction((tx) => UserModel.delete(user.id, tx))
+        : await UserModel.delete(user.id);
+
+      expect(deleted).toBe(true);
+      expect(await TeamModel.findById(team.id)).toMatchObject({
+        id: team.id,
+        createdBy: null,
+      });
+    });
 
   test("should return false for non-existent user", async () => {
     const deleted = await UserModel.delete(crypto.randomUUID());

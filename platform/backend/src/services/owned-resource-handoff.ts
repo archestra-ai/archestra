@@ -1,12 +1,17 @@
-import type { ScopedResource } from "@archestra/shared";
+import {
+  PROJECT_NAME_MAX_LENGTH,
+  type ScopedResource,
+} from "@archestra/shared";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
+import FileModel from "@/models/file";
 import MemberModel from "@/models/member";
 import OrganizationModel from "@/models/organization";
 import OwnedResourceModel, {
   type OwnedResourceKind,
 } from "@/models/owned-resource";
+import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import UserModel from "@/models/user";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
@@ -16,8 +21,8 @@ import { handOffResourceOwnership } from "./resource-ownership";
 
 /**
  * Give a departing member's shared resources (agents, MCP gateways, skills,
- * plugins, MCP registry entries, apps, remote agents) to someone who stays, so
- * the teams using them keep an owner who can manage them. Resources only the
+ * plugins, MCP registry entries, apps, remote agents, projects) to someone who
+ * stays, so the teams using them keep an owner who can manage them. Resources only the
  * departing member could reach are left alone; they are personal and are
  * deleted with the member.
  *
@@ -94,6 +99,13 @@ export async function handOffSharedResources(params: {
         if (resource.kind === "agent" || resource.kind === "mcpGateway")
           await handOffAgentOwnership({
             agentId: resource.id,
+            ownerId,
+            organizationId,
+          });
+        else if (resource.kind === "project")
+          await handOffProject({
+            projectId: resource.id,
+            previousOwnerId: userId,
             ownerId,
             organizationId,
           });
@@ -247,6 +259,54 @@ const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
   remoteAgent: "externalAgent",
 };
 
+/**
+ * A project takes the files its owner wrote in it along: they would otherwise
+ * go with the owner's account. Project names are unique per owner, so one the
+ * new owner already uses gets a number.
+ */
+async function handOffProject(params: {
+  projectId: string;
+  previousOwnerId: string;
+  ownerId: string;
+  organizationId: string;
+}): Promise<void> {
+  const { projectId, previousOwnerId, ownerId, organizationId } = params;
+  const project = await ProjectModel.findById(projectId);
+  if (!project) throw new ApiError(404, "Project not found");
+  if ((await ProjectModel.findNamesByOwners([ownerId])).has(project.name)) {
+    // The old owner's names count too: the rename happens while they own it.
+    const taken = await ProjectModel.findNamesByOwners([
+      ownerId,
+      previousOwnerId,
+    ]);
+    await ProjectModel.update({
+      id: projectId,
+      fields: { name: numberedProjectName(project.name, taken) },
+    });
+  }
+  await FileModel.reassignProjectAuthor({
+    projectId,
+    fromUserId: previousOwnerId,
+    toUserId: ownerId,
+  });
+  await handOffResourceOwnership({
+    kind: "project",
+    id: projectId,
+    ownerId,
+    organizationId,
+  });
+}
+
+/** `name (2)`, or the first higher number that is not taken. */
+function numberedProjectName(name: string, taken: Set<string>): string {
+  for (let number = 2; ; number++) {
+    const suffix = ` (${number})`;
+    const candidate =
+      name.slice(0, PROJECT_NAME_MAX_LENGTH - suffix.length) + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 async function isEligibleRecipient(params: {
   candidateId: string;
   userId: string;
@@ -262,7 +322,7 @@ async function isEligibleRecipient(params: {
 
 async function writeAuditRow(params: {
   organizationId: string;
-  resource: { kind: OwnedResourceKind; id: string };
+  resource: { kind: OwnedResourceKind | "project"; id: string };
   previousOwnerId: string;
   ownerId: string;
   actor: { id: string; name: string | null; email: string } | null;
@@ -301,4 +361,5 @@ const AUDIT_RESOURCE_TYPES = {
   plugin: "plugin",
   catalog: "internalMcpCatalog",
   app: "app",
-} as const satisfies Record<OwnedResourceKind, string>;
+  project: "project",
+} as const satisfies Record<OwnedResourceKind | "project", string>;

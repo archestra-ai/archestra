@@ -9,6 +9,7 @@ import { RemoveUserDialog } from "./remove-user-dialog";
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query", () => ({
   useSession: () => ({ data: { user: { id: "admin-1", name: "Admin" } } }),
+  useHasPermissions: () => ({ data: true, isPending: false }),
 }));
 vi.mock("@/lib/organization.query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/organization.query")>()),
@@ -16,17 +17,23 @@ vi.mock("@/lib/organization.query", async (importOriginal) => ({
 }));
 vi.mock("@/lib/member-options.query", () => ({
   useMemberOptionsReferences: () => ({ data: [] }),
+  useMemberOptionsPage: () => ({ data: undefined, isPending: false }),
 }));
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   bulkDeleteMembers: vi.fn(),
   getMemberOwnedResources: vi.fn(),
+  getProjects: vi.fn(),
+  getTeams: vi.fn(),
 }));
 
 const bulkDeleteMembers = vi.mocked(archestraApiSdk.bulkDeleteMembers);
 const getMemberOwnedResources = vi.mocked(
   archestraApiSdk.getMemberOwnedResources,
 );
+
+const getProjects = vi.mocked(archestraApiSdk.getProjects);
+const getTeams = vi.mocked(archestraApiSdk.getTeams);
 
 const member = {
   id: "member-1",
@@ -45,6 +52,13 @@ function removalResult(
     },
     error: undefined,
   } as unknown as Awaited<ReturnType<typeof archestraApiSdk.bulkDeleteMembers>>;
+}
+
+function page<T>(rows: object[]) {
+  return {
+    data: { data: rows, pagination: { total: rows.length } },
+    error: undefined,
+  } as unknown as T;
 }
 
 function renderDialog(onOpenChange: (open: boolean) => void) {
@@ -67,6 +81,8 @@ describe("RemoveUserDialog", () => {
     } as unknown as Awaited<
       ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
     >);
+    getProjects.mockResolvedValue(page([]));
+    getTeams.mockResolvedValue(page([]));
   });
 
   it("keeps a failed removal open and retryable, and closes after a later success", async () => {
@@ -103,5 +119,50 @@ describe("RemoveUserDialog", () => {
 
     window.removeEventListener("unhandledrejection", unhandled);
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("lists shared projects as moving, private ones as deleted, and the teams that stay", async () => {
+    getProjects.mockResolvedValue(
+      page([
+        {
+          id: "project-1",
+          name: "Launch plan",
+          visibility: "team",
+          shareTeamNames: ["Support"],
+          shareUserNames: null,
+        },
+        { id: "project-2", name: "Private notes", visibility: null },
+      ]),
+    );
+    getTeams.mockResolvedValue(
+      page([
+        { id: "team-1", name: "Field team", createdBy: member.userId },
+        { id: "team-2", name: "Other team", createdBy: "admin-1" },
+      ]),
+    );
+    bulkDeleteMembers.mockResolvedValue(removalResult([]));
+    renderDialog(vi.fn());
+
+    expect(await screen.findByText("Launch plan")).toBeInTheDocument();
+    expect(screen.getByText("Support")).toBeInTheDocument();
+    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.queryByText("Private notes")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/stay, with their members and access/),
+    ).toHaveTextContent("Field team.");
+    expect(screen.queryByText(/Other team/)).not.toBeInTheDocument();
+    expect(getProjects).toHaveBeenCalledWith({
+      query: expect.objectContaining({ owner: [member.userId] }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove user" }));
+    await waitFor(() =>
+      expect(bulkDeleteMembers).toHaveBeenCalledWith({
+        body: {
+          targets: [{ kind: "member", id: member.id }],
+          newOwnerId: "admin-1",
+        },
+      }),
+    );
   });
 });

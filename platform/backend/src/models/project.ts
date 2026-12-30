@@ -67,6 +67,20 @@ class ProjectModel {
     return rows.length === 1;
   }
 
+  /** The names of the live projects any of the given people own. */
+  static async findNamesByOwners(userIds: string[]): Promise<Set<string>> {
+    const rows = await db
+      .select({ name: schema.projectsTable.name })
+      .from(schema.projectsTable)
+      .where(
+        and(
+          inArray(schema.projectsTable.userId, userIds),
+          notDeleted(schema.projectsTable),
+        ),
+      );
+    return new Set(rows.map((row) => row.name));
+  }
+
   static async create(
     project: InsertProject,
     /** Explicit starting audience; a project is otherwise its owner's alone. */

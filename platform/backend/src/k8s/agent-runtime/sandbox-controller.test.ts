@@ -615,6 +615,128 @@ test("continuation replaces the retained pod's platform policy with configured D
 
 // === Internal helpers ===
 
+test("launch cold-starts when the warm pool it claimed from is retired under the claim", async () => {
+  const originalWarmPoolSize = config.agentRuntime.warmPoolSize;
+  config.agentRuntime.warmPoolSize = 1;
+  serveController({ installed: true });
+  await expect(manager.assertSandboxApiInstalled()).resolves.toBeUndefined();
+
+  // A deploy that changes the pool template retires the old pool between the
+  // launch's look at it and the controller's look at the claim.
+  let claim: "none" | "rejected" | "deleted" = "none";
+  let claimedPool: string | undefined;
+  let claimDeletes = 0;
+  let createdSandboxName: string | undefined;
+  const extensions = `${origin}/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/test`;
+  const notFound = () => HttpResponse.json({ code: 404 }, { status: 404 });
+
+  try {
+    server.use(
+      http.get(
+        `${origin}/apis/rbac.authorization.k8s.io/v1/namespaces/test/roles/archestra-agent-runtime`,
+        notFound,
+      ),
+      http.get(
+        `${origin}/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes/workspace`,
+        notFound,
+      ),
+      http.get(`${extensions}/sandboxwarmpools/:name`, ({ params }) =>
+        HttpResponse.json({
+          metadata: { name: params.name },
+          status: { readyReplicas: 1 },
+        }),
+      ),
+      http.post(`${extensions}/sandboxclaims`, async ({ request }) => {
+        const body = (await request.json()) as {
+          spec: { warmPoolRef: { name: string } };
+        };
+        claimedPool = body.spec.warmPoolRef.name;
+        claim = "rejected";
+        return HttpResponse.json(body, { status: 201 });
+      }),
+      http.get(`${extensions}/sandboxclaims/workspace`, () =>
+        claim === "rejected"
+          ? HttpResponse.json({
+              metadata: { name: "workspace", namespace: "test", uid: "claim" },
+              spec: { warmPoolRef: { name: claimedPool } },
+              status: {
+                conditions: [
+                  { type: "Ready", status: "False", reason: "InvalidTemplate" },
+                ],
+              },
+            })
+          : notFound(),
+      ),
+      http.delete(`${extensions}/sandboxclaims/workspace`, () => {
+        claimDeletes += 1;
+        claim = "deleted";
+        return HttpResponse.json({});
+      }),
+      http.post(`${origin}/api/v1/namespaces/test/secrets`, () =>
+        HttpResponse.json({}, { status: 201 }),
+      ),
+      http.get(`${origin}/apis/cilium.io/v2`, notFound),
+      http.get(`${origin}/apis/crd.projectcalico.org/v1`, notFound),
+      http.get(
+        `${origin}/api/v1/namespaces/kube-system/services/kube-dns`,
+        () => HttpResponse.json({ spec: { clusterIP: "10.96.0.10" } }),
+      ),
+      http.get(`${origin}/api/v1/namespaces/default/services/kubernetes`, () =>
+        HttpResponse.json({ spec: { ipFamilies: ["IPv4"] } }),
+      ),
+      http.get(`${origin}/api/v1/namespaces/:ns/services/:svc`, notFound),
+      http.post(
+        `${origin}/apis/networking.k8s.io/v1/namespaces/test/networkpolicies`,
+        () => HttpResponse.json({}, { status: 201 }),
+      ),
+      http.patch(
+        `${origin}/apis/networking.k8s.io/v1/namespaces/test/networkpolicies/:name`,
+        () => HttpResponse.json({}, { status: 200 }),
+      ),
+      http.post(
+        `${origin}/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes`,
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            metadata?: { name?: string };
+          };
+          createdSandboxName = body.metadata?.name;
+          return HttpResponse.json(body, { status: 201 });
+        },
+      ),
+    );
+
+    await manager.launch({
+      taskId: "task-retired-pool",
+      agentRuntimeId: "agent-1",
+      frozenName: "workspace",
+      runtimeScope: "test",
+      poolScope: "org-1:default",
+      image: "runtime:v1",
+      command: ["echo", "hello"],
+      privileged: false,
+      resources: { cpuRequest: "500m", memoryRequest: "1Gi" },
+      tier: null,
+      warmTiers: [],
+      egress: null,
+      env: {},
+      secretEnv: {},
+      inputFileCount: 0,
+      activeDeadlineSeconds: 600,
+      nodeSelector: {},
+      imagePullSecrets: [],
+      effectiveNetworkPolicy: { source: "built_in", policy: null },
+    });
+
+    expect(claimedPool).toBeDefined();
+    // The claim is gone before the Sandbox that takes its name is created.
+    expect(claimDeletes).toBe(1);
+    expect(claim).toBe("deleted");
+    expect(createdSandboxName).toBe("workspace");
+  } finally {
+    config.agentRuntime.warmPoolSize = originalWarmPoolSize;
+  }
+});
+
 function serveController({ installed }: { installed: boolean }) {
   // A cluster without the CRD answers discovery with a plain-text 404.
   const notFound = () =>

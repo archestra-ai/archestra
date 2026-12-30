@@ -54,6 +54,18 @@ export const SANDBOX_CLAIM_API = {
   plural: "sandboxclaims",
 } as const;
 
+/**
+ * The cluster refused a run's SandboxClaim. `reason` is the claim's condition
+ * reason: `InvalidTemplate` when the warm pool it names, or that pool's
+ * template, does not exist.
+ */
+export class AgentAllocationRejectedError extends Error {
+  constructor(readonly reason: string) {
+    super(`Agent allocation rejected: ${reason}`);
+    this.name = "AgentAllocationRejectedError";
+  }
+}
+
 /** Logical workspace names stay stable even when the controller assigns a pooled Sandbox. */
 export async function readWorkspaceSandbox(params: {
   api: CustomObjectsApi;
@@ -111,7 +123,7 @@ export async function readWorkspaceSandbox(params: {
         ),
     );
     if (failure)
-      throw new Error(`Agent allocation rejected: ${failure.reason}`);
+      throw new AgentAllocationRejectedError(failure.reason ?? "Unknown");
     const assigned = claim.status?.sandbox?.name;
     if (!assigned) throw error;
     const sandbox = (await getCustomObject({

@@ -182,7 +182,7 @@ export const ServiceAccountNewOwnerIdSchema = z
   .min(1)
   .optional()
   .describe(
-    "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.",
+    "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
   );
 
 /** What is deleted with a service account, by kind. */

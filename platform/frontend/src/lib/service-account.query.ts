@@ -151,8 +151,8 @@ export function useServiceAccountOwnedResources(id: string) {
 }
 
 /**
- * Delete a service account. What it created goes to `newOwnerId`, or to you
- * when it is omitted.
+ * Delete a service account. What it created goes to `newOwnerId`; when it is
+ * omitted, to the organization's configured new owner, or else to you.
  */
 export function useDeleteServiceAccount() {
   const queryClient = useQueryClient();

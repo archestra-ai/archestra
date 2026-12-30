@@ -387,8 +387,8 @@ function AuthForm({ organization }: { organization: Organization }) {
               <Hint>
                 When someone is deactivated by your identity provider or leaves,
                 what they shared moves to this person. When you remove someone
-                yourself, you choose then. What a deleted service account
-                created moves the same way.
+                or delete a service account yourself, this person is the
+                suggested new owner and you can pick someone else.
               </Hint>
             </div>
           </Card>

@@ -57,6 +57,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { reportBulkOutcome } from "@/lib/bulk-action";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import {
   useServiceAccountLabelKeys,
   useServiceAccountLabelValues,
@@ -194,6 +195,7 @@ export default function NextServiceAccountsPage() {
       return next;
     });
   const selected = selection.selected;
+  const defaultNewOwner = useDefaultNewOwner();
   const canUpdateSelected = selected.every((account) => can(account, "update"));
   const canDeleteSelected = selected.every((account) => can(account, "delete"));
 
@@ -460,7 +462,7 @@ export default function NextServiceAccountsPage() {
         open={bulkDeleting}
         onOpenChange={setBulkDeleting}
         title={`Delete ${selected.length === 1 ? "1 service account" : `${selected.length} service accounts`}?`}
-        description="Their API keys stop working at once. What they created, and the projects they own, move to you. To stop them and keep them, disable them instead."
+        description={`Their API keys stop working at once. What they created, and the projects they own, move to ${defaultNewOwner.name}. To stop them and keep them, disable them instead.`}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         isPending={bulkDelete.isPending}

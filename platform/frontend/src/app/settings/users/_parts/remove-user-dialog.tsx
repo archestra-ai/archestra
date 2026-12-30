@@ -10,13 +10,13 @@ import {
 import { ReassignDialog } from "@/components/reassign-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { useSession } from "@/lib/auth/auth.query";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
   useMemberOwnedResources,
   useRemoveMember,
 } from "@/lib/member.query";
-import { useOrganization } from "@/lib/organization.query";
 
 /**
  * Confirms removing a member. Everything they share with others, and the
@@ -39,14 +39,8 @@ export function RemoveUserDialog({
   const personal = owned.data?.personal ?? [];
   const hasShared = shared.length > 0;
 
-  // Start on the organization's configured new owner, unless that is the
-  // person being removed; else on you.
-  const { data: organization } = useOrganization();
-  const configuredOwnerId = organization?.departingMemberOwnerId;
-  const defaultOwnerId =
-    configuredOwnerId && configuredOwnerId !== member.userId
-      ? configuredOwnerId
-      : currentUserId;
+  // Start on whoever would take over with nobody picked.
+  const defaultOwnerId = useDefaultNewOwner([member.userId]).id;
   const [pickedOwnerId, setNewOwnerId] = useState<string | null>(null);
   const newOwnerId = pickedOwnerId ?? defaultOwnerId;
 

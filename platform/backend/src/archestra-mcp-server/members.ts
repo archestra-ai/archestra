@@ -120,7 +120,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_REMOVE_MEMBERS_SHORT_NAME,
     title: "Remove Members",
-    description: `Remove members from the organization, or withdraw pending signups. Check what they own with ${TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME} first: what they shared with others moves to new_owner_id (you, when left out) and their personal resources are deleted. Each target succeeds or fails on its own. You cannot remove yourself. Requires the member:delete permission.`,
+    description: `Remove members from the organization, or withdraw pending signups. Check what they own with ${TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME} first: what they shared with others moves to new_owner_id and their personal resources are deleted. With new_owner_id left out, the organization's configured new owner takes over, else you. Each target succeeds or fails on its own. You cannot remove yourself. Requires the member:delete permission.`,
     schema: z
       .object({
         targets: BulkDeleteMembersBodySchema.shape.targets.describe(

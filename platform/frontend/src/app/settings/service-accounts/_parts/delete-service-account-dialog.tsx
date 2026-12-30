@@ -15,8 +15,8 @@ import {
 import { ReassignDialog } from "@/components/reassign-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { useSession } from "@/lib/auth/auth.query";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
-import { useOrganization } from "@/lib/organization.query";
 import {
   type ServiceAccountOwnedResources,
   useDeleteServiceAccount,
@@ -47,8 +47,8 @@ export function DeleteServiceAccountDialog({
   const deleted = owned.data?.deleted ?? [];
   const hasShared = shared.length > 0;
 
-  const { data: organization } = useOrganization();
-  const defaultOwnerId = organization?.departingMemberOwnerId || currentUserId;
+  // Start on whoever would take over with nobody picked.
+  const defaultOwnerId = useDefaultNewOwner().id;
   const [pickedOwnerId, setNewOwnerId] = useState<string | null>(null);
   const newOwnerId = pickedOwnerId ?? defaultOwnerId;
 

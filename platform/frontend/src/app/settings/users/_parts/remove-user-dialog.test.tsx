@@ -6,16 +6,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "@/lib/member.query";
 import { RemoveUserDialog } from "./remove-user-dialog";
 
+const settings = vi.hoisted(() => ({
+  configuredOwnerId: null as string | null,
+  members: [] as { id: string; name: string }[],
+}));
+
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query", () => ({
   useSession: () => ({ data: { user: { id: "admin-1", name: "Admin" } } }),
 }));
 vi.mock("@/lib/organization.query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/organization.query")>()),
-  useOrganization: () => ({ data: undefined }),
+  useOrganization: () => ({
+    data: { departingMemberOwnerId: settings.configuredOwnerId },
+  }),
 }));
 vi.mock("@/lib/member-options.query", () => ({
-  useMemberOptionsReferences: () => ({ data: [] }),
+  useMemberOptionsReferences: ({ ids }: { ids: string[] }) => ({
+    data: settings.members.filter((option) => ids.includes(option.id)),
+  }),
   useMemberOptionsPage: () => ({ data: undefined, isPending: false }),
 }));
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
@@ -71,6 +80,8 @@ function renderDialog(onOpenChange: (open: boolean) => void) {
 describe("RemoveUserDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    settings.configuredOwnerId = null;
+    settings.members = [];
     getMemberOwnedResources.mockResolvedValue({
       data: { shared: [], personal: [] },
       error: undefined,
@@ -223,5 +234,65 @@ describe("RemoveUserDialog", () => {
     expect(
       screen.getByText(/paused until the new owner turns them back on/),
     ).toBeInTheDocument();
+  });
+
+  describe("the new owner it starts on", () => {
+    const team = {
+      id: "team-1",
+      kind: "team",
+      name: "Field team",
+      sharedWith: { organization: false, teams: [], people: 1 },
+    };
+    const remove = async () => {
+      getMemberOwnedResources.mockResolvedValue(
+        ownedResources({ shared: [team], personal: [] }),
+      );
+      bulkDeleteMembers.mockResolvedValue(removalResult([]));
+      renderDialog(vi.fn());
+      expect(await screen.findByText("Field team")).toBeInTheDocument();
+      const movesTo = screen.getByText("Moves to").textContent;
+      fireEvent.click(screen.getByRole("button", { name: "Remove user" }));
+      await waitFor(() => expect(bulkDeleteMembers).toHaveBeenCalled());
+      return {
+        movesTo,
+        newOwnerId: bulkDeleteMembers.mock.calls[0]?.[0]?.body?.newOwnerId,
+      };
+    };
+
+    it("is the organization's configured new owner", async () => {
+      settings.configuredOwnerId = "owner-9";
+      settings.members = [{ id: "owner-9", name: "Configured Owner" }];
+
+      expect(await remove()).toEqual({
+        movesTo: "Moves to Configured Owner",
+        newOwnerId: "owner-9",
+      });
+    });
+
+    it("is you when nothing is configured", async () => {
+      expect(await remove()).toEqual({
+        movesTo: "Moves to you",
+        newOwnerId: "admin-1",
+      });
+    });
+
+    it("is you when the configured new owner is the person being removed", async () => {
+      settings.configuredOwnerId = member.userId;
+      settings.members = [{ id: member.userId, name: "Synthetic Member" }];
+
+      expect(await remove()).toEqual({
+        movesTo: "Moves to you",
+        newOwnerId: "admin-1",
+      });
+    });
+
+    it("is you when the configured new owner is no longer a member", async () => {
+      settings.configuredOwnerId = "gone-1";
+
+      expect(await remove()).toEqual({
+        movesTo: "Moves to you",
+        newOwnerId: "admin-1",
+      });
+    });
   });
 });

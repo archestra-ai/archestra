@@ -120803,7 +120803,7 @@ export type BulkDeleteMembersData = {
             id: string;
         }>;
         /**
-         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.
+         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
          */
         newOwnerId?: string;
     };
@@ -142065,6 +142065,9 @@ export type UpdateAuthSettingsData = {
          * One or more organization role identifiers, separated by commas
          */
         defaultMemberRole?: string | null;
+        /**
+         * User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin.
+         */
         departingMemberOwnerId?: string | null;
         iacManagedLabel?: {
             key: string;
@@ -152983,7 +152986,7 @@ export type DeleteServiceAccountData = {
     };
     query?: {
         /**
-         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
          */
         newOwnerId?: string;
     };
@@ -153361,7 +153364,7 @@ export type BulkDeleteServiceAccountsData = {
          */
         ids: Array<string>;
         /**
-         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.
          */
         newOwnerId?: string;
     };

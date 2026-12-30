@@ -240,7 +240,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
     title: "Delete Service Account",
-    description: `Delete a service account. Every key of the account stops working at once. Check what it owns with ${TOOL_GET_SERVICE_ACCOUNT_OWNED_RESOURCES_SHORT_NAME} first: what it created and the projects it owns move to new_owner_id. Requires delete access to that account.`,
+    description: `Delete a service account. Every key of the account stops working at once. Check what it owns with ${TOOL_GET_SERVICE_ACCOUNT_OWNED_RESOURCES_SHORT_NAME} first: what it created and the projects it owns move to new_owner_id. With new_owner_id left out, the organization's configured new owner takes over, else you. Requires delete access to that account.`,
     schema: z
       .object({
         id: UuidIdSchema,

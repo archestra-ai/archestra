@@ -49,6 +49,7 @@ import {
 } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { reportBulkOutcome } from "@/lib/bulk-action";
+import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
 import {
   useServiceAccountLabelKeys,
   useServiceAccountLabelValues,
@@ -121,6 +122,7 @@ export default function ServiceAccountsSettingsPage() {
   } = useServiceAccounts({ labels: labelsFilter });
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const bulkDelete = useBulkDeleteServiceAccounts();
+  const defaultNewOwner = useDefaultNewOwner();
   const bulkSetDisabled = useBulkSetServiceAccountsDisabled();
 
   const [accountToDelete, setAccountToDelete] = useState<ServiceAccount | null>(
@@ -558,7 +560,7 @@ export default function ServiceAccountsSettingsPage() {
             selectedAccounts.length === 1
               ? "service account"
               : "service accounts"
-          }? Their keys stop working immediately. What they created, and the projects they own, move to you. To stop them reversibly, disable them instead.`}
+          }? Their keys stop working immediately. What they created, and the projects they own, move to ${defaultNewOwner.name}. To stop them reversibly, disable them instead.`}
           isPending={bulkDelete.isPending}
           onConfirm={() => {
             bulkDelete.mutate(selectedAccounts, {

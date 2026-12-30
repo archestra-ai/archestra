@@ -169,6 +169,60 @@ describe("deleting a service account hands over what it created", () => {
     expect((await ProjectModel.findById(project.id))?.userId).toBe(user.id);
   });
 
+  test("with no owner named, the organization's configured new owner wins over the person who deletes it", async ({
+    makeMember,
+    makeSkill,
+    makeUser,
+  }) => {
+    const configuredOwner = await makeUser();
+    await makeMember(configuredOwner.id, organizationId);
+    await OrganizationModel.patch(organizationId, {
+      departingMemberOwnerId: configuredOwner.id,
+    });
+    const account = await createAccount();
+    const skill = await makeSkill(organizationId, {
+      authorId: serviceAccountUserId(account.id),
+    });
+    const other = await createAccount();
+    const otherSkill = await makeSkill(organizationId, {
+      authorId: serviceAccountUserId(other.id),
+    });
+
+    await app.inject({
+      method: "DELETE",
+      url: `/api/service-accounts/${account.id}`,
+    });
+    await app.inject({
+      method: "DELETE",
+      url: "/api/service-accounts/bulk",
+      payload: { ids: [other.id] },
+    });
+
+    expect((await SkillModel.findById(skill.id))?.authorId).toBe(
+      configuredOwner.id,
+    );
+    expect((await SkillModel.findById(otherSkill.id))?.authorId).toBe(
+      configuredOwner.id,
+    );
+  });
+
+  test("with no owner named, nothing configured and a service account asking, the longest-standing admin receives it", async ({
+    makeSkill,
+  }) => {
+    const automation = await createAccount(ADMIN_ROLE_NAME);
+    const account = await createAccount();
+    const skill = await makeSkill(organizationId, {
+      authorId: serviceAccountUserId(account.id),
+    });
+
+    await deleteServiceAccount({
+      caller: { userId: serviceAccountUserId(automation.id), organizationId },
+      id: account.id,
+    });
+
+    expect((await SkillModel.findById(skill.id))?.authorId).toBe(user.id);
+  });
+
   test("with no owner named and no person asking, the organization's configured new owner receives it", async ({
     makeMember,
     makeUser,

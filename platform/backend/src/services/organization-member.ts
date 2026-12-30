@@ -36,7 +36,7 @@ export const BulkDeleteMembersBodySchema = z.object({
     .string()
     .optional()
     .describe(
-      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.",
+      "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
     ),
 });
 
@@ -103,7 +103,8 @@ export async function describeMemberOwnedResources(params: {
 /**
  * Remove accepted members and withdraw pending signups, each on its own: one
  * that fails does not stop the rest. What the removed members shared with
- * others moves to `newOwnerId`, or to the actor.
+ * others moves to `newOwnerId`; without one, to the organization's configured
+ * new owner, else to the actor.
  */
 export async function removeMembers(params: {
   organizationId: string;

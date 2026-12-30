@@ -476611,7 +476611,7 @@
                     "description": "Member targets to remove. Duplicates are collapsed by kind and id."
                   },
                   "newOwnerId": {
-                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. Defaults to you.",
+                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) of the teams they created, and of the scheduled tasks and webhook triggers that run as them, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
                     "type": "string"
                   }
                 },
@@ -556667,6 +556667,7 @@
                     "description": "One or more organization role identifiers, separated by commas"
                   },
                   "departingMemberOwnerId": {
+                    "description": "User id of the member who becomes the owner of what a removed user or deleted service account shared with others, unless whoever removes them names another new owner. When unset, or when this member cannot take over, the person removing them becomes the owner, or else the organization's longest-standing admin.",
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
@@ -599281,7 +599282,7 @@
             "in": "query",
             "name": "newOwnerId",
             "required": false,
-            "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin."
+            "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin."
           },
           {
             "schema": {
@@ -599916,7 +599917,7 @@
                     "description": "Ids to act on. Duplicates are collapsed."
                   },
                   "newOwnerId": {
-                    "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.",
+                    "description": "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams), of the projects it owns, and of the scheduled tasks and webhook triggers that run as it, which are paused. When left out, the organization's configured new owner takes over; with none configured, you; and when a service account makes the request, the organization's longest-standing admin.",
                     "type": "string",
                     "minLength": 1
                   }

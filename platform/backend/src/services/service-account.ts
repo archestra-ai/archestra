@@ -268,7 +268,8 @@ export async function describeServiceAccountOwnedResources(params: {
 
 /**
  * Delete an account. What it created, and the projects it owns, move to
- * `newOwnerId`, or to the caller; see {@link handOffAndDeleteServiceAccount}.
+ * `newOwnerId`; see {@link handOffAndDeleteServiceAccount} for who takes over
+ * without one.
  */
 export async function deleteServiceAccount(params: {
   caller: ServiceAccountCaller;
@@ -292,7 +293,7 @@ export async function deleteServiceAccount(params: {
   await handOffAndDeleteServiceAccount({
     id: params.id,
     organizationId,
-    recipientId: params.newOwnerId ?? userId,
+    recipientId: params.newOwnerId,
     actorId: userId,
   });
 }
@@ -303,7 +304,8 @@ export async function deleteServiceAccount(params: {
  * MCP registry entries, apps, remote agents, teams), the projects it owns and
  * the scheduled tasks and webhook triggers that run as it (paused) move to
  * `recipientId` when that is an active member; else to the
- * organization's configured new owner; else to its longest-standing admin.
+ * organization's configured new owner; else to `actorId` when that is a
+ * person; else to its longest-standing admin.
  *
  * Deleting the row deletes the projects the account still owns, so the
  * deletion is refused when one of them could not be moved.
@@ -311,8 +313,9 @@ export async function deleteServiceAccount(params: {
 export async function handOffAndDeleteServiceAccount(params: {
   id: string;
   organizationId: string;
-  recipientId: string;
-  /** Who deletes it, for the audit log. */
+  /** The new owner the caller named, if any. */
+  recipientId?: string;
+  /** Who deletes it: the new owner of last resort, and the audit log's actor. */
   actorId: string;
 }): Promise<void> {
   const { id, organizationId } = params;

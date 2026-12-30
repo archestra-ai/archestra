@@ -39,12 +39,12 @@ import { ResourcePermissions } from "./resource-permissions";
  * too, paused: they would otherwise start running with the new owner's access
  * before that owner agreed to it.
  *
- * The new owner is `recipientId` (the admin removing the member, or whom they
- * picked) when that is an active member other than the departing one; else
- * the organization's configured `departingMemberOwnerId` under the same rule;
- * else the organization's longest-standing active admin. The departing member keeps
- * their own grant on each resource, so restoring a deactivated user gives back
- * their access.
+ * The new owner is the first of these who is an active member other than the
+ * one departing: `recipientId`, whom the person removing them picked; the
+ * organization's configured `departingMemberOwnerId`; `actorId`, when a
+ * person removed them; the organization's longest-standing active admin. The
+ * departing member keeps their own grant on each resource, so restoring a
+ * deactivated user gives back their access.
  *
  * `userId` may be a service account that is being deleted, by the id it acts
  * under (`service-account:<id>`): everything it created moves.
@@ -100,11 +100,24 @@ export async function handOffSharedResources(params: {
     if (configured && !fallback)
       logger.warn(
         { userId, organizationId, configured },
-        "[owned-resource-handoff] the configured new owner cannot take over; using the longest-standing admin",
+        "[owned-resource-handoff] the configured new owner cannot take over; skipping them",
       );
+    // A service account cannot own anything, so one that asks is skipped.
+    const caller =
+      !explicit &&
+      !fallback &&
+      params.actorId &&
+      (await isEligibleRecipient({
+        candidateId: params.actorId,
+        userId,
+        organizationId,
+      }))
+        ? params.actorId
+        : null;
     const ownerId =
       explicit ??
       fallback ??
+      caller ??
       (await MemberModel.findLongestStandingAdmin({
         organizationId,
         excludeUserId: userId,

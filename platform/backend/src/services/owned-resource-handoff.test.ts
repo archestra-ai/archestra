@@ -15,7 +15,7 @@ import FileModel from "@/models/file";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import WebhookTriggerModel from "@/models/webhook-trigger";
-import { describe, expect, test } from "@/test";
+import { describe, expect, type TestFixtures, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
 import { describeOwnedResources } from "./owned-resource-handoff";
 
@@ -645,5 +645,205 @@ describe("handing off a departing member's shared resources", () => {
       .from(schema.filesTable)
       .where(eq(schema.filesTable.projectId, project.id));
     expect(file).toMatchObject({ filename: "notes.md", userId: admin.id });
+  });
+
+  describe("who becomes the new owner when an admin removes a member", () => {
+    const setUp = async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }: Pick<
+      TestFixtures,
+      | "makeAccount"
+      | "makeInternalAgent"
+      | "makeMember"
+      | "makeOrganization"
+      | "makeUser"
+    >) => {
+      const organization = await makeOrganization();
+      const founder = await makeUser();
+      const admin = await makeUser();
+      const configured = await makeUser();
+      const picked = await makeUser();
+      const departing = await makeUser();
+      await makeMember(founder.id, organization.id, { role: ADMIN_ROLE_NAME });
+      await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+      await makeMember(configured.id, organization.id);
+      await makeMember(picked.id, organization.id);
+      const member = await makeMember(departing.id, organization.id);
+      await makeAccount(departing.id);
+      const agent = await makeInternalAgent({
+        organizationId: organization.id,
+        authorId: departing.id,
+        access: "org",
+      });
+      const remove = (params: { actorUserId?: string; newOwnerId?: string }) =>
+        removeMemberTarget({
+          organizationId: organization.id,
+          ...params,
+          target: { kind: "member", id: member?.id ?? "" },
+        });
+      const owner = async () => (await AgentModel.findById(agent.id))?.authorId;
+      return {
+        organization,
+        founder,
+        admin,
+        configured,
+        picked,
+        remove,
+        owner,
+      };
+    };
+
+    test("the owner they pick wins over the organization's configured new owner", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { organization, admin, configured, picked, remove, owner } =
+        await setUp(fixtures);
+      await OrganizationModel.patch(organization.id, {
+        departingMemberOwnerId: configured.id,
+      });
+
+      await remove({ actorUserId: admin.id, newOwnerId: picked.id });
+
+      expect(await owner()).toBe(picked.id);
+    });
+
+    test("with nobody picked, the configured new owner wins over the admin", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { organization, admin, configured, remove, owner } =
+        await setUp(fixtures);
+      await OrganizationModel.patch(organization.id, {
+        departingMemberOwnerId: configured.id,
+      });
+
+      await remove({ actorUserId: admin.id });
+
+      expect(await owner()).toBe(configured.id);
+    });
+
+    test("with nobody picked and nothing configured, the admin becomes the owner", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { admin, remove, owner } = await setUp(fixtures);
+
+      await remove({ actorUserId: admin.id });
+
+      expect(await owner()).toBe(admin.id);
+    });
+
+    test("a configured new owner who is no longer a member is skipped for the admin", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { organization, admin, configured, remove, owner } =
+        await setUp(fixtures);
+      await OrganizationModel.patch(organization.id, {
+        departingMemberOwnerId: configured.id,
+      });
+      await db
+        .delete(schema.membersTable)
+        .where(eq(schema.membersTable.userId, configured.id));
+
+      await remove({ actorUserId: admin.id });
+
+      expect(await owner()).toBe(admin.id);
+    });
+
+    test("a deactivated configured new owner is skipped for the admin", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { organization, admin, configured, remove, owner } =
+        await setUp(fixtures);
+      await OrganizationModel.patch(organization.id, {
+        departingMemberOwnerId: configured.id,
+      });
+      await db
+        .update(schema.usersTable)
+        .set({ softDeleted: new Date() })
+        .where(eq(schema.usersTable.id, configured.id));
+
+      await remove({ actorUserId: admin.id });
+
+      expect(await owner()).toBe(admin.id);
+    });
+
+    test("with nobody picked, nothing configured and no person asking, the longest-standing admin becomes the owner", async ({
+      makeAccount,
+      makeInternalAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const fixtures = {
+        makeAccount,
+        makeInternalAgent,
+        makeMember,
+        makeOrganization,
+        makeUser,
+      };
+      const { founder, remove, owner } = await setUp(fixtures);
+
+      await remove({});
+
+      expect(await owner()).toBe(founder.id);
+    });
   });
 });

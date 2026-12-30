@@ -342,7 +342,7 @@ const serviceAccountRoutes: FastifyPluginAsyncZod = async (fastify) => {
           handOffAndDeleteServiceAccount({
             id,
             organizationId,
-            recipientId: newOwnerId ?? request.user.id,
+            recipientId: newOwnerId,
             actorId: request.user.id,
           }),
         audit: {

@@ -30,7 +30,7 @@ type MemberRemovalResult =
 export async function removeMemberTarget(params: {
   organizationId: string;
   actorUserId?: string;
-  /** Receives the member's shared resources; defaults to the actor. */
+  /** Receives the member's shared resources; see handOffSharedResources. */
   newOwnerId?: string;
   target: MemberRemovalTarget;
 }): Promise<MemberRemovalResult> {
@@ -100,7 +100,7 @@ export async function removeMemberTarget(params: {
   await cleanupAfterMembershipRemoval({
     userId: member.userId,
     organizationId,
-    recipientId: params.newOwnerId ?? params.actorUserId,
+    recipientId: params.newOwnerId,
     actorId: params.actorUserId,
     deleteUserIfNoMemberships: !accountAfterRemoval || target.kind === "member",
   });
@@ -110,8 +110,8 @@ export async function removeMemberTarget(params: {
 /**
  * Cleans up resources that exist only because a user belonged to an
  * organization, and hands the resources they shared with others to
- * `recipientId` (the admin who removed them) or, failing that, the
- * organization's longest-standing admin. The membership must already be gone
+ * `recipientId` or, failing that, whoever handOffSharedResources falls back
+ * to. The membership must already be gone
  * when this runs.
  */
 export async function cleanupAfterMembershipRemoval(params: {

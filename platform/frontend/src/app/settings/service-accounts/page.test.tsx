@@ -33,6 +33,7 @@ import {
   useAllPermissions,
   useHasPermissions,
   useScopedCapabilities,
+  useSession,
 } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -78,6 +79,9 @@ beforeEach(() => {
   vi.mocked(useOrganization).mockReturnValue({
     data: null,
   } as unknown as ReturnType<typeof useOrganization>);
+  vi.mocked(useSession).mockReturnValue({
+    data: { user: { id: "current-user" } },
+  } as unknown as ReturnType<typeof useSession>);
   vi.mocked(useEnterpriseFeature).mockReturnValue(true);
 });
 

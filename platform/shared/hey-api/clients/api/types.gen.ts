@@ -86913,6 +86913,7 @@ export type GetLlmProxyLogSessionMcpSkillsResponses = {
         skills: Array<{
             mcpServerId: string;
             uri: string;
+            skillId: string | null;
             serverName: string | null;
             skillName: string | null;
             manifestDigest: string | null;

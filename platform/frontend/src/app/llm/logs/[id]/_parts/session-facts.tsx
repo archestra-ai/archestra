@@ -62,6 +62,8 @@ export type SessionLineage = {
 export type SessionSkillLoad = {
   mcpServerId: string;
   uri: string;
+  /** The skill's page ID; null once its server no longer lists the skill. */
+  skillId: string | null;
   serverName: string | null;
   skillName: string | null;
   manifestDigest: string | null;
@@ -674,14 +676,24 @@ function SkillsPair({ skills }: { skills: SessionSkillLoad[] }) {
         {skills.map((skill) => (
           <Tooltip key={`${skill.mcpServerId}:${skill.uri}:${skill.loadedAt}`}>
             <TooltipTrigger asChild>
-              <UnstyledButton className="inline-flex min-w-0 cursor-default items-center gap-1.5">
-                <span className="truncate">{skill.skillName ?? skill.uri}</span>
-                {skill.manifestDigest ? (
-                  <span className="shrink-0 rounded-sm bg-muted px-1 font-mono text-[11px] leading-[18px] text-muted-foreground">
-                    {shortDigest(skill.manifestDigest)}
+              {skill.skillId ? (
+                <Link
+                  href={`/skills/external/${skill.skillId}?mcpServerId=${skill.mcpServerId}`}
+                  className="group/skill inline-flex min-w-0 items-center gap-1.5"
+                >
+                  <span className="truncate underline-offset-2 group-hover/skill:underline">
+                    {skill.skillName ?? skill.uri}
                   </span>
-                ) : null}
-              </UnstyledButton>
+                  <SkillVersionChip digest={skill.manifestDigest} />
+                </Link>
+              ) : (
+                <UnstyledButton className="inline-flex min-w-0 cursor-default items-center gap-1.5">
+                  <span className="truncate">
+                    {skill.skillName ?? skill.uri}
+                  </span>
+                  <SkillVersionChip digest={skill.manifestDigest} />
+                </UnstyledButton>
+              )}
             </TooltipTrigger>
             <TooltipContent side="bottom" className="max-w-72 space-y-1">
               {skill.serverName ? (
@@ -695,6 +707,15 @@ function SkillsPair({ skills }: { skills: SessionSkillLoad[] }) {
         ))}
       </span>
     </TrajectoryPair>
+  );
+}
+
+function SkillVersionChip({ digest }: { digest: string | null }) {
+  if (!digest) return null;
+  return (
+    <span className="shrink-0 rounded-sm bg-muted px-1 font-mono text-[11px] leading-[18px] text-muted-foreground">
+      {shortDigest(digest)}
+    </span>
   );
 }
 

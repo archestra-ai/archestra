@@ -394,6 +394,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
               z.object({
                 mcpServerId: z.string().uuid(),
                 uri: z.string(),
+                skillId: z.string().uuid().nullable(),
                 serverName: z.string().nullable(),
                 skillName: z.string().nullable(),
                 manifestDigest: z.string().nullable(),

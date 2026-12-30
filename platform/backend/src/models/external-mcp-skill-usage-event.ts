@@ -76,6 +76,7 @@ class ExternalMcpSkillUsageEventModel {
     Array<{
       mcpServerId: string;
       uri: string;
+      skillId: string | null;
       serverName: string | null;
       skillName: string | null;
       manifestDigest: string | null;
@@ -88,6 +89,7 @@ class ExternalMcpSkillUsageEventModel {
       .select({
         mcpServerId: events.mcpServerId,
         uri: events.uri,
+        skillId: schema.mcpCatalogSkillsTable.id,
         serverName: schema.mcpServersTable.name,
         skillName: schema.mcpCatalogSkillsTable.name,
         manifestDigest: events.manifestDigest,

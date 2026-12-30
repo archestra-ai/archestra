@@ -5918,7 +5918,10 @@ class AgentModel {
             resource: row.agentType === "mcp_gateway" ? "mcpGateway" : "agent",
             scope: row.id,
             grants: permissions.grants,
-            authorId: permissions.grantAuthor === false ? null : row.authorId,
+            authorId:
+              permissions.grantAuthor === false
+                ? null
+                : (CreatedByModel.id(row, row.authorId) ?? null),
             publishToOrganization: permissions.publishToOrganization,
           });
           // SPDX-SnippetEnd

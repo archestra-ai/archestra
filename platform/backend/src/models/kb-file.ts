@@ -210,7 +210,7 @@ class KbFileModel {
         resource: "knowledgeFile",
         scope: file.id,
         grants: params.initialPermissionGrants,
-        authorId: file.uploadedBy,
+        authorId: CreatedByModel.id(file, file.uploadedBy) ?? null,
       });
       // SPDX-SnippetEnd
 

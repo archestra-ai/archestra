@@ -190,7 +190,9 @@ class VirtualApiKeyModel {
         resource: "llmVirtualKey",
         scope: createdVirtualKey.id,
         grants: params.initialPermissionGrants,
-        authorId: createdVirtualKey.authorId,
+        authorId:
+          CreatedByModel.id(createdVirtualKey, createdVirtualKey.authorId) ??
+          null,
         publishToOrganization: params.publishToOrganization,
       });
       // SPDX-SnippetEnd

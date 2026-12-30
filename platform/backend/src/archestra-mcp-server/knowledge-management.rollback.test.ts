@@ -558,7 +558,11 @@ describe("knowledge-management tool execution", () => {
         // The page and the quote check get every hit, the model's text does not.
         expect(text.structured.results).toEqual(hits);
         expect(text.structured.totalChunks).toBe(hits.length);
-        expect(text.meta["archestra/cappedToolResult"].path).toBe(path);
+        expect(text.meta["archestra/cappedToolResult"]).toMatchObject({
+          path,
+          sentItems: kept,
+          totalItems: hits.length,
+        });
       });
 
       test("asks for a narrower search when the hits could not be saved", async ({

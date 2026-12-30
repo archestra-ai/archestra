@@ -977,6 +977,9 @@ async function handleQueryKnowledgeSources(params: {
         [CAPPED_TOOL_RESULT_META_KEY]: {
           totalChars: savedText.length,
           path: savedPath,
+          // For the notice on the tool call card.
+          sentItems: hits.length,
+          totalItems: results.length,
         },
       };
     }

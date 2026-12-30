@@ -206,6 +206,8 @@ describe("ToolOutput for results that are not plain text", () => {
             "archestra/cappedToolResult": {
               totalChars: 90_000,
               path: "/home/sandbox/tool-results/abc.json",
+              sentItems: 1,
+              totalItems: 2,
             },
           },
           content: JSON.stringify({ results: ["first"] }),
@@ -215,7 +217,9 @@ describe("ToolOutput for results that are not plain text", () => {
     );
 
     expect(
-      screen.getByText(/The model read the first part of this result/),
+      screen.getByText(
+        "The model was sent the first 1 of these 2 results. It can read the other 1 from a file in its sandbox.",
+      ),
     ).toBeVisible();
     expect(container).toHaveTextContent('"second"');
   });

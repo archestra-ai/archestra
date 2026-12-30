@@ -458,10 +458,7 @@ export const ToolOutput = ({
       {error ? <ToolErrorText text={error.text} /> : null}
       {hasOutput && isCappedToolOutput(output) ? (
         <InlineNotice variant="info">
-          <InlineNoticeText>
-            The model read the first part of this result. It can open the rest
-            from a file saved in its sandbox.
-          </InlineNoticeText>
+          <InlineNoticeText>{cappedOutputNotice(output)}</InlineNoticeText>
         </InlineNotice>
       ) : null}
       {Output ? (
@@ -609,6 +606,19 @@ function isSerializedImageBlock(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Says how much of the result shown the model was sent. */
+function cappedOutputNotice(output: ToolUIPart["output"]): string {
+  const marker = (output as { _meta: Record<string, unknown> })._meta[
+    CAPPED_TOOL_RESULT_META_KEY
+  ] as { sentItems?: unknown; totalItems?: unknown } | null;
+  const sent = marker?.sentItems;
+  const total = marker?.totalItems;
+  if (typeof sent === "number" && typeof total === "number" && total > sent) {
+    return `The model was sent the first ${sent} of these ${total} results. It can read the other ${total - sent} from a file in its sandbox.`;
+  }
+  return "The model was sent only the beginning of this result. It can read all of it from a file in its sandbox.";
 }
 
 /** True when the model read only a part of the result, and the rest is kept. */

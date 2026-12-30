@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.5.12](https://github.com/archestra-ai/archestra/compare/platform-v1.5.11...platform-v1.5.12) (2026-12-30)
+
+
+### Bug Fixes
+
+* **agent-runtime:** stop a stalled turn and say why the runtime supervisor ex (backport release/1.5) ([#13104](https://github.com/archestra-ai/archestra/issues/13104)) ([ed6eb62](https://github.com/archestra-ai/archestra/commit/ed6eb621e63201045aef4df1cc2fea0544e91193))
+* **audit:** name the settings group in organization audit events (backport release/1.5) ([#13103](https://github.com/archestra-ai/archestra/issues/13103)) ([2a12cbc](https://github.com/archestra-ai/archestra/commit/2a12cbcb257d2743f09aaa0031ea4bd0e1b148f9))
+* **auto-routing:** route agent runs started by a service account (backport release/1.5) ([#13141](https://github.com/archestra-ai/archestra/issues/13141)) ([2988f15](https://github.com/archestra-ai/archestra/commit/2988f1534f1191c05b4bcb35b6e1e2ffeef64270))
+* **mcp:** keep and list tools per connection (backport release/1.5) ([#13125](https://github.com/archestra-ai/archestra/issues/13125)) ([71f60dc](https://github.com/archestra-ai/archestra/commit/71f60dccc58bfd331181648b0742b6843129cbfe))
+* **members:** remove members and pending signups whose ids are not UUIDs (backport release/1.5) ([#13126](https://github.com/archestra-ai/archestra/issues/13126)) ([8bae097](https://github.com/archestra-ai/archestra/commit/8bae097c1523e59c72000bef400abd53d88c7453))
+* **models:** apply a default reasoning effort to Azure deployments (backport release/1.5) ([#13136](https://github.com/archestra-ai/archestra/issues/13136)) ([ad4d51c](https://github.com/archestra-ai/archestra/commit/ad4d51c86cf50ba8ce7e9620e5addf410e1cc025))
+* **observability:** stop reporting a node reboot that erased the container's  (backport release/1.5) ([#13123](https://github.com/archestra-ai/archestra/issues/13123)) ([168b827](https://github.com/archestra-ai/archestra/commit/168b8277a8c03f825165ddc0c0a291785e0977a1))
+* **rbac:** give service accounts access to the objects they create (backport release/1.5) ([#13128](https://github.com/archestra-ai/archestra/issues/13128)) ([d617dc3](https://github.com/archestra-ai/archestra/commit/d617dc3114b2e6032165d8d96840df8cdc6fd957))
+
 ## [1.5.11](https://github.com/archestra-ai/archestra/compare/platform-v1.5.10...platform-v1.5.11) (2026-12-29)
 
 

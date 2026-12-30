@@ -204,8 +204,6 @@ type ConfirmDialogProps = {
    * button ("Delete (3)"), for removals that break other things.
    */
   confirmDelayMs?: number;
-  /** Shown under the description, such as a warning about some of the items. */
-  children?: React.ReactNode;
 };
 
 /**
@@ -225,7 +223,6 @@ function ConfirmDialog({
   variant = "destructive",
   confirmDisabled = false,
   confirmDelayMs = 0,
-  children,
 }: ConfirmDialogProps) {
   const { armed, secondsLeft } = useCountdown(open, confirmDelayMs);
   const arming = !armed;
@@ -263,9 +260,7 @@ function ConfirmDialog({
           </Button>
         </>
       }
-    >
-      {children}
-    </Dialog>
+    />
   );
 }
 

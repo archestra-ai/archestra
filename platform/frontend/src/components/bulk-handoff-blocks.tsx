@@ -41,28 +41,24 @@ export function useBulkHandoffBlocks(params: {
   const one = blocked.length === 1;
   const it = one && kind === "serviceAccount" ? "it" : "them";
 
+  const title = `You can't ${verb} ${one ? "1" : blocked.length} of these ${noun}s`;
+  const body = `${blocked.map((target) => target.name).join(", ")} ${one ? "has" : "have"} things that move to a new owner, who gets full access to them. Only someone with the same access can ${verb} ${it}. ${
+    allBlocked
+      ? "Ask an administrator."
+      : `${one && kind === "serviceAccount" ? "It is" : "They are"} skipped; ask an administrator.`
+  }`;
+
   return {
     allBlocked,
+    /** The warning as one sentence, for a dialog that takes only text. */
+    text: blocked.length > 0 ? `${title}: ${body}` : null,
     isChecking: results.some((result) => result.isPending),
     notice:
       blocked.length > 0 ? (
         <InlineNotice variant="warning" size="sm">
           <TriangleAlert />
-          <span className="font-medium">
-            You can't {verb}{" "}
-            {blocked.length === 1
-              ? `1 of these ${noun}s`
-              : `${blocked.length} of these ${noun}s`}
-          </span>
-          <InlineNoticeText>
-            {blocked.map((target) => target.name).join(", ")}{" "}
-            {one ? "has" : "have"} things that move to a new owner, who gets
-            full access to them. Only someone with the same access can {verb}{" "}
-            {it}.{" "}
-            {allBlocked
-              ? "Ask an administrator."
-              : `${one && kind === "serviceAccount" ? "It is" : "They are"} skipped; ask an administrator.`}
-          </InlineNoticeText>
+          <span className="font-medium">{title}</span>
+          <InlineNoticeText>{body}</InlineNoticeText>
         </InlineNotice>
       ) : null,
   };

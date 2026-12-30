@@ -514,6 +514,88 @@ describe("Azure SDK ingress over HTTP", () => {
     ]);
   });
 
+  test("sends a deployment's default reasoning effort where the key's backing model takes it", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const selectedKey = await LlmProviderApiKeyModel.findById(keyId);
+    if (!selectedKey?.baseUrl) throw new Error("Missing test Azure key");
+    const model = await ModelModel.upsert({
+      externalId: "azure/team-default",
+      provider: "azure",
+      modelId: "team-default",
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      lastSyncedAt: new Date(),
+    });
+    await ModelModel.update(model.id, {
+      configuredParameters: { reasoning_effort: "max" },
+    });
+    async function linkDeployment(
+      key: NonNullable<typeof selectedKey>,
+      backingModel: string,
+    ) {
+      const evidence = azureModelEvidence({
+        underlyingModelName: backingModel,
+        source: "deployment",
+      });
+      if (!evidence) throw new Error("Missing test model evidence");
+      await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+        key.id,
+        [
+          {
+            id: model.id,
+            modelId: model.modelId,
+            azureCapabilities: {
+              ...evidence,
+              configurationHash: azureCapabilityConfigurationHash(key),
+            },
+          },
+        ],
+        "azure",
+      );
+    }
+    await linkDeployment(selectedKey, "DeepSeek-V4.1-Flash");
+    const body = { ...payload, model: "team-default" };
+    const client = new OpenAI({
+      baseURL: `${endpoint}/v1/azure/${agentId}`,
+      apiKey: token,
+      maxRetries: 0,
+    });
+
+    await client.chat.completions.create(body);
+    // The caller's own choice outranks the default.
+    await client.chat.completions.create({ ...body, reasoning_effort: "low" });
+
+    // The same deployment name on another resource backs a model that does
+    // not take the level, so the default stays off that key's requests.
+    const otherSecret = await makeSecret({
+      secret: { apiKey: "other-azure-key" },
+    });
+    const otherKey = await makeLlmProviderApiKey(
+      organizationId,
+      otherSecret.id,
+      { provider: "azure", baseUrl: selectedKey.baseUrl },
+    );
+    await linkDeployment(otherKey, "DeepSeek-R1");
+    const otherVirtual = await VirtualApiKeyModel.create({
+      organizationId,
+      name: "Other Azure resource",
+      providerApiKeys: [{ provider: "azure", providerApiKeyId: otherKey.id }],
+    });
+    await new OpenAI({
+      baseURL: `${endpoint}/v1/azure/${agentId}`,
+      apiKey: otherVirtual.value,
+      maxRetries: 0,
+    }).chat.completions.create(body);
+
+    expect(
+      requests.map(
+        ({ body }) => (body as Record<string, unknown>).reasoning_effort,
+      ),
+    ).toEqual(["max", "low", "medium"]);
+  });
+
   test("wire-encoded deployment names are decoded once before accounting", async () => {
     const response = await app.inject({
       method: "POST",

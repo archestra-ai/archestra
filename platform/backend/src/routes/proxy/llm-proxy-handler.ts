@@ -49,6 +49,7 @@ import {
   type SupportedProvider,
   stripClaudeContextVariantSuffix,
 } from "@archestra/shared";
+import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import {
   ARCHESTRA_CODEX_CONNECTION_ORIGINATOR,
   CLAUDE_DESKTOP_CLIENT_ID,
@@ -2340,6 +2341,9 @@ async function handleObservedLLMProxy<
     let billingMode = credentialBillingMode;
 
     let azureBackingModel: string | undefined;
+    // This key's deployment evidence: the backing model decides which reasoning
+    // levels the deployment takes.
+    let azureEvidence: AzureModelEvidence | undefined;
     // Decision, rerank and parse deployments carry no operation evidence to check
     // against: their routes serve only those models.
     if (
@@ -2379,6 +2383,7 @@ async function handleObservedLLMProxy<
         parameters: original,
       });
       if (evidence.status === "known") {
+        azureEvidence = evidence;
         azureBackingModel = evidence.underlyingModelName ?? undefined;
       }
     }
@@ -2903,8 +2908,10 @@ async function handleObservedLLMProxy<
           request: probeRequest,
           modelId: actualModel,
           effort: defaultReasoningEffort,
-          acceptedEfforts:
-            ModelModel.defaultReasoningEffortLevels(defaultEffortModel),
+          acceptedEfforts: ModelModel.defaultReasoningEffortLevels({
+            ...defaultEffortModel,
+            azureCapabilities: azureEvidence,
+          }),
         })
       : probeRequest;
 

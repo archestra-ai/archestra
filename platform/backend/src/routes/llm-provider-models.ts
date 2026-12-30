@@ -26,7 +26,11 @@ import {
   TeamModel,
 } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import { withListedAzureEvidence } from "@/services/azure-model-capabilities";
+import {
+  type LinkedCapabilities,
+  listedDefaultReasoningEffortLevels,
+  withListedAzureEvidence,
+} from "@/services/azure-model-capabilities";
 import {
   deleteLlmModel,
   requireEditableModel,
@@ -245,10 +249,22 @@ const llmModelsRoutes: FastifyPluginAsyncZod = async (fastify) => {
               modelLabelsFor(organizationId).getLabelsForMany(enrichedModelIds),
             ]);
 
+      // An Azure deployment's reasoning levels live on its keys' links.
+      const azureKeyIds = new Set(
+        modelsWithApiKeys
+          .filter(({ model }) => model.provider === "azure")
+          .flatMap(({ apiKeys }) => apiKeys.map((key) => key.id)),
+      );
+      const azureLinks =
+        await LlmProviderApiKeyModelLinkModel.findCapabilitiesForApiKeyModels([
+          ...azureKeyIds,
+        ]);
+
       const enriched = [
         ...modelsWithApiKeys.map(({ model, isBest, apiKeys }) =>
           toModelWithApiKeysResponse({
             model,
+            azureLinks,
             isBest,
             apiKeys,
             teams: teamsByModelId.get(model.id) ?? [],
@@ -888,6 +904,8 @@ async function getPerUserProviderModels(params: {
  */
 function toModelWithApiKeysResponse(params: {
   model: Model;
+  /** Deployment evidence of the model's keys; only an Azure model reads it. */
+  azureLinks?: LinkedCapabilities[];
   isBest: boolean;
   apiKeys: LinkedApiKey[];
   teams: ModelTeamDetail[];
@@ -908,8 +926,10 @@ function toModelWithApiKeysResponse(params: {
     // when Ollama enforces a smaller window, so the resolved one rides along.
     effectiveContextLength: capabilities.contextLength,
     embeddingClientImageCapable: embeddingClientImageCapable(model),
-    defaultReasoningEffortLevels:
-      ModelModel.defaultReasoningEffortLevels(model),
+    defaultReasoningEffortLevels: listedDefaultReasoningEffortLevels({
+      model,
+      links: params.azureLinks ?? [],
+    }),
     pricePerMillionInput: capabilities.pricePerMillionInput,
     pricePerMillionOutput: capabilities.pricePerMillionOutput,
     isCustomPrice: capabilities.isCustomPrice,

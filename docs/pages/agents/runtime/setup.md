@@ -89,7 +89,7 @@ A run's pod sees its tier in environment variables:
 
 Spare pods make runs start faster. Set [`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE) to the spares per pool (`0` removes unused spares).
 
-- Agents share a pool when their image, tier, placement, and network policy match. Only pooled tiers get one; new organizations pool `S` and `M`.
+- Agents share a pool when their image, tier, node pool, and network policy match. Only pooled tiers get one; new organizations pool `S` and `M`.
 - At most [`ARCHESTRA_AGENT_RUNTIME_WARM_POOL_MAX_POOLS`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_WARM_POOL_MAX_POOLS) pools (4 by default), for the agents that ran most recently. Agents idle for 7 days, and `:latest` images, get none.
 - Spares reserve CPU, memory, and disk, but hold no credentials or network access until a run takes one.
 - Don't point an HPA at the pools; grow the cluster with [node autoscaling](/docs/admin/deployment/production#agent-runtime).

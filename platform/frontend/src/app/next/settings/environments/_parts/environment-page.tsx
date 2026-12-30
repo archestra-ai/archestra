@@ -479,7 +479,7 @@ export function EnvironmentPage({
             </Section>
 
             {isDocker && (trimmedNamespace || draft.placement) && (
-              <Section title="Placement">
+              <Section title="Kubernetes">
                 {trimmedNamespace && (
                   <NeedsKubernetes
                     setting={`Namespace ${trimmedNamespace}`}

@@ -236,7 +236,7 @@ export default function NextEnvironmentsPage() {
             <WorkloadPlacementSection canEdit={canEdit === true} />
           )}
         {isDocker && organization?.mcpServerPlacement && (
-          <Section title="Placement">
+          <Section title="Kubernetes defaults">
             <NeedsKubernetes
               setting={`Default node pool ${organization.mcpServerPlacement}`}
               onRemove={() =>

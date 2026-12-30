@@ -60,6 +60,7 @@ import {
 import { getResolvedAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
 import {
   resolveAgentRuntime,
+  resolveStoredRunRuntime,
   unknownAgentRuntimeOptionReason,
 } from "@/services/agent-runtime/pod-run";
 import {
@@ -247,6 +248,14 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Report credentials and model compatibility the current user needs before this Agent can execute delegated work in its runtime",
         tags: ["Agents"],
         params: z.object({ id: z.string().uuid() }),
+        querystring: z.object({
+          runtimeOption: z
+            .string()
+            .optional()
+            .describe(
+              "One of the agent's alternative runtimes by name, to check a run that will pick it. Omit for the agent's own runtime.",
+            ),
+        }),
         response: constructResponseSchema(
           z.object({
             ready: z.boolean(),
@@ -295,7 +304,10 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { agent, runtime } = await requireReadableAgentRuntime(request);
+      const { agent, runtime } = await requireReadableAgentRuntime(
+        request,
+        request.query.runtimeOption,
+      );
       const modelCompatibility =
         await getResolvedAgentRuntimeModelCompatibility({
           runtime,
@@ -744,11 +756,8 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { agent, runtime } = await requireReadableAgentRuntime(request);
-      const declaration = requireCredentialDeclaration(
-        runtime,
-        request.params.key,
-      );
+      const { agent, runtime, declaration } =
+        await requireRuntimeDeclaringCredential(request, request.params.key);
       if (declaration.scope === "shared") {
         if (declaration.credentialId) {
           await requireRuntimeCredentialAdmin(request);
@@ -802,11 +811,8 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { agent, runtime } = await requireReadableAgentRuntime(request);
-      const declaration = requireCredentialDeclaration(
-        runtime,
-        request.params.key,
-      );
+      const { agent, runtime, declaration } =
+        await requireRuntimeDeclaringCredential(request, request.params.key);
       if (declaration.scope === "shared") {
         if (declaration.credentialId) {
           await requireRuntimeCredentialAdmin(request);
@@ -1866,7 +1872,9 @@ async function steerDecidedReview(params: {
   const run = await AgentRunModel.findByTaskId(params.run.taskId);
   if (!run || run.endedAt) return;
   const agent = await AgentModel.findById(run.agentId);
-  const runtime = agent ? resolveAgentRuntime(agent) : null;
+  const runtime = agent
+    ? resolveStoredRunRuntime(agent, run.runtimeOption)
+    : null;
   if (!runtime) return;
   const message =
     params.decision === "approve"
@@ -2162,18 +2170,36 @@ async function requireRuntimeCredentialAdmin(
   }
 }
 
-function requireCredentialDeclaration(
-  runtime: ResolvedAgentRuntime,
+/**
+ * The runtime of the agent that declares a credential: its own runtime, else
+ * the first alternative that names the key. A credential is stored per agent
+ * and key, so the runtimes that declare one share its value.
+ */
+async function requireRuntimeDeclaringCredential(
+  request: AgentRequest,
   key: string,
-): NonNullable<ResolvedAgentRuntime["credentials"]>[number] {
-  const declaration = runtime.credentials?.find((entry) => entry.key === key);
-  if (!declaration) {
-    throw new ApiError(
-      404,
-      "Credential is not declared by this Agent's Agent Runtime configuration",
+): Promise<{
+  agent: Agent;
+  runtime: ResolvedAgentRuntime;
+  declaration: NonNullable<ResolvedAgentRuntime["credentials"]>[number];
+}> {
+  const { agent, runtime: own } = await requireReadableAgentRuntime(request);
+  const runtimes = [
+    own,
+    ...(agent.runtimeOptions ?? []).map((option) =>
+      resolveAgentRuntime(agent, option.name),
+    ),
+  ];
+  for (const runtime of runtimes) {
+    const declaration = runtime?.credentials?.find(
+      (entry) => entry.key === key,
     );
+    if (runtime && declaration) return { agent, runtime, declaration };
   }
-  return declaration;
+  throw new ApiError(
+    404,
+    "Credential is not declared by this Agent's Agent Runtime configuration",
+  );
 }
 
 /** Read a bearer credential without revealing which part was wrong. */

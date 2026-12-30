@@ -348,6 +348,22 @@ describe("a2a v2 extensions", () => {
     );
   });
 
+  test("a runtime choice from a client that did not turn the extension on is not read", async () => {
+    mockExecutorWithToolCall("done");
+    const sent = (
+      await call("SendMessage", {
+        message: userMessage("review it", {
+          metadata: {
+            [A2A_RUNTIME_SELECTION_EXTENSION_URI]: { option: "huge" },
+          },
+        }),
+      })
+    ).json();
+    // Plain A2A: the run goes ahead on the agent's own setup.
+    expect(sent.error).toBeUndefined();
+    expect(sent.result.message.parts).toEqual([{ text: "done" }]);
+  });
+
   test("runtime selection refuses a runtime the agent does not have", async () => {
     mockExecutorWithToolCall("done");
     const refused = (

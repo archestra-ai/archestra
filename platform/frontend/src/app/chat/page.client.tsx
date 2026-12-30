@@ -622,9 +622,19 @@ export function ChatPageContent({
       ? initialRuntimeCandidate
       : undefined;
   const isInitialRuntimeMode = !!initialRuntimeAgent;
+  // Which of the agent's runtimes the next run starts on, kept per agent so a
+  // choice made for one agent never names a runtime another does not have.
+  const [runtimeOptionChoice, setRuntimeOptionChoice] = useState<{
+    agentId: string;
+    name: string;
+  } | null>(null);
   const runtimePreflight = useAgentRuntimePreflight(
     initialAgentId ?? "",
     isInitialRuntimeMode,
+    // What the run would need on the runtime it is about to pick.
+    runtimeOptionChoice?.agentId === initialAgentId
+      ? runtimeOptionChoice?.name
+      : undefined,
   );
 
   // Whether the NEXT chat created from the new-chat composer is an encrypted chat.
@@ -1067,12 +1077,6 @@ export function ChatPageContent({
     (isInitialRuntimeMode && initialAgent?.id === initialRuntimeAgent?.id
       ? initialAgent?.runtimeOptions
       : null) ?? [];
-  // Which of the agent's runtimes the next run starts on, kept per agent so a
-  // choice made for one agent never names a runtime another does not have.
-  const [runtimeOptionChoice, setRuntimeOptionChoice] = useState<{
-    agentId: string;
-    name: string;
-  } | null>(null);
   const initialRuntimeOption =
     runtimeOptionChoice?.agentId === initialRuntimeAgent?.id &&
     initialRuntimeOptions.some(

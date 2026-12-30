@@ -12,6 +12,7 @@ import { type A2AActor, A2AError, A2AErrorKind } from "@/agents/a2a/a2a-base";
 import {
   A2A_ACTIVITY_EXTENSION_URI,
   A2A_EXTENSIONS_HEADER,
+  A2A_RUNTIME_SELECTION_EXTENSION_URI,
   A2A_USAGE_EXTENSION_URI,
   type A2AActivatedExtensions,
   buildA2AAgentCardExtensions,
@@ -66,7 +67,10 @@ import {
   validateMCPGatewayToken,
 } from "@/routes/mcp-gateway/utils";
 import { preflightAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
-import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
+import {
+  resolveAgentRuntime,
+  unknownAgentRuntimeOptionReason,
+} from "@/services/agent-runtime/pod-run";
 import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
 import { type Agent, ApiError, UuidIdSchema } from "@/types";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -548,6 +552,7 @@ async function streamA2AResponse(params: {
       agentId,
       token,
       body,
+      extensions,
       parseLastEventId(params.lastEventId),
     );
   } catch (error) {
@@ -821,6 +826,20 @@ async function followTaskEvents(params: {
       abortSignal: params.clientGone,
     });
   }
+}
+
+/**
+ * A message's runtime choice counts only when the client turned the
+ * runtime-selection extension on. Metadata under an extension's URI is that
+ * extension's data: without it the choice is dropped, so the run uses the
+ * agent's own runtime, as it does for a client that knows no extensions.
+ */
+function dropInactiveRuntimeSelection(
+  request: A2AProtocolSendMessageRequest,
+  extensions: A2AActivatedExtensions,
+): void {
+  if (extensions.has(A2A_RUNTIME_SELECTION_EXTENSION_URI)) return;
+  delete request.message.metadata?.[A2A_RUNTIME_SELECTION_EXTENSION_URI];
 }
 
 /**
@@ -1305,6 +1324,10 @@ class A2AV2Router {
     // always worked this way.
     const parsed = schema.parse(params) as A2ARouteRequest;
     if (method === "SendMessage") {
+      dropInactiveRuntimeSelection(
+        parsed as A2AProtocolSendMessageRequest,
+        extensions,
+      );
       await this.resolveFileParts(parsed as A2AProtocolSendMessageRequest);
       await this.preflightDetachedAgentRuntime({
         agent,
@@ -1355,6 +1378,7 @@ class A2AV2Router {
     agentId: string,
     token: string,
     request: unknown,
+    extensions: A2AActivatedExtensions,
     resumeAfterSeq?: number,
   ): Promise<PreparedStreamingRequest> {
     const { method, params } = A2AJsonRpcRequestSchema.parse(request);
@@ -1376,6 +1400,7 @@ class A2AV2Router {
     }
 
     const parsed = A2AProtocolSendMessageRequestSchema.parse(params);
+    dropInactiveRuntimeSelection(parsed, extensions);
     await this.resolveFileParts(parsed);
     await this.preflightDetachedAgentRuntime({
       agent,
@@ -1463,7 +1488,14 @@ class A2AV2Router {
     request: A2AProtocolSendMessageRequest;
     detached: boolean;
   }): Promise<void> {
-    const runtime = resolveAgentRuntime(params.agent);
+    // The run's own runtime when the message picks one. A name the agent
+    // lacks is refused where the run starts, with the names it has.
+    const selected =
+      params.request.message.metadata?.[A2A_RUNTIME_SELECTION_EXTENSION_URI]
+        ?.option;
+    const runtime = unknownAgentRuntimeOptionReason(params.agent, selected)
+      ? resolveAgentRuntime(params.agent)
+      : resolveAgentRuntime(params.agent, selected);
     if (!runtime) return;
     await requireOAuthApplicationRuntimeAccess({
       actor: params.actor,

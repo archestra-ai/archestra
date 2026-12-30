@@ -26238,7 +26238,12 @@ export type GetAgentRuntimePreflightData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * One of the agent's alternative runtimes by name, to check a run that will pick it. Omit for the agent's own runtime.
+         */
+        runtimeOption?: string;
+    };
     url: '/api/agents/{id}/runtime/preflight';
 };
 

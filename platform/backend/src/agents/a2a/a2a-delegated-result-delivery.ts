@@ -61,8 +61,6 @@ export async function deliverDelegatedResultToA2AContext(params: {
     },
   });
 
-  await waitForTurnToEnd(parent);
-
   await startDetachedAgentTask({
     actor: contextOwner(owner, parentAgent.organizationId),
     agentId: parentAgent.id,
@@ -77,11 +75,33 @@ export async function deliverDelegatedResultToA2AContext(params: {
       lineage: {
         followUpOfTaskId: child.id,
         copyPushConfigsFromTaskId: parent.id,
-        // The follow-up's own background runs report back the same way.
-        deliversDelegatedResults: true,
+        // The follow-up's own background runs report back the same way,
+        // until the chain is long enough to be a loop.
+        deliversDelegatedResults:
+          (await followUpChainLength(parent)) < MAX_FOLLOW_UP_CHAIN,
       },
     },
   });
+}
+
+/**
+ * A run can finish while the turn that started it is still answering. Its
+ * result waits a short while for that turn to end, so the context's history
+ * reads in order: the first answer, then the result. Called before delivery
+ * is claimed, so the wait holds no claim.
+ */
+export async function waitForDelegatingTurnToEnd(
+  target: A2ACompletionTarget,
+): Promise<void> {
+  const deadline = Date.now() + TURN_END_WAIT_MS;
+  while (Date.now() < deadline) {
+    const parent = await A2ATaskModel.findById(target.parentTaskId);
+    if (!parent || !ACTIVE_STATES.has(parent.state)) return;
+    await a2aTaskEventNotifier.wait({
+      key: parent.id,
+      timeoutMs: TURN_END_POLL_MS,
+    });
+  }
 }
 
 /**
@@ -123,26 +143,33 @@ const ACTIVE_STATES = new Set<A2ATask["state"]>([
 ]);
 
 /** How long a result waits for the delegating turn to end before it is delivered anyway. */
-const TURN_END_WAIT_MS = 10 * 60 * 1000;
+const TURN_END_WAIT_MS = 30_000;
 const TURN_END_POLL_MS = 5_000;
 
 /**
- * A run can finish while the turn that started it is still answering. The
- * follow-up waits for that turn to end, so the context's history reads in
- * order: the first answer, then the result.
+ * Follow-ups in a row after which a follow-up's own runs stop reporting back.
+ * Those runs still appear on the task, and the caller can read them.
  */
-async function waitForTurnToEnd(parent: A2ATask): Promise<void> {
-  const deadline = Date.now() + TURN_END_WAIT_MS;
-  let state = parent.state;
-  while (ACTIVE_STATES.has(state) && Date.now() < deadline) {
-    await a2aTaskEventNotifier.wait({
-      key: parent.id,
-      timeoutMs: TURN_END_POLL_MS,
-    });
-    const current = await A2ATaskModel.findById(parent.id);
-    if (!current) return;
-    state = current.state;
+const MAX_FOLLOW_UP_CHAIN = 5;
+
+/**
+ * How many follow-ups in a row led to this task: it answers a run, that run
+ * was started by a follow-up, and so on. Nobody writes between those turns,
+ * so an agent that starts a run on every result would go on by itself.
+ */
+async function followUpChainLength(task: A2ATask): Promise<number> {
+  let length = 0;
+  let current: A2ATask | null = task;
+  while (current?.followUpOfTaskId && length < MAX_FOLLOW_UP_CHAIN) {
+    length += 1;
+    const answered: A2ATask | null = await A2ATaskModel.findById(
+      current.followUpOfTaskId,
+    );
+    current = answered?.parentTaskId
+      ? await A2ATaskModel.findById(answered.parentTaskId)
+      : null;
   }
+  return length;
 }
 
 /**

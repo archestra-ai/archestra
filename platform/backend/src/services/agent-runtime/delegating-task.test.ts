@@ -83,7 +83,7 @@ describe("resolveDelegatingTask", () => {
     expect(delegatedRunA2ACompletionTarget(delegating)).toBeUndefined();
   });
 
-  test("a run ID that names someone else's task, another agent's task or no task is no link", async ({
+  test("a run ID that names someone else's task, another agent's task, a finished task or no task is no link", async ({
     makeInternalAgent,
     makeUser,
   }) => {
@@ -107,9 +107,16 @@ describe("resolveDelegatingTask", () => {
       agentId: otherAgent.id,
     });
 
+    const finishedTask = await makeTask({
+      actorId: user.id,
+      agentId: agent.id,
+    });
+    await A2ATaskModel.updateState(finishedTask.id, "TASK_STATE_COMPLETED");
+
     for (const runId of [
       strangersTask.id,
       otherAgentsTask.id,
+      finishedTask.id,
       crypto.randomUUID(),
       "not-a-task-id",
       undefined,

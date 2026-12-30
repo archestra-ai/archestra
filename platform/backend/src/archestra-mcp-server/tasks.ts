@@ -73,6 +73,7 @@ import {
 } from "@/services/agent-runtime/pending-exports";
 import {
   resolveAgentRuntime,
+  resolveStoredRunRuntime,
   unknownAgentRuntimeOptionReason,
   type SubagentExecutionPolicy,
 } from "@/services/agent-runtime/pod-run";
@@ -2296,10 +2297,12 @@ const registry = defineArchestraTools([
           return errorResult("Only the person the run acts as can steer it.");
         }
         const agent = await AgentModel.findById(session.agentId);
-        const runtime = agent ? resolveAgentRuntime(agent) : null;
+        const runtime = agent
+          ? resolveStoredRunRuntime(agent, session.runtimeOption)
+          : null;
         if (!agent || !runtime) {
           return errorResult(
-            "The Agent no longer has Agent Runtime configured.",
+            "The Agent no longer has the runtime this run started on.",
           );
         }
 

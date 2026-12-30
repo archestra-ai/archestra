@@ -5706,6 +5706,8 @@ export function AgentForm({
                   />
                   {runtime && (
                     <AgentRuntimeOptionsFields
+                      // A panel left open belongs to the agent it was opened on.
+                      key={agent?.id ?? "new"}
                       value={runtimeOptions}
                       onChange={setRuntimeOptions}
                       defaultRuntime={runtime}

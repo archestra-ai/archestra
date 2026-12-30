@@ -108,6 +108,11 @@ class A2ATaskLineageModel {
    * Model and tool use of each task's tree, per agent. A model request and a
    * tool call each belong to one task, so nothing is counted twice. A request
    * a pool retried elsewhere is left out: its retry is the request.
+   *
+   * A record is matched to a task by its run ID, which a gateway client can
+   * set in a header. So a record counts only if it was made after the task
+   * began and by an agent of the task's organization: another tenant that
+   * learns a task's ID cannot add to its totals.
    */
   static async findUsage(taskIds: string[]): Promise<A2ATaskAgentUsage[]> {
     if (taskIds.length === 0) return [];
@@ -130,14 +135,24 @@ class A2ATaskLineageModel {
                COALESCE(SUM(i.output_tokens), 0) AS output_tokens,
                COALESCE(SUM(i.cost), 0) AS cost_usd
         FROM tree
+        JOIN ${schema.a2aTasksTable} t ON t.id = tree.task_id
+        JOIN ${schema.agentsTable} owner ON owner.id = t.agent_id
         JOIN ${schema.interactionsTable} i ON i.run_id = tree.task_id::text
+        LEFT JOIN ${schema.agentsTable} caller ON caller.id = i.profile_id
         WHERE i.attempt_outcome IS DISTINCT FROM 'failed_over'
+          AND i.created_at >= t.created_at
+          AND (caller.id IS NULL OR caller.organization_id = owner.organization_id)
         GROUP BY tree.root_id, i.profile_id
       ),
       tools AS (
         SELECT tree.root_id, c.agent_id, COUNT(*) AS tool_calls
         FROM tree
+        JOIN ${schema.a2aTasksTable} t ON t.id = tree.task_id
+        JOIN ${schema.agentsTable} owner ON owner.id = t.agent_id
         JOIN ${schema.mcpToolCallsTable} c ON c.run_id = tree.task_id::text
+        LEFT JOIN ${schema.agentsTable} caller ON caller.id = c.agent_id
+        WHERE c.created_at >= t.created_at
+          AND (caller.id IS NULL OR caller.organization_id = owner.organization_id)
         GROUP BY tree.root_id, c.agent_id
       )
       SELECT COALESCE(llm.root_id, tools.root_id) AS root_task_id,

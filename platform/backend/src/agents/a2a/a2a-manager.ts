@@ -578,7 +578,7 @@ export class A2AManager {
         ...inheritedLineage,
         ...systemParams?.lineage,
         runtimeOption: resumeFromTaskId
-          ? inheritedLineage.runtimeOption
+          ? stillOfferedRuntimeOption(agent, inheritedLineage.runtimeOption)
           : selectableRuntimeOption(
               agent,
               systemParams?.lineage?.runtimeOption ??
@@ -1994,7 +1994,9 @@ export class A2AManager {
       });
       if (
         params.resumeAfterSeq > lastSeq ||
-        retained !== lastSeq - params.resumeAfterSeq
+        // Fewer, not different: a running task can add an event between the
+        // two reads above, and a stream that starts with one more is whole.
+        retained < lastSeq - params.resumeAfterSeq
       ) {
         throw new A2AError(
           A2AErrorKind.UnsupportedOperation,
@@ -2536,6 +2538,24 @@ function selectableRuntimeOption(
   return requested === DEFAULT_AGENT_RUNTIME_OPTION_NAME
     ? undefined
     : requested;
+}
+
+/**
+ * The runtime a continuing run started on, if the agent still has it. A run
+ * whose runtime was renamed or removed cannot go on: its workspace belongs to
+ * that runtime, and another one would run it with different settings.
+ */
+function stillOfferedRuntimeOption(
+  agent: Pick<Agent, "runtime" | "runtimeOptions">,
+  inherited: string | undefined,
+): string | undefined {
+  if (unknownAgentRuntimeOptionReason(agent, inherited)) {
+    throw new A2AError(
+      A2AErrorKind.UnknownRuntimeOption,
+      `this run started on the runtime "${inherited}", which the agent no longer has. Start a new run`,
+    );
+  }
+  return inherited;
 }
 
 /** What a new turn of a run takes over from the turn it continues. */

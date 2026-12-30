@@ -41,6 +41,12 @@ export async function watchTaskCompletion(params: {
         output: await artifactText(params.taskId),
       });
       if (notification) {
+        if (params.target.type === "a2a") {
+          // Loaded here for the same reason as in `deliver` below.
+          const { waitForDelegatingTurnToEnd } =
+            await import("@/agents/a2a/a2a-delegated-result-delivery");
+          await waitForDelegatingTurnToEnd(params.target);
+        }
         await params.beforeDelivery?.();
         const execution = await AgentRunModel.findByTaskId(params.taskId);
         const claimedExecution = execution

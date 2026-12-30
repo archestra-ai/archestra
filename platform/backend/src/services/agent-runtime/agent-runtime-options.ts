@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentRuntime, AgentRuntimeOption, AgentType } from "@/types";
 import { ApiError } from "@/types";
 import {
@@ -7,6 +8,7 @@ import {
 } from "./agent-config-validation";
 import {
   applyAgentRuntimeAccess,
+  assertAccountLockWrite,
   withStoredAccountLock,
 } from "./agent-runtime-access";
 
@@ -18,6 +20,13 @@ import {
  * caller may use that runtime, its tiers exist, and the caller may bind the
  * credentials it declares. The REST routes and the agent tools both store
  * alternatives through here.
+ *
+ * An alternative is also a way around the agent's account lock: a run that
+ * picks it leaves the runtime the lock was set on. So an alternative that
+ * differs from the agent's own runtime in its lock, its account or the
+ * runtime it runs on passes the lock rule as a move of the agent from its own
+ * runtime to that one. A new alternative that names no lock takes the
+ * agent's. One stored as it already is was checked when it was written.
  *
  * `undefined` leaves the stored alternatives as they are, except that an
  * agent whose own runtime is removed keeps none: there is no default left
@@ -52,9 +61,21 @@ export async function prepareAgentRuntimeOptionsWrite(params: {
     const runtime = await applyAgentRuntimeAccess({
       organizationId: params.organizationId,
       userId: params.userId,
-      runtime: withStoredAccountLock({ runtime: option.runtime, previous }),
+      runtime: withStoredAccountLock({
+        runtime: option.runtime,
+        previous: previous ?? params.runtime,
+      }),
       previous,
     });
+    if (!isDeepStrictEqual(runtime, previous)) {
+      await assertAccountLockWrite({
+        organizationId: params.organizationId,
+        userId: params.userId,
+        previous: { runtime: params.runtime, llmApiKeyId: null, modelId: null },
+        runtime,
+        account: {},
+      });
+    }
     await requireAgentRuntimePermission({
       agentType: params.agentType,
       runtime,

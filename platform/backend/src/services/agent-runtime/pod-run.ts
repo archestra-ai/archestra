@@ -566,6 +566,21 @@ export function unknownAgentRuntimeOptionReason(
 }
 
 /**
+ * The runtime an existing run works with: the one it started on, by name.
+ * Null when the agent no longer runs in Agent Runtime or no longer has that
+ * runtime, so a caller answers that the run cannot go on instead of acting
+ * on the run with another runtime's settings.
+ */
+export function resolveStoredRunRuntime(
+  agent: Parameters<typeof resolveAgentRuntime>[0] &
+    Pick<Agent, "runtime" | "runtimeOptions">,
+  optionName: string | null | undefined,
+): ResolvedAgentRuntime | null {
+  if (unknownAgentRuntimeOptionReason(agent, optionName)) return null;
+  return resolveAgentRuntime(agent, optionName);
+}
+
+/**
  * Runtime-ready runtime for an Agent that opted into Agent Runtime. With
  * `optionName`, the alternative of that name instead of the agent's own
  * runtime. Everything else about the run (environment, namespace, egress,

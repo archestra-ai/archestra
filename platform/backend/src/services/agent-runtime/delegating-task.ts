@@ -2,6 +2,7 @@ import { z } from "zod";
 import { A2ATaskModel, AgentRunModel } from "@/models";
 import type { A2ATaskLineage } from "@/models/a2a/task";
 import type { A2AActor } from "@/types/a2a-actor";
+import { isTerminalA2ATaskState } from "@/types/a2a-task";
 import type { AgentRunCompletionTarget } from "@/types/agent-runtime";
 
 /**
@@ -11,8 +12,9 @@ import type { AgentRunCompletionTarget } from "@/types/agent-runtime";
  * A tool call carries a run ID. For an in-process A2A task it is the task's
  * own ID, set by the platform. Through the MCP gateway it is a header the
  * client sent, and other surfaces put IDs of other kinds there. So the ID is
- * only a claim: it names a delegating task when that task exists, belongs to
- * the same actor, and was created for the agent that is delegating. Anything
+ * only a claim: it names a delegating task when that task exists, is still
+ * running, belongs to the same actor, and was created for the agent that is
+ * delegating. Anything
  * else is no link, never an error: a run without a parent is an ordinary run.
  */
 export async function resolveDelegatingTask(params: {
@@ -28,6 +30,9 @@ export async function resolveDelegatingTask(params: {
     actorId: params.actor.id,
   });
   if (!task || task.agentId !== params.delegatingAgentId) return null;
+  // A turn delegates while it runs. A finished task named by a later call is
+  // a stale or borrowed ID, and must not gain children or follow-ups.
+  if (isTerminalA2ATaskState(task.state)) return null;
   return {
     taskId: task.id,
     contextId: task.contextId,

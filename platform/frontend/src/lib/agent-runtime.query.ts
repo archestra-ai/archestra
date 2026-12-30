@@ -63,12 +63,24 @@ export type AgentRun = Omit<
 export type AgentRunSession =
   archestraApiTypes.GetMyAgentRunsResponses["200"]["data"][number];
 
-export function useAgentRuntimePreflight(agentId: string, enabled = true) {
+export function useAgentRuntimePreflight(
+  agentId: string,
+  enabled = true,
+  /** The alternative runtime the next run will pick, if not the agent's own. */
+  runtimeOption?: string,
+) {
   return useQuery({
-    queryKey: ["agents", agentId, "runtime", "preflight"],
+    queryKey: [
+      "agents",
+      agentId,
+      "runtime",
+      "preflight",
+      runtimeOption ?? null,
+    ],
     queryFn: async () => {
       const { data, error } = await getAgentRuntimePreflight({
         path: { id: agentId },
+        query: runtimeOption ? { runtimeOption } : undefined,
       });
       throwOnApiError(error, { toastOnError: false });
       return data;

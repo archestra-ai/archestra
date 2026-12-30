@@ -278,7 +278,7 @@ class A2aRemoteAgentModel {
         resource: "externalAgent",
         scope: remoteAgent.id,
         grants: params.initialPermissionGrants,
-        authorId: remoteAgent.authorId,
+        authorId: CreatedByModel.id(remoteAgent, remoteAgent.authorId) ?? null,
         publishToOrganization: params.publishToOrganization,
       });
       // SPDX-SnippetEnd

@@ -44,12 +44,13 @@ export async function recordInstallToolDescriptions(params: {
 }
 
 /**
- * Give each tool the description reported by the installation its call would
- * run through for this caller. Tools whose installations all agree with the
- * shared row, and tools no installation can serve for this caller, keep the
- * shared description.
+ * List each tool as the installation its call would run through for this
+ * caller does: with the description that installation reported, and not at all
+ * when it does not offer the tool. Tools whose installations all agree with
+ * the shared row, and tools no installation can serve for this caller, are
+ * kept as the shared row has them.
  */
-export async function describeToolsForCaller<
+export async function listToolsForCaller<
   T extends Pick<
     Tool,
     "id" | "name" | "catalogId" | "rawName" | "parameters" | "meta"
@@ -62,15 +63,17 @@ export async function describeToolsForCaller<
   installByToolName?: ReadonlyMap<string, string>;
 }): Promise<T[]> {
   const { tools, agentId, tokenAuth } = params;
-  const divergentToolIds =
-    await McpServerToolDescriptionModel.findToolIdsWithDivergentDescriptions(
+  const { divergentToolIds, installsLackingTool } =
+    await McpServerToolDescriptionModel.findInstallSpecificTools(
       tools.flatMap((tool) => (tool.catalogId ? [tool.id] : [])),
     );
-  if (divergentToolIds.size === 0) {
+  if (divergentToolIds.size === 0 && installsLackingTool.size === 0) {
     return tools;
   }
 
-  const divergentTools = tools.filter((tool) => divergentToolIds.has(tool.id));
+  const installSpecificTools = tools.filter(
+    (tool) => divergentToolIds.has(tool.id) || installsLackingTool.has(tool.id),
+  );
   let { installByToolName } = params;
   if (!installByToolName) {
     // Dynamic import: mcp-client reaches the built-in tools that call this.
@@ -78,22 +81,25 @@ export async function describeToolsForCaller<
     const resolved = await mcpClient.resolveToolInstallsForCaller({
       agentId,
       tokenAuth,
-      tools: divergentTools,
+      tools: installSpecificTools,
     });
     installByToolName = resolved.installByToolName;
   }
-  const pairs = divergentTools.flatMap((tool) => {
+  const pairs = installSpecificTools.flatMap((tool) => {
     const mcpServerId = installByToolName.get(tool.name);
     return mcpServerId ? [{ mcpServerId, toolId: tool.id }] : [];
   });
   const descriptions = await McpServerToolDescriptionModel.findForPairs(pairs);
 
-  return tools.map((tool) => {
-    if (!divergentToolIds.has(tool.id)) return tool;
+  return tools.flatMap((tool) => {
     const mcpServerId = installByToolName.get(tool.name);
+    if (mcpServerId && installsLackingTool.get(tool.id)?.has(mcpServerId)) {
+      return [];
+    }
+    if (!divergentToolIds.has(tool.id)) return [tool];
     const forInstall = mcpServerId ? descriptions.get(mcpServerId) : undefined;
     return forInstall?.has(tool.id)
-      ? { ...tool, description: forInstall.get(tool.id) ?? null }
-      : tool;
+      ? [{ ...tool, description: forInstall.get(tool.id) ?? null }]
+      : [tool];
   });
 }

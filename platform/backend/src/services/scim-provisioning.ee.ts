@@ -75,18 +75,28 @@ class ScimProvisioningService {
     return member ? toScimUser(user) : null;
   }
 
+  /**
+   * Create the user, or bring back the one SCIM deactivated or deleted
+   * earlier. SCIM never deletes a user here, so an identity provider that
+   * deleted one and creates them again would otherwise get a conflict for as
+   * long as it tries. Google Workspace's connection test alone leaves such a
+   * user: it creates, updates and deletes one.
+   */
   async createUser(params: {
     organizationId: string;
     userName: string;
-    name: string;
+    /** Defaults to the email for a new user. */
+    name?: string;
     /** `false` creates the user soft-deleted, as the identity provider has them. */
     active: boolean;
-  }): Promise<{ status: "created"; user: ScimUser } | { status: "exists" }> {
+  }): Promise<
+    { status: "created" | "restored"; user: ScimUser } | { status: "exists" }
+  > {
     try {
       const { userId } = await createPendingSignupMember({
         organizationId: params.organizationId,
         email: params.userName,
-        name: params.name,
+        name: params.name ?? params.userName,
         scimProvisioned: true,
       });
       if (!params.active)
@@ -98,9 +108,34 @@ class ScimProvisioningService {
       if (!user) throw new Error("SCIM: created user is not a member");
       return { status: "created", user };
     } catch (error) {
-      if (isUniqueConstraintError(error)) return { status: "exists" };
-      throw error;
+      if (!isUniqueConstraintError(error)) throw error;
+      return this.restoreDeactivatedUser(params);
     }
+  }
+
+  /** The member with this email comes back when a push says they are active. */
+  private async restoreDeactivatedUser(params: {
+    organizationId: string;
+    userName: string;
+    name?: string;
+    active: boolean;
+  }): Promise<{ status: "restored"; user: ScimUser } | { status: "exists" }> {
+    const { organizationId } = params;
+    const existing = await this.getUserByEmail({
+      organizationId,
+      email: params.userName,
+    });
+    if (!existing || existing.active || !params.active)
+      return { status: "exists" };
+    const userId = existing.id;
+    if (params.name !== undefined)
+      await this.changeDisplayName({
+        organizationId,
+        userId,
+        displayName: params.name,
+      });
+    const user = await this.restoreUser({ organizationId, userId });
+    return user ? { status: "restored", user } : { status: "exists" };
   }
 
   /**

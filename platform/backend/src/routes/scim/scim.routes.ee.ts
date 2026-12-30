@@ -73,6 +73,72 @@ const scimRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }),
   );
 
+  // Schema discovery (RFC 7644 section 4). An identity provider that reads it,
+  // such as Google Workspace, offers these attributes for mapping.
+  fastify.get(
+    `${SCIM_BASE}/Schemas`,
+    {
+      schema: {
+        operationId: RouteId.ScimListSchemas,
+        description:
+          "SCIM 2.0: the schemas of the resources this SCIM service accepts",
+        tags: ["SCIM"],
+        response: scimResponses(200, ScimDiscoveryListSchema),
+      },
+    },
+    async (_request, reply) => reply.send(discoveryList([USER_SCHEMA])),
+  );
+
+  fastify.get(
+    `${SCIM_BASE}/Schemas/:id`,
+    {
+      schema: {
+        operationId: RouteId.ScimGetSchema,
+        description: "SCIM 2.0: get one schema",
+        tags: ["SCIM"],
+        params: z.object({ id: z.string() }),
+        response: scimResponses(200, ScimDiscoveryResourceSchema),
+      },
+    },
+    async ({ params }, reply) => {
+      if (params.id !== USER_SCHEMA.id)
+        throw new ApiError(404, "Schema not found");
+      return reply.send(USER_SCHEMA);
+    },
+  );
+
+  fastify.get(
+    `${SCIM_BASE}/ResourceTypes`,
+    {
+      schema: {
+        operationId: RouteId.ScimListResourceTypes,
+        description:
+          "SCIM 2.0: the resource types this SCIM service accepts (users only)",
+        tags: ["SCIM"],
+        response: scimResponses(200, ScimDiscoveryListSchema),
+      },
+    },
+    async (_request, reply) => reply.send(discoveryList([USER_RESOURCE_TYPE])),
+  );
+
+  fastify.get(
+    `${SCIM_BASE}/ResourceTypes/:id`,
+    {
+      schema: {
+        operationId: RouteId.ScimGetResourceType,
+        description: "SCIM 2.0: get one resource type",
+        tags: ["SCIM"],
+        params: z.object({ id: z.string() }),
+        response: scimResponses(200, ScimDiscoveryResourceSchema),
+      },
+    },
+    async ({ params }, reply) => {
+      if (params.id !== USER_RESOURCE_TYPE.id)
+        throw new ApiError(404, "Resource type not found");
+      return reply.send(USER_RESOURCE_TYPE);
+    },
+  );
+
   fastify.get(
     `${SCIM_BASE}/Users`,
     {
@@ -126,18 +192,19 @@ const scimRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.ScimCreateUser,
         description:
-          "SCIM 2.0: create a user. The user becomes a member who has not signed up yet and can be added to teams before their first SSO sign-in. `active: false` creates the user soft-deleted.",
+          "SCIM 2.0: create a user. The user becomes a member who has not signed up yet and can be added to teams before their first SSO sign-in. `active: false` creates the user soft-deleted. Creating a user that SCIM deactivated or deleted earlier restores that user.",
         tags: ["SCIM"],
         body: ScimUserInputSchema,
         response: scimResponses(201, ScimUserSchema),
       },
     },
-    async ({ body, organizationId }, reply) => {
+    async (request, reply) => {
+      const { body, organizationId } = request;
       const email = emailOf(body);
       const result = await scimProvisioningService.createUser({
         organizationId,
         userName: email,
-        name: displayNameOf(body) ?? email,
+        name: displayNameOf(body),
         active: body.active !== false,
       });
       if (result.status === "exists")
@@ -146,6 +213,8 @@ const scimRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "A user with this userName already exists",
           "uniqueness",
         );
+      if (result.status === "restored")
+        request.auditAction = "member.provisioning_updated";
       return reply.code(201).send(result.user);
     },
   );
@@ -216,7 +285,7 @@ const scimRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
-  // Any other path under the SCIM base URL, such as `/Groups` or `/Schemas`,
+  // Any other path under the SCIM base URL, such as `/Groups` or `/Bulk`,
   // is a SCIM 404 like every other error here. Registered last, so it runs the
   // hooks above.
   await fastify.register(
@@ -357,6 +426,111 @@ const ScimListResponseSchema = z.object({
   itemsPerPage: z.number().int(),
   Resources: z.array(ScimUserSchema),
 });
+
+/** A `/Schemas` or `/ResourceTypes` resource, or the list of them. */
+const ScimDiscoveryResourceSchema = z.record(z.string(), z.unknown());
+const ScimDiscoveryListSchema = z.object({
+  schemas: z.array(z.string()),
+  totalResults: z.number().int(),
+  startIndex: z.number().int(),
+  itemsPerPage: z.number().int(),
+  Resources: z.array(ScimDiscoveryResourceSchema),
+});
+
+function discoveryList(resources: Record<string, unknown>[]) {
+  return {
+    schemas: ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+    totalResults: resources.length,
+    startIndex: 1,
+    itemsPerPage: resources.length,
+    Resources: resources,
+  };
+}
+
+const USER_SCHEMA_ID = "urn:ietf:params:scim:schemas:core:2.0:User";
+
+/** One attribute of a schema (RFC 7643 section 7), with SCIM's defaults. */
+function schemaAttribute(
+  name: string,
+  description: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    name,
+    type: "string",
+    multiValued: false,
+    description,
+    required: false,
+    caseExact: false,
+    mutability: "readWrite",
+    returned: "default",
+    uniqueness: "none",
+    ...overrides,
+  };
+}
+
+/**
+ * The user attributes a push can carry, which is all this service reads
+ * (`ScimUserInputSchema`). An identity provider that discovers the schema
+ * then offers no attribute that Archestra would drop.
+ */
+const USER_SCHEMA = {
+  schemas: ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
+  id: USER_SCHEMA_ID,
+  name: "User",
+  description: "User Account",
+  attributes: [
+    schemaAttribute("userName", "The user's sign-in email address.", {
+      required: true,
+      uniqueness: "server",
+    }),
+    schemaAttribute("displayName", "The user's name, as shown in the app."),
+    schemaAttribute(
+      "name",
+      "The parts of the user's name. Used when displayName is not sent.",
+      {
+        type: "complex",
+        subAttributes: [
+          schemaAttribute("formatted", "The full name."),
+          schemaAttribute("givenName", "The given (first) name."),
+          schemaAttribute("familyName", "The family (last) name."),
+        ],
+      },
+    ),
+    schemaAttribute(
+      "emails",
+      "Email addresses. The primary one is the sign-in email when userName is not an email address.",
+      {
+        type: "complex",
+        multiValued: true,
+        subAttributes: [
+          schemaAttribute("value", "The email address."),
+          schemaAttribute("type", "The kind of address, such as work."),
+          schemaAttribute("primary", "Whether this is the primary address.", {
+            type: "boolean",
+          }),
+        ],
+      },
+    ),
+    schemaAttribute(
+      "active",
+      "Whether the user can sign in. false deactivates the user.",
+      { type: "boolean" },
+    ),
+  ],
+  meta: { resourceType: "Schema" },
+};
+
+const USER_RESOURCE_TYPE = {
+  schemas: ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
+  id: "User",
+  name: "User",
+  endpoint: "/Users",
+  description: "User Account",
+  schema: USER_SCHEMA_ID,
+  schemaExtensions: [],
+  meta: { resourceType: "ResourceType" },
+};
 
 type ScimUserInput = z.infer<typeof ScimUserInputSchema>;
 

@@ -602,7 +602,7 @@ class AppModel {
         resource: "app",
         scope: app.id,
         grants: params.initialPermissionGrants,
-        authorId: app.authorId,
+        authorId: CreatedByModel.id(app, app.authorId) ?? null,
         publishToOrganization: params.publishToOrganization,
       });
       // SPDX-SnippetEnd

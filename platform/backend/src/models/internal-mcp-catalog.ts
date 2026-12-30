@@ -408,7 +408,10 @@ class InternalMcpCatalogModel {
           resource: "mcpRegistry",
           scope: row.id,
           grants: context?.initialPermissionGrants,
-          authorId: context?.grantAuthor === false ? null : row.authorId,
+          authorId:
+            context?.grantAuthor === false
+              ? null
+              : (CreatedByModel.id(row, row.authorId) ?? null),
           publishToOrganization: context?.publishToOrganization,
         });
         // SPDX-SnippetEnd

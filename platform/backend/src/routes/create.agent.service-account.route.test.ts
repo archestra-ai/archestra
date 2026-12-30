@@ -19,6 +19,8 @@ import {
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import a2aRemoteAgentRoutes from "./a2a-remote-agent/a2a-remote-agent.routes";
+import { makeAgentCard } from "./a2a-remote-agent/a2a-remote-agent.test-helpers";
 import agentRoutes from "./agent";
 import agentRuntimeRoutes from "./agent-runtime/agent-runtime.routes";
 import appRoutes from "./app/app.routes";
@@ -34,6 +36,9 @@ import skillRoutes from "./skill/skill.routes";
 import virtualApiKeyRoutes from "./virtual-api-key/virtual-api-key.routes";
 
 vi.mock("@/observability");
+
+const releaseSkill = (instructions: string) =>
+  `---\nname: release-guide\ndescription: A release guide.\n---\n${instructions}`;
 
 describe("Resource creation with service-account authentication", () => {
   let app: FastifyInstanceWithZod;
@@ -87,6 +92,7 @@ describe("Resource creation with service-account authentication", () => {
     await app.register(pluginRoutes);
     await app.register(appRoutes);
     await app.register(projectRoutes);
+    await app.register(a2aRemoteAgentRoutes);
   });
 
   afterEach(async () => {
@@ -225,6 +231,180 @@ describe("Resource creation with service-account authentication", () => {
       ).toEqual(resource.createdBy);
     },
   );
+
+  // The role holds no action on every object, so each object below is reached
+  // only through the access its creation granted.
+  describe("access to what it creates, with a role that only creates", () => {
+    beforeEach(async ({ makeCustomRole }) => {
+      const role = await makeCustomRole(organizationId, {
+        permission: {
+          agent: ["read", "create"],
+          app: ["read", "create"],
+          knowledgeSource: ["read", "create"],
+          llmProviderApiKey: ["read", "create"],
+          llmVirtualKey: ["read", "create"],
+          mcpGateway: ["read", "create"],
+          mcpRegistry: ["read", "create"],
+          plugin: ["read", "create"],
+          skill: ["read", "create"],
+        },
+      });
+      await ServiceAccountModel.update(serviceAccountId, organizationId, {
+        role: role.role,
+      });
+    });
+
+    test.each([
+      {
+        resource: "agent" as const,
+        url: "/api/agents",
+        payload: { name: "Release helper", agentType: "agent" },
+      },
+      {
+        resource: "mcpGateway" as const,
+        url: "/api/agents",
+        payload: { name: "Release gateway", agentType: "mcp_gateway" },
+      },
+      {
+        resource: "externalAgent" as const,
+        url: "/api/a2a/remote-agents",
+        payload: {
+          source: { type: "inline_card", agentCard: makeAgentCard() },
+          auth: { type: "none" },
+        },
+      },
+      {
+        resource: "app" as const,
+        url: "/api/apps",
+        payload: { name: "Release dashboard" },
+      },
+      {
+        resource: "plugin" as const,
+        url: "/api/plugins",
+        payload: {
+          displayName: "Release plugin",
+          clientType: "claude-code",
+          files: [{ path: "README.md", content: "Release instructions" }],
+        },
+      },
+      {
+        resource: "mcpRegistry" as const,
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: "Release tools",
+          serverType: "remote",
+          serverUrl: "https://tools.example.invalid/mcp",
+        },
+      },
+      {
+        resource: "skill" as const,
+        url: "/api/skills",
+        payload: { content: releaseSkill("Prepare the release.") },
+      },
+      {
+        resource: "knowledgeFile" as const,
+        url: "/api/knowledge-files",
+        payload: {
+          filename: "release.md",
+          mimeType: "text/markdown",
+          content: Buffer.from("Release notes").toString("base64"),
+        },
+      },
+      {
+        resource: "llmVirtualKey" as const,
+        url: "/api/llm-virtual-keys",
+        payload: { name: "Release key", keyType: "standard" },
+      },
+    ])(
+      "gets full access to the $resource it creates",
+      async ({ resource, url, payload }) => {
+        let requestPayload: Record<string, unknown> = payload;
+        if (resource === "llmVirtualKey") {
+          const provider = await app.inject({
+            method: "POST",
+            url: "/api/llm-provider-api-keys",
+            headers: { authorization },
+            payload: {
+              name: "Local provider",
+              provider: "ollama",
+              baseUrl: "http://127.0.0.1:1",
+              shared: true,
+            },
+          });
+          expect(provider.statusCode, provider.body).toBe(200);
+          requestPayload = {
+            ...payload,
+            providerApiKeys: [
+              { provider: "ollama", providerApiKeyId: provider.json().id },
+            ],
+          };
+        }
+        const created = await app.inject({
+          method: "POST",
+          url,
+          headers: { authorization },
+          payload: requestPayload,
+        });
+        expect(created.statusCode, created.body).toBe(200);
+        const { id } = created.json();
+
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId,
+          resource,
+          scope: id,
+        });
+        expect(policy?.grants).toEqual([
+          {
+            subject: { type: "serviceAccount", id: serviceAccountId },
+            actions: expect.arrayContaining([
+              "read",
+              "update",
+              "delete",
+              "manage-permissions",
+            ]),
+          },
+        ]);
+        const list = await app.inject({
+          method: "GET",
+          url,
+          headers: { authorization },
+        });
+        expect(list.statusCode, list.body).toBe(200);
+        const rows = Array.isArray(list.json())
+          ? list.json()
+          : list.json().data;
+        expect(rows.map((row: { id: string }) => row.id)).toContain(id);
+      },
+    );
+
+    test("reads, updates and deletes the skill it created", async () => {
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/skills",
+        headers: { authorization },
+        payload: { content: releaseSkill("Prepare the release.") },
+      });
+      expect(created.statusCode, created.body).toBe(200);
+      const url = `/api/skills/${created.json().id}`;
+
+      const read = await app.inject({ url, headers: { authorization } });
+      expect(read.statusCode, read.body).toBe(200);
+      const updated = await app.inject({
+        method: "PUT",
+        url,
+        headers: { authorization },
+        payload: { content: releaseSkill("Announce the release.") },
+      });
+      expect(updated.statusCode, updated.body).toBe(200);
+      expect(updated.json().content).toContain("Announce the release.");
+      const deleted = await app.inject({
+        method: "DELETE",
+        url,
+        headers: { authorization },
+      });
+      expect(deleted.statusCode, deleted.body).toBe(200);
+    });
+  });
 
   test("creates a shared agent on a healthy generated-column schema and audits the real actor", async () => {
     const column = await db.execute(sql`

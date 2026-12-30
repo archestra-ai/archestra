@@ -220,9 +220,10 @@ class FileModel {
   }
 
   /**
-   * Make another person the author of the files someone wrote in a project.
-   * Files go with their author's account, so this keeps the project's files
-   * when that account is deleted.
+   * Make another person the author of the files someone (a person, or a
+   * service account by the id it acts under) wrote in a project. Files go
+   * with their author's account, so this keeps the project's files when that
+   * account is deleted.
    */
   static async reassignProjectAuthor(params: {
     projectId: string;
@@ -231,11 +232,11 @@ class FileModel {
   }): Promise<void> {
     await db
       .update(schema.filesTable)
-      .set({ userId: params.toUserId })
+      .set({ userId: params.toUserId, serviceAccountId: null })
       .where(
         and(
           eq(schema.filesTable.projectId, params.projectId),
-          eq(schema.filesTable.userId, params.fromUserId),
+          ownedBy(schema.filesTable, params.fromUserId),
         ),
       );
   }

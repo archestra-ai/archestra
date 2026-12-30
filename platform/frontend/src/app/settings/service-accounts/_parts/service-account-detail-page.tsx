@@ -15,7 +15,6 @@ import {
 } from "@/app/settings/layout";
 import { AgentIcon } from "@/components/agent-icon";
 import { CreatedByCell } from "@/components/created-by-cell";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -50,13 +49,13 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { getAccountHealth } from "@/lib/service-account-status";
 import {
   type ServiceAccountDetail,
-  useDeleteServiceAccount,
   useServiceAccount,
   useUpdateServiceAccount,
 } from "@/lib/service-account.query";
 import { useTeam } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { formatRoleName } from "@/lib/utils/role";
+import { DeleteServiceAccountDialog } from "./delete-service-account-dialog";
 // SPDX-SnippetEnd
 import { ServiceAccountApiKeys } from "./service-account-api-keys";
 
@@ -96,7 +95,6 @@ export function ServiceAccountDetailPage({
   // change only through that code.
   const lockedReason = useIacManagedLockReason(account?.labels);
   const updateMutation = useUpdateServiceAccount();
-  const deleteMutation = useDeleteServiceAccount();
   const [deleteOpen, setDeleteOpen] = useState(false);
   // The credential tabs' create dialogs, opened by the header's main button.
   const [createKeyOpen, setCreateKeyOpen] = useState(false);
@@ -310,20 +308,13 @@ export function ServiceAccountDetailPage({
         />
       )}
       {/* SPDX-SnippetEnd */}
-      <DeleteConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        title="Delete service account"
-        description="Deleting a service account immediately invalidates all of its API keys. To stop it reversibly, disable it instead."
-        isPending={deleteMutation.isPending}
-        onConfirm={() =>
-          deleteMutation.mutate(account.id, {
-            onSuccess: (deleted) => {
-              if (deleted) router.push("/settings/service-accounts");
-            },
-          })
-        }
-      />
+      {deleteOpen && (
+        <DeleteServiceAccountDialog
+          account={account}
+          onOpenChange={setDeleteOpen}
+          onDeleted={() => router.push("/settings/service-accounts")}
+        />
+      )}
     </>
   );
 }

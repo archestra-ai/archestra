@@ -152981,7 +152981,12 @@ export type DeleteServiceAccountData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         */
+        newOwnerId?: string;
+    };
     url: '/api/service-accounts/{id}';
 };
 
@@ -153355,6 +153360,10 @@ export type BulkDeleteServiceAccountsData = {
          * Ids to act on. Duplicates are collapsed.
          */
         ids: Array<string>;
+        /**
+         * User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.
+         */
+        newOwnerId?: string;
     };
     path?: never;
     query?: never;
@@ -153549,6 +153558,113 @@ export type BulkSetServiceAccountsDisabledResponses = {
 };
 
 export type BulkSetServiceAccountsDisabledResponse = BulkSetServiceAccountsDisabledResponses[keyof BulkSetServiceAccountsDisabledResponses];
+
+export type GetServiceAccountOwnedResourcesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/service-accounts/{id}/owned-resources';
+};
+
+export type GetServiceAccountOwnedResourcesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetServiceAccountOwnedResourcesError = GetServiceAccountOwnedResourcesErrors[keyof GetServiceAccountOwnedResourcesErrors];
+
+export type GetServiceAccountOwnedResourcesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        /**
+         * What the service account created, and the projects it owns. They move to the new owner. For a team, sharedWith.people counts its members.
+         */
+        shared: Array<{
+            id: string;
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
+            name: string;
+            sharedWith: {
+                organization: boolean;
+                teams: Array<string>;
+                people: number;
+            };
+        }>;
+        /**
+         * What is deleted with the service account, by kind: its API keys, the scheduled tasks and webhook triggers that run as it, its OAuth clients and federated credentials, and the files it wrote outside the projects it owns.
+         */
+        deleted: Array<{
+            kind: 'apiKey' | 'scheduledTask' | 'webhookTrigger' | 'oauthClient' | 'federatedCredential' | 'file';
+            count: number;
+        }>;
+    };
+};
+
+export type GetServiceAccountOwnedResourcesResponse = GetServiceAccountOwnedResourcesResponses[keyof GetServiceAccountOwnedResourcesResponses];
 
 export type CreateServiceAccountTokenData = {
     body: {

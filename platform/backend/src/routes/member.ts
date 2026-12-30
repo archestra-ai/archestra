@@ -13,34 +13,16 @@ import {
   MemberBulkTargetSchema,
   removeMembers,
 } from "@/services/organization-member";
-import { constructResponseSchema, MemberListItemSchema } from "@/types";
-
-const OwnedResourceKindSchema = z.enum([
-  "agent",
-  "mcpGateway",
-  "skill",
-  "plugin",
-  "catalog",
-  "app",
-  "remoteAgent",
-  "project",
-  "team",
-]);
+import {
+  constructResponseSchema,
+  MemberListItemSchema,
+  MovingOwnedResourceSchema,
+  OwnedResourceKindSchema,
+} from "@/types";
 
 const MemberOwnedResourcesSchema = z.object({
   shared: z
-    .array(
-      z.object({
-        id: z.string(),
-        kind: OwnedResourceKindSchema,
-        name: z.string(),
-        sharedWith: z.object({
-          organization: z.boolean(),
-          teams: z.array(z.string()),
-          people: z.number().int(),
-        }),
-      }),
-    )
+    .array(MovingOwnedResourceSchema)
     .describe(
       "Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members.",
     ),

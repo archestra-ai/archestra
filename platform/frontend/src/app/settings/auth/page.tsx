@@ -259,7 +259,7 @@ export default function AuthSettingsPage() {
 
           <SettingsBlock
             title="New Owner When Someone Leaves"
-            description="When someone is deactivated by your identity provider or leaves on their own, what they shared with others, such as agents, skills and MCP servers, moves to this person. When you remove someone yourself, you pick the new owner then."
+            description="When someone is deactivated by your identity provider or leaves on their own, what they shared with others, such as agents, skills and MCP servers, moves to this person. When you remove someone yourself, you pick the new owner then. What a deleted service account created moves the same way."
             control={
               <FormField
                 control={form.control}

@@ -1585,6 +1585,7 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | [`get_service_account`](#get_service_account) | Read one service account by ID. | None |
 | [`create_service_account`](#create_service_account) | Create a service account with a role. | [`serviceAccount:create`](/docs/reference/permissions#serviceAccount:create) |
 | [`update_service_account`](#update_service_account) | Change a service account's name, description, roles, team, labels, who it acts on behalf of, or disable it. | None |
+| [`get_service_account_owned_resources`](#get_service_account_owned_resources) | What deleting a service account does to what it made, before delete_service_account deletes it: what it created and the projects it owns, which move to the new owner, and how much is deleted with it. | None |
 | [`delete_service_account`](#delete_service_account) | Delete a service account. | None |
 
 † This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
@@ -2000,6 +2001,17 @@ Required RBAC permission: None
 | `onBehalfOf.pausedReasons` | `string[]` | Yes |  |
 | `onBehalfOf.approvedAt` | `string \| null` | Yes |  |
 
+### get_service_account_owned_resources
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes |  |
+
+
 ### delete_service_account
 
 Required RBAC permission: None
@@ -2009,6 +2021,7 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | `string` | Yes |  |
+| `new_owner_id` | `string` | No | User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin. |
 
 #### Output
 

@@ -1,7 +1,10 @@
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
 import { and, count, eq, inArray, ne, not, type SQL, sql } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
+import { ownedBy as ownedByPrincipal } from "./principal-owner";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
 
 /** A kind of resource that changes hands when its owner leaves. */
@@ -16,7 +19,11 @@ export type OwnedResourceKind =
   | "project"
   | "team";
 
-/** One resource a user owns, and whether anyone besides them can reach it. */
+/**
+ * One resource a user owns, and whether anyone besides them can reach it. The
+ * owner may be a service account, named by the id it acts under
+ * (`service-account:<id>`): it owns what it created.
+ */
 export type OwnedResource = {
   kind: OwnedResourceKind;
   id: string;
@@ -53,6 +60,17 @@ class OwnedResourceModel {
     const catalog = schema.internalMcpCatalogTable;
     const apps = schema.appsTable;
     const remoteAgents = schema.a2aRemoteAgentsTable;
+    const ownedBy = (table: {
+      authorId: PgColumn;
+      createdByServiceAccountId: PgColumn;
+    }) =>
+      ownedByPrincipal(
+        {
+          userId: table.authorId,
+          serviceAccountId: table.createdByServiceAccountId,
+        },
+        userId,
+      );
 
     const [
       agentRows,
@@ -93,7 +111,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(agents.organizationId, organizationId),
-            eq(agents.authorId, userId),
+            ownedBy(agents),
             notDeleted(agents),
             eq(agents.builtIn, false),
             eq(agents.isPersonalGateway, false),
@@ -120,7 +138,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(skills.organizationId, organizationId),
-            eq(skills.authorId, userId),
+            ownedBy(skills),
             notDeleted(skills),
           ),
         ),
@@ -143,7 +161,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(plugins.organizationId, organizationId),
-            eq(plugins.authorId, userId),
+            ownedBy(plugins),
             notDeleted(plugins),
           ),
         ),
@@ -166,7 +184,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(catalog.organizationId, organizationId),
-            eq(catalog.authorId, userId),
+            ownedBy(catalog),
             notDeleted(catalog),
             ne(catalog.id, ARCHESTRA_MCP_CATALOG_ID),
             ne(catalog.serverType, "app"),
@@ -191,7 +209,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(apps.organizationId, organizationId),
-            eq(apps.authorId, userId),
+            ownedBy(apps),
             notDeleted(apps),
           ),
         ),
@@ -214,7 +232,7 @@ class OwnedResourceModel {
         .where(
           and(
             eq(remoteAgents.organizationId, organizationId),
-            eq(remoteAgents.authorId, userId),
+            ownedBy(remoteAgents),
           ),
         ),
       OwnedResourceModel.findProjects({ userId, organizationId }),
@@ -227,7 +245,9 @@ class OwnedResourceModel {
         kind,
         id: r.id,
         name: r.name,
-        shared: Boolean(r.shared),
+        // Nothing a service account created is personal: nobody signs in as
+        // it, so the people who run it are the ones using what it made.
+        shared: isServiceAccountUserId(userId) || Boolean(r.shared),
       });
     return [
       ...agentRows.map((r) =>
@@ -304,7 +324,13 @@ class OwnedResourceModel {
       .from(projects)
       .where(
         and(
-          eq(projects.ownerUserId, params.userId),
+          ownedByPrincipal(
+            {
+              userId: projects.ownerUserId,
+              serviceAccountId: projects.ownerServiceAccountId,
+            },
+            params.userId,
+          ),
           params.organizationId
             ? eq(projects.organizationId, params.organizationId)
             : undefined,
@@ -331,7 +357,13 @@ class OwnedResourceModel {
       .where(
         and(
           eq(teams.organizationId, params.organizationId),
-          eq(teams.createdBy, params.userId),
+          ownedByPrincipal(
+            {
+              userId: teams.createdBy,
+              serviceAccountId: teams.createdByServiceAccountId,
+            },
+            params.userId,
+          ),
         ),
       );
     if (created.length === 0) return [];

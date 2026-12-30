@@ -683,6 +683,7 @@ export const RouteId = {
   GetServiceAccountLabelValues: "serviceAccountLabelValues",
   GetServiceAccountLabelKeys: "serviceAccountLabelKeys",
   GetServiceAccount: "getServiceAccount",
+  GetServiceAccountOwnedResources: "getServiceAccountOwnedResources",
   CreateServiceAccount: "createServiceAccount",
   UpdateServiceAccount: "updateServiceAccount",
   DeleteServiceAccount: "deleteServiceAccount",

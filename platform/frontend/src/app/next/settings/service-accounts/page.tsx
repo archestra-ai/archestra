@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { DeleteServiceAccountDialog } from "@/app/settings/service-accounts/_parts/delete-service-account-dialog";
 import { AgentIcon } from "@/components/agent-icon";
 import { AssignedRoles } from "@/components/assigned-roles";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
@@ -76,7 +77,6 @@ import {
   type ServiceAccount,
   useBulkDeleteServiceAccounts,
   useBulkSetServiceAccountsDisabled,
-  useDeleteServiceAccount,
   useServiceAccounts,
 } from "@/lib/service-account.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
@@ -197,7 +197,6 @@ export default function NextServiceAccountsPage() {
   const canUpdateSelected = selected.every((account) => can(account, "update"));
   const canDeleteSelected = selected.every((account) => can(account, "delete"));
 
-  const deleteAccount = useDeleteServiceAccount();
   const bulkDelete = useBulkDeleteServiceAccounts();
   const bulkSetDisabled = useBulkSetServiceAccountsDisabled();
   const [deleting, setDeleting] = useState<ServiceAccount | null>(null);
@@ -451,29 +450,17 @@ export default function NextServiceAccountsPage() {
         )}
       </div>
 
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title={`Delete ${deleting?.name ?? "service account"}?`}
-        description="Its API keys stop working at once. To stop it and keep it, disable it instead."
-        confirmLabel="Delete"
-        pendingLabel="Deleting…"
-        isPending={deleteAccount.isPending}
-        onConfirm={async () => {
-          if (!deleting) return;
-          try {
-            await deleteAccount.mutateAsync(deleting.id);
-            setDeleting(null);
-          } catch {
-            // The mutation already said what went wrong.
-          }
-        }}
-      />
+      {deleting && (
+        <DeleteServiceAccountDialog
+          account={deleting}
+          onOpenChange={(open) => !open && setDeleting(null)}
+        />
+      )}
       <ConfirmDialog
         open={bulkDeleting}
         onOpenChange={setBulkDeleting}
         title={`Delete ${selected.length === 1 ? "1 service account" : `${selected.length} service accounts`}?`}
-        description="Their API keys stop working at once. To stop them and keep them, disable them instead."
+        description="Their API keys stop working at once. What they created, and the projects they own, move to you. To stop them and keep them, disable them instead."
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         isPending={bulkDelete.isPending}

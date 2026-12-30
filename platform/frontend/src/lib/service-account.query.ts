@@ -11,6 +11,8 @@ export type ServiceAccount =
 export type ServiceAccountDetail =
   archestraApiTypes.GetServiceAccountResponses["200"];
 export type ServiceAccountToken = ServiceAccountDetail["tokens"][number];
+export type ServiceAccountOwnedResources =
+  archestraApiTypes.GetServiceAccountOwnedResourcesResponses["200"];
 
 const {
   bulkDeleteServiceAccounts,
@@ -20,6 +22,7 @@ const {
   deleteServiceAccount,
   deleteServiceAccountToken,
   getServiceAccount,
+  getServiceAccountOwnedResources,
   getServiceAccounts,
   updateServiceAccount,
   updateServiceAccountToken,
@@ -130,12 +133,42 @@ export function useUpdateServiceAccount() {
   });
 }
 
+/**
+ * What deleting a service account does to what it made: what moves to a new
+ * owner, and how much is deleted with it.
+ */
+export function useServiceAccountOwnedResources(id: string) {
+  return useQuery({
+    queryKey: ["service-account", id, "owned-resources"] as const,
+    queryFn: async () => {
+      const { data, error } = await getServiceAccountOwnedResources({
+        path: { id },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? { shared: [], deleted: [] };
+    },
+  });
+}
+
+/**
+ * Delete a service account. What it created goes to `newOwnerId`, or to you
+ * when it is omitted.
+ */
 export function useDeleteServiceAccount() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await deleteServiceAccount({ path: { id } });
+    mutationFn: async ({
+      id,
+      newOwnerId,
+    }: {
+      id: string;
+      newOwnerId?: string;
+    }) => {
+      const { data, error } = await deleteServiceAccount({
+        path: { id },
+        query: { newOwnerId },
+      });
       if (error) {
         handleApiError(error);
         throw toApiError(error);

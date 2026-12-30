@@ -3,6 +3,7 @@ import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
+import { MovingOwnedResourceSchema } from "./owned-resource";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -174,6 +175,42 @@ export const ServiceAccountTokenIdParamsSchema =
 
 export const DeleteServiceAccountResponseSchema = z.object({
   success: z.boolean(),
+});
+
+export const ServiceAccountNewOwnerIdSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "User ID of the active member who becomes the owner of what the service account created (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, teams) and of the projects it owns. Defaults to you. When a service account makes the request and names nobody, the organization's configured new owner takes over, or else its longest-standing admin.",
+  );
+
+/** What is deleted with a service account, by kind. */
+export const ServiceAccountDeletedKindSchema = z.enum([
+  "apiKey",
+  "scheduledTask",
+  "webhookTrigger",
+  "oauthClient",
+  "federatedCredential",
+  "file",
+]);
+
+export const ServiceAccountOwnedResourcesSchema = z.object({
+  shared: z
+    .array(MovingOwnedResourceSchema)
+    .describe(
+      "What the service account created, and the projects it owns. They move to the new owner. For a team, sharedWith.people counts its members.",
+    ),
+  deleted: z
+    .array(
+      z.object({
+        kind: ServiceAccountDeletedKindSchema,
+        count: z.number().int(),
+      }),
+    )
+    .describe(
+      "What is deleted with the service account, by kind: its API keys, the scheduled tasks and webhook triggers that run as it, its OAuth clients and federated credentials, and the files it wrote outside the projects it owns.",
+    ),
 });
 
 export type SelectServiceAccount = z.infer<typeof SelectServiceAccountSchema>;

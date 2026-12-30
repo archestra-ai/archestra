@@ -2,10 +2,17 @@ import { randomUUID } from "node:crypto";
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
 import { assertLabelsWritable } from "@/auth/iac-managed-lock";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
+import ProjectModel from "@/models/project";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
+import {
+  assertEligibleNewOwner,
+  describeOwnedResources,
+  handOffSharedResources,
+} from "@/services/owned-resource-handoff";
 import { ResourcePermissions } from "@/services/resource-permissions";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -224,9 +231,49 @@ export async function requireCredentialAuthority(
   await validateActingAuthority({ account, organizationId, userId });
 }
 
+/**
+ * What deleting the account does to what it made, as the delete dialog shows
+ * it: what moves to a new owner, and how much is deleted with the account.
+ */
+export async function describeServiceAccountOwnedResources(params: {
+  caller: ServiceAccountCaller;
+  id: string;
+}) {
+  const { organizationId, userId } = params.caller;
+  await requireServiceAccountAccess({
+    organizationId,
+    userId,
+    id: params.id,
+    action: "read",
+  });
+  if (!(await ServiceAccountModel.findAccount(params.id, organizationId)))
+    throw new ApiError(404, "Service account not found");
+  const [{ shared }, counts] = await Promise.all([
+    describeOwnedResources({
+      userId: serviceAccountUserId(params.id),
+      organizationId,
+    }),
+    ServiceAccountModel.countDeletedWith(params.id),
+  ]);
+  return {
+    shared,
+    deleted: Object.entries(counts)
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => ({
+        kind: kind as keyof typeof counts,
+        count,
+      })),
+  };
+}
+
+/**
+ * Delete an account. What it created, and the projects it owns, move to
+ * `newOwnerId`, or to the caller; see {@link handOffAndDeleteServiceAccount}.
+ */
 export async function deleteServiceAccount(params: {
   caller: ServiceAccountCaller;
   id: string;
+  newOwnerId?: string;
 }): Promise<void> {
   const { organizationId, userId } = params.caller;
   await requireServiceAccountAccess({
@@ -235,9 +282,50 @@ export async function deleteServiceAccount(params: {
     id: params.id,
     action: "delete",
   });
-  if (!(await ServiceAccountModel.delete(params.id, organizationId))) {
+  if (!(await ServiceAccountModel.findAccount(params.id, organizationId)))
     throw new ApiError(404, "Service account not found");
-  }
+  if (params.newOwnerId)
+    await assertEligibleNewOwner({
+      candidateId: params.newOwnerId,
+      organizationId,
+    });
+  await handOffAndDeleteServiceAccount({
+    id: params.id,
+    organizationId,
+    recipientId: params.newOwnerId ?? userId,
+  });
+}
+
+/**
+ * Delete an account the caller was already allowed to delete, the way a
+ * member is removed: what it created (agents, MCP gateways, skills, plugins,
+ * MCP registry entries, apps, remote agents, teams) and the projects it owns
+ * move to `recipientId` when that is an active member; else to the
+ * organization's configured new owner; else to its longest-standing admin.
+ *
+ * Deleting the row deletes the projects the account still owns, so the
+ * deletion is refused when one of them could not be moved.
+ */
+export async function handOffAndDeleteServiceAccount(params: {
+  id: string;
+  organizationId: string;
+  recipientId: string;
+}): Promise<void> {
+  const { id, organizationId } = params;
+  const principal = serviceAccountUserId(id);
+  await handOffSharedResources({
+    userId: principal,
+    organizationId,
+    recipientId: params.recipientId,
+    reason: "Service account deletion",
+  });
+  if ((await ProjectModel.findNamesByOwners([principal])).size > 0)
+    throw new ApiError(
+      409,
+      "The projects this service account owns could not be moved to a new owner. Transfer or delete them, then try again.",
+    );
+  if (!(await ServiceAccountModel.delete(id, organizationId)))
+    throw new ApiError(404, "Service account not found");
 }
 
 // === Internal helpers

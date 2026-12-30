@@ -2,6 +2,8 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
+import ProjectModel from "@/models/project";
 import ServiceAccountModel from "@/models/service-account";
 import { beforeEach, describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -89,6 +91,37 @@ describe("service account tools", () => {
     expect(
       await ServiceAccountModel.findById(account.id, organizationId),
     ).toBeNull();
+  });
+
+  test("deleting an account moves the project it owns to the named owner", async ({
+    makeMember,
+    makeServiceAccount,
+    makeUser,
+  }) => {
+    const newOwner = await makeUser();
+    await makeMember(newOwner.id, organizationId);
+    const account = await makeServiceAccount(organizationId);
+    const project = await ProjectModel.create({
+      organizationId,
+      userId: serviceAccountUserId(account.id),
+      name: "Runbooks",
+    });
+
+    const owned = await call("get_service_account_owned_resources", {
+      id: account.id,
+    });
+    expect(owned.isError, text(owned)).toBe(false);
+    expect(owned.structuredContent).toMatchObject({
+      shared: [{ kind: "project", id: project.id, name: "Runbooks" }],
+      deleted: [],
+    });
+
+    const deleted = await call("delete_service_account", {
+      id: account.id,
+      new_owner_id: newOwner.id,
+    });
+    expect(deleted.isError, text(deleted)).toBe(false);
+    expect((await ProjectModel.findById(project.id))?.userId).toBe(newOwner.id);
   });
 
   test("a caller cannot give an account a role that outranks their own", async ({

@@ -1,28 +1,17 @@
 "use client";
 
-import {
-  AppWindow,
-  Bot,
-  FolderKanban,
-  Globe,
-  Network,
-  Puzzle,
-  Server,
-  Sparkles,
-  Users,
-  UsersRound,
-} from "lucide-react";
 import { useState } from "react";
 import {
-  ReassignDialog,
-  type ReassignGroup,
-} from "@/components/reassign-dialog";
+  groupOwnedResources,
+  OWNED_RESOURCE_KIND_ICONS,
+  ownedResourceKindLabel,
+} from "@/components/owned-resource-groups";
+import { ReassignDialog } from "@/components/reassign-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { useSession } from "@/lib/auth/auth.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
-  type MemberOwnedResources,
   useMemberOwnedResources,
   useRemoveMember,
 } from "@/lib/member.query";
@@ -125,14 +114,15 @@ export function RemoveUserDialog({
             Moves to <span className="text-foreground">{ownerName}</span>
           </span>
         ),
-        groups: groupByKind(shared),
+        groups: groupOwnedResources(shared, {
+          teamMembers: describeTeamMembers,
+        }),
       }}
       deleted={{
         counts: personal.map((p) => ({
           key: p.kind,
-          label:
-            p.count === 1 ? KIND_LABELS[p.kind].one : KIND_LABELS[p.kind].many,
-          icon: KIND_ICONS[p.kind],
+          label: ownedResourceKindLabel(p.kind, p.count),
+          icon: OWNED_RESOURCE_KIND_ICONS[p.kind],
           count: p.count,
         })),
         note: (
@@ -174,73 +164,8 @@ export function RemoveUserDialog({
 // Internal helpers
 // ===================================================================
 
-type OwnedKind = MemberOwnedResources["personal"][number]["kind"];
-type SharedItem = MemberOwnedResources["shared"][number];
-
-function groupByKind(items: SharedItem[]): ReassignGroup[] {
-  const groups = new Map<OwnedKind, SharedItem[]>();
-  for (const item of items) {
-    const list = groups.get(item.kind) ?? [];
-    list.push(item);
-    groups.set(item.kind, list);
-  }
-  return [...groups.entries()].map(([kind, list]) => ({
-    key: kind,
-    label: list.length === 1 ? KIND_LABELS[kind].one : KIND_LABELS[kind].many,
-    icon: KIND_ICONS[kind],
-    items: list.map((item) => ({
-      id: item.id,
-      name: item.name,
-      detail: (
-        <>
-          <Users className="size-3" />
-          <span>
-            {item.kind === "team"
-              ? describeTeamMembers(item.sharedWith.people)
-              : describeSharedWith(item.sharedWith)}
-          </span>
-        </>
-      ),
-    })),
-  }));
-}
-
-function describeSharedWith(sharedWith: SharedItem["sharedWith"]): string {
-  if (sharedWith.organization) return "Everyone";
-  const parts = [...sharedWith.teams];
-  if (sharedWith.people > 0)
-    parts.push(
-      `${sharedWith.people} ${sharedWith.people === 1 ? "person" : "people"}`,
-    );
-  return parts.length > 0 ? parts.join(", ") : "Others";
-}
-
 /** A team's own row: who is in it once the member has left. */
 function describeTeamMembers(others: number): string {
   if (others === 0) return "No other members";
   return `${others} ${others === 1 ? "member" : "members"}`;
 }
-
-const KIND_LABELS: Record<OwnedKind, { one: string; many: string }> = {
-  agent: { one: "Agent", many: "Agents" },
-  mcpGateway: { one: "MCP gateway", many: "MCP gateways" },
-  skill: { one: "Skill", many: "Skills" },
-  plugin: { one: "Plugin", many: "Plugins" },
-  catalog: { one: "MCP server", many: "MCP servers" },
-  app: { one: "App", many: "Apps" },
-  remoteAgent: { one: "Remote agent", many: "Remote agents" },
-  project: { one: "Project", many: "Projects" },
-  team: { one: "Team", many: "Teams" },
-};
-
-const KIND_ICONS: Record<OwnedKind, typeof Bot> = {
-  agent: Bot,
-  mcpGateway: Network,
-  skill: Sparkles,
-  plugin: Puzzle,
-  catalog: Server,
-  app: AppWindow,
-  remoteAgent: Globe,
-  project: FolderKanban,
-  team: UsersRound,
-};

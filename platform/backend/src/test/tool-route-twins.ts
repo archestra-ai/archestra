@@ -80,6 +80,9 @@ export const TOOL_ROUTE_TWINS: Partial<
   delete_role: [RouteId.DeleteRole],
   list_service_accounts: [RouteId.GetServiceAccounts],
   get_service_account: [RouteId.GetServiceAccount],
+  get_service_account_owned_resources: [
+    RouteId.GetServiceAccountOwnedResources,
+  ],
   create_service_account: [RouteId.CreateServiceAccount],
   update_service_account: [RouteId.UpdateServiceAccount],
   delete_service_account: [RouteId.DeleteServiceAccount],

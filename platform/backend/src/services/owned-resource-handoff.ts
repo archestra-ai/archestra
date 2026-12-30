@@ -35,6 +35,9 @@ import { ResourcePermissions } from "./resource-permissions";
  * their own grant on each resource, so restoring a deactivated user gives back
  * their access.
  *
+ * `userId` may be a service account that is being deleted, by the id it acts
+ * under (`service-account:<id>`): everything it created moves.
+ *
  * Never throws: a resource that cannot change hands keeps its owner and is
  * logged, and the rest still move.
  */
@@ -42,6 +45,8 @@ export async function handOffSharedResources(params: {
   userId: string;
   organizationId: string;
   recipientId?: string | null;
+  /** Named in the audit log when nobody picked the new owner. */
+  reason?: string;
 }): Promise<{ ownerId: string | null; handedOff: number; skipped: number }> {
   const { userId, organizationId } = params;
   try {
@@ -139,6 +144,7 @@ export async function handOffSharedResources(params: {
         previousOwnerId: userId,
         ownerId,
         actor,
+        reason: params.reason ?? "Member removal",
       });
     }
     logger.info(
@@ -380,6 +386,7 @@ async function writeAuditRow(params: {
   previousOwnerId: string;
   ownerId: string;
   actor: { id: string; name: string | null; email: string } | null;
+  reason: string;
 }): Promise<void> {
   const resourceType = AUDIT_RESOURCE_TYPES[params.resource.kind];
   const ownerField = params.resource.kind === "team" ? "createdBy" : "authorId";
@@ -388,7 +395,7 @@ async function writeAuditRow(params: {
       organizationId: params.organizationId,
       actorId: params.actor?.id ?? null,
       actorType: params.actor ? "user" : "system",
-      actorName: params.actor ? params.actor.name : "Member removal",
+      actorName: params.actor ? params.actor.name : params.reason,
       actorEmail: params.actor?.email ?? null,
       action: `${resourceType}.updated`,
       outcome: "success",

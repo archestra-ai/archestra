@@ -21,8 +21,10 @@ import {
   lte,
   max,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import db, { schema, withDbTransaction } from "@/database";
 import type {
   LabelWithDetails,
@@ -609,6 +611,79 @@ class ServiceAccountModel {
       .returning();
 
     return updated ? normalizeToken(updated) : null;
+  }
+
+  /**
+   * How many rows of each kind are deleted with the account: its keys, the
+   * scheduled tasks and webhook triggers that run as it, its OAuth clients and
+   * federated credentials, and the files it wrote outside the projects it
+   * owns (those projects move to a new owner and take their files along).
+   */
+  static async countDeletedWith(id: string): Promise<{
+    apiKey: number;
+    scheduledTask: number;
+    webhookTrigger: number;
+    oauthClient: number;
+    federatedCredential: number;
+    file: number;
+  }> {
+    const of = async (
+      table: PgTable,
+      column: PgColumn,
+      extra?: SQL,
+    ): Promise<number> => {
+      const [row] = await db
+        .select({ total: count() })
+        .from(table)
+        .where(and(eq(column, id), extra));
+      return row?.total ?? 0;
+    };
+    const files = schema.filesTable;
+    const projects = schema.projectsTable;
+    const [
+      apiKey,
+      scheduledTask,
+      webhookTrigger,
+      oauthClient,
+      federatedCredential,
+      file,
+    ] = await Promise.all([
+      of(
+        schema.serviceAccountTokensTable,
+        schema.serviceAccountTokensTable.serviceAccountId,
+      ),
+      of(
+        schema.scheduleTriggersTable,
+        schema.scheduleTriggersTable.actingServiceAccountId,
+      ),
+      of(
+        schema.webhookTriggersTable,
+        schema.webhookTriggersTable.actingServiceAccountId,
+      ),
+      of(schema.oauthClientsTable, schema.oauthClientsTable.serviceAccountId),
+      of(
+        schema.serviceAccountFederatedCredentialsTable,
+        schema.serviceAccountFederatedCredentialsTable.serviceAccountId,
+      ),
+      of(
+        files,
+        files.serviceAccountId,
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${projects}
+          WHERE ${projects.id} = ${files.projectId}
+            AND ${projects.ownerServiceAccountId} = ${id}
+            AND ${projects.deletedAt} IS NULL
+        )`,
+      ),
+    ]);
+    return {
+      apiKey,
+      scheduledTask,
+      webhookTrigger,
+      oauthClient,
+      federatedCredential,
+      file,
+    };
   }
 
   /** The account row alone, without the keys {@link findById} lists. */

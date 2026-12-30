@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.6.0-rc.13](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.12...platform-v1.6.0-rc.13) (2026-12-30)
+
+
+### Features
+
+* **agent-runtime:** run Agent Runtime agents on a model pool ([#13147](https://github.com/archestra-ai/archestra/issues/13147)) ([4f0b7fa](https://github.com/archestra-ai/archestra/commit/4f0b7fada6d17d1e076a5f930622fbf30bd05764))
+* **knowledge:** let an administrator set how many results a knowledge search returns ([#13130](https://github.com/archestra-ai/archestra/issues/13130)) ([8138dc9](https://github.com/archestra-ai/archestra/commit/8138dc9379f774102ce6ce642c6d3a470db268ad))
+* **scim:** accept user provisioning from Google Workspace ([#13110](https://github.com/archestra-ai/archestra/issues/13110)) ([e0ebcd8](https://github.com/archestra-ai/archestra/commit/e0ebcd8d84d93ba5c8535d0e416a5048c8502dd3))
+
+
+### Bug Fixes
+
+* **agent-runtime:** cold-start a run whose warm pool is retired under its claim ([#13144](https://github.com/archestra-ai/archestra/issues/13144)) ([6519bfc](https://github.com/archestra-ai/archestra/commit/6519bfc1c3f5dee538feea20915018a888bbb3ae))
+* **api:** name node pool fields nodePool, not placement ([#13132](https://github.com/archestra-ai/archestra/issues/13132)) ([c98a4cb](https://github.com/archestra-ai/archestra/commit/c98a4cbe58d6e9ac613b31f94eacc06547e3f88e))
+* **auto-routing:** route agent runs started by a service account ([#13139](https://github.com/archestra-ai/archestra/issues/13139)) ([81e4508](https://github.com/archestra-ai/archestra/commit/81e4508a4959385a4fc71bd33c0a556e914b35e7))
+* **connect:** start Codex without the MCP gateway and drop the Windows DEP0190 warning ([#13134](https://github.com/archestra-ai/archestra/issues/13134)) ([187d001](https://github.com/archestra-ai/archestra/commit/187d00180e7b9f49dbf44a803528715a818881c5))
+* **logs:** open a session's logs from an A2A task or context ID ([#13145](https://github.com/archestra-ai/archestra/issues/13145)) ([0054c2f](https://github.com/archestra-ai/archestra/commit/0054c2f63f92e00b9fed2d51f042df38b36cce4a))
+* **mcp:** keep and list tools per connection ([#13121](https://github.com/archestra-ai/archestra/issues/13121)) ([3cfd29c](https://github.com/archestra-ai/archestra/commit/3cfd29ccd9250af49f6c7ba6362300c4f58223e6))
+* **members:** hand over what a removed user or deleted service account owns, and finish slow user deletes ([#13119](https://github.com/archestra-ai/archestra/issues/13119)) ([f3dfd24](https://github.com/archestra-ai/archestra/commit/f3dfd24486cc5d0f57908107acc7a5369699f542))
+* **members:** remove members and pending signups whose ids are not UUIDs ([#13109](https://github.com/archestra-ai/archestra/issues/13109)) ([6990613](https://github.com/archestra-ai/archestra/commit/6990613c3e6091584d14f2ca36277aa9c3f66c82))
+* **models:** apply a default reasoning effort to Azure deployments ([#13129](https://github.com/archestra-ai/archestra/issues/13129)) ([7ba6840](https://github.com/archestra-ai/archestra/commit/7ba6840a59bca839bed47735cd4bb1e792a2f7d1))
+* **observability:** stop reporting a node reboot that erased the container's record as a crash ([#13114](https://github.com/archestra-ai/archestra/issues/13114)) ([a57fe18](https://github.com/archestra-ai/archestra/commit/a57fe186bf438aa9dfe12be01e5b6bc11fdd7112))
+* **rbac:** give service accounts access to the objects they create ([#13096](https://github.com/archestra-ai/archestra/issues/13096)) ([f293449](https://github.com/archestra-ai/archestra/commit/f293449ca14dd842e872ab3150f3cb6320a201d2))
+* **scim:** keep the product name out of the user schema description ([#13127](https://github.com/archestra-ai/archestra/issues/13127)) ([b93dc2e](https://github.com/archestra-ai/archestra/commit/b93dc2eab78c48af9db3e09b27d54bc6204b708a))
+
+
+### Miscellaneous Chores
+
+* update agent runtime CLIs ([#13116](https://github.com/archestra-ai/archestra/issues/13116)) ([9333c0d](https://github.com/archestra-ai/archestra/commit/9333c0da4b778600d5c72f65eebbebf7181ff14a))
+
 ## [1.6.0-rc.12](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.11...platform-v1.6.0-rc.12) (2026-12-30)
 
 

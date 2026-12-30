@@ -497,6 +497,31 @@ class TeamModel {
   }
 
   /**
+   * Make another person the creator of a team its creator is leaving. Only
+   * the record of who looks after the team changes: nobody joins or leaves it.
+   * False when the team is gone or already has another creator.
+   */
+  static async transferCreator(params: {
+    id: string;
+    organizationId: string;
+    previousCreatorId: string;
+    creatorId: string;
+  }): Promise<boolean> {
+    const rows = await db
+      .update(schema.teamsTable)
+      .set({ createdBy: params.creatorId })
+      .where(
+        and(
+          eq(schema.teamsTable.id, params.id),
+          eq(schema.teamsTable.organizationId, params.organizationId),
+          eq(schema.teamsTable.createdBy, params.previousCreatorId),
+        ),
+      )
+      .returning({ id: schema.teamsTable.id });
+    return rows.length === 1;
+  }
+
+  /**
    * Delete a team
    */
   static async delete(id: string): Promise<boolean> {

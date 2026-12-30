@@ -708,7 +708,7 @@ function MembersTab({
           title="Remove users"
           description={`Remove ${selectedMembers.length} ${
             selectedMembers.length === 1 ? "user" : "users"
-          } from the organization? Pending invitations are withdrawn; accepted members lose access.`}
+          } from the organization? Pending invitations are withdrawn; accepted members lose access. What they share with others, and the teams they created, move to you; what only they could see is deleted.`}
           isPending={bulkDeleteMembers.isPending}
           onConfirm={() => {
             const labels = new Map(

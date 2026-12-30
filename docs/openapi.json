@@ -476216,7 +476216,9 @@
                               "plugin",
                               "catalog",
                               "app",
-                              "remoteAgent"
+                              "remoteAgent",
+                              "project",
+                              "team"
                             ]
                           },
                           "name": {
@@ -476256,7 +476258,7 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Resources others use. They move to the new owner."
+                      "description": "Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members."
                     },
                     "personal": {
                       "type": "array",
@@ -476272,7 +476274,9 @@
                               "plugin",
                               "catalog",
                               "app",
-                              "remoteAgent"
+                              "remoteAgent",
+                              "project",
+                              "team"
                             ]
                           },
                           "count": {
@@ -476605,7 +476609,7 @@
                     "description": "Member targets to remove. Duplicates are collapsed by kind and id."
                   },
                   "newOwnerId": {
-                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.",
+                    "description": "User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you.",
                     "type": "string"
                   }
                 },

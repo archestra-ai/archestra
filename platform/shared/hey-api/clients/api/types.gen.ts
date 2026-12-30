@@ -120766,11 +120766,11 @@ export type GetMemberOwnedResourcesResponses = {
      */
     200: {
         /**
-         * Resources others use. They move to the new owner.
+         * Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members.
          */
         shared: Array<{
             id: string;
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
             name: string;
             sharedWith: {
                 organization: boolean;
@@ -120782,7 +120782,7 @@ export type GetMemberOwnedResourcesResponses = {
          * Resources only this member can reach, by kind. They are deleted with the member.
          */
         personal: Array<{
-            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent';
+            kind: 'agent' | 'mcpGateway' | 'skill' | 'plugin' | 'catalog' | 'app' | 'remoteAgent' | 'project' | 'team';
             count: number;
         }>;
     };
@@ -120803,7 +120803,7 @@ export type BulkDeleteMembersData = {
             id: string;
         }>;
         /**
-         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents). Defaults to you.
+         * User id of an active member who becomes the owner of everything the removed members shared with others (agents, MCP gateways, skills, plugins, MCP registry entries, apps, remote agents, projects) and of the teams they created. Defaults to you.
          */
         newOwnerId?: string;
     };

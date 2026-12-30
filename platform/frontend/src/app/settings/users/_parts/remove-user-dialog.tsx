@@ -10,6 +10,7 @@ import {
   Server,
   Sparkles,
   Users,
+  UsersRound,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -17,7 +18,7 @@ import {
   type ReassignGroup,
 } from "@/components/reassign-dialog";
 import { RemoteUserSelect } from "@/components/remote-user-select";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useSession } from "@/lib/auth/auth.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
@@ -26,13 +27,11 @@ import {
   useRemoveMember,
 } from "@/lib/member.query";
 import { useOrganization } from "@/lib/organization.query";
-import { useAllMatchingProjects } from "@/lib/projects/projects.query";
-import { useTeams } from "@/lib/teams/team.query";
 
 /**
- * Confirms removing a member. Everything they share with others moves to a
- * new owner the admin picks (themselves by default); what only they could see
- * is deleted with them. Teams they created stay as they are.
+ * Confirms removing a member. Everything they share with others, and the
+ * teams they created, moves to a new owner the admin picks (themselves by
+ * default); what only they could see is deleted with them.
  */
 export function RemoveUserDialog({
   member,
@@ -46,21 +45,8 @@ export function RemoveUserDialog({
   const owned = useMemberOwnedResources(member.userId);
   const removeMember = useRemoveMember();
   const memberName = member.name || member.email;
-  const projects = useOwnedProjects(member.userId);
-  const shared: SharedItem[] = [
-    ...(owned.data?.shared ?? []),
-    ...projects.shared,
-  ];
-  const personal: PersonalCount[] = [
-    ...(owned.data?.personal ?? []),
-    ...(projects.personalCount > 0
-      ? [{ kind: "project" as const, count: projects.personalCount }]
-      : []),
-  ];
-  const { data: teams } = useTeams({ includeRelations: false });
-  const createdTeams = (teams ?? []).filter(
-    (team) => team.createdBy === member.userId,
-  );
+  const shared = owned.data?.shared ?? [];
+  const personal = owned.data?.personal ?? [];
   const hasShared = shared.length > 0;
 
   // Start on the organization's configured new owner, unless that is the
@@ -87,7 +73,6 @@ export function RemoveUserDialog({
   const canConfirm =
     !removeMember.isPending &&
     !owned.isPending &&
-    !projects.isPending &&
     (!hasShared || (!!newOwnerId && !pickedMember));
 
   return (
@@ -159,20 +144,12 @@ export function RemoveUserDialog({
       }}
       empty={
         <span>
-          {owned.isPending || projects.isPending
+          {owned.isPending
             ? "Checking what they own…"
-            : owned.isError || projects.isError
+            : owned.isError
               ? "We couldn't check what they own. Anything they shared with others will move to you."
               : `${memberName} doesn't own anything in the organization.`}
         </span>
-      }
-      footerNote={
-        createdTeams.length > 0 ? (
-          <p className="text-muted-foreground text-xs">
-            Teams {memberName} created stay, with their members and access:{" "}
-            {createdTeams.map((team) => team.name).join(", ")}.
-          </p>
-        ) : undefined
       }
       confirm={{
         label: removeMember.isPending ? "Removing..." : "Remove user",
@@ -197,42 +174,8 @@ export function RemoveUserDialog({
 // Internal helpers
 // ===================================================================
 
-type OwnedKind = MemberOwnedResources["personal"][number]["kind"] | "project";
-type SharedItem = Omit<MemberOwnedResources["shared"][number], "kind"> & {
-  kind: OwnedKind;
-};
-type PersonalCount = { kind: OwnedKind; count: number };
-
-/** The member's projects: shared ones move, the rest go with their account. */
-function useOwnedProjects(userId: string): {
-  shared: SharedItem[];
-  personalCount: number;
-  isPending: boolean;
-  isError: boolean;
-} {
-  const permission = useHasPermissions({ project: ["read"] });
-  const { data, isLoading, isError } = useAllMatchingProjects(
-    { owner: [userId] },
-    { enabled: !!permission.data },
-  );
-  const projects = data ?? [];
-  const shared = projects.filter((project) => project.visibility !== null);
-  return {
-    shared: shared.map((project) => ({
-      id: project.id,
-      kind: "project",
-      name: project.name,
-      sharedWith: {
-        organization: project.visibility === "organization",
-        teams: project.shareTeamNames ?? [],
-        people: project.shareUserNames?.length ?? 0,
-      },
-    })),
-    personalCount: projects.length - shared.length,
-    isPending: permission.isPending || isLoading,
-    isError,
-  };
-}
+type OwnedKind = MemberOwnedResources["personal"][number]["kind"];
+type SharedItem = MemberOwnedResources["shared"][number];
 
 function groupByKind(items: SharedItem[]): ReassignGroup[] {
   const groups = new Map<OwnedKind, SharedItem[]>();
@@ -251,7 +194,11 @@ function groupByKind(items: SharedItem[]): ReassignGroup[] {
       detail: (
         <>
           <Users className="size-3" />
-          <span>{describeSharedWith(item.sharedWith)}</span>
+          <span>
+            {item.kind === "team"
+              ? describeTeamMembers(item.sharedWith.people)
+              : describeSharedWith(item.sharedWith)}
+          </span>
         </>
       ),
     })),
@@ -268,6 +215,12 @@ function describeSharedWith(sharedWith: SharedItem["sharedWith"]): string {
   return parts.length > 0 ? parts.join(", ") : "Others";
 }
 
+/** A team's own row: who is in it once the member has left. */
+function describeTeamMembers(others: number): string {
+  if (others === 0) return "No other members";
+  return `${others} ${others === 1 ? "member" : "members"}`;
+}
+
 const KIND_LABELS: Record<OwnedKind, { one: string; many: string }> = {
   agent: { one: "Agent", many: "Agents" },
   mcpGateway: { one: "MCP gateway", many: "MCP gateways" },
@@ -277,6 +230,7 @@ const KIND_LABELS: Record<OwnedKind, { one: string; many: string }> = {
   app: { one: "App", many: "Apps" },
   remoteAgent: { one: "Remote agent", many: "Remote agents" },
   project: { one: "Project", many: "Projects" },
+  team: { one: "Team", many: "Teams" },
 };
 
 const KIND_ICONS: Record<OwnedKind, typeof Bot> = {
@@ -288,4 +242,5 @@ const KIND_ICONS: Record<OwnedKind, typeof Bot> = {
   app: AppWindow,
   remoteAgent: Globe,
   project: FolderKanban,
+  team: UsersRound,
 };

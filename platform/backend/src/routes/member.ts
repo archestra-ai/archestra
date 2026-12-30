@@ -23,6 +23,8 @@ const OwnedResourceKindSchema = z.enum([
   "catalog",
   "app",
   "remoteAgent",
+  "project",
+  "team",
 ]);
 
 const MemberOwnedResourcesSchema = z.object({
@@ -39,7 +41,9 @@ const MemberOwnedResourcesSchema = z.object({
         }),
       }),
     )
-    .describe("Resources others use. They move to the new owner."),
+    .describe(
+      "Resources others use, and the teams the member created. They move to the new owner. For a team, sharedWith.people counts its other members.",
+    ),
   personal: z
     .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))
     .describe(

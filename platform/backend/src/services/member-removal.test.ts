@@ -226,7 +226,7 @@ describe("removeMemberTarget", () => {
 
     expect(await UserModel.getById(departing.id)).toBeUndefined();
     const kept = await TeamModel.findById(team.id);
-    expect(kept?.createdBy).toBeNull();
+    expect(kept?.createdBy).toBe(actor.id);
     expect(kept?.members?.map((row) => row.userId)).toEqual([colleague.id]);
     expect(await colleagueCanUseAgent()).toBe(true);
   });

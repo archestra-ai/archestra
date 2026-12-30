@@ -9,7 +9,6 @@ import { RemoveUserDialog } from "./remove-user-dialog";
 vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query", () => ({
   useSession: () => ({ data: { user: { id: "admin-1", name: "Admin" } } }),
-  useHasPermissions: () => ({ data: true, isPending: false }),
 }));
 vi.mock("@/lib/organization.query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/organization.query")>()),
@@ -23,17 +22,12 @@ vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
   bulkDeleteMembers: vi.fn(),
   getMemberOwnedResources: vi.fn(),
-  getProjects: vi.fn(),
-  getTeams: vi.fn(),
 }));
 
 const bulkDeleteMembers = vi.mocked(archestraApiSdk.bulkDeleteMembers);
 const getMemberOwnedResources = vi.mocked(
   archestraApiSdk.getMemberOwnedResources,
 );
-
-const getProjects = vi.mocked(archestraApiSdk.getProjects);
-const getTeams = vi.mocked(archestraApiSdk.getTeams);
 
 const member = {
   id: "member-1",
@@ -54,11 +48,13 @@ function removalResult(
   } as unknown as Awaited<ReturnType<typeof archestraApiSdk.bulkDeleteMembers>>;
 }
 
-function page<T>(rows: object[]) {
-  return {
-    data: { data: rows, pagination: { total: rows.length } },
-    error: undefined,
-  } as unknown as T;
+function ownedResources(data: {
+  shared: object[];
+  personal: object[];
+}): Awaited<ReturnType<typeof archestraApiSdk.getMemberOwnedResources>> {
+  return { data, error: undefined } as unknown as Awaited<
+    ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
+  >;
 }
 
 function renderDialog(onOpenChange: (open: boolean) => void) {
@@ -81,8 +77,6 @@ describe("RemoveUserDialog", () => {
     } as unknown as Awaited<
       ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
     >);
-    getProjects.mockResolvedValue(page([]));
-    getTeams.mockResolvedValue(page([]));
   });
 
   it("keeps a failed removal open and retryable, and closes after a later success", async () => {
@@ -121,39 +115,48 @@ describe("RemoveUserDialog", () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
-  it("lists shared projects as moving, private ones as deleted, and the teams that stay", async () => {
-    getProjects.mockResolvedValue(
-      page([
-        {
-          id: "project-1",
-          name: "Launch plan",
-          visibility: "team",
-          shareTeamNames: ["Support"],
-          shareUserNames: null,
-        },
-        { id: "project-2", name: "Private notes", visibility: null },
-      ]),
-    );
-    getTeams.mockResolvedValue(
-      page([
-        { id: "team-1", name: "Field team", createdBy: member.userId },
-        { id: "team-2", name: "Other team", createdBy: "admin-1" },
-      ]),
+  it("lists the teams they created and what they share as moving to the new owner, and counts what is deleted", async () => {
+    getMemberOwnedResources.mockResolvedValue(
+      ownedResources({
+        shared: [
+          {
+            id: "project-1",
+            kind: "project",
+            name: "Launch plan",
+            sharedWith: { organization: false, teams: ["Support"], people: 0 },
+          },
+          {
+            id: "team-1",
+            kind: "team",
+            name: "Field team",
+            sharedWith: { organization: false, teams: [], people: 3 },
+          },
+          {
+            id: "team-2",
+            kind: "team",
+            name: "Solo team",
+            sharedWith: { organization: false, teams: [], people: 0 },
+          },
+        ],
+        personal: [{ kind: "project", count: 2 }],
+      }),
     );
     bulkDeleteMembers.mockResolvedValue(removalResult([]));
     renderDialog(vi.fn());
 
-    expect(await screen.findByText("Launch plan")).toBeInTheDocument();
-    expect(screen.getByText("Support")).toBeInTheDocument();
+    const fieldTeam = (await screen.findByText("Field team")).closest("li");
+    expect(fieldTeam).toHaveTextContent("3 members");
+    expect(screen.getByText("Solo team").closest("li")).toHaveTextContent(
+      "No other members",
+    );
+    expect(screen.getByText("Launch plan").closest("li")).toHaveTextContent(
+      "Support",
+    );
+    expect(screen.getByText("Moves to").parentElement).toHaveTextContent(
+      "Moves to you",
+    );
     expect(screen.getByText("Deleted")).toBeInTheDocument();
-    expect(screen.queryByText("Private notes")).not.toBeInTheDocument();
-    expect(
-      await screen.findByText(/stay, with their members and access/),
-    ).toHaveTextContent("Field team.");
-    expect(screen.queryByText(/Other team/)).not.toBeInTheDocument();
-    expect(getProjects).toHaveBeenCalledWith({
-      query: expect.objectContaining({ owner: [member.userId] }),
-    });
+    expect(screen.getByText("Projects").closest("li")).toHaveTextContent("2");
 
     fireEvent.click(screen.getByRole("button", { name: "Remove user" }));
     await waitFor(() =>
@@ -163,6 +166,29 @@ describe("RemoveUserDialog", () => {
           newOwnerId: "admin-1",
         },
       }),
+    );
+  });
+
+  it("asks for a new owner when the only thing they own is a team they created", async () => {
+    getMemberOwnedResources.mockResolvedValue(
+      ownedResources({
+        shared: [
+          {
+            id: "team-1",
+            kind: "team",
+            name: "Field team",
+            sharedWith: { organization: false, teams: [], people: 1 },
+          },
+        ],
+        personal: [],
+      }),
+    );
+    renderDialog(vi.fn());
+
+    expect(await screen.findByText("Field team")).toBeInTheDocument();
+    expect(screen.getByText("New owner")).toBeInTheDocument();
+    expect(screen.getByText("Field team").closest("li")).toHaveTextContent(
+      "1 member",
     );
   });
 });

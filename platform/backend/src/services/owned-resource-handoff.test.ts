@@ -8,6 +8,7 @@ import {
   OrganizationModel,
   ProjectModel,
   SkillModel,
+  TeamModel,
   UserModel,
 } from "@/models";
 import FileModel from "@/models/file";
@@ -355,5 +356,140 @@ describe("handing off a departing member's shared resources", () => {
     expect(policy?.grants.map((grant) => grant.subject.id).sort()).toEqual(
       [admin.id, colleague.id].sort(),
     );
+  });
+
+  test("a team the departing member created moves to the new owner the admin picked, with its members", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeTeamMember,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const admin = await makeUser();
+    const picked = await makeUser();
+    const departing = await makeUser();
+    const colleague = await makeUser();
+    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(picked.id, organization.id);
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    const team = await TeamModel.create({
+      name: "Support",
+      organizationId: organization.id,
+      createdBy: departing.id,
+    });
+    await makeTeamMember(team.id, colleague.id);
+
+    await expect(
+      removeMemberTarget({
+        organizationId: organization.id,
+        actorUserId: admin.id,
+        newOwnerId: picked.id,
+        target: { kind: "member", id: member.id },
+      }),
+    ).resolves.toEqual({ status: "removed" });
+
+    expect(await UserModel.getById(departing.id)).toBeUndefined();
+    const moved = await TeamModel.findById(team.id);
+    expect(moved?.createdBy).toBe(picked.id);
+    // Owning a team does not join it: only the colleague is left in it.
+    expect(moved?.members?.map((row) => row.userId)).toEqual([colleague.id]);
+
+    // The new owner holds the creator's grant, so they can manage the team.
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId: organization.id,
+      resource: "team",
+      scope: team.id,
+    });
+    expect(
+      policy?.grants.find(
+        (grant) =>
+          grant.subject.type === "user" && grant.subject.id === picked.id,
+      )?.actions,
+    ).toContain("manage-permissions");
+
+    const [audit] = await db
+      .select()
+      .from(schema.auditLogsTable)
+      .where(
+        and(
+          eq(schema.auditLogsTable.resourceId, team.id),
+          eq(schema.auditLogsTable.action, "team.updated"),
+        ),
+      );
+    expect(audit).toMatchObject({
+      before: { createdBy: departing.id },
+      after: { createdBy: picked.id },
+    });
+  });
+
+  test("without a named recipient, a team the departing member created moves to the organization's configured new owner", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const admin = await makeUser();
+    const configuredOwner = await makeUser();
+    const departing = await makeUser();
+    await makeMember(admin.id, organization.id, { role: ADMIN_ROLE_NAME });
+    await makeMember(configuredOwner.id, organization.id);
+    const member = await makeMember(departing.id, organization.id);
+    await makeAccount(departing.id);
+    await OrganizationModel.patch(organization.id, {
+      departingMemberOwnerId: configuredOwner.id,
+    });
+    // Nobody else is in the team, and nothing is shared with it: it still moves.
+    const team = await TeamModel.create({
+      name: "Field",
+      organizationId: organization.id,
+      createdBy: departing.id,
+    });
+
+    await removeMemberTarget({
+      organizationId: organization.id,
+      target: { kind: "member", id: member.id },
+    });
+
+    expect(await UserModel.getById(departing.id)).toBeUndefined();
+    expect((await TeamModel.findById(team.id))?.createdBy).toBe(
+      configuredOwner.id,
+    );
+  });
+
+  test("with no admin left, a team the departing member created stays, without a creator", async ({
+    makeAccount,
+    makeMember,
+    makeOrganization,
+    makeTeamMember,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const colleague = await makeUser();
+    const departing = await makeUser();
+    await makeMember(colleague.id, organization.id);
+    const member = await makeMember(departing.id, organization.id, {
+      role: ADMIN_ROLE_NAME,
+    });
+    await makeAccount(departing.id);
+    const team = await TeamModel.create({
+      name: "Field",
+      organizationId: organization.id,
+      createdBy: departing.id,
+    });
+    await makeTeamMember(team.id, colleague.id);
+
+    await removeMemberTarget({
+      organizationId: organization.id,
+      target: { kind: "member", id: member.id },
+    });
+
+    expect(await UserModel.getById(departing.id)).toBeUndefined();
+    const kept = await TeamModel.findById(team.id);
+    expect(kept?.createdBy).toBeNull();
+    expect(kept?.members?.map((row) => row.userId)).toEqual([colleague.id]);
   });
 });

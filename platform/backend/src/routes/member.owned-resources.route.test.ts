@@ -2,6 +2,7 @@ import { ADMIN_ROLE_NAME, RouteId } from "@archestra/shared";
 import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
+import { ProjectModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import memberRoutes from "./member";
@@ -91,6 +92,71 @@ describe("GET /api/members/:userId/owned-resources", () => {
     );
     expect(body.shared).toHaveLength(2);
     expect(body.personal).toEqual([{ kind: "agent", count: 2 }]);
+  });
+
+  test("lists the teams the member created and the projects they share as moving, and counts their private projects as deleted", async ({
+    makeMember,
+    makeTeam,
+    makeTeamMember,
+    makeUser,
+  }) => {
+    const member = await makeUser();
+    await makeMember(member.id, organizationId);
+    const colleague = await makeUser();
+    await makeMember(colleague.id, organizationId);
+    const created = await makeTeam(organizationId, member.id, {
+      name: "Field team",
+    });
+    await makeTeamMember(created.id, member.id);
+    await makeTeamMember(created.id, colleague.id);
+    await makeTeam(organizationId, user.id, { name: "Someone else's team" });
+    const shared = await ProjectModel.create(
+      { organizationId, userId: member.id, name: "Launch plan" },
+      {
+        initialPermissionGrants: [
+          {
+            subject: { type: "team", id: created.id },
+            actions: ["read", "use"],
+          },
+        ],
+      },
+    );
+    await ProjectModel.create({
+      organizationId,
+      userId: member.id,
+      name: "Private notes",
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/members/${member.id}/owned-resources`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shared).toEqual(
+      expect.arrayContaining([
+        {
+          id: created.id,
+          kind: "team",
+          name: "Field team",
+          // Its members, without the one leaving.
+          sharedWith: { organization: false, teams: [], people: 1 },
+        },
+        {
+          id: shared.id,
+          kind: "project",
+          name: "Launch plan",
+          sharedWith: {
+            organization: false,
+            teams: ["Field team"],
+            people: 0,
+          },
+        },
+      ]),
+    );
+    expect(body.shared).toHaveLength(2);
+    expect(body.personal).toEqual([{ kind: "project", count: 1 }]);
   });
 
   test("answers 404 for someone outside the organization", async ({

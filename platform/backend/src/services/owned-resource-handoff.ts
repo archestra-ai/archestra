@@ -13,18 +13,20 @@ import OwnedResourceModel, {
 } from "@/models/owned-resource";
 import ProjectModel from "@/models/project";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { ApiError } from "@/types";
 import { handOffAgentOwnership } from "./agent-ownership";
 import { handOffResourceOwnership } from "./resource-ownership";
+import { ResourcePermissions } from "./resource-permissions";
 
 /**
  * Give a departing member's shared resources (agents, MCP gateways, skills,
- * plugins, MCP registry entries, apps, remote agents, projects) to someone who
- * stays, so the teams using them keep an owner who can manage them. Resources only the
- * departing member could reach are left alone; they are personal and are
- * deleted with the member.
+ * plugins, MCP registry entries, apps, remote agents, projects) and the teams
+ * they created to someone who stays, so the people using them keep an owner
+ * who can manage them. Resources only the departing member could reach are
+ * left alone; they are personal and are deleted with the member.
  *
  * The new owner is `recipientId` (the admin removing the member, or whom they
  * picked) when that is an active member other than the departing one; else
@@ -109,6 +111,13 @@ export async function handOffSharedResources(params: {
             ownerId,
             organizationId,
           });
+        else if (resource.kind === "team")
+          await handOffTeam({
+            teamId: resource.id,
+            previousOwnerId: userId,
+            ownerId,
+            organizationId,
+          });
         else
           await handOffResourceOwnership({
             kind: resource.kind,
@@ -148,8 +157,9 @@ export async function handOffSharedResources(params: {
 
 /**
  * What a member owns, as the Remove user dialog shows it: the resources others
- * use (which move to the new owner) with who uses each, and how many personal
- * resources of each kind are deleted with the member.
+ * use and the teams the member created (which move to the new owner) with who
+ * uses each, and how many personal resources of each kind are deleted with
+ * the member.
  */
 export async function describeOwnedResources(params: {
   userId: string;
@@ -173,10 +183,12 @@ export async function describeOwnedResources(params: {
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // A team is used by its members, not by whoever holds a grant on it.
+  const granted = shared.filter((resource) => resource.kind !== "team");
   const resources = [
-    ...new Set(shared.map((resource) => SCOPED_RESOURCES[resource.kind])),
+    ...new Set(granted.map((resource) => SCOPED_RESOURCES[resource.kind])),
   ];
-  const scopes = shared.map((resource) => resource.id);
+  const scopes = granted.map((resource) => resource.id);
   const policies = await ResourcePermissionPolicyModel.findObjectPolicies({
     resources,
     scopes,
@@ -206,11 +218,18 @@ export async function describeOwnedResources(params: {
         id: resource.id,
         kind: resource.kind,
         name: resource.name,
-        sharedWith: {
-          organization: organizationWide.has(resource.id),
-          teams: (reach?.teams ?? []).map((team) => team.name),
-          people: reach?.users.length ?? 0,
-        },
+        sharedWith:
+          resource.kind === "team"
+            ? {
+                organization: false,
+                teams: [],
+                people: resource.otherMembers ?? 0,
+              }
+            : {
+                organization: organizationWide.has(resource.id),
+                teams: (reach?.teams ?? []).map((team) => team.name),
+                people: reach?.users.length ?? 0,
+              },
       };
     }),
     personal: [...personal].map(([kind, count]) => ({ kind, count })),
@@ -247,6 +266,7 @@ const DELETED_WITH_OWNER = new Set<OwnedResourceKind>([
   "mcpGateway",
   "skill",
   "app",
+  "project",
 ]);
 
 const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
@@ -257,7 +277,41 @@ const SCOPED_RESOURCES: Record<OwnedResourceKind, ScopedResource> = {
   catalog: "mcpRegistry",
   app: "app",
   remoteAgent: "externalAgent",
+  project: "project",
+  team: "team",
 };
+
+/**
+ * A team's new owner gets the creator's grant on it, so they can edit and
+ * delete it. They do not join the team: being in it would give them
+ * everything shared with it.
+ */
+async function handOffTeam(params: {
+  teamId: string;
+  previousOwnerId: string;
+  ownerId: string;
+  organizationId: string;
+}): Promise<void> {
+  const { teamId, previousOwnerId, ownerId, organizationId } = params;
+  const moved = await TeamModel.transferCreator({
+    id: teamId,
+    organizationId,
+    previousCreatorId: previousOwnerId,
+    creatorId: ownerId,
+  });
+  if (!moved) throw new ApiError(409, "The team changed. Try again.");
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  await ResourcePermissions.transferOwnerGrant({
+    organizationId,
+    resource: "team",
+    scope: teamId,
+    previousOwnerId,
+    ownerId,
+  });
+  // SPDX-SnippetEnd
+}
 
 /**
  * A project takes the files its owner wrote in it along: they would otherwise
@@ -322,12 +376,13 @@ async function isEligibleRecipient(params: {
 
 async function writeAuditRow(params: {
   organizationId: string;
-  resource: { kind: OwnedResourceKind | "project"; id: string };
+  resource: { kind: OwnedResourceKind; id: string };
   previousOwnerId: string;
   ownerId: string;
   actor: { id: string; name: string | null; email: string } | null;
 }): Promise<void> {
   const resourceType = AUDIT_RESOURCE_TYPES[params.resource.kind];
+  const ownerField = params.resource.kind === "team" ? "createdBy" : "authorId";
   try {
     await AuditLogModel.create({
       organizationId: params.organizationId,
@@ -339,8 +394,8 @@ async function writeAuditRow(params: {
       outcome: "success",
       resourceType,
       resourceId: params.resource.id,
-      before: { authorId: params.previousOwnerId },
-      after: { authorId: params.ownerId },
+      before: { [ownerField]: params.previousOwnerId },
+      after: { [ownerField]: params.ownerId },
       occurredAt: new Date(),
     });
   } catch (err) {
@@ -362,4 +417,5 @@ const AUDIT_RESOURCE_TYPES = {
   catalog: "internalMcpCatalog",
   app: "app",
   project: "project",
-} as const satisfies Record<OwnedResourceKind | "project", string>;
+  team: "team",
+} as const satisfies Record<OwnedResourceKind, string>;

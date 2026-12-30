@@ -339,7 +339,7 @@ class UserModel {
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
       await retractNocturneUser(tx, userId);
-      await keepCreatedTeams(tx, userId);
+      await keepOrganizationRecords(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -422,7 +422,7 @@ class UserModel {
   static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
     const result = await withDbTransaction(async (deleting) => {
       await retractNocturneUser(deleting, userId);
-      await keepCreatedTeams(deleting, userId);
+      await keepOrganizationRecords(deleting, userId);
       return deleting
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -499,11 +499,15 @@ export default UserModel;
 // ===================================================================
 
 /**
- * Teams outlive the person who created them. `team.created_by` cascades, so it
- * is cleared before the user row goes: otherwise the team would go too, with
- * its members, synced groups and everything shared with it.
+ * What belongs to the organization outlives the person who made it. Their
+ * foreign keys to the user cascade, so they are cleared before the user row
+ * goes: otherwise a team would go too, with its members, synced groups and
+ * everything shared with it, and so would an identity provider, with
+ * everyone's single sign-on. A team normally has a new owner by now (the
+ * handoff in services/owned-resource-handoff); this covers the one that has
+ * not, such as when no admin is left to take it.
  */
-async function keepCreatedTeams(
+async function keepOrganizationRecords(
   tx: Transaction,
   userId: string,
 ): Promise<void> {
@@ -511,4 +515,8 @@ async function keepCreatedTeams(
     .update(schema.teamsTable)
     .set({ createdBy: null })
     .where(eq(schema.teamsTable.createdBy, userId));
+  await tx
+    .update(schema.identityProvidersTable)
+    .set({ userId: null })
+    .where(eq(schema.identityProvidersTable.userId, userId));
 }

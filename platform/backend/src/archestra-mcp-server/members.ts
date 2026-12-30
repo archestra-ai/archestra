@@ -102,7 +102,7 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: TOOL_GET_MEMBER_OWNED_RESOURCES_SHORT_NAME,
     title: "Get Member Owned Resources",
-    description: `What a member owns, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. Requires the member:delete permission.`,
+    description: `What a member owns, before ${TOOL_REMOVE_MEMBERS_SHORT_NAME} removes them: the resources others use and the teams they created, which move to the new owner, and how many personal resources are deleted with them. Requires the member:delete permission.`,
     schema: GetMemberOwnedResourcesToolArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);

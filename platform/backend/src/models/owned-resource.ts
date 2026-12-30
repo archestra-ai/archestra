@@ -1,5 +1,5 @@
 import { ARCHESTRA_MCP_CATALOG_ID } from "@archestra/shared";
-import { and, eq, inArray, ne, not, type SQL, sql } from "drizzle-orm";
+import { and, count, eq, inArray, ne, not, type SQL, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
@@ -12,20 +12,28 @@ export type OwnedResourceKind =
   | "plugin"
   | "catalog"
   | "app"
-  | "remoteAgent";
+  | "remoteAgent"
+  | "project"
+  | "team";
 
 /** One resource a user owns, and whether anyone besides them can reach it. */
 export type OwnedResource = {
   kind: OwnedResourceKind;
   id: string;
   name: string;
-  /** Someone other than the owner can read or use it. */
+  /**
+   * Someone other than the owner can read or use it. Always true for a team:
+   * it belongs to the organization, whoever is in it.
+   */
   shared: boolean;
+  /** For a team: how many people are in it, the owner aside. */
+  otherMembers?: number;
 };
 
 /**
- * Cross-table lookups over what a user owns (their `author_id`), used when a
- * member leaves the organization and their shared resources change hands.
+ * Cross-table lookups over what a user owns (their `author_id`, the projects
+ * they own and the teams they created), used when a member leaves the
+ * organization and their shared resources change hands.
  */
 class OwnedResourceModel {
   /**
@@ -46,162 +54,172 @@ class OwnedResourceModel {
     const apps = schema.appsTable;
     const remoteAgents = schema.a2aRemoteAgentsTable;
 
-    const [agentRows, skillRows, pluginRows, catalogRows, appRows, remoteRows] =
-      await Promise.all([
-        db
-          .select({
-            id: agents.id,
-            name: agents.name,
-            agentType: agents.agentType,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            // Agents and gateways share a table; their grants live under
-            // different resources.
-            shared: sql<boolean>`CASE WHEN ${agents.agentType} = 'mcp_gateway' THEN ${sharedWithOthers(
-              {
-                organizationId,
-                resource: "mcpGateway",
-                scopeColumn: agents.id,
-                ownerColumn: agents.authorId,
-              },
-            )} ELSE ${sharedWithOthers({
+    const [
+      agentRows,
+      skillRows,
+      pluginRows,
+      catalogRows,
+      appRows,
+      remoteRows,
+      projectRows,
+      teamRows,
+    ] = await Promise.all([
+      db
+        .select({
+          id: agents.id,
+          name: agents.name,
+          agentType: agents.agentType,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Agents and gateways share a table; their grants live under
+          // different resources.
+          shared: sql<boolean>`CASE WHEN ${agents.agentType} = 'mcp_gateway' THEN ${sharedWithOthers(
+            {
               organizationId,
-              resource: "agent",
+              resource: "mcpGateway",
               scopeColumn: agents.id,
               ownerColumn: agents.authorId,
-            })} END`,
-            // SPDX-SnippetEnd
-          })
-          .from(agents)
-          .where(
-            and(
-              eq(agents.organizationId, organizationId),
-              eq(agents.authorId, userId),
-              notDeleted(agents),
-              eq(agents.builtIn, false),
-              eq(agents.isPersonalGateway, false),
-              eq(agents.isPersonalProxy, false),
-              inArray(agents.agentType, ["agent", "profile", "mcp_gateway"]),
-            ),
+            },
+          )} ELSE ${sharedWithOthers({
+            organizationId,
+            resource: "agent",
+            scopeColumn: agents.id,
+            ownerColumn: agents.authorId,
+          })} END`,
+          // SPDX-SnippetEnd
+        })
+        .from(agents)
+        .where(
+          and(
+            eq(agents.organizationId, organizationId),
+            eq(agents.authorId, userId),
+            notDeleted(agents),
+            eq(agents.builtIn, false),
+            eq(agents.isPersonalGateway, false),
+            eq(agents.isPersonalProxy, false),
+            inArray(agents.agentType, ["agent", "profile", "mcp_gateway"]),
           ),
-        db
-          .select({
-            id: skills.id,
-            name: skills.name,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            shared: sharedWithOthers({
-              organizationId,
-              resource: "skill",
-              scopeColumn: skills.id,
-              ownerColumn: skills.authorId,
-            }),
-            // SPDX-SnippetEnd
-          })
-          .from(skills)
-          .where(
-            and(
-              eq(skills.organizationId, organizationId),
-              eq(skills.authorId, userId),
-              notDeleted(skills),
-            ),
+        ),
+      db
+        .select({
+          id: skills.id,
+          name: skills.name,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          shared: sharedWithOthers({
+            organizationId,
+            resource: "skill",
+            scopeColumn: skills.id,
+            ownerColumn: skills.authorId,
+          }),
+          // SPDX-SnippetEnd
+        })
+        .from(skills)
+        .where(
+          and(
+            eq(skills.organizationId, organizationId),
+            eq(skills.authorId, userId),
+            notDeleted(skills),
           ),
-        db
-          .select({
-            id: plugins.id,
-            name: plugins.displayName,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            shared: sharedWithOthers({
-              organizationId,
-              resource: "plugin",
-              scopeColumn: plugins.id,
-              ownerColumn: plugins.authorId,
-            }),
-            // SPDX-SnippetEnd
-          })
-          .from(plugins)
-          .where(
-            and(
-              eq(plugins.organizationId, organizationId),
-              eq(plugins.authorId, userId),
-              notDeleted(plugins),
-            ),
+        ),
+      db
+        .select({
+          id: plugins.id,
+          name: plugins.displayName,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          shared: sharedWithOthers({
+            organizationId,
+            resource: "plugin",
+            scopeColumn: plugins.id,
+            ownerColumn: plugins.authorId,
+          }),
+          // SPDX-SnippetEnd
+        })
+        .from(plugins)
+        .where(
+          and(
+            eq(plugins.organizationId, organizationId),
+            eq(plugins.authorId, userId),
+            notDeleted(plugins),
           ),
-        db
-          .select({
-            id: catalog.id,
-            name: catalog.name,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            shared: sharedWithOthers({
-              organizationId,
-              resource: "mcpRegistry",
-              scopeColumn: catalog.id,
-              ownerColumn: catalog.authorId,
-            }),
-            // SPDX-SnippetEnd
-          })
-          .from(catalog)
-          .where(
-            and(
-              eq(catalog.organizationId, organizationId),
-              eq(catalog.authorId, userId),
-              notDeleted(catalog),
-              ne(catalog.id, ARCHESTRA_MCP_CATALOG_ID),
-              ne(catalog.serverType, "app"),
-            ),
+        ),
+      db
+        .select({
+          id: catalog.id,
+          name: catalog.name,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          shared: sharedWithOthers({
+            organizationId,
+            resource: "mcpRegistry",
+            scopeColumn: catalog.id,
+            ownerColumn: catalog.authorId,
+          }),
+          // SPDX-SnippetEnd
+        })
+        .from(catalog)
+        .where(
+          and(
+            eq(catalog.organizationId, organizationId),
+            eq(catalog.authorId, userId),
+            notDeleted(catalog),
+            ne(catalog.id, ARCHESTRA_MCP_CATALOG_ID),
+            ne(catalog.serverType, "app"),
           ),
-        db
-          .select({
-            id: apps.id,
-            name: apps.name,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            shared: sharedWithOthers({
-              organizationId,
-              resource: "app",
-              scopeColumn: apps.id,
-              ownerColumn: apps.authorId,
-            }),
-            // SPDX-SnippetEnd
-          })
-          .from(apps)
-          .where(
-            and(
-              eq(apps.organizationId, organizationId),
-              eq(apps.authorId, userId),
-              notDeleted(apps),
-            ),
+        ),
+      db
+        .select({
+          id: apps.id,
+          name: apps.name,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          shared: sharedWithOthers({
+            organizationId,
+            resource: "app",
+            scopeColumn: apps.id,
+            ownerColumn: apps.authorId,
+          }),
+          // SPDX-SnippetEnd
+        })
+        .from(apps)
+        .where(
+          and(
+            eq(apps.organizationId, organizationId),
+            eq(apps.authorId, userId),
+            notDeleted(apps),
           ),
-        db
-          .select({
-            id: remoteAgents.id,
-            name: remoteAgents.name,
-            // SPDX-SnippetBegin
-            // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-            // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-            shared: sharedWithOthers({
-              organizationId,
-              resource: "externalAgent",
-              scopeColumn: remoteAgents.id,
-              ownerColumn: remoteAgents.authorId,
-            }),
-            // SPDX-SnippetEnd
-          })
-          .from(remoteAgents)
-          .where(
-            and(
-              eq(remoteAgents.organizationId, organizationId),
-              eq(remoteAgents.authorId, userId),
-            ),
+        ),
+      db
+        .select({
+          id: remoteAgents.id,
+          name: remoteAgents.name,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          shared: sharedWithOthers({
+            organizationId,
+            resource: "externalAgent",
+            scopeColumn: remoteAgents.id,
+            ownerColumn: remoteAgents.authorId,
+          }),
+          // SPDX-SnippetEnd
+        })
+        .from(remoteAgents)
+        .where(
+          and(
+            eq(remoteAgents.organizationId, organizationId),
+            eq(remoteAgents.authorId, userId),
           ),
-      ]);
+        ),
+      OwnedResourceModel.findProjects({ userId, organizationId }),
+      OwnedResourceModel.findCreatedTeams({ userId, organizationId }),
+    ]);
 
     const row =
       (kind: OwnedResourceKind) =>
@@ -220,28 +238,29 @@ class OwnedResourceModel {
       ...catalogRows.map(row("catalog")),
       ...appRows.map(row("app")),
       ...remoteRows.map(row("remoteAgent")),
+      ...projectRows.map(row("project")),
+      ...teamRows.map((team) => ({
+        kind: "team" as const,
+        id: team.id,
+        name: team.name,
+        shared: true,
+        otherMembers: team.otherMembers,
+      })),
     ];
   }
 
   /**
-   * {@link findByOwner} and the projects a user owns, keeping only what
-   * someone besides the owner can read or use. Resources only the owner can
-   * reach are personal and are deleted with the owner instead.
+   * {@link findByOwner}, keeping only what someone besides the owner can read
+   * or use. Resources only the owner can reach are personal and are deleted
+   * with the owner instead.
    */
   static async findSharedByOwner(params: {
     userId: string;
     organizationId: string;
-  }): Promise<{ kind: OwnedResourceKind | "project"; id: string }[]> {
-    const [resources, projects] = await Promise.all([
-      OwnedResourceModel.findByOwner(params),
-      OwnedResourceModel.findSharedProjects(params),
-    ]);
-    return [
-      ...resources
-        .filter((resource) => resource.shared)
-        .map(({ kind, id }) => ({ kind, id })),
-      ...projects.map(({ id }) => ({ kind: "project" as const, id })),
-    ];
+  }): Promise<{ kind: OwnedResourceKind; id: string }[]> {
+    return (await OwnedResourceModel.findByOwner(params))
+      .filter((resource) => resource.shared)
+      .map(({ kind, id }) => ({ kind, id }));
   }
 
   /**
@@ -253,9 +272,35 @@ class OwnedResourceModel {
     userId: string;
     organizationId?: string;
   }): Promise<{ id: string }[]> {
+    return (await OwnedResourceModel.findProjects(params))
+      .filter((project) => project.shared)
+      .map(({ id }) => ({ id }));
+  }
+
+  /**
+   * The live projects a user owns, in one organization or, without one, in
+   * all of them, with whether anyone besides them can read or use each.
+   */
+  private static async findProjects(params: {
+    userId: string;
+    organizationId?: string;
+  }): Promise<{ id: string; name: string; shared: boolean }[]> {
     const projects = schema.projectsTable;
-    return db
-      .select({ id: projects.id })
+    const rows = await db
+      .select({
+        id: projects.id,
+        name: projects.name,
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        shared: sharedWithOthers({
+          organizationId: projects.organizationId,
+          resource: "project",
+          scopeColumn: projects.id,
+          ownerColumn: projects.ownerUserId,
+        }),
+        // SPDX-SnippetEnd
+      })
       .from(projects)
       .where(
         and(
@@ -264,18 +309,50 @@ class OwnedResourceModel {
             ? eq(projects.organizationId, params.organizationId)
             : undefined,
           notDeleted(projects),
-          // SPDX-SnippetBegin
-          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-          sharedWithOthers({
-            organizationId: projects.organizationId,
-            resource: "project",
-            scopeColumn: projects.id,
-            ownerColumn: projects.ownerUserId,
-          }),
-          // SPDX-SnippetEnd
         ),
       );
+    return rows.map((row) => ({ ...row, shared: Boolean(row.shared) }));
+  }
+
+  /**
+   * The teams a user created in an organization, with how many other people
+   * are in each. A team is never personal: it moves to a new owner even when
+   * its creator is the only one in it.
+   */
+  private static async findCreatedTeams(params: {
+    userId: string;
+    organizationId: string;
+  }): Promise<{ id: string; name: string; otherMembers: number }[]> {
+    const teams = schema.teamsTable;
+    const members = schema.teamMembersTable;
+    const created = await db
+      .select({ id: teams.id, name: teams.name })
+      .from(teams)
+      .where(
+        and(
+          eq(teams.organizationId, params.organizationId),
+          eq(teams.createdBy, params.userId),
+        ),
+      );
+    if (created.length === 0) return [];
+    const counts = await db
+      .select({ teamId: members.teamId, others: count() })
+      .from(members)
+      .where(
+        and(
+          inArray(
+            members.teamId,
+            created.map((team) => team.id),
+          ),
+          ne(members.userId, params.userId),
+        ),
+      )
+      .groupBy(members.teamId);
+    const others = new Map(counts.map((row) => [row.teamId, row.others]));
+    return created.map((team) => ({
+      ...team,
+      otherMembers: others.get(team.id) ?? 0,
+    }));
   }
 }
 

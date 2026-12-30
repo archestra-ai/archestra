@@ -115,6 +115,7 @@ import {
   assertMayUseAgent,
   assertUserNotSoftDeleted,
   resolveAgent,
+  runModelPoolId,
   validateVirtualApiKeyToken,
   virtualKeyRateLimiter,
 } from "../llm-proxy-auth";
@@ -830,6 +831,18 @@ async function routeChatCompletion(
     allowedProviders: getMappedProviders(routedAuth),
     allowedApiKeyIds: getMappedApiKeyIds(routedAuth),
   });
+  if (auto.kind === "as_requested") {
+    const runPoolId = runPoolForResolution({ auth, resolution });
+    if (runPoolId) {
+      applyModelPoolAuthOverride({ request, auth, runPoolId });
+      return handleLLMProxy(
+        { ...body, model: resolution.modelId },
+        request,
+        reply,
+        openaiAdapterFactory,
+      );
+    }
+  }
   assertModelRouterCacheControls(resolution.provider, body);
   const routedBody = {
     ...body,
@@ -941,6 +954,18 @@ async function routeResponse(request: FastifyRequest, reply: FastifyReply) {
     allowedApiKeyIds: getMappedApiKeyIds(routedAuth),
   });
 
+  if (auto.kind === "as_requested") {
+    const runPoolId = runPoolForResolution({ auth, resolution });
+    if (runPoolId) {
+      applyModelPoolAuthOverride({ request, auth, runPoolId });
+      return handleLLMProxy(
+        { ...body, model: resolution.modelId },
+        request,
+        reply,
+        openAiResponsesAdapterFactory,
+      );
+    }
+  }
   assertModelRouterCacheControls(resolution.provider, body);
 
   // Preserve native Responses semantics whenever that surface is available.
@@ -1565,6 +1590,8 @@ async function resolveModelRouterBearer(params: {
         resolved.virtualKey,
       ),
       virtualKeyAuthorId: resolved.virtualKey.authorId,
+      virtualKeyModelPoolId: resolved.virtualKey.modelPoolId,
+      virtualKeyModelPoolModel: resolved.virtualKey.modelPoolModel,
       serviceAccountId:
         resolved.virtualKey.createdByServiceAccountId ?? undefined,
       billingTeamId: resolved.virtualKey.billingTeamId,
@@ -1642,11 +1669,33 @@ function modelPoolCaller(auth: ModelRouterAuth): ModelPoolCaller {
   };
 }
 
-function applyModelPoolAuthOverride(params: {
-  request: FastifyRequest;
+/**
+ * The pool that serves a resolved request made with an Agent Runtime run's
+ * key: see `runModelPoolId`.
+ */
+function runPoolForResolution(params: {
   auth: ModelRouterAuth;
-  poolId: string;
-}): void {
+  resolution: ModelRouterResolution;
+}): string | undefined {
+  const { auth, resolution } = params;
+  if (auth.authMethod !== "virtual_key") return undefined;
+  return runModelPoolId({
+    virtualKey: {
+      modelPoolId: auth.virtualKeyModelPoolId,
+      modelPoolModel: auth.virtualKeyModelPoolModel,
+    },
+    provider: resolution.provider,
+    requestedModel: resolution.modelId,
+  });
+}
+
+/** Hands the request to a pool: one the caller named, or its run's own. */
+function applyModelPoolAuthOverride(
+  params: {
+    request: FastifyRequest;
+    auth: ModelRouterAuth;
+  } & ({ poolId: string } | { runPoolId: string }),
+): void {
   (
     params.request as FastifyRequest & {
       llmProxyAuthOverride?: LLMProxyAuthOverride;
@@ -1655,7 +1704,9 @@ function applyModelPoolAuthOverride(params: {
     apiKey: undefined,
     baseUrl: undefined,
     ...modelRouterCaller(params.auth),
-    modelPoolId: params.poolId,
+    ...("poolId" in params
+      ? { modelPoolId: params.poolId }
+      : { runModelPoolId: params.runPoolId }),
   };
 }
 

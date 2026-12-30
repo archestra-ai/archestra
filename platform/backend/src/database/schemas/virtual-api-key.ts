@@ -8,6 +8,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import type { ResourceVisibilityScope, VirtualApiKeyType } from "@/types";
+import modelPoolsTable from "./model-pool";
 import secretsTable from "./secret";
 import serviceAccountsTable from "./service-account";
 import { team } from "./team";
@@ -58,6 +59,17 @@ const virtualApiKeysTable = pgTable(
     billingTeamId: text("billing_team_id").references(() => team.id, {
       onDelete: "set null",
     }),
+    /**
+     * Set on the key of an Agent Runtime run whose agent is on a model pool.
+     * The run's client names the one model it was started with,
+     * `modelPoolModel`; requests on this key for that model are served by the
+     * pool's members. Never set through the virtual key API.
+     */
+    modelPoolId: uuid("model_pool_id").references(() => modelPoolsTable.id, {
+      onDelete: "set null",
+    }),
+    /** The model a run on `modelPoolId` starts on, as `provider:model`. */
+    modelPoolModel: text("model_pool_model"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     lastUsedAt: timestamp("last_used_at", { mode: "date" }),
   },

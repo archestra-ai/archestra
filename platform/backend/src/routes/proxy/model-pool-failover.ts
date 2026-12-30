@@ -37,7 +37,7 @@ import {
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
 import { CONVERSATION_MISMATCH, poolFailoverReason } from "./llm-proxy-helpers";
 import {
-  canReachMember,
+  canServeMember,
   type MemberTransport,
   type PoolWire,
 } from "./model-pool-transport";
@@ -238,7 +238,7 @@ export async function planModelPool(params: {
       "No model pool members are available to this caller. Personal connections can only be used by their owner.",
     );
   const reachable = enabled.filter((member) =>
-    canReachMember(params.inbound, member.provider),
+    canServeMember(params.inbound, member),
   );
   if (reachable.length < enabled.length) {
     throw new ApiError(

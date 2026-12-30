@@ -2507,11 +2507,14 @@ export function AgentForm({
     () => availableApiKeys.find((k) => k.id === llmApiKeyId),
     [availableApiKeys, llmApiKeyId],
   );
-  // Pools are offered to agents the platform runs itself, not to runtimes.
+  // A pool stands in for the agent's key and model, on a runtime too: its
+  // runs start on one of the pool's models and fail over to the others. Not
+  // where the runtime fixes the connection, which leaves no key to stand in
+  // for.
   const { data: modelPools = [] } = useAvailableModelPools({
-    enabled: isInternalAgent && !runtime,
+    enabled: isInternalAgent,
   });
-  const agentModelPoolId = runtime ? null : modelPoolId;
+  const agentModelPoolId = connectionLockedByRuntime ? null : modelPoolId;
   // Auto is offered to agents the platform runs itself, not to runtimes or
   // built-in agents, while auto routing is on.
   const offeredAutoRouters =
@@ -2644,9 +2647,10 @@ export function AgentForm({
   // The shared rule the backend applies; the Bedrock and Vertex exception
   // only lifts the maintained runtime's default, not an explicit choice.
   // A connection the runtime fixes is every agent's company key.
+  // A pool is one too: its members are company connections.
   const hasCompanyKey = connectionLockedByRuntime
     ? fixedAccountMissing !== "connection"
-    : !!llmApiKeyId && !selectedApiKeyIsSubscription;
+    : !!agentModelPoolId || (!!llmApiKeyId && !selectedApiKeyIsSubscription);
   // With both ways open, a Claude agent's own setting follows its connection:
   // the company key when one is set, otherwise each person's subscription.
   // That holds for a new agent and from the edit that moves the connection or
@@ -2656,7 +2660,8 @@ export function AgentForm({
   const ownAccountEdited =
     !agent ||
     accountLockChanged ||
-    (llmApiKeyId ?? null) !== (agent.llmApiKeyId ?? null);
+    (llmApiKeyId ?? null) !== (agent.llmApiKeyId ?? null) ||
+    agentModelPoolId !== (agent.modelPoolId ?? null);
   const ownClaudeAuthentication =
     runtime &&
     isClaudeCodeRuntime &&
@@ -2754,6 +2759,13 @@ export function AgentForm({
         : apiKeyProviderFilter(provider),
     [apiKeyProviderFilter, runtime],
   );
+  // Only pools the runtime can call every provider of: the API checks each
+  // member's model when the pool is saved on the agent.
+  const runtimePoolFilter = useCallback(
+    (pool: { providers: SupportedProvider[] }) =>
+      pool.providers.every(companyProviderFilter),
+    [companyProviderFilter],
+  );
   // A key added from the picker is selected at once, so its dialog offers the
   // providers the picker lists and no others.
   const allowedApiKeyProviders = useMemo(
@@ -2783,6 +2795,7 @@ export function AgentForm({
     accountLockChanged ||
     (llmApiKeyId ?? null) !== (agent.llmApiKeyId ?? null) ||
     (llmModel ?? null) !== (agent.modelId ?? null) ||
+    agentModelPoolId !== (agent.modelPoolId ?? null) ||
     (ownClaudeAuthentication ?? null) !==
       (agent.runtime?.claudeCode?.authentication ?? null);
   // The company card asks for nothing: its connection and model are each
@@ -4036,7 +4049,7 @@ export function AgentForm({
           handleLlmApiKeyChange(keyId);
           setApiKeySelectorOpen(false);
         }}
-        pools={runtime ? [] : modelPools}
+        pools={runtime ? modelPools.filter(runtimePoolFilter) : modelPools}
         selectedPoolId={agentModelPoolId}
         onSelectPool={(poolId) => {
           cancelPendingCreatedKeySelection();
@@ -4186,6 +4199,7 @@ export function AgentForm({
   const clearConnection = () => {
     handleLlmApiKeyChange(null);
     setLlmModel(null);
+    setModelPoolId(null);
   };
   // Which cards a new agent starts on. Under the runtime's rule there is
   // nothing to start on: the cards show the kind the rule names, and no lock
@@ -4289,6 +4303,8 @@ export function AgentForm({
     cancelPendingCreatedKeySelection();
     pendingModelAutoSelectionRef.current = null;
     lastAutoSelectedProviderRef.current = null;
+    // A connection or a model picked or cleared here leaves the pool.
+    setModelPoolId(null);
     if (!connectionLockedByRuntime) setLlmApiKeyId(next.llmApiKeyId ?? null);
     setLlmModel(next.modelId ?? null);
     // A runtime whose only account is the company key cannot stay locked to
@@ -4301,6 +4317,18 @@ export function AgentForm({
       accountLock === "subscription"
     ) {
       setAccountLock(null);
+    }
+  };
+  // A pool takes the place of the connection and the model. Leaving it for
+  // the connection it starts on keeps that connection and its model.
+  const changeModelPool = (poolId: string | null) => {
+    cancelPendingCreatedKeySelection();
+    pendingModelAutoSelectionRef.current = null;
+    lastAutoSelectedProviderRef.current = null;
+    setModelPoolId(poolId);
+    if (poolId) {
+      setLlmApiKeyId(null);
+      setLlmModel(null);
     }
   };
   // What the runtime's rule fixes above the agent: the fields show it,
@@ -4329,6 +4357,7 @@ export function AgentForm({
     !subscriptionWayOpen &&
     !connectionLockedByRuntime &&
     !companyConnectionId &&
+    !agentModelPoolId &&
     !noCompanyConnection({
       keys: availableApiKeys,
       apiKeyId: null,
@@ -4393,6 +4422,14 @@ export function AgentForm({
         between={runtimeLockNote}
         line={savedConnectionLine}
         onChange={changeCompanyAccount}
+        modelPoolId={agentModelPoolId}
+        // The Copilot CLI's connection is a plan, which no pool holds.
+        onModelPoolChange={
+          connectionLockedByRuntime || isCopilotRuntime
+            ? undefined
+            : changeModelPool
+        }
+        poolFilter={runtimePoolFilter}
       />
       {defaultModelCannotRun && (
         <InlineNotice role="status" aria-live="polite" variant="warning" plain>

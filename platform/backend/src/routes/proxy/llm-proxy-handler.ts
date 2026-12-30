@@ -443,6 +443,11 @@ export type LLMProxyAuthOverride = {
   virtualKeyId?: string;
   /** A model pool the Unified Model API already let this caller use. */
   modelPoolId?: string;
+  /**
+   * The pool of the Agent Runtime run whose key the Unified Model API
+   * authenticated, when the request names that run's model.
+   */
+  runModelPoolId?: string;
   authenticatedApp?: {
     id: string;
     name: string;
@@ -585,15 +590,17 @@ export async function handleLLMProxy<
   provider: LLMProvider<TRequest, TResponse, TMessages, TChunk, THeaders>,
   options?: { converseTranslation?: "native" | "unsupported" },
 ): Promise<FastifyReply> {
+  const routerOverride = (
+    request as FastifyRequest & {
+      llmProxyAuthOverride?: LLMProxyAuthOverride;
+    }
+  ).llmProxyAuthOverride;
   const telemetry = getLlmProxyRequestTelemetry({
     request,
-    provider: (
-      request as FastifyRequest & {
-        llmProxyAuthOverride?: LLMProxyAuthOverride;
-      }
-    ).llmProxyAuthOverride?.modelPoolId
-      ? "router"
-      : provider.provider,
+    provider:
+      (routerOverride?.modelPoolId ?? routerOverride?.runModelPoolId)
+        ? "router"
+        : provider.provider,
     operation: provider.spanName,
     stream: asRecord(body)?.stream === true,
   });
@@ -981,6 +988,7 @@ async function handleObservedLLMProxy<
   let wasVirtualKeyResolved = false;
   /** A pool the virtual key or OAuth client was granted for the requested model. */
   let grantedPoolId: string | undefined;
+  let runModelPoolId = authOverride?.runModelPoolId;
   let wasOAuthAuthenticated = false;
   let authMethod =
     authOverride?.authMethod ??
@@ -1202,6 +1210,7 @@ async function handleObservedLLMProxy<
       serviceAccountId = virtualResult.serviceAccountId;
       billingTeamId ??= virtualResult.billingTeamId;
       grantedPoolId = virtualResult.modelPoolId;
+      runModelPoolId = virtualResult.runModelPoolId;
       if (virtualResult.passthroughVirtualKeyId) {
         passthroughVirtualKeyId = virtualResult.passthroughVirtualKeyId;
         passthroughUserId = virtualResult.virtualKeyAuthorId ?? undefined;
@@ -1516,7 +1525,9 @@ async function handleObservedLLMProxy<
       ? await planModelPool({
           organizationId: resolvedAgent.organizationId,
           name: requestedModel,
-          poolId: chatModelPoolId,
+          // An Agent Runtime run's key names its pool the same way: the run's
+          // client sends the model of the member it was started on.
+          poolId: chatModelPoolId ?? runModelPoolId,
           inbound: poolWire,
           caller: {
             userId: authenticatedUserId,

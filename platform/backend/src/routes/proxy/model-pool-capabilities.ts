@@ -212,6 +212,7 @@ function requestRequirements(request: unknown, wire: PoolWire): Requirements {
       if (
         wire === "openai-chat" ||
         wire === "anthropic" ||
+        wire === "bedrock-invoke" ||
         wire === "openai-responses"
       ) {
         if (

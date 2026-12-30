@@ -122,6 +122,11 @@ class VirtualApiKeyModel {
     publishToOrganization?: boolean;
     /** Team the key's spend is charged to. */
     billingTeamId?: string | null;
+    /**
+     * The pool of the Agent Runtime run this key is minted for, and the model
+     * the run starts on, as `provider:model`.
+     */
+    runModelPool?: { id: string; model: string } | null;
   }): Promise<{
     virtualKey: SelectVirtualApiKey;
     value: string;
@@ -174,6 +179,8 @@ class VirtualApiKeyModel {
               authorId,
               expiresAt: expiresAt ?? null,
               billingTeamId: params.billingTeamId ?? null,
+              modelPoolId: params.runModelPool?.id ?? null,
+              modelPoolModel: params.runModelPool?.model ?? null,
             },
             userIdField: "authorId",
             transaction: tx,
@@ -405,6 +412,8 @@ class VirtualApiKeyModel {
             schema.virtualApiKeysTable.createdByServiceAccountId,
           expiresAt: schema.virtualApiKeysTable.expiresAt,
           billingTeamId: schema.virtualApiKeysTable.billingTeamId,
+          modelPoolId: schema.virtualApiKeysTable.modelPoolId,
+          modelPoolModel: schema.virtualApiKeysTable.modelPoolModel,
           createdAt: schema.virtualApiKeysTable.createdAt,
           lastUsedAt: schema.virtualApiKeysTable.lastUsedAt,
         })
@@ -996,6 +1005,8 @@ class VirtualApiKeyModel {
             schema.virtualApiKeysTable.createdByServiceAccountId,
           expiresAt: schema.virtualApiKeysTable.expiresAt,
           billingTeamId: schema.virtualApiKeysTable.billingTeamId,
+          modelPoolId: schema.virtualApiKeysTable.modelPoolId,
+          modelPoolModel: schema.virtualApiKeysTable.modelPoolModel,
           lastUsedAt: schema.virtualApiKeysTable.lastUsedAt,
           createdAt: schema.virtualApiKeysTable.createdAt,
         })

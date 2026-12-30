@@ -717,7 +717,6 @@ test("launch cold-starts when the warm pool it claimed from is retired under the
       resources: { cpuRequest: "500m", memoryRequest: "1Gi" },
       tier: null,
       warmTiers: [],
-      egress: null,
       env: {},
       secretEnv: {},
       inputFileCount: 0,

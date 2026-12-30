@@ -125,7 +125,7 @@ export interface MemberTransport {
 export function isPoolStreamPreamble(wire: PoolWire, chunk: unknown): boolean {
   const event = asRecord(chunk);
   if (!event) return false;
-  if (wire === "anthropic" || wire === "bedrock-invoke")
+  if (wire === "anthropic")
     return event.type === "message_start" || event.type === "ping";
   if (wire === "bedrock-converse") return "messageStart" in event;
   if (wire !== "openai-chat") return false;

@@ -249,7 +249,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.179.0 \
+RUN pnpm add --global @openai/codex@0.180.0 \
  && codex --version \
  && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
@@ -424,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=decc6e1295d38e2b0a16d62aa95a1db2822d941c02745e9b7ffc904c71cd8549 ;; \
-      arm64) grok_arch=arm64; checksum=de68c3f5ea7ae079f10d686811a0f874f2c69a173858b60acfd00ab554305d01 ;; \
+      amd64) grok_arch=x64; checksum=8f6bb37131175a452f24a700e1ff2c8dd7bdf078b8d30e75146380c898e9a2dc ;; \
+      arm64) grok_arch=arm64; checksum=401a4f2e7593a2e00b66f9b7b6e28e0cdef37dbfb0134bbeff951d700df043f4 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.118" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.118.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.119" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.119.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \

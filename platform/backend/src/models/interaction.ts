@@ -95,6 +95,7 @@ import { repairLoneSurrogateText } from "@/utils/lone-surrogates";
 import { isMediaUsage } from "@/utils/media-usage";
 import { sizedChunks } from "@/utils/sized-chunks";
 import { isUuid, uuidv7 } from "@/utils/uuid";
+import A2ATaskModel from "./a2a/task";
 import AgentModel from "./agent";
 import AgentTeamModel from "./agent-team";
 import AgentUsageModel from "./agent-usage";
@@ -201,6 +202,8 @@ type SessionListFilters = {
  * stays in one conversation; the cap only bounds a malformed client.
  */
 const RUN_SESSION_LOOKUP_LIMIT = 20;
+/** Newest tasks of an A2A context a session-or-run lookup reads the runs of. */
+const CONTEXT_RUN_LOOKUP_LIMIT = 50;
 
 /**
  * The logs user filter's default list (most active users first) is cached per
@@ -1901,8 +1904,9 @@ class InteractionModel {
     isAgentAdmin?: boolean,
     filters?: SessionListFilters & {
       /**
-       * A session ID or a run ID: lists the session it names, or the sessions
-       * holding that run's rows, summarized whole.
+       * A session ID, a run ID or an A2A context ID: lists the session it
+       * names, or the sessions holding the rows of that run or of that
+       * context's runs, summarized whole.
        */
       sessionOrRunId?: string;
     },
@@ -1928,7 +1932,16 @@ class InteractionModel {
           organizationId: listFilters.organizationId,
           userId: listFilters.userId,
           serviceAccountId: listFilters.serviceAccountId,
-          runId: sessionOrRunId,
+          runIds: [
+            sessionOrRunId,
+            // An A2A context ID names every task (run) sent in that context.
+            ...(isUuid(sessionOrRunId)
+              ? await A2ATaskModel.findIdsByContextId({
+                  contextId: sessionOrRunId,
+                  limit: CONTEXT_RUN_LOOKUP_LIMIT,
+                })
+              : []),
+          ],
         },
       );
       if (scope === SESSION_ACCESS_DENIED) {
@@ -2456,6 +2469,8 @@ class InteractionModel {
     filters?: SessionListFilters & {
       /** Any of these session keys (a resolved session-or-run lookup). */
       sessionKeys?: string[];
+      /** Any of these runs (a run ID, or the runs of an A2A context). */
+      runIds?: string[];
     },
   ): Promise<SQL | undefined | typeof SESSION_ACCESS_DENIED> {
     // Build where clauses for access control
@@ -2503,6 +2518,9 @@ class InteractionModel {
     // Run filter
     if (filters?.runId) {
       conditions.push(eq(schema.interactionsTable.runId, filters.runId));
+    }
+    if (filters?.runIds) {
+      conditions.push(inArray(schema.interactionsTable.runId, filters.runIds));
     }
 
     // Source filter

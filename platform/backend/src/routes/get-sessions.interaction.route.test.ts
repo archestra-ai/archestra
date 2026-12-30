@@ -3,7 +3,7 @@ import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control
 import { hasPermission } from "@/auth";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
-import { McpToolCallModel } from "@/models";
+import { A2AContextModel, A2ATaskModel, McpToolCallModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useRouteTestApp } from "@/test/route-test-app";
 import interactionRoutes from "./interaction";
@@ -292,6 +292,68 @@ describe("GET /api/llm-proxy-logs/sessions", () => {
       ]);
     }
     expect(await list({ sessionOrRunId: crypto.randomUUID() })).toEqual([]);
+  });
+
+  test("finds the session of an A2A context's runs by the context id", async ({
+    makeInteraction,
+  }) => {
+    // An Agent Runtime run logs under its own session, not the context's id.
+    const context = await A2AContextModel.create({
+      actorKind: "user",
+      actorId: ctx.user.id,
+    });
+    const runSession = "agent-run-fix-the-build-1a2b3c4d";
+    for (const _turn of [1, 2]) {
+      const task = await A2ATaskModel.createForRun({
+        contextId: context.id,
+        agentId,
+      });
+      await makeInteraction(agentId, {
+        userId: ctx.user.id,
+        sessionId: runSession,
+        runId: task.id,
+      });
+    }
+    const otherContext = await A2AContextModel.create({
+      actorKind: "user",
+      actorId: ctx.user.id,
+    });
+    await makeInteraction(agentId, {
+      userId: ctx.user.id,
+      sessionId: crypto.randomUUID(),
+      runId: (
+        await A2ATaskModel.createForRun({
+          contextId: otherContext.id,
+          agentId,
+        })
+      ).id,
+    });
+
+    expect(await list({ sessionOrRunId: context.id })).toEqual([
+      expect.objectContaining({ sessionId: runSession, requestCount: 2 }),
+    ]);
+  });
+
+  test("does not open another caller's session through its A2A context id", async ({
+    makeInteraction,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    const context = await A2AContextModel.create({
+      actorKind: "user",
+      actorId: owner.id,
+    });
+    const task = await A2ATaskModel.createForRun({
+      contextId: context.id,
+      agentId,
+    });
+    await makeInteraction(agentId, {
+      userId: owner.id,
+      sessionId: "agent-run-private-5e6f7a8b",
+      runId: task.id,
+    });
+
+    expect(await list({ sessionOrRunId: context.id })).toEqual([]);
   });
 });
 

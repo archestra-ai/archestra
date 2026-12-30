@@ -748,7 +748,7 @@
     "searchText": "reload refresh resync MCP server tools, rediscover tool list from live deployed server, update tool catalog with added removed changed tools, names descriptions input schemas, fix stale outdated tool list for agents, sync tool definitions by deployment server ID"
   },
   "remove_members": {
-    "definitionHash": "5eeefb182ccc37ee11e8a93d6054cd175ca49405ced6525e1a9c42c08a714d2c",
+    "definitionHash": "71df4f42eea1d9d271d40826a8379fe16f3fd6ffb806b5263ef3622000821584",
     "searchText": "remove members from organization, offboard users, withdraw pending signups, hand shared resources to new owner, delete personal resources"
   },
   "remove_team_external_group": {

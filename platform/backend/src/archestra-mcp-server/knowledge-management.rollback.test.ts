@@ -507,7 +507,11 @@ describe("knowledge-management tool execution", () => {
           },
         );
         querySpy.mockRestore();
-        return JSON.parse((result.content[0] as any).text);
+        return {
+          ...JSON.parse((result.content[0] as any).text),
+          structured: result.structuredContent as any,
+          meta: result._meta as any,
+        };
       }
 
       test("saves every hit and tells the model where the left-out ones are", async ({
@@ -551,6 +555,10 @@ describe("knowledge-management tool execution", () => {
         expect(text.omittedResults).toContain(
           archestraMcpBranding.getToolName("run_command"),
         );
+        // The page and the quote check get every hit, the model's text does not.
+        expect(text.structured.results).toEqual(hits);
+        expect(text.structured.totalChunks).toBe(hits.length);
+        expect(text.meta["archestra/cappedToolResult"].path).toBe(path);
       });
 
       test("asks for a narrower search when the hits could not be saved", async ({
@@ -573,6 +581,8 @@ describe("knowledge-management tool execution", () => {
         expect(text.results.length).toBeLessThan(hits.length);
         expect(text.omittedResults).toContain("narrower query");
         expect(text.omittedResults).not.toContain("sandbox");
+        expect(text.structured.results).toHaveLength(text.results.length);
+        expect(text.meta).toBeUndefined();
       });
     });
 

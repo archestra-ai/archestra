@@ -1,5 +1,6 @@
 "use client";
 
+import { CAPPED_TOOL_RESULT_META_KEY } from "@archestra/shared";
 import type { ToolUIPart } from "ai";
 import { ChevronDownIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
@@ -10,6 +11,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { cn } from "@/lib/utils/tailwind";
 import { CodeBlock } from "./code-block";
 import {
@@ -454,6 +456,14 @@ export const ToolOutput = ({
         {labelText}
       </SectionLabel>
       {error ? <ToolErrorText text={error.text} /> : null}
+      {hasOutput && isCappedToolOutput(output) ? (
+        <InlineNotice variant="info">
+          <InlineNoticeText>
+            The model read the first part of this result. It can open the rest
+            from a file saved in its sandbox.
+          </InlineNoticeText>
+        </InlineNotice>
+      ) : null}
       {Output ? (
         <div className="overflow-x-auto rounded-md text-xs text-foreground [&_table]:w-full">
           {Output}
@@ -525,6 +535,12 @@ function normalizeToolOutput(output: ToolUIPart["output"]): unknown {
     return output;
   }
 
+  // The model read a part of this result. A person reading the card gets the
+  // whole of it.
+  if (isCappedToolOutput(output) && output.structuredContent !== undefined) {
+    return output.structuredContent;
+  }
+
   // An empty text is a result too. Falling through to the wrapper would show
   // the platform's own fields (`_meta`, `rawContent`) as if the tool sent them.
   if (output.content || output.structuredContent === undefined) {
@@ -593,6 +609,18 @@ function isSerializedImageBlock(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** True when the model read only a part of the result, and the rest is kept. */
+function isCappedToolOutput(output: ToolUIPart["output"]): boolean {
+  if (!isMcpToolOutput(output)) return false;
+  const meta = output._meta;
+  return (
+    typeof meta === "object" &&
+    meta !== null &&
+    CAPPED_TOOL_RESULT_META_KEY in meta &&
+    output.structuredContent !== undefined
+  );
 }
 
 function isMcpToolOutput(value: unknown): value is {

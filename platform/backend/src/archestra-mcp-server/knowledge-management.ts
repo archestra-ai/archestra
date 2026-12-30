@@ -70,7 +70,10 @@ import {
   UpdateKnowledgeBaseSchema,
   UuidIdSchema,
 } from "@/types";
-import { utf8Length } from "@/utils/tool-result-cap";
+import {
+  CAPPED_TOOL_RESULT_META_KEY,
+  utf8Length,
+} from "@/utils/tool-result-cap";
 import { agentAccessDenied } from "./agent-access";
 import { archestraMcpBranding } from "./branding";
 import { dynamicAccessContext } from "./dynamic-tools";
@@ -929,14 +932,14 @@ async function handleQueryKnowledgeSources(params: {
     const omitted = results.length - hits.length;
     // Every hit, where the model can read the ones left out here. A picture is
     // only named: the file is text.
+    const everyResult = {
+      totalChunks: results.length,
+      results: results.map(({ media: _media, ...rest }) => rest),
+    };
+    const savedText = JSON.stringify(everyResult);
     const savedPath =
       omitted > 0 && context.saveLeftOutResult
-        ? await context.saveLeftOutResult(
-            JSON.stringify({
-              totalChunks: results.length,
-              results: results.map(({ media: _media, ...rest }) => rest),
-            }),
-          )
+        ? await context.saveLeftOutResult(savedText)
         : null;
     // The notes are for the model alone, so only the text carries them.
     const text = JSON.stringify({
@@ -953,7 +956,30 @@ async function handleQueryKnowledgeSources(params: {
         }),
       ...output,
     });
-    const toolResult = structuredSuccessResult(output, text);
+    // Once the hits left out are saved, the model can read them, so the
+    // structured copy holds every hit: the chat page lists their documents as
+    // sources and the quote check finds a passage quoted from the file.
+    const toolResult = structuredSuccessResult(
+      savedPath
+        ? {
+            ...output,
+            totalChunks: results.length,
+            results: [
+              ...wireResults,
+              ...everyResult.results.slice(hits.length),
+            ],
+          }
+        : output,
+      text,
+    );
+    if (savedPath) {
+      toolResult._meta = {
+        [CAPPED_TOOL_RESULT_META_KEY]: {
+          totalChars: savedText.length,
+          path: savedPath,
+        },
+      };
+    }
     toolResult.content.push(...imageParts);
     return toolResult;
   } catch (error) {

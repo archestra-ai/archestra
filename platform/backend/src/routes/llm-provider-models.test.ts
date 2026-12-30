@@ -1,4 +1,5 @@
 import { MAX_CUSTOM_MODEL_TOKEN_LIMIT } from "@archestra/shared";
+import { azureModelEvidence } from "@archestra/shared/azure-models";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { userHasPermission } from "@/auth";
@@ -19,8 +20,10 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import { modelSyncService } from "@/services/model-sync";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import type { TestFixtures } from "@/test/fixtures";
 import { useMswServer } from "@/test/msw";
 import type { Model, User } from "@/types";
+import { azureCapabilityConfigurationHash } from "@/utils/azure-capability-scope";
 
 vi.mock("@/auth");
 
@@ -1683,6 +1686,129 @@ describe("chat model routes", () => {
         expect(response.json().error.message).toContain(
           "takes no reasoning effort",
         );
+      });
+
+      describe("on an Azure deployment", () => {
+        async function makeDeployment(
+          backingModel: string | null,
+          fixtures: Pick<TestFixtures, "makeSecret" | "makeLlmProviderApiKey">,
+        ) {
+          const model = await ModelModel.create({
+            externalId: "azure/team-deployment",
+            provider: "azure",
+            modelId: "team-deployment",
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            lastSyncedAt: new Date(),
+          });
+          const secret = await fixtures.makeSecret({
+            secret: { apiKey: "azure" },
+          });
+          const key = await fixtures.makeLlmProviderApiKey(
+            organizationId,
+            secret.id,
+            {
+              provider: "azure",
+              baseUrl: "https://levels.openai.azure.com/openai",
+            },
+          );
+          const evidence = backingModel
+            ? azureModelEvidence({
+                underlyingModelName: backingModel,
+                source: "deployment",
+              })
+            : null;
+          await LlmProviderApiKeyModelLinkModel.syncModelsForApiKey(
+            key.id,
+            [
+              {
+                id: model.id,
+                modelId: model.modelId,
+                ...(evidence && {
+                  azureCapabilities: {
+                    ...evidence,
+                    configurationHash: azureCapabilityConfigurationHash(key),
+                  },
+                }),
+              },
+            ],
+            "azure",
+          );
+          return model;
+        }
+
+        test("saves and lists the levels its key's backing model takes", async ({
+          makeSecret,
+          makeLlmProviderApiKey,
+        }) => {
+          const model = await makeDeployment("DeepSeek-V4.1-Flash", {
+            makeSecret,
+            makeLlmProviderApiKey,
+          });
+
+          const saved = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { configuredParameters: { reasoning_effort: "max" } },
+          });
+          expect(saved.statusCode, saved.body).toBe(200);
+          expect(saved.json().configuredParameters).toEqual({
+            reasoning_effort: "max",
+          });
+
+          const rejected = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { configuredParameters: { reasoning_effort: "medium" } },
+          });
+          expect(rejected.statusCode).toBe(400);
+          expect(rejected.json().error.message).toContain(
+            "none, low, high, max",
+          );
+
+          const list = await app.inject({
+            method: "GET",
+            url: "/api/llm-models",
+          });
+          const listed = list
+            .json()
+            .find((m: { id: string }) => m.id === model.id);
+          expect(listed.defaultReasoningEffortLevels).toEqual([
+            "none",
+            "low",
+            "high",
+            "max",
+          ]);
+        });
+
+        test("takes none while no key knows its backing model", async ({
+          makeSecret,
+          makeLlmProviderApiKey,
+        }) => {
+          const model = await makeDeployment(null, {
+            makeSecret,
+            makeLlmProviderApiKey,
+          });
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { configuredParameters: { reasoning_effort: "low" } },
+          });
+          expect(response.statusCode).toBe(400);
+          expect(response.json().error.message).toContain(
+            "takes no reasoning effort",
+          );
+
+          const list = await app.inject({
+            method: "GET",
+            url: "/api/llm-models",
+          });
+          const listed = list
+            .json()
+            .find((m: { id: string }) => m.id === model.id);
+          expect(listed.defaultReasoningEffortLevels).toEqual([]);
+        });
       });
 
       test("still rejects Ollama-only parameters beside it", async () => {

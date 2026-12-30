@@ -935,39 +935,43 @@ export function EditModelDialog({
 
       <DialogSection id="parameters" activeSection={activeSection}>
         {takesReasoningEffort && (
-          <FormField
-            control={form.control}
-            name="configuredParameters.reasoning_effort"
-            render={({ field }) => (
-              <FormItem className="max-w-xs">
-                <FormLabel>Default reasoning effort</FormLabel>
-                <Select
-                  value={field.value || "default"}
-                  onValueChange={(value) =>
-                    field.onChange(value === "default" ? "" : value)
-                  }
-                >
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    <SelectItem value="default">Model default</SelectItem>
-                    {model.defaultReasoningEffortLevels.map((level) => (
-                      <SelectItem key={level} value={level}>
-                        {REASONING_EFFORT_LABELS[level]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Used when a request does not set a reasoning effort.
-                </p>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          // Two columns, one field so far: a parameter added later sits
+          // beside it.
+          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+            <FormField
+              control={form.control}
+              name="configuredParameters.reasoning_effort"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Default reasoning effort</FormLabel>
+                  <Select
+                    value={field.value || "default"}
+                    onValueChange={(value) =>
+                      field.onChange(value === "default" ? "" : value)
+                    }
+                  >
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="default">Model default</SelectItem>
+                      {model.defaultReasoningEffortLevels.map((level) => (
+                        <SelectItem key={level} value={level}>
+                          {REASONING_EFFORT_LABELS[level]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Used when a request does not set a reasoning effort.
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
         )}
         {model.provider === "ollama" &&
           model.defaultParameters &&
@@ -1007,7 +1011,7 @@ export function EditModelDialog({
                   : "."}
               </p>
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {OLLAMA_NATIVE_PARAM_FIELDS.map((param) => (
                 <FormField
                   key={param.name}
@@ -1042,7 +1046,7 @@ export function EditModelDialog({
                 />
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
               <FormField
                 control={form.control}
                 name="configuredParameters.stop"
@@ -1083,7 +1087,7 @@ export function EditModelDialog({
                       }
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="w-full">
                           <SelectValue placeholder="Inherit" />
                         </SelectTrigger>
                       </FormControl>

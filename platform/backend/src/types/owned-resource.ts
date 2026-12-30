@@ -27,6 +27,12 @@ export const MovingOwnedResourceSchema = z.object({
   }),
 });
 
+export const HandoffMissingPermissionsSchema = z
+  .array(z.string())
+  .describe(
+    "What the caller lacks to hand these resources over, as resource:action; empty when they may.",
+  );
+
 export const HandoffBlockedReasonSchema = z
   .string()
   .nullable()

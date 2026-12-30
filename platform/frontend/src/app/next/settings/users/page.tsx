@@ -18,6 +18,7 @@ import {
 } from "@/app/settings/users/_parts/user-row-status";
 import { useCanManageInvitations } from "@/app/settings/users/use-can-manage-invitations";
 import { AssignedRoles } from "@/components/assigned-roles";
+import { useBulkHandoffBlocks } from "@/components/bulk-handoff-blocks";
 import { Avatar } from "@/components/kit/avatar";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
@@ -249,6 +250,16 @@ function MembersList() {
   const defaultNewOwner = useDefaultNewOwner(
     selected.map((member) => member.userId),
   );
+  const bulkBlocks = useBulkHandoffBlocks({
+    kind: "member",
+    targets: selected
+      .filter((member) => !pendingByUserId.has(member.userId))
+      .map((member) => ({
+        id: member.userId,
+        name: member.name || member.email,
+      })),
+    enabled: bulkRemoving,
+  });
   const anySelected = allMatching || pageSelection.length > 0;
   const pageAllSelected =
     pageSelectable.length > 0 &&
@@ -490,8 +501,11 @@ function MembersList() {
         confirmLabel="Remove users"
         pendingLabel="Removing…"
         isPending={bulkDelete.isPending}
+        confirmDisabled={bulkBlocks.allBlocked}
         onConfirm={removeSelected}
-      />
+      >
+        {bulkBlocks.notice}
+      </ConfirmDialog>
     </section>
   );
 }

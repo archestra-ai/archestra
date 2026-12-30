@@ -1,6 +1,6 @@
 "use client";
 
-import { TriangleAlert } from "lucide-react";
+import { Lock } from "lucide-react";
 import { useState } from "react";
 import { newOwnerHint } from "@/components/owned-resource-groups";
 import { RemoteUserSelect } from "@/components/remote-user-select";
@@ -21,10 +21,15 @@ export function useNewOwnerPicker(params: {
   shared: Parameters<typeof newOwnerHint>[0];
   /** Why the caller may not hand these over, from the owned-resources call. */
   blockedReason?: string | null;
+  /** What the caller lacks for it, as `resource:action`, from the same call. */
+  missingPermissions?: string[];
+  /** Who is being removed or deleted, to name in the warning. */
+  target: { kind: "member" | "serviceAccount"; name: string };
   /** The person being removed, who cannot be the new owner. */
   excluded?: { userId: string; name: string };
 }) {
-  const { shared, blockedReason, excluded } = params;
+  const { shared, blockedReason, excluded, target } = params;
+  const missingPermissions = params.missingPermissions ?? [];
   const { data: session } = useSession();
   const currentUserId = session?.user.id ?? "";
   const hasShared = shared.length > 0;
@@ -81,12 +86,76 @@ export function useNewOwnerPicker(params: {
             <span>Choose someone other than {excluded.name}.</span>
           ) : undefined,
           warning: blockedReason ? (
-            <InlineNotice variant="warning" size="sm">
-              <TriangleAlert />
-              <InlineNoticeText>{blockedReason}</InlineNoticeText>
-            </InlineNotice>
+            <HandoffBlockedNotice
+              target={target}
+              movingCount={shared.length}
+              missingPermissions={missingPermissions}
+              fallback={blockedReason}
+            />
           ) : undefined,
         }
       : undefined,
   };
+}
+
+/** At most this many missing permissions are shown; the rest are counted. */
+const MAX_SHOWN_PERMISSIONS = 4;
+
+function HandoffBlockedNotice(props: {
+  target: { kind: "member" | "serviceAccount"; name: string };
+  movingCount: number;
+  missingPermissions: string[];
+  /** The server's sentence, shown when it names no permission. */
+  fallback: string;
+}) {
+  const { target, movingCount, missingPermissions } = props;
+  const member = target.kind === "member";
+  const verb = member ? "remove" : "delete";
+  const shown = missingPermissions.slice(0, MAX_SHOWN_PERMISSIONS);
+  const hidden = missingPermissions.slice(MAX_SHOWN_PERMISSIONS);
+  if (missingPermissions.length === 0) {
+    return (
+      <InlineNotice variant="warning" size="sm">
+        <Lock />
+        <InlineNoticeText>{props.fallback}</InlineNoticeText>
+      </InlineNotice>
+    );
+  }
+  return (
+    <InlineNotice variant="warning" size="sm">
+      <Lock />
+      <span className="font-medium">
+        You can't {verb} {target.name}
+      </span>
+      <InlineNoticeText>
+        Handing over the{" "}
+        {movingCount === 1 ? "1 thing" : `${movingCount} things`}{" "}
+        {member ? "they share" : "it created"} needs{" "}
+        {missingPermissions.length === 1
+          ? "1 permission"
+          : `${missingPermissions.length} permissions`}{" "}
+        you don't have. Ask an administrator to {verb} {member ? "them" : "it"}.
+      </InlineNoticeText>
+      <InlineNoticeText>
+        <ul
+          aria-label="Permissions you don't have"
+          className="mt-1 flex flex-wrap items-center gap-1"
+        >
+          {shown.map((permission) => (
+            <li
+              key={permission}
+              className="rounded border border-current/25 bg-background/60 px-1.5 py-0.5 font-mono text-[11px] leading-4"
+            >
+              {permission}
+            </li>
+          ))}
+          {hidden.length > 0 && (
+            <li title={hidden.join(", ")} className="px-0.5 text-xs">
+              +{hidden.length} more
+            </li>
+          )}
+        </ul>
+      </InlineNoticeText>
+    </InlineNotice>
+  );
 }

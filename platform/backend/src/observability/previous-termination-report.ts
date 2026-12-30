@@ -74,7 +74,9 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
       newlyReported.push(marker);
 
       const reason = terminated.reason ?? "unknown";
-      if (diedWithItsNode(terminated)) {
+      if (
+        diedWithItsNode({ terminated, podStartedAt: pod.status?.startTime })
+      ) {
         logger.warn(
           {
             podName,
@@ -83,6 +85,7 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
             reason,
             exitCode: terminated.exitCode,
             startedAt: terminated.startedAt,
+            podStartedAt: pod.status?.startTime,
           },
           "Previous container instance ended when its node restarted",
         );
@@ -144,22 +147,38 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
 /**
  * True when the previous container went down with its node rather than on its
  * own: the node booted after that container had started, so nothing the
- * container did ended it. The runtime never saw it exit and records exit code
- * 255. A node reboot, upgrade or preemption is the operator's event, not an
- * application failure, so it is logged and not reported as an error.
+ * container did ended it. A node reboot, upgrade or preemption is the
+ * operator's event, not an application failure, so it is logged and not
+ * reported as an error.
+ *
+ * Kubernetes records such a container in one of two ways. When the container
+ * runtime still knows the container after the boot, it never saw it exit and
+ * reports exit code 255 with the container's start time. When the runtime no
+ * longer knows it, the kubelet fills in `ContainerStatusUnknown` with a
+ * placeholder exit code of 137 and no times. The pod's start time, which a node
+ * reboot does not change, stands in for the container's there.
  *
  * A container shares its node's kernel, so `os.uptime()` here is the node's.
  */
-function diedWithItsNode(terminated: k8s.V1ContainerStateTerminated): boolean {
-  if (terminated.exitCode !== NODE_LOST_EXIT_CODE || !terminated.startedAt) {
-    return false;
-  }
+function diedWithItsNode(params: {
+  terminated: k8s.V1ContainerStateTerminated;
+  podStartedAt: Date | undefined;
+}): boolean {
+  const { terminated, podStartedAt } = params;
+  let startedAt: Date | undefined;
+  if (terminated.reason === CONTAINER_LOST_REASON) startedAt = podStartedAt;
+  else if (terminated.exitCode === NODE_LOST_EXIT_CODE)
+    startedAt = terminated.startedAt;
+  if (!startedAt) return false;
   const nodeBootedAt = Date.now() - os.uptime() * 1000;
-  return nodeBootedAt > new Date(terminated.startedAt).getTime();
+  return nodeBootedAt > new Date(startedAt).getTime();
 }
 
 /** What the container runtime records for a container it never saw exit. */
 const NODE_LOST_EXIT_CODE = 255;
+
+/** What the kubelet records for a container the runtime no longer knows. */
+const CONTAINER_LOST_REASON = "ContainerStatusUnknown";
 
 /** Present exactly when this process runs inside a Kubernetes pod. */
 const SERVICE_ACCOUNT_NAMESPACE_PATH =

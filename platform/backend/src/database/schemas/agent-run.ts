@@ -113,11 +113,6 @@ const agentRunsTable = pgTable(
      * session trace to the run's own session, keyed by its workload name.
      */
     originLlmSessionId: text("origin_llm_session_id"),
-    /**
-     * Name of the agent's runtime this run's workspace was created on. Null
-     * is the agent's default. Every later turn of the run uses the same one.
-     */
-    runtimeOption: text("runtime_option"),
     /** Bounded tail of runtime output retained after the run is removed. */
     logs: text("logs"),
     startedAt: timestamp("started_at", { mode: "date" }).notNull().defaultNow(),

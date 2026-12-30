@@ -101,7 +101,6 @@ import {
   assertAccountLockWrite,
   withStoredAccountLock,
 } from "@/services/agent-runtime/agent-runtime-access";
-import { prepareAgentRuntimeOptionsWrite } from "@/services/agent-runtime/agent-runtime-options";
 import { agentSkillAssignmentService } from "@/services/agent-skill-assignment";
 import { agentSubagentExclusionsService } from "@/services/agent-subagent-exclusions";
 import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
@@ -843,15 +842,6 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         previous: null,
         next: body.runtime,
-      });
-      body.runtimeOptions = await prepareAgentRuntimeOptionsWrite({
-        organizationId,
-        userId: user.id,
-        agentType,
-        isAdmin: checker.isAdmin(agentType),
-        options: body.runtimeOptions,
-        previous: null,
-        runtime: body.runtime,
       });
       await assertCanEmailOrganizationCredentials({
         organizationId,
@@ -2275,16 +2265,6 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: user.id,
         previous: existingAgent.runtime,
         next: body.runtime,
-      });
-      body.runtimeOptions = await prepareAgentRuntimeOptionsWrite({
-        organizationId,
-        userId: user.id,
-        agentType: existingAgent.agentType,
-        isAdmin: checker.isAdmin(existingAgent.agentType),
-        options: body.runtimeOptions,
-        previous: existingAgent.runtimeOptions,
-        runtime:
-          body.runtime !== undefined ? body.runtime : existingAgent.runtime,
       });
       await assertCanEmailOrganizationCredentials({
         organizationId,

@@ -49,7 +49,6 @@ import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { persistAgentRunInputs } from "@/services/agent-runtime/input-files";
 import {
   resolveAgentRuntime,
-  unknownAgentRuntimeOptionReason,
   resumeAgentRun,
   runTaskInAgentRuntime,
 } from "@/services/agent-runtime/pod-run";
@@ -58,12 +57,10 @@ import { fileStore } from "@/skills-sandbox/file-store";
 import {
   type A2AContext,
   type A2AMessage,
-  type Agent,
   type AgentRunCompletionTarget,
   type AgentRunLimits,
   type AgentRunRecord,
   type AgentRunTrigger,
-  DEFAULT_AGENT_RUNTIME_OPTION_NAME,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -82,7 +79,6 @@ import {
   type A2AContextCompactionEvent,
   applyA2AContextCompaction,
 } from "./a2a-context-compaction";
-import { A2A_RUNTIME_SELECTION_EXTENSION_URI } from "./a2a-extensions";
 import { toStoredParts } from "./a2a-file-parts";
 import {
   A2AContextManager,
@@ -527,9 +523,7 @@ export class A2AManager {
         }
       });
 
-      // Resolved again below, once the turn's runtime option is known. Which
-      // option it is never changes whether the agent runs in Agent Runtime.
-      let runtime = resolveAgentRuntime(agent);
+      const runtime = resolveAgentRuntime(agent);
       const resumeInteractiveSession = Boolean(
         runtime &&
         fullTaskMode &&
@@ -571,24 +565,11 @@ export class A2AManager {
           : null;
       const resumeFromTaskId =
         systemParams?.resumeFromTaskId ?? previousRuntimeRun?.taskId;
-      // A run keeps the runtime it started on: a later turn inherits it, and
-      // only the turn that starts a run may choose.
-      const inheritedLineage = await inheritedTurnLineage(resumeFromTaskId);
+      // A later turn of a run keeps the links of the turn it continues.
       const turnLineage: A2ATaskLineage = {
-        ...inheritedLineage,
+        ...(await inheritedTurnLineage(resumeFromTaskId)),
         ...systemParams?.lineage,
-        runtimeOption: resumeFromTaskId
-          ? stillOfferedRuntimeOption(agent, inheritedLineage.runtimeOption)
-          : selectableRuntimeOption(
-              agent,
-              systemParams?.lineage?.runtimeOption ??
-                request.message.metadata?.[A2A_RUNTIME_SELECTION_EXTENSION_URI]
-                  ?.option,
-            ),
       };
-      if (runtime && turnLineage.runtimeOption) {
-        runtime = resolveAgentRuntime(agent, turnLineage.runtimeOption);
-      }
       if (
         fullTaskMode &&
         params.taskRun?.createTask &&
@@ -880,7 +861,6 @@ export class A2AManager {
                   organizationId: actor.organizationId,
                   projectId: systemParams?.projectId,
                   completionTarget: systemParams?.completionTarget,
-                  runtimeOption: turnLineage.runtimeOption,
                   onRuntimeSessionCreated:
                     systemParams?.onRuntimeSessionCreated,
                   task: executedTurnText,
@@ -2521,43 +2501,6 @@ function agentRunTrigger(
   return "other";
 }
 
-/**
- * The runtime option a new run uses, from what its caller asked for: none for
- * the agent's own runtime, else the name of one of its alternatives. A name
- * the agent does not have is refused, not replaced by the default: the caller
- * asked for a particular runtime and would not learn it got another.
- */
-function selectableRuntimeOption(
-  agent: Pick<Agent, "runtime" | "runtimeOptions">,
-  requested: string | undefined,
-): string | undefined {
-  const reason = unknownAgentRuntimeOptionReason(agent, requested);
-  if (reason) {
-    throw new A2AError(A2AErrorKind.UnknownRuntimeOption, reason);
-  }
-  return requested === DEFAULT_AGENT_RUNTIME_OPTION_NAME
-    ? undefined
-    : requested;
-}
-
-/**
- * The runtime a continuing run started on, if the agent still has it. A run
- * whose runtime was renamed or removed cannot go on: its workspace belongs to
- * that runtime, and another one would run it with different settings.
- */
-function stillOfferedRuntimeOption(
-  agent: Pick<Agent, "runtime" | "runtimeOptions">,
-  inherited: string | undefined,
-): string | undefined {
-  if (unknownAgentRuntimeOptionReason(agent, inherited)) {
-    throw new A2AError(
-      A2AErrorKind.UnknownRuntimeOption,
-      `this run started on the runtime "${inherited}", which the agent no longer has. Start a new run`,
-    );
-  }
-  return inherited;
-}
-
 /** What a new turn of a run takes over from the turn it continues. */
 async function inheritedTurnLineage(
   resumeFromTaskId: string | undefined,
@@ -2566,8 +2509,5 @@ async function inheritedTurnLineage(
   const previous = await A2ATaskModel.findById(resumeFromTaskId);
   return {
     ...(previous?.parentTaskId ? { parentTaskId: previous.parentTaskId } : {}),
-    ...(previous?.runtimeOption
-      ? { runtimeOption: previous.runtimeOption }
-      : {}),
   };
 }

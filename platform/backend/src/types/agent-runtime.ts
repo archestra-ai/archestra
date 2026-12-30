@@ -421,41 +421,6 @@ export const AgentRuntimeSchema = z.object({
 export type AgentRuntime = z.infer<typeof AgentRuntimeSchema>;
 
 /**
- * Name of the agent's own runtime setting in a runtime selection. No option
- * may take it.
- */
-export const DEFAULT_AGENT_RUNTIME_OPTION_NAME = "default";
-
-/**
- * A runtime a caller may pick for one run in place of the agent's own.
- * Secret values never live here: an option declares credentials like any
- * runtime, and they resolve from the credentials people connected.
- */
-export const AgentRuntimeOptionSchema = z.object({
-  name: z
-    .string()
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      "Use lowercase letters, digits and single hyphens",
-    )
-    .max(40)
-    .refine((name) => name !== DEFAULT_AGENT_RUNTIME_OPTION_NAME, {
-      message: `"${DEFAULT_AGENT_RUNTIME_OPTION_NAME}" names the agent's own runtime`,
-    }),
-  runtime: AgentRuntimeSchema,
-});
-export type AgentRuntimeOption = z.infer<typeof AgentRuntimeOptionSchema>;
-
-/** An agent's runtime options: at most 8, each name used once. */
-export const AgentRuntimeOptionsSchema = z
-  .array(AgentRuntimeOptionSchema)
-  .max(8)
-  .refine(
-    (options) => new Set(options.map((o) => o.name)).size === options.length,
-    { message: "Each runtime option needs its own name" },
-  );
-
-/**
  * The account lock of a stored runtime that names none: the agent runs only
  * the way its own settings say. `concreteAccountLock` turns it into the lock
  * that way amounts to.

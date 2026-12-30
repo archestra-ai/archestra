@@ -23,7 +23,7 @@ import type {
   ToolExposureMode,
 } from "@/types/agent";
 import type { AgentActivationSkillMode } from "@/types/agent-activation-skill-policy";
-import type { AgentRuntime, AgentRuntimeOption } from "@/types/agent-runtime";
+import type { AgentRuntime } from "@/types/agent-runtime";
 import type { NetworkPolicy } from "@/types/environment";
 import autoRoutersTable from "./auto-router";
 import environmentsTable from "./environment";
@@ -186,11 +186,6 @@ const agentsTable = softDeletablePgTable(
      * surfaces decide whether to use the foreground loop or start a run.
      */
     runtime: jsonb("runtime").$type<AgentRuntime>(),
-    /**
-     * Named runtimes a caller may pick for one run in place of the default
-     * above. The agent's instructions, tools and skills are the same on each.
-     */
-    runtimeOptions: jsonb("runtime_options").$type<AgentRuntimeOption[]>(),
     /** Bag holding shared credential values declared by runtime. */
     runtimeSecretId: uuid("runtime_secret_id").references(
       () => secretsTable.id,

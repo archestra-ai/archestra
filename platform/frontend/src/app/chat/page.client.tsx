@@ -32,7 +32,6 @@ import { toast } from "sonner";
 import { scheduledRunContext } from "@/app/_parts/scheduled-run-sidebar.utils";
 import {
   AgentRuntimeCredentialPrompt,
-  AgentRuntimeOptionPicker,
   AgentRuntimePreflightError,
 } from "@/components/agent-run-credential-prompt";
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
@@ -622,19 +621,9 @@ export function ChatPageContent({
       ? initialRuntimeCandidate
       : undefined;
   const isInitialRuntimeMode = !!initialRuntimeAgent;
-  // Which of the agent's runtimes the next run starts on, kept per agent so a
-  // choice made for one agent never names a runtime another does not have.
-  const [runtimeOptionChoice, setRuntimeOptionChoice] = useState<{
-    agentId: string;
-    name: string;
-  } | null>(null);
   const runtimePreflight = useAgentRuntimePreflight(
     initialAgentId ?? "",
     isInitialRuntimeMode,
-    // What the run would need on the runtime it is about to pick.
-    runtimeOptionChoice?.agentId === initialAgentId
-      ? runtimeOptionChoice?.name
-      : undefined,
   );
 
   // Whether the NEXT chat created from the new-chat composer is an encrypted chat.
@@ -1072,18 +1061,6 @@ export function ChatPageContent({
       : undefined;
   const conversationAgent = conversationId ? selectedAgentDetail : undefined;
   const initialAgent = !conversationId ? selectedAgentDetail : undefined;
-  // The roster carries no alternatives; the selected agent's detail does.
-  const initialRuntimeOptions =
-    (isInitialRuntimeMode && initialAgent?.id === initialRuntimeAgent?.id
-      ? initialAgent?.runtimeOptions
-      : null) ?? [];
-  const initialRuntimeOption =
-    runtimeOptionChoice?.agentId === initialRuntimeAgent?.id &&
-    initialRuntimeOptions.some(
-      (option) => option.name === runtimeOptionChoice?.name,
-    )
-      ? runtimeOptionChoice?.name
-      : undefined;
   const initialAgentHasOwnPrompts =
     (initialAgent?.suggestedPrompts?.length ?? 0) > 0;
   const { data: defaultSuggestedPrompts } = useAgentDefaultSuggestedPrompts(
@@ -3029,7 +3006,6 @@ export function ChatPageContent({
             agentId: initialAgentId,
             message: text,
             files: message.files,
-            runtimeOption: initialRuntimeOption,
           });
           if (!started) throw new Error("run-not-started");
           router.push(`/chat/runs/${started.taskId}`);
@@ -3042,7 +3018,6 @@ export function ChatPageContent({
         connectivity.state,
         initialAgentId,
         isInitialRuntimeMode,
-        initialRuntimeOption,
         router,
         startAgentRunMutation,
       ],
@@ -4031,23 +4006,6 @@ export function ChatPageContent({
                                 notice: what stops Send sits where the
                                 reader looks before typing. */}
                             <div className="mb-3 empty:hidden">
-                              {initialRuntimeAgent &&
-                                initialRuntimeOptions.length > 0 && (
-                                  <AgentRuntimeOptionPicker
-                                    options={initialRuntimeOptions}
-                                    value={initialRuntimeOption}
-                                    onChange={(name) =>
-                                      setRuntimeOptionChoice(
-                                        name
-                                          ? {
-                                              agentId: initialRuntimeAgent.id,
-                                              name,
-                                            }
-                                          : null,
-                                      )
-                                    }
-                                  />
-                                )}
                               {isInitialRuntimeMode &&
                                 initialPerUserConnect.needsConnect &&
                                 initialPerUserConnect.provider && (

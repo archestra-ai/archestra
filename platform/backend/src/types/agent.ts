@@ -27,7 +27,7 @@ import {
   AgentActivationSkillModeSchema,
   CreateAgentActivationSkillPolicySchema,
 } from "./agent-activation-skill-policy";
-import { AgentRuntimeOptionsSchema, AgentRuntimeSchema } from "./agent-runtime";
+import { AgentRuntimeSchema } from "./agent-runtime";
 import { SuggestedPromptInputSchema } from "./agent-suggested-prompt";
 import {
   KubernetesNamespaceSchema,
@@ -216,11 +216,6 @@ const selectExtendedFields = {
     StoredSubagentLoadBalancingConfigSchema.nullable().optional(),
   runtime: AgentRuntimeSchema.nullable(),
   /**
-   * Other runtimes a run of this agent may ask for by name. Optional so agent
-   * objects built in code without it still fit.
-   */
-  runtimeOptions: AgentRuntimeOptionsSchema.nullable().optional(),
-  /**
    * Per-agent egress override for its Agent Runtime and Code Sandbox. Null
    * inherits the environment's policy. Optional so agent objects built in code
    * without it still fit.
@@ -276,7 +271,6 @@ const insertExtendedFields = {
   subagentLoadBalancing:
     SubagentLoadBalancingConfigSchema.nullable().optional(),
   runtime: AgentRuntimeSchema.nullable().optional(),
-  runtimeOptions: AgentRuntimeOptionsSchema.nullable().optional(),
   networkPolicy: NetworkPolicyInputSchema.nullable().optional(),
   runtimeNamespace: AgentRuntimeNamespaceSchema,
   runtimeNodePool: AgentRuntimeNodePoolSchema,

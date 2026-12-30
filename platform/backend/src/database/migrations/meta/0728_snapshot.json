@@ -1751,12 +1751,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "runtime_option": {
-          "name": "runtime_option",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "delivers_delegated_results": {
           "name": "delivers_delegated_results",
           "type": "boolean",
@@ -3987,12 +3981,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "runtime_option": {
-          "name": "runtime_option",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "logs": {
           "name": "logs",
           "type": "text",
@@ -5450,12 +5438,6 @@
         },
         "runtime": {
           "name": "runtime",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "runtime_options": {
-          "name": "runtime_options",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

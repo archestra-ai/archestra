@@ -63,24 +63,12 @@ export type AgentRun = Omit<
 export type AgentRunSession =
   archestraApiTypes.GetMyAgentRunsResponses["200"]["data"][number];
 
-export function useAgentRuntimePreflight(
-  agentId: string,
-  enabled = true,
-  /** The alternative runtime the next run will pick, if not the agent's own. */
-  runtimeOption?: string,
-) {
+export function useAgentRuntimePreflight(agentId: string, enabled = true) {
   return useQuery({
-    queryKey: [
-      "agents",
-      agentId,
-      "runtime",
-      "preflight",
-      runtimeOption ?? null,
-    ],
+    queryKey: ["agents", agentId, "runtime", "preflight"],
     queryFn: async () => {
       const { data, error } = await getAgentRuntimePreflight({
         path: { id: agentId },
-        query: runtimeOption ? { runtimeOption } : undefined,
       });
       throwOnApiError(error, { toastOnError: false });
       return data;
@@ -262,19 +250,16 @@ export function useStartAgentRun() {
       message,
       files,
       projectId,
-      runtimeOption,
     }: {
       agentId: string;
       message: string;
       files?: FileUIPart[];
       projectId?: string;
-      /** One of the agent's runtime alternatives; absent runs its own. */
-      runtimeOption?: string;
     }) => {
       const attachments = files?.map(runAttachmentFromFile);
       const { data, error } = await startAgentRun({
         path: { id: agentId },
-        body: { message, attachments, projectId, runtimeOption },
+        body: { message, attachments, projectId },
       });
       if (error) throw reportApiError(error);
       return data;

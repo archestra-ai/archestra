@@ -15,10 +15,7 @@ CREATE TABLE "external_mcp_skill_session_pins" (
 --> statement-breakpoint
 ALTER TABLE "a2a_task" ADD COLUMN "parent_task_id" uuid;--> statement-breakpoint
 ALTER TABLE "a2a_task" ADD COLUMN "follow_up_of_task_id" uuid;--> statement-breakpoint
-ALTER TABLE "a2a_task" ADD COLUMN "runtime_option" text;--> statement-breakpoint
 ALTER TABLE "a2a_task" ADD COLUMN "delivers_delegated_results" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "agent_runs" ADD COLUMN "runtime_option" text;--> statement-breakpoint
-ALTER TABLE "agents" ADD COLUMN "runtime_options" jsonb;--> statement-breakpoint
 ALTER TABLE "external_mcp_skill_usage_events" ADD COLUMN "agent_id" uuid;--> statement-breakpoint
 ALTER TABLE "external_mcp_skill_usage_events" ADD COLUMN "manifest_digest" text;--> statement-breakpoint
 ALTER TABLE "external_mcp_skill_session_pins" ADD CONSTRAINT "external_mcp_skill_session_pins_mcp_server_id_mcp_server_id_fk" FOREIGN KEY ("mcp_server_id") REFERENCES "public"."mcp_server"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

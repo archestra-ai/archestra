@@ -3,7 +3,6 @@ import type { A2AExecuteParams } from "@/agents/a2a-executor";
 import {
   A2A_ACTIVITY_EXTENSION_URI,
   A2A_DELEGATED_RUNS_EXTENSION_URI,
-  A2A_RUNTIME_SELECTION_EXTENSION_URI,
   A2A_USAGE_EXTENSION_URI,
 } from "@/agents/a2a/a2a-extensions";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -346,41 +345,5 @@ describe("a2a v2 extensions", () => {
     expect(fetched.result.metadata[A2A_USAGE_EXTENSION_URI].complete).toBe(
       false,
     );
-  });
-
-  test("a runtime choice from a client that did not turn the extension on is not read", async () => {
-    mockExecutorWithToolCall("done");
-    const sent = (
-      await call("SendMessage", {
-        message: userMessage("review it", {
-          metadata: {
-            [A2A_RUNTIME_SELECTION_EXTENSION_URI]: { option: "huge" },
-          },
-        }),
-      })
-    ).json();
-    // Plain A2A: the run goes ahead on the agent's own setup.
-    expect(sent.error).toBeUndefined();
-    expect(sent.result.message.parts).toEqual([{ text: "done" }]);
-  });
-
-  test("runtime selection refuses a runtime the agent does not have", async () => {
-    mockExecutorWithToolCall("done");
-    const refused = (
-      await call(
-        "SendMessage",
-        {
-          message: userMessage("review it", {
-            metadata: {
-              [A2A_RUNTIME_SELECTION_EXTENSION_URI]: { option: "huge" },
-            },
-          }),
-        },
-        { "a2a-extensions": A2A_RUNTIME_SELECTION_EXTENSION_URI },
-      )
-    ).json();
-    expect(refused.error.code).toBe(-32602);
-    expect(refused.error.message).toContain("does not run in Agent Runtime");
-    expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
   });
 });

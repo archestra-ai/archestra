@@ -282,7 +282,6 @@ To turn extensions on, send their URIs in the `A2A-Extensions` header, separated
 | `https://archestra.ai/a2a/extensions/usage/v1` | Tokens, cost, model requests and tool calls, in the task's `metadata` |
 | `https://archestra.ai/a2a/extensions/delegated-runs/v1` | The runs a task handed to other agents, in the task's `metadata` |
 | `https://archestra.ai/a2a/extensions/activity/v1` | Tool and delegation progress events in the stream |
-| `https://archestra.ai/a2a/extensions/runtime-selection/v1` | Lets a message pick one of the agent's runtimes |
 
 Each extension's data sits in `metadata` under its own URI.
 
@@ -343,20 +342,6 @@ With the activity extension on, the stream carries extra `statusUpdate` events w
 | `delegation.started`, `delegation.completed` | A background run on another agent began or finished |
 
 `category` is `platform`, `skill`, `delegation` or `mcp`. An event names the tool, never its arguments or its output. Agents that run in [Agent Runtime](/docs/agents/runtime) report delegation events only.
-
-### Choosing a runtime
-
-An agent that runs in Agent Runtime can offer other runtimes by name: a larger image, a different client. Name one in the message's `metadata` to use it for that run:
-
-```json
-"message": {
-  "role": "ROLE_USER",
-  "parts": [{ "text": "Review the whole repository." }],
-  "metadata": { "https://archestra.ai/a2a/extensions/runtime-selection/v1": { "option": "large-context" } }
-}
-```
-
-Leave it out, or send `default`, for the agent's own runtime. A name the agent does not have is refused with `-32602` and the list of names it does have. A follow-up message to the same task keeps the runtime the task started on.
 
 ## Other Methods
 

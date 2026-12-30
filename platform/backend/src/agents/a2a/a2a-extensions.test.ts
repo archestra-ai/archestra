@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   A2A_ACTIVITY_EXTENSION_URI,
   A2A_DELEGATED_RUNS_EXTENSION_URI,
-  A2A_RUNTIME_SELECTION_EXTENSION_URI,
   A2A_USAGE_EXTENSION_URI,
   buildA2AAgentCardExtensions,
   resolveActivatedA2AExtensions,
@@ -28,11 +27,11 @@ describe("resolveActivatedA2AExtensions", () => {
   test("reads a header sent more than once", () => {
     const activated = resolveActivatedA2AExtensions([
       A2A_DELEGATED_RUNS_EXTENSION_URI,
-      `${A2A_RUNTIME_SELECTION_EXTENSION_URI}, ${A2A_DELEGATED_RUNS_EXTENSION_URI}`,
+      `${A2A_USAGE_EXTENSION_URI}, ${A2A_DELEGATED_RUNS_EXTENSION_URI}`,
     ]);
     expect([...activated]).toEqual([
       A2A_DELEGATED_RUNS_EXTENSION_URI,
-      A2A_RUNTIME_SELECTION_EXTENSION_URI,
+      A2A_USAGE_EXTENSION_URI,
     ]);
   });
 });
@@ -44,7 +43,6 @@ describe("buildA2AAgentCardExtensions", () => {
       A2A_DELEGATED_RUNS_EXTENSION_URI,
       A2A_ACTIVITY_EXTENSION_URI,
       A2A_USAGE_EXTENSION_URI,
-      A2A_RUNTIME_SELECTION_EXTENSION_URI,
     ]);
     for (const extension of declared) {
       expect(extension.required).toBe(false);

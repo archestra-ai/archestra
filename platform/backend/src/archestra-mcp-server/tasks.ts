@@ -73,8 +73,6 @@ import {
 } from "@/services/agent-runtime/pending-exports";
 import {
   resolveAgentRuntime,
-  resolveStoredRunRuntime,
-  unknownAgentRuntimeOptionReason,
   type SubagentExecutionPolicy,
 } from "@/services/agent-runtime/pod-run";
 import {
@@ -380,7 +378,6 @@ export async function startDelegatedTask(params: {
   message: string;
   attachments?: A2AAttachment[];
   limits?: AgentRunLimitsRequest;
-  runtimeOption?: string;
   context: ArchestraContext;
 }) {
   if (params.context.suppressContentLogging) {
@@ -860,8 +857,6 @@ async function launchDelegatedTask(params: {
   credentialGrantIds?: string[];
   ephemeralCredentials?: Record<string, string>;
   subagentExecutionPolicy?: SubagentExecutionPolicy;
-  /** One of the target agent's runtimes by name; absent is its own. */
-  runtimeOption?: string;
   context: ArchestraContext;
 }): Promise<{ result: CallToolResult; outcome?: RuntimeLaunchOutcome }> {
   const { agentId, message, context } = params;
@@ -927,14 +922,7 @@ async function launchDelegatedTask(params: {
       );
     }
 
-    const unknownOption = unknownAgentRuntimeOptionReason(
-      agent,
-      params.runtimeOption,
-    );
-    if (unknownOption) {
-      return failedLaunch("invalid_request", errorResult(unknownOption));
-    }
-    const runtime = resolveAgentRuntime(agent, params.runtimeOption);
+    const runtime = resolveAgentRuntime(agent);
     if (!runtime) {
       return failedLaunch(
         context.openappaRuntimeCall?.spawn ? "refused" : "invalid_request",
@@ -1129,10 +1117,7 @@ async function launchDelegatedTask(params: {
           ? RouteCategory.CHATOPS
           : RouteCategory.A2A,
         completionTarget,
-        lineage: {
-          ...delegatedRunLineage(delegating),
-          runtimeOption: params.runtimeOption,
-        },
+        lineage: delegatedRunLineage(delegating),
         runtimeLimits: limits,
         ...(crossing ? { runtimeCrossing: crossing } : {}),
         ...(params.ephemeralCredentials
@@ -1868,20 +1853,11 @@ const registry = defineArchestraTools([
         .describe(
           "Limits for this run, each at or below the Agent's own (for the tier, its largest tier); a larger value is refused with the maximum named. Omit to take the Agent's defaults.",
         ),
-      runtime_option: z
-        .string()
-        .min(1)
-        .max(40)
-        .optional()
-        .describe(
-          "Which of the Agent's runtimes the run uses, by name: 'default' or one of the runtime options get_agent lists for it. The run keeps it for every later turn. Omit for the Agent's own runtime; a name the Agent does not have is refused with its names listed.",
-        ),
     }),
     outputSchema: StartRunOutputSchema,
     handler: ({ args, context }) =>
       startDelegatedTask({
         agentId: args.agent_id,
-        runtimeOption: args.runtime_option,
         excludeAgentIds: args.exclude_agent_ids,
         credentialGrantIds: args.credential_grant_ids,
         message: args.message,
@@ -2297,12 +2273,10 @@ const registry = defineArchestraTools([
           return errorResult("Only the person the run acts as can steer it.");
         }
         const agent = await AgentModel.findById(session.agentId);
-        const runtime = agent
-          ? resolveStoredRunRuntime(agent, session.runtimeOption)
-          : null;
+        const runtime = agent ? resolveAgentRuntime(agent) : null;
         if (!agent || !runtime) {
           return errorResult(
-            "The Agent no longer has the runtime this run started on.",
+            "The Agent no longer has Agent Runtime configured.",
           );
         }
 

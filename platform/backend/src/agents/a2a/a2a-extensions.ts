@@ -9,8 +9,6 @@
  * so none is `required`, and each stays inactive until a client asks for it.
  */
 
-import { A2A_RUNTIME_SELECTION_EXTENSION_URI } from "@/agents/a2a/a2a-protocol";
-
 /** Child runs a task delegated to, and the task a follow-up answers. */
 export const A2A_DELEGATED_RUNS_EXTENSION_URI =
   "https://archestra.ai/a2a/extensions/delegated-runs/v1";
@@ -22,9 +20,6 @@ export const A2A_ACTIVITY_EXTENSION_URI =
 /** Token, cost and tool-call totals of a task and the runs it delegated to. */
 export const A2A_USAGE_EXTENSION_URI =
   "https://archestra.ai/a2a/extensions/usage/v1";
-
-/** Lets a message pick one of the agent's named runtimes for its run. */
-export { A2A_RUNTIME_SELECTION_EXTENSION_URI };
 
 /** Request header that activates extensions, and response header that echoes them. */
 export const A2A_EXTENSIONS_HEADER = "a2a-extensions";
@@ -47,11 +42,6 @@ const SUPPORTED_EXTENSIONS: ReadonlyArray<{
     uri: A2A_USAGE_EXTENSION_URI,
     description:
       "Adds token, cost, model request and tool-call totals to the task's metadata, for the task and the runs it delegated to, with each agent's share.",
-  },
-  {
-    uri: A2A_RUNTIME_SELECTION_EXTENSION_URI,
-    description:
-      "Lets a message name one of the agent's runtimes for its run, in the message's metadata.",
   },
 ];
 

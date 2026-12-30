@@ -50,7 +50,6 @@ import {
   AgentDetailOutputSchema,
   AgentLabelOutputSchema,
   AgentModelToolInputSchemas,
-  AgentRuntimeOptionsToolInputSchema,
   AgentRuntimeToolInputSchema,
   AgentTeamOutputSchema,
   ConnectorIdsToolInputSchema,
@@ -139,7 +138,6 @@ const AgentCreateToolArgsSchema = CreateBaseToolArgsSchema.extend({
       "Explicit tool assignments to create immediately after the agent is created.",
     ),
   runtime: AgentRuntimeToolInputSchema.optional(),
-  runtimeOptions: AgentRuntimeOptionsToolInputSchema.optional(),
   networkPolicy: AgentNetworkPolicyToolInputSchema.optional(),
   runtimeNamespace: AgentRuntimeNamespaceSchema,
   runtimeNodePool: AgentRuntimeNodePoolSchema,
@@ -257,11 +255,6 @@ const EditAgentToolArgsSchema = z
           .optional()
           .describe(
             `${AgentRuntimeToolInputSchema.description} Replaces the whole runtime: pass every field to keep. Pass null to return the agent to the built-in chat harness.`,
-          ),
-        runtimeOptions: AgentRuntimeOptionsToolInputSchema.nullable()
-          .optional()
-          .describe(
-            `${AgentRuntimeOptionsToolInputSchema.description} Pass null to remove them all.`,
           ),
         networkPolicy: AgentNetworkPolicyToolInputSchema.nullable()
           .optional()

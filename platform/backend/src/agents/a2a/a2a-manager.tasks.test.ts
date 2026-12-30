@@ -58,7 +58,6 @@ vi.mock("@/services/agent-runtime/pod-run", () => ({
           ...agent.runtime,
         }
       : null,
-  unknownAgentRuntimeOptionReason: () => null,
   runTaskInAgentRuntime,
   resumeAgentRun,
 }));
@@ -219,7 +218,6 @@ describe("A2AManager full task mode", () => {
       completionNotifiedAt: null,
       unavailableCredentials: null,
       originLlmSessionId: null,
-      runtimeOption: null,
       logs: null,
       startedAt: new Date(),
       endedAt: null,

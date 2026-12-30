@@ -186,18 +186,6 @@ What to know:
 - **A2A:** A2A clients start runs and continue them with the same `contextId`. A client-credentials OAuth application needs the agent's permissions to [name it](/docs/mcp/authentication/applications#agent-runtime-access) first. See [A2A](/docs/agents/triggers-and-channels/webhook-a2a#sdks).
 - **Scripts and CI:** with a permitted service-account API key or user credential, a script starts a run with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run) through an MCP Gateway and polls [`get_agent_run`](/docs/reference/archestra-mcp-server#get_agent_run). The run ends when the agent finishes. A failed run says whether to start again: see [Read Why a Run Failed](#read-why-a-run-failed). Continue the saved workspace with [`steer_agent_run`](/docs/reference/archestra-mcp-server#steer_agent_run).
 
-### Offer More Than One Runtime
-
-Some work needs a different container: a larger image, another client, different credentials. Instead of a second agent, add **Alternative runtimes** at the bottom of the agent's runtime settings. Each has a name and its own runtime settings. The agent's own runtime stays the default.
-
-Whoever starts a run picks one by name:
-
-- **Chat:** the **Runtime** menu above the message box.
-- **A2A:** the [runtime selection extension](/docs/agents/triggers-and-channels/webhook-a2a#choosing-a-runtime) in the message's `metadata`.
-- **API and tools:** `runtimeOption` on [`POST /api/agents/:id/runs`](/docs/reference/api/agents#tag/agents/POST/api/agents/{id}/runs), or `runtime_option` on [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run).
-
-A run keeps the runtime it started on: a follow-up message continues it there. A name the agent does not have is refused with the names it does have. Saving an alternative needs the same permissions as saving the agent's own runtime.
-
 ### Read Why a Run Failed
 
 A failed run carries a stable `failure.code`, so a script can retry or stop without parsing the message.

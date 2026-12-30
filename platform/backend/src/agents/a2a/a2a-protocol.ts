@@ -3,14 +3,6 @@ import z from "zod";
 import { A2ATaskStateSchema } from "@/types/a2a-task";
 
 /**
- * The runtime-selection extension's URI: the key a message's metadata carries
- * its choice under. Defined here because the message schema below reads it;
- * the other extensions are in a2a-extensions.ts.
- */
-export const A2A_RUNTIME_SELECTION_EXTENSION_URI =
-  "https://archestra.ai/a2a/extensions/runtime-selection/v1";
-
-/**
  * Types and schemas for the A2A Protocol.
  * Types and schemas with name starting with "A2AArchestra"
  *   are for Archestra A2A Protocol extensions in metadata.
@@ -75,10 +67,6 @@ export type A2AArchestraTaskOps = z.infer<typeof A2AArchestraTaskOpsSchema>;
 // --- A2A Message
 const A2AArchestraMessageMetadataSchema = z.object({
   taskOps: A2AArchestraTaskOpsSchema.optional(),
-  // Which of the agent's runtimes the run this message starts uses.
-  [A2A_RUNTIME_SELECTION_EXTENSION_URI]: z
-    .object({ option: z.string().min(1).max(40) })
-    .optional(),
 });
 
 const Uint8ArraySchema: z.ZodType<Uint8Array<ArrayBufferLike>> =

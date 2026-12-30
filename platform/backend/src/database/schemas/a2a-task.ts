@@ -91,11 +91,6 @@ const a2aTaskTable = pgTable(
       { onDelete: "set null" },
     ),
     /**
-     * Name of the agent's runtime the caller picked for this task. Null runs
-     * the agent's default.
-     */
-    runtimeOption: text("runtime_option"),
-    /**
      * Whether a background run this task's agent delegates reports back as a
      * follow-up task in this task's context. True for a task a client
      * submitted over the A2A protocol, and for the follow-ups of such a task:

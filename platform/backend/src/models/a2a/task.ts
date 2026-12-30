@@ -66,8 +66,6 @@ export interface A2ATaskLineage {
   parentTaskId?: string;
   /** The delegated task whose result this task delivers. */
   followUpOfTaskId?: string;
-  /** The agent's runtime the caller picked, by name. */
-  runtimeOption?: string;
   /** Give the new task the webhooks of this task. */
   copyPushConfigsFromTaskId?: string;
   /** Runs this task delegates report back as follow-up tasks in its context. */
@@ -178,7 +176,6 @@ class A2ATaskModel {
             traceContext: params.traceContext ?? null,
             parentTaskId: params.lineage?.parentTaskId ?? null,
             followUpOfTaskId: params.lineage?.followUpOfTaskId ?? null,
-            runtimeOption: params.lineage?.runtimeOption ?? null,
             deliversDelegatedResults:
               params.lineage?.deliversDelegatedResults ?? false,
           })

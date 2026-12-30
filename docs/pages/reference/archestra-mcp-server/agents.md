@@ -117,7 +117,6 @@ Required RBAC permission: [`agent:read`](/docs/reference/permissions#agent:read)
 | `limits.idle_timeout_minutes` | `integer` | No |  |
 | `limits.max_duration_hours` | `integer` | No | Hours until the run and its saved files end. Keep it short for work that nobody continues. |
 | `limits.max_cost_usd` | `integer` | No |  |
-| `runtime_option` | `string` | No | Which of the Agent's runtimes the run uses, by name: 'default' or one of the runtime options get_agent lists for it. The run keeps it for every later turn. Omit for the Agent's own runtime; a name the Agent does not have is refused with its names listed. |
 
 #### Output
 
@@ -437,27 +436,6 @@ Required RBAC permission: None
 | `runtime.image` | `string` | No |  |
 | `runtime.command` | `string[] \| null` | No |  |
 | `runtime.inferenceProtocol` | `"openai_responses" \| "openai_chat" \| "anthropic"` | No |  |
-| `runtimeOptions` | `object[]` | No | Other runtimes a run of this agent may ask for by name, next to the agent's own runtime (named 'default'). Each is built like runtime. The agent needs a runtime of its own. Replaces the whole list: pass every alternative to keep. |
-| `runtimeOptions[].name` | `string` | Yes | What a run asks for the runtime by. Lowercase letters, digits and hyphens. |
-| `runtimeOptions[].runtime` | `object` | Yes | Run this agent in its own container (Agent Runtime) instead of the built-in chat harness. Pass { template } for a maintained CLI, or { image } for a custom image. Other fields override the defaults: claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default for the claude-code template) or 'provider' (bill through llmApiKeyId/modelId); a custom image that runs Claude Code may set claudeCode too, and uses provider billing without it; credentials declares environment variables a run needs (users supply values later, or use transfer_credential); ttlHours, idleTimeoutMinutes, and maxCostUsd bound each run; privileged requires an agent administrator. |
-| `runtimeOptions[].runtime.backend` | `"kubernetes"` | No |  |
-| `runtimeOptions[].runtime.steerMode` | `"pipe" \| "tmux_keys"` | No |  |
-| `runtimeOptions[].runtime.privileged` | `boolean` | No |  |
-| `runtimeOptions[].runtime.tier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.maxTier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.ports` | `integer[]` | No |  |
-| `runtimeOptions[].runtime.environment` | `object[] \| null` | No |  |
-| `runtimeOptions[].runtime.credentials` | `object[] \| null` | No |  |
-| `runtimeOptions[].runtime.allowAgentSuppliedCredentialValues` | `boolean` | No |  |
-| `runtimeOptions[].runtime.connectionModels` | `object` | No |  |
-| `runtimeOptions[].runtime.claudeCode` | `object` | No |  |
-| `runtimeOptions[].runtime.ttlHours` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.maxCostUsd` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.idleTimeoutMinutes` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.template` | `"claude-code" \| "codex" \| "opencode" \| "hermes" \| "openclaw" \| "grok" \| "kimi" \| "copilot"` | No | Maintained CLI to run: 'claude-code' (Claude Code), 'codex' (Codex), 'opencode' (OpenCode), 'hermes' (Hermes), 'openclaw' (OpenClaw), 'grok' (Grok Build), 'kimi' (Kimi Code), 'copilot' (GitHub Copilot CLI). The image, launch command, and model protocol come from the template. |
-| `runtimeOptions[].runtime.image` | `string` | No |  |
-| `runtimeOptions[].runtime.command` | `string[] \| null` | No |  |
-| `runtimeOptions[].runtime.inferenceProtocol` | `"openai_responses" \| "openai_chat" \| "anthropic"` | No |  |
 | `networkPolicy` | `object` | No | The agent's own outbound network policy for its Agent Runtime and code sandbox. It replaces the policy of the agent's environment. Requires permission to update environments. |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | Yes | unrestricted allows all outbound traffic, restricted allows only the listed destinations, off blocks all outbound traffic. |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No | Restricted mode only: a built-in domain allowlist to add (none, common_dependencies, package_managers). |
@@ -544,37 +522,6 @@ Required RBAC permission: None
 | `runtime.ttlHours` | `integer \| null` | Yes |  |
 | `runtime.maxCostUsd` | `integer \| null` | No |  |
 | `runtime.idleTimeoutMinutes` | `integer \| null` | Yes |  |
-| `runtimeOptions` | `object[] \| null` | No | Other runtimes a run of this agent may ask for by name, or null when it has none. |
-| `runtimeOptions[].name` | `string` | Yes |  |
-| `runtimeOptions[].runtime` | `object` | Yes |  |
-| `runtimeOptions[].runtime.image` | `string` | Yes |  |
-| `runtimeOptions[].runtime.command` | `string[] \| null` | Yes |  |
-| `runtimeOptions[].runtime.inferenceProtocol` | `"openai_responses" \| "openai_chat" \| "anthropic"` | Yes |  |
-| `runtimeOptions[].runtime.backend` | `"kubernetes"` | Yes |  |
-| `runtimeOptions[].runtime.steerMode` | `"pipe" \| "tmux_keys"` | Yes |  |
-| `runtimeOptions[].runtime.privileged` | `boolean` | Yes |  |
-| `runtimeOptions[].runtime.tier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.maxTier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.ports` | `integer[]` | No |  |
-| `runtimeOptions[].runtime.environment` | `object[] \| null` | Yes |  |
-| `runtimeOptions[].runtime.environment[].key` | `string` | Yes |  |
-| `runtimeOptions[].runtime.environment[].value` | `string` | Yes |  |
-| `runtimeOptions[].runtime.credentials` | `object[] \| null` | Yes |  |
-| `runtimeOptions[].runtime.credentials[].key` | `string` | Yes |  |
-| `runtimeOptions[].runtime.credentials[].scope` | `"shared" \| "per_user"` | Yes |  |
-| `runtimeOptions[].runtime.credentials[].credentialId` | `string` | No |  |
-| `runtimeOptions[].runtime.credentials[].label` | `string` | Yes |  |
-| `runtimeOptions[].runtime.credentials[].description` | `string` | No |  |
-| `runtimeOptions[].runtime.credentials[].required` | `boolean` | Yes |  |
-| `runtimeOptions[].runtime.allowAgentSuppliedCredentialValues` | `boolean` | No |  |
-| `runtimeOptions[].runtime.accountLock` | `"subscription" \| "key" \| null` | No |  |
-| `runtimeOptions[].runtime.connectionModels` | `object` | No |  |
-| `runtimeOptions[].runtime.claudeCode` | `object` | No |  |
-| `runtimeOptions[].runtime.claudeCode.authentication` | `"provider" \| "subscription"` | Yes |  |
-| `runtimeOptions[].runtime.claudeCode.model` | `string` | No |  |
-| `runtimeOptions[].runtime.ttlHours` | `integer \| null` | Yes |  |
-| `runtimeOptions[].runtime.maxCostUsd` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.idleTimeoutMinutes` | `integer \| null` | Yes |  |
 | `llmApiKeyId` | `string \| null` | No | The pinned provider API key ID, or null for the default. |
 | `modelId` | `string \| null` | No | The pinned model ID, or null for the default. |
 | `skillsEnabled` | `boolean` | No | Present for an internal agent when the current user has skill:read; whether load_skill is executable for it. |
@@ -683,27 +630,6 @@ Required RBAC permission: None
 | `suggestedPrompts[].prompt` | `string` | Yes | Suggested prompt text users can click to start a conversation. |
 | `systemPrompt` | `string \| null` | No | New system prompt for the agent. |
 | `runtime` | `object \| null` | No | Run this agent in its own container (Agent Runtime) instead of the built-in chat harness. Pass { template } for a maintained CLI, or { image } for a custom image. Other fields override the defaults: claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default for the claude-code template) or 'provider' (bill through llmApiKeyId/modelId); a custom image that runs Claude Code may set claudeCode too, and uses provider billing without it; credentials declares environment variables a run needs (users supply values later, or use transfer_credential); ttlHours, idleTimeoutMinutes, and maxCostUsd bound each run; privileged requires an agent administrator. Replaces the whole runtime: pass every field to keep. Pass null to return the agent to the built-in chat harness. |
-| `runtimeOptions` | `object[] \| null` | No | Other runtimes a run of this agent may ask for by name, next to the agent's own runtime (named 'default'). Each is built like runtime. The agent needs a runtime of its own. Replaces the whole list: pass every alternative to keep. Pass null to remove them all. |
-| `runtimeOptions[].name` | `string` | Yes | What a run asks for the runtime by. Lowercase letters, digits and hyphens. |
-| `runtimeOptions[].runtime` | `object` | Yes | Run this agent in its own container (Agent Runtime) instead of the built-in chat harness. Pass { template } for a maintained CLI, or { image } for a custom image. Other fields override the defaults: claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default for the claude-code template) or 'provider' (bill through llmApiKeyId/modelId); a custom image that runs Claude Code may set claudeCode too, and uses provider billing without it; credentials declares environment variables a run needs (users supply values later, or use transfer_credential); ttlHours, idleTimeoutMinutes, and maxCostUsd bound each run; privileged requires an agent administrator. |
-| `runtimeOptions[].runtime.backend` | `"kubernetes"` | No |  |
-| `runtimeOptions[].runtime.steerMode` | `"pipe" \| "tmux_keys"` | No |  |
-| `runtimeOptions[].runtime.privileged` | `boolean` | No |  |
-| `runtimeOptions[].runtime.tier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.maxTier` | `string \| null` | No |  |
-| `runtimeOptions[].runtime.ports` | `integer[]` | No |  |
-| `runtimeOptions[].runtime.environment` | `object[] \| null` | No |  |
-| `runtimeOptions[].runtime.credentials` | `object[] \| null` | No |  |
-| `runtimeOptions[].runtime.allowAgentSuppliedCredentialValues` | `boolean` | No |  |
-| `runtimeOptions[].runtime.connectionModels` | `object` | No |  |
-| `runtimeOptions[].runtime.claudeCode` | `object` | No |  |
-| `runtimeOptions[].runtime.ttlHours` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.maxCostUsd` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.idleTimeoutMinutes` | `integer \| null` | No |  |
-| `runtimeOptions[].runtime.template` | `"claude-code" \| "codex" \| "opencode" \| "hermes" \| "openclaw" \| "grok" \| "kimi" \| "copilot"` | No | Maintained CLI to run: 'claude-code' (Claude Code), 'codex' (Codex), 'opencode' (OpenCode), 'hermes' (Hermes), 'openclaw' (OpenClaw), 'grok' (Grok Build), 'kimi' (Kimi Code), 'copilot' (GitHub Copilot CLI). The image, launch command, and model protocol come from the template. |
-| `runtimeOptions[].runtime.image` | `string` | No |  |
-| `runtimeOptions[].runtime.command` | `string[] \| null` | No |  |
-| `runtimeOptions[].runtime.inferenceProtocol` | `"openai_responses" \| "openai_chat" \| "anthropic"` | No |  |
 | `networkPolicy` | `object \| null` | No | The agent's own outbound network policy for its Agent Runtime and code sandbox. It replaces the policy of the agent's environment. Requires permission to update environments. Replaces the whole policy. Pass null to inherit the environment's policy again. |
 | `networkPolicy.egressMode` | `"off" \| "restricted" \| "unrestricted"` | Yes | unrestricted allows all outbound traffic, restricted allows only the listed destinations, off blocks all outbound traffic. |
 | `networkPolicy.domainPreset` | `"none" \| "common_dependencies" \| "package_managers"` | No | Restricted mode only: a built-in domain allowlist to add (none, common_dependencies, package_managers). |

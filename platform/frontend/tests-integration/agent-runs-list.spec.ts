@@ -245,7 +245,6 @@ function makeRun(overrides: Partial<AgentRunListItem>): AgentRunListItem {
     hardDeadlineAt: "2026-10-30T12:00:00.000Z",
     lastModelActivityAt: "2026-10-29T12:19:00.000Z",
     attentionState: null,
-    runtimeOption: null,
     state: "TASK_STATE_COMPLETED",
     statusReason: null,
     failure: null,

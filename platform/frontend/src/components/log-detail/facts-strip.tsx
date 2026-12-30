@@ -26,9 +26,10 @@ export function FactsStrip({
       className="rounded-lg border border-border/70 bg-card"
     >
       <div className="px-4 py-1 lg:py-3">
-        {/* Clips the hairline that would start each wrapped line. */}
+        {/* Clips the hairline and inset that would start each line, so a
+            fact that wraps starts flush with the line above it. */}
         <div className="overflow-hidden">
-          <dl className="grid grid-cols-2 lg:-ml-px lg:flex lg:flex-wrap lg:gap-y-3">
+          <dl className="grid grid-cols-2 lg:-ml-[17px] lg:flex lg:flex-wrap lg:gap-y-3">
             {children}
           </dl>
         </div>
@@ -55,13 +56,13 @@ export function Fact({
   className?: string;
 }) {
   // Phones: a hairline above every row but the first. Wide: every fact
-  // carries a left hairline; the strip's -ml-px plus its clipping hides the
-  // one that would start each wrapped line.
+  // carries a left hairline and inset; the strip's negative margin plus its
+  // clipping hides both for the fact that starts a line, wrapped or not.
   return (
     <div
       className={cn(
         "flex min-w-0 flex-col gap-0.5 border-border/70 py-2 max-lg:border-t max-lg:odd:pr-3 max-lg:even:pl-3 max-lg:[&:nth-child(-n+2)]:border-t-0",
-        "lg:flex-[1_1_140px] lg:border-l lg:px-4 lg:py-0 lg:first:pl-0",
+        "lg:flex-[1_1_140px] lg:border-l lg:px-4 lg:py-0",
         className,
       )}
     >

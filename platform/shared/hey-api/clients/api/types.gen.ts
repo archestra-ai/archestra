@@ -18137,44 +18137,6 @@ export type GetAgentCatalogResponses = {
                     maxCostUsd?: number | null;
                     idleTimeoutMinutes: number | null;
                 } | null;
-                runtimeOptions?: Array<{
-                    name: string;
-                    runtime: {
-                        image: string;
-                        command: Array<string> | null;
-                        inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                        backend: 'kubernetes';
-                        steerMode: 'pipe' | 'tmux_keys';
-                        privileged: boolean;
-                        tier?: string | null;
-                        maxTier?: string | null;
-                        ports?: Array<number>;
-                        environment: Array<{
-                            key: string;
-                            value: string;
-                        }> | null;
-                        credentials: Array<{
-                            key: string;
-                            scope: 'shared' | 'per_user';
-                            credentialId?: string;
-                            label: string;
-                            description?: string;
-                            required: boolean;
-                        }> | null;
-                        allowAgentSuppliedCredentialValues?: boolean;
-                        accountLock?: 'subscription' | 'key' | null;
-                        connectionModels?: {
-                            [key: string]: string;
-                        };
-                        claudeCode?: {
-                            authentication: 'provider' | 'subscription';
-                            model?: string;
-                        };
-                        ttlHours: number | null;
-                        maxCostUsd?: number | null;
-                        idleTimeoutMinutes: number | null;
-                    };
-                }> | null;
                 runtimeSecretId: string | null;
                 passthroughHeaders: Array<string> | null;
                 githubActionsAccess?: {
@@ -18582,44 +18544,6 @@ export type GetAgentsResponses = {
                 maxCostUsd?: number | null;
                 idleTimeoutMinutes: number | null;
             } | null;
-            runtimeOptions?: Array<{
-                name: string;
-                runtime: {
-                    image: string;
-                    command: Array<string> | null;
-                    inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                    backend: 'kubernetes';
-                    steerMode: 'pipe' | 'tmux_keys';
-                    privileged: boolean;
-                    tier?: string | null;
-                    maxTier?: string | null;
-                    ports?: Array<number>;
-                    environment: Array<{
-                        key: string;
-                        value: string;
-                    }> | null;
-                    credentials: Array<{
-                        key: string;
-                        scope: 'shared' | 'per_user';
-                        credentialId?: string;
-                        label: string;
-                        description?: string;
-                        required: boolean;
-                    }> | null;
-                    allowAgentSuppliedCredentialValues?: boolean;
-                    accountLock?: 'subscription' | 'key' | null;
-                    connectionModels?: {
-                        [key: string]: string;
-                    };
-                    claudeCode?: {
-                        authentication: 'provider' | 'subscription';
-                        model?: string;
-                    };
-                    ttlHours: number | null;
-                    maxCostUsd?: number | null;
-                    idleTimeoutMinutes: number | null;
-                };
-            }> | null;
             runtimeSecretId: string | null;
             passthroughHeaders: Array<string> | null;
             githubActionsAccess?: {
@@ -18800,44 +18724,6 @@ export type CreateAgentData = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         passthroughHeaders?: Array<string> | null;
         toolExposureMode?: 'full' | 'search_and_run_only';
         missingCredentialBehavior?: 'allow' | 'warn' | 'block';
@@ -19126,44 +19012,6 @@ export type CreateAgentResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -20464,44 +20312,6 @@ export type GetDefaultMcpGatewayResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -20828,44 +20638,6 @@ export type ImportAgentResponses = {
                 maxCostUsd?: number | null;
                 idleTimeoutMinutes: number | null;
             } | null;
-            runtimeOptions?: Array<{
-                name: string;
-                runtime: {
-                    image: string;
-                    command: Array<string> | null;
-                    inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                    backend: 'kubernetes';
-                    steerMode: 'pipe' | 'tmux_keys';
-                    privileged: boolean;
-                    tier?: string | null;
-                    maxTier?: string | null;
-                    ports?: Array<number>;
-                    environment: Array<{
-                        key: string;
-                        value: string;
-                    }> | null;
-                    credentials: Array<{
-                        key: string;
-                        scope: 'shared' | 'per_user';
-                        credentialId?: string;
-                        label: string;
-                        description?: string;
-                        required: boolean;
-                    }> | null;
-                    allowAgentSuppliedCredentialValues?: boolean;
-                    accountLock?: 'subscription' | 'key' | null;
-                    connectionModels?: {
-                        [key: string]: string;
-                    };
-                    claudeCode?: {
-                        authentication: 'provider' | 'subscription';
-                        model?: string;
-                    };
-                    ttlHours: number | null;
-                    maxCostUsd?: number | null;
-                    idleTimeoutMinutes: number | null;
-                };
-            }> | null;
             runtimeSecretId: string | null;
             passthroughHeaders: Array<string> | null;
             githubActionsAccess?: {
@@ -21201,44 +20973,6 @@ export type GetAgentResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -21401,44 +21135,6 @@ export type UpdateAgentData = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         passthroughHeaders?: Array<string> | null;
         githubActionsAccess?: {
             githubAppCredentialKey: string;
@@ -21633,44 +21329,6 @@ export type UpdateAgentResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -22475,44 +22133,6 @@ export type RestoreAgentVersionResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -22780,44 +22400,6 @@ export type CloneAgentResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -25390,44 +24972,6 @@ export type RestoreAgentResponses = {
             maxCostUsd?: number | null;
             idleTimeoutMinutes: number | null;
         } | null;
-        runtimeOptions?: Array<{
-            name: string;
-            runtime: {
-                image: string;
-                command: Array<string> | null;
-                inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
-                steerMode: 'pipe' | 'tmux_keys';
-                privileged: boolean;
-                tier?: string | null;
-                maxTier?: string | null;
-                ports?: Array<number>;
-                environment: Array<{
-                    key: string;
-                    value: string;
-                }> | null;
-                credentials: Array<{
-                    key: string;
-                    scope: 'shared' | 'per_user';
-                    credentialId?: string;
-                    label: string;
-                    description?: string;
-                    required: boolean;
-                }> | null;
-                allowAgentSuppliedCredentialValues?: boolean;
-                accountLock?: 'subscription' | 'key' | null;
-                connectionModels?: {
-                    [key: string]: string;
-                };
-                claudeCode?: {
-                    authentication: 'provider' | 'subscription';
-                    model?: string;
-                };
-                ttlHours: number | null;
-                maxCostUsd?: number | null;
-                idleTimeoutMinutes: number | null;
-            };
-        }> | null;
         runtimeSecretId: string | null;
         passthroughHeaders: Array<string> | null;
         githubActionsAccess?: {
@@ -26238,12 +25782,7 @@ export type GetAgentRuntimePreflightData = {
     path: {
         id: string;
     };
-    query?: {
-        /**
-         * One of the agent's alternative runtimes by name, to check a run that will pick it. Omit for the agent's own runtime.
-         */
-        runtimeOption?: string;
-    };
+    query?: never;
     url: '/api/agents/{id}/runtime/preflight';
 };
 
@@ -27854,7 +27393,6 @@ export type GetAgentRunsResponses = {
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
         oauthClientId: string | null;
-        runtimeOption: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -27905,10 +27443,6 @@ export type StartAgentRunData = {
             maxDurationHours?: number;
             maxCostUsd?: number;
         };
-        /**
-         * Which of the agent's runtimes the run uses, by name: `default` or one of its runtime options. The run keeps it for every later turn.
-         */
-        runtimeOption?: string;
     };
     path: {
         id: string;
@@ -28127,7 +27661,6 @@ export type GetMyAgentRunsResponses = {
             virtualApiKeyId: string | null;
             gatewayTokenId: string | null;
             oauthClientId: string | null;
-            runtimeOption: string | null;
             startedAt: string;
             endedAt: string | null;
             state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -28365,7 +27898,6 @@ export type GetMyAgentRunResponses = {
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
         oauthClientId: string | null;
-        runtimeOption: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -28532,7 +28064,6 @@ export type UpdateAgentRunResponses = {
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
         oauthClientId: string | null;
-        runtimeOption: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
@@ -50526,44 +50057,6 @@ export type GetNewChatBootstrapResponses = {
                     maxCostUsd?: number | null;
                     idleTimeoutMinutes: number | null;
                 } | null;
-                runtimeOptions?: Array<{
-                    name: string;
-                    runtime: {
-                        image: string;
-                        command: Array<string> | null;
-                        inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                        backend: 'kubernetes';
-                        steerMode: 'pipe' | 'tmux_keys';
-                        privileged: boolean;
-                        tier?: string | null;
-                        maxTier?: string | null;
-                        ports?: Array<number>;
-                        environment: Array<{
-                            key: string;
-                            value: string;
-                        }> | null;
-                        credentials: Array<{
-                            key: string;
-                            scope: 'shared' | 'per_user';
-                            credentialId?: string;
-                            label: string;
-                            description?: string;
-                            required: boolean;
-                        }> | null;
-                        allowAgentSuppliedCredentialValues?: boolean;
-                        accountLock?: 'subscription' | 'key' | null;
-                        connectionModels?: {
-                            [key: string]: string;
-                        };
-                        claudeCode?: {
-                            authentication: 'provider' | 'subscription';
-                            model?: string;
-                        };
-                        ttlHours: number | null;
-                        maxCostUsd?: number | null;
-                        idleTimeoutMinutes: number | null;
-                    };
-                }> | null;
                 runtimeSecretId: string | null;
                 passthroughHeaders: Array<string> | null;
                 githubActionsAccess?: {
@@ -51206,44 +50699,6 @@ export type GetConversationBootstrapResponses = {
                         maxCostUsd?: number | null;
                         idleTimeoutMinutes: number | null;
                     } | null;
-                    runtimeOptions?: Array<{
-                        name: string;
-                        runtime: {
-                            image: string;
-                            command: Array<string> | null;
-                            inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                            backend: 'kubernetes';
-                            steerMode: 'pipe' | 'tmux_keys';
-                            privileged: boolean;
-                            tier?: string | null;
-                            maxTier?: string | null;
-                            ports?: Array<number>;
-                            environment: Array<{
-                                key: string;
-                                value: string;
-                            }> | null;
-                            credentials: Array<{
-                                key: string;
-                                scope: 'shared' | 'per_user';
-                                credentialId?: string;
-                                label: string;
-                                description?: string;
-                                required: boolean;
-                            }> | null;
-                            allowAgentSuppliedCredentialValues?: boolean;
-                            accountLock?: 'subscription' | 'key' | null;
-                            connectionModels?: {
-                                [key: string]: string;
-                            };
-                            claudeCode?: {
-                                authentication: 'provider' | 'subscription';
-                                model?: string;
-                            };
-                            ttlHours: number | null;
-                            maxCostUsd?: number | null;
-                            idleTimeoutMinutes: number | null;
-                        };
-                    }> | null;
                     runtimeSecretId: string | null;
                     passthroughHeaders: Array<string> | null;
                     githubActionsAccess?: {
@@ -150021,7 +149476,6 @@ export type GetProjectRunsResponses = {
         virtualApiKeyId: string | null;
         gatewayTokenId: string | null;
         oauthClientId: string | null;
-        runtimeOption: string | null;
         startedAt: string;
         endedAt: string | null;
         state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';

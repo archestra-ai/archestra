@@ -86,12 +86,7 @@ describe("a2a v2 AgentCard conformance", () => {
       pushNotifications: true,
       extendedAgentCard: false,
       // Every extension is optional: a client that sends none gets plain A2A.
-      extensions: [
-        "delegated-runs",
-        "activity",
-        "usage",
-        "runtime-selection",
-      ].map((name) => ({
+      extensions: ["delegated-runs", "activity", "usage"].map((name) => ({
         uri: `https://archestra.ai/a2a/extensions/${name}/v1`,
         description: expect.any(String),
         required: false,

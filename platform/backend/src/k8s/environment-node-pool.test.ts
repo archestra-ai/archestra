@@ -1,60 +1,60 @@
 import type * as k8s from "@kubernetes/client-node";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import config from "@/config";
-import type { NodePlacement } from "@/types/node-placement";
+import type { NodePool } from "@/types/node-pool";
 import {
-  applyNodePlacement,
-  assertNodePlacementDeclared,
-  chooseAgentRunNodePlacement,
-  chooseMcpServerNodePlacement,
-  resolveNodePlacement,
-} from "./environment-node-placement";
+  applyNodePool,
+  assertNodePoolDeclared,
+  chooseAgentRunNodePool,
+  chooseMcpServerNodePool,
+  resolveNodePool,
+} from "./environment-node-pool";
 
-const UNTRUSTED: NodePlacement = {
+const UNTRUSTED: NodePool = {
   name: "untrusted",
   nodeSelector: { pool: "untrusted" },
   runtimeClassName: "gvisor",
   allowPrivileged: false,
 };
 
-let previous: NodePlacement[];
+let previous: NodePool[];
 
 beforeEach(() => {
-  previous = config.orchestrator.kubernetes.nodePlacements;
-  config.orchestrator.kubernetes.nodePlacements = [UNTRUSTED];
+  previous = config.orchestrator.kubernetes.nodePools;
+  config.orchestrator.kubernetes.nodePools = [UNTRUSTED];
 });
 
 afterEach(() => {
-  config.orchestrator.kubernetes.nodePlacements = previous;
+  config.orchestrator.kubernetes.nodePools = previous;
 });
 
 test("nothing chosen keeps the deployment's scheduling", () => {
-  expect(chooseAgentRunNodePlacement({ privileged: false })).toBeNull();
+  expect(chooseAgentRunNodePool({ privileged: false })).toBeNull();
   expect(
-    chooseMcpServerNodePlacement({
-      environment: { name: "Staging", placement: null },
-      organization: { mcpServerPlacement: null },
+    chooseMcpServerNodePool({
+      environment: { name: "Staging", nodePool: null },
+      organization: { mcpServerNodePool: null },
     }),
   ).toBeNull();
-  expect(resolveNodePlacement(null)).toBeNull();
+  expect(resolveNodePool(null)).toBeNull();
 });
 
 test("an agent run takes the agent's node pool, then its environment's, then the organization's", () => {
   const organization = {
-    agentRuntimePlacement: "runs",
-    agentRuntimePrivilegedPlacement: "docker",
+    agentRuntimeNodePool: "runs",
+    agentRuntimePrivilegedNodePool: "docker",
   };
-  const environment = { name: "Public", placement: "untrusted" };
+  const environment = { name: "Public", nodePool: "untrusted" };
   expect(
-    chooseAgentRunNodePlacement({
+    chooseAgentRunNodePool({
       privileged: false,
-      agentPlacement: "own",
+      agentNodePool: "own",
       environment,
       organization,
     }),
   ).toEqual({ from: "agent", name: "own" });
   expect(
-    chooseAgentRunNodePlacement({
+    chooseAgentRunNodePool({
       privileged: true,
       environment,
       organization,
@@ -65,9 +65,9 @@ test("an agent run takes the agent's node pool, then its environment's, then the
     environmentName: "Public",
   });
   expect(
-    chooseAgentRunNodePlacement({
+    chooseAgentRunNodePool({
       privileged: false,
-      environment: { name: "Staging", placement: null },
+      environment: { name: "Staging", nodePool: null },
       organization,
     }),
   ).toEqual({ from: "organization", name: "runs" });
@@ -75,30 +75,30 @@ test("an agent run takes the agent's node pool, then its environment's, then the
 
 test("a privileged run takes the organization's node pool for privileged runs, or else the one for all runs", () => {
   expect(
-    chooseAgentRunNodePlacement({
+    chooseAgentRunNodePool({
       privileged: true,
       organization: {
-        agentRuntimePlacement: "runs",
-        agentRuntimePrivilegedPlacement: "docker",
+        agentRuntimeNodePool: "runs",
+        agentRuntimePrivilegedNodePool: "docker",
       },
     }),
   ).toEqual({ from: "organization", name: "docker" });
   expect(
-    chooseAgentRunNodePlacement({
+    chooseAgentRunNodePool({
       privileged: true,
       organization: {
-        agentRuntimePlacement: "runs",
-        agentRuntimePrivilegedPlacement: null,
+        agentRuntimeNodePool: "runs",
+        agentRuntimePrivilegedNodePool: null,
       },
     }),
   ).toEqual({ from: "organization", name: "runs" });
 });
 
 test("an MCP server takes its environment's node pool, then the organization's", () => {
-  const organization = { mcpServerPlacement: "servers" };
+  const organization = { mcpServerNodePool: "servers" };
   expect(
-    chooseMcpServerNodePlacement({
-      environment: { name: "Public", placement: "untrusted" },
+    chooseMcpServerNodePool({
+      environment: { name: "Public", nodePool: "untrusted" },
       organization,
     }),
   ).toEqual({
@@ -106,21 +106,21 @@ test("an MCP server takes its environment's node pool, then the organization's",
     name: "untrusted",
     environmentName: "Public",
   });
-  expect(chooseMcpServerNodePlacement({ organization })).toEqual({
+  expect(chooseMcpServerNodePool({ organization })).toEqual({
     from: "organization",
     name: "servers",
   });
 });
 
-test("a chosen node pool resolves to the declared placement", () => {
-  expect(resolveNodePlacement({ from: "agent", name: "untrusted" })).toEqual(
+test("a chosen node pool resolves to the declared node pool", () => {
+  expect(resolveNodePool({ from: "agent", name: "untrusted" })).toEqual(
     UNTRUSTED,
   );
 });
 
 test("a node pool that is no longer declared is refused, not run on the default nodes", () => {
   expect(() =>
-    resolveNodePlacement({
+    resolveNodePool({
       from: "environment",
       name: "retired",
       environmentName: "Public",
@@ -132,7 +132,7 @@ test("a node pool that is no longer declared is refused, not run on the default 
     }),
   );
   for (const from of ["agent", "organization"] as const) {
-    expect(() => resolveNodePlacement({ from, name: "retired" })).toThrow(
+    expect(() => resolveNodePool({ from, name: "retired" })).toThrow(
       expect.objectContaining({
         statusCode: 409,
         message: expect.stringContaining('"retired"'),
@@ -142,10 +142,10 @@ test("a node pool that is no longer declared is refused, not run on the default 
 });
 
 test("only a declared node pool, or none, can be saved on an environment", () => {
-  expect(() => assertNodePlacementDeclared(null)).not.toThrow();
-  expect(() => assertNodePlacementDeclared(undefined)).not.toThrow();
-  expect(() => assertNodePlacementDeclared("untrusted")).not.toThrow();
-  expect(() => assertNodePlacementDeclared("elsewhere")).toThrow(
+  expect(() => assertNodePoolDeclared(null)).not.toThrow();
+  expect(() => assertNodePoolDeclared(undefined)).not.toThrow();
+  expect(() => assertNodePoolDeclared("untrusted")).not.toThrow();
+  expect(() => assertNodePoolDeclared("elsewhere")).toThrow(
     expect.objectContaining({
       statusCode: 400,
       message: expect.stringMatching(/"elsewhere".*untrusted/),
@@ -153,9 +153,9 @@ test("only a declared node pool, or none, can be saved on an environment", () =>
   );
 });
 
-test("a pod gets the placement's selector, a matching toleration per entry and its RuntimeClass", () => {
+test("a pod gets the node pool's selector, a matching toleration per entry and its RuntimeClass", () => {
   const pod: k8s.V1PodSpec = { containers: [] };
-  applyNodePlacement(pod, UNTRUSTED);
+  applyNodePool(pod, UNTRUSTED);
   expect(pod).toEqual({
     containers: [],
     nodeSelector: { pool: "untrusted" },
@@ -171,7 +171,7 @@ test("a pod gets the placement's selector, a matching toleration per entry and i
   });
 });
 
-test("a pod's own scheduling stays beside the placement, which wins on a shared selector key", () => {
+test("a pod's own scheduling stays beside the node pool, which wins on a shared selector key", () => {
   const own = { key: "gpu", operator: "Exists", effect: "NoSchedule" };
   const pod: k8s.V1PodSpec = {
     containers: [],
@@ -179,7 +179,7 @@ test("a pod's own scheduling stays beside the placement, which wins on a shared 
     tolerations: [own],
     runtimeClassName: "kata-qemu",
   };
-  applyNodePlacement(pod, {
+  applyNodePool(pod, {
     name: "plain",
     nodeSelector: { pool: "untrusted" },
     allowPrivileged: false,
@@ -194,11 +194,11 @@ test("a pod's own scheduling stays beside the placement, which wins on a shared 
       effect: "NoSchedule",
     },
   ]);
-  // A placement without a RuntimeClass leaves the pod's own.
+  // A node pool without a RuntimeClass leaves the pod's own.
   expect(pod.runtimeClassName).toBe("kata-qemu");
 
   // Applying it again adds no second copy of the toleration.
-  applyNodePlacement(pod, {
+  applyNodePool(pod, {
     name: "plain",
     nodeSelector: { pool: "untrusted" },
     allowPrivileged: false,

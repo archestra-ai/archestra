@@ -24,7 +24,7 @@ describe("resolveAgentRuntime", () => {
       agentNetworkPolicy: null,
       // An agent that names neither goes where its Environment says.
       runtimeNamespace: null,
-      runtimePlacement: null,
+      runtimeNodePool: null,
     });
   });
 

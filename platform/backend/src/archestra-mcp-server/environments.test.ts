@@ -43,7 +43,7 @@ describe("environment tools", () => {
   ) => executeArchestraTool(toolName(tool), args, context);
 
   test("an environment's node pool is set and refused through the tools as the API does", async () => {
-    config.orchestrator.kubernetes.nodePlacements = [
+    config.orchestrator.kubernetes.nodePools = [
       {
         name: "untrusted",
         nodeSelector: { pool: "untrusted" },
@@ -52,27 +52,27 @@ describe("environment tools", () => {
     ];
     const created = await call("create_environment", {
       name: "Public",
-      placement: "untrusted",
+      nodePool: "untrusted",
     });
     expect(created.isError, text(created)).toBe(false);
     const { id } = created.structuredContent as { id: string };
     expect(
       (await call("list_environments", {})).structuredContent,
-    ).toMatchObject({ environments: [{ id, placement: "untrusted" }] });
+    ).toMatchObject({ environments: [{ id, nodePool: "untrusted" }] });
 
     const refused = await call("update_environment", {
       id,
-      placement: "elsewhere",
+      nodePool: "elsewhere",
     });
     expect(refused.isError).toBe(true);
     expect(text(refused)).toMatch(/"elsewhere".*untrusted/);
     expect(
-      (await call("create_environment", { name: "Other", placement: "nope" }))
+      (await call("create_environment", { name: "Other", nodePool: "nope" }))
         .isError,
     ).toBe(true);
 
-    const cleared = await call("update_environment", { id, placement: null });
-    expect(cleared.structuredContent).toMatchObject({ placement: null });
+    const cleared = await call("update_environment", { id, nodePool: null });
+    expect(cleared.structuredContent).toMatchObject({ nodePool: null });
   });
 
   test("an admin creates, reads, changes and deletes an environment", async () => {

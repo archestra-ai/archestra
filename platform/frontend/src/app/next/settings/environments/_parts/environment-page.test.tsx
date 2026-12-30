@@ -51,7 +51,7 @@ const environment: EnvironmentWithAssignedCount = {
   name: "Production",
   description: null,
   namespace: "prod",
-  placement: null,
+  nodePool: null,
   networkPolicy: null,
   validationRegex: null,
   trustedImageRegistries: null,
@@ -197,7 +197,7 @@ describe("Environment page", () => {
 
   test("a node pool is picked from the declared ones and can go back to the deployment default", async () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
-      name === "nodePlacements"
+      name === "nodePools"
         ? [
             { name: "untrusted", allowPrivileged: false },
             { name: "untrusted-docker", allowPrivileged: true },
@@ -215,7 +215,7 @@ describe("Environment page", () => {
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         id: "env-1",
-        body: expect.objectContaining({ placement: "untrusted-docker" }),
+        body: expect.objectContaining({ nodePool: "untrusted-docker" }),
       }),
     );
     unmount();
@@ -225,7 +225,7 @@ describe("Environment page", () => {
         environment={{
           ...environment,
           assignedCatalogCount: 0,
-          placement: "untrusted",
+          nodePool: "untrusted",
         }}
       />,
     );
@@ -237,14 +237,14 @@ describe("Environment page", () => {
     await waitFor(() =>
       expect(update).toHaveBeenLastCalledWith({
         id: "env-1",
-        body: expect.objectContaining({ placement: null }),
+        body: expect.objectContaining({ nodePool: null }),
       }),
     );
   });
 
   test("the Default environment has no node pool", () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
-      name === "nodePlacements"
+      name === "nodePools"
         ? [{ name: "untrusted", allowPrivileged: false }]
         : undefined) as never);
     render(<EnvironmentPage defaultAssignedCount={0} />);
@@ -255,12 +255,12 @@ describe("Environment page", () => {
 
   test("a node pool the deployment no longer declares is called out", () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
-      name === "nodePlacements"
+      name === "nodePools"
         ? [{ name: "untrusted", allowPrivileged: false }]
         : undefined) as never);
     render(
       <EnvironmentPage
-        environment={{ ...environment, placement: "sandbox-arm" }}
+        environment={{ ...environment, nodePool: "sandbox-arm" }}
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -270,7 +270,7 @@ describe("Environment page", () => {
 
   test("a new node pool for an environment running servers says why they restart", async () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
-      name === "nodePlacements"
+      name === "nodePools"
         ? [{ name: "untrusted", allowPrivileged: false }]
         : undefined) as never);
     const user = userEvent.setup();

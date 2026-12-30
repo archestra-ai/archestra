@@ -23,13 +23,13 @@ const PLATFORM_TOLERATION = {
   effect: "NoSchedule",
 };
 
-describe("K8sDeployment node placement", () => {
+describe("K8sDeployment node pool", () => {
   let organizationId: string;
 
   beforeEach(async ({ makeOrganization }) => {
     organizationId = (await makeOrganization()).id;
     vi.stubEnv("POD_NAME", PLATFORM_POD);
-    config.orchestrator.kubernetes.nodePlacements = [
+    config.orchestrator.kubernetes.nodePools = [
       {
         name: "untrusted",
         nodeSelector: { pool: "untrusted" },
@@ -51,7 +51,7 @@ describe("K8sDeployment node placement", () => {
    * nothing yet, and return the pod spec the platform asked it to create.
    */
   async function deployIn(params: {
-    environment: { name: string; placement: string | null } | null;
+    environment: { name: string; nodePool: string | null } | null;
     makeMcpServer: (overrides: { catalogId: string }) => Promise<McpServer>;
   }): Promise<k8s.V1PodSpec | undefined> {
     const environment = params.environment
@@ -118,7 +118,7 @@ describe("K8sDeployment node placement", () => {
     makeMcpServer,
   }) => {
     const pod = await deployIn({
-      environment: { name: "Public", placement: "untrusted" },
+      environment: { name: "Public", nodePool: "untrusted" },
       makeMcpServer,
     });
     expect(pod?.nodeSelector).toEqual({ pool: "untrusted" });
@@ -131,7 +131,7 @@ describe("K8sDeployment node placement", () => {
   test("a server without an environment node pool inherits the platform pod's scheduling", async ({
     makeMcpServer,
   }) => {
-    for (const environment of [null, { name: "Staging", placement: null }]) {
+    for (const environment of [null, { name: "Staging", nodePool: null }]) {
       const pod = await deployIn({ environment, makeMcpServer });
       expect(pod?.nodeSelector).toEqual({ pool: "platform" });
       expect(pod?.tolerations).toEqual([PLATFORM_TOLERATION]);
@@ -144,7 +144,7 @@ describe("K8sDeployment node placement", () => {
   }) => {
     await expect(
       deployIn({
-        environment: { name: "Public", placement: "retired" },
+        environment: { name: "Public", nodePool: "retired" },
         makeMcpServer,
       }),
     ).rejects.toMatchObject({

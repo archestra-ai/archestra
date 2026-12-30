@@ -1,21 +1,21 @@
 import type * as k8s from "@kubernetes/client-node";
 import config from "@/config";
 import { ApiError } from "@/types/api";
-import type { NodePlacement } from "@/types/node-placement";
+import type { NodePool } from "@/types/node-pool";
 
 /**
- * The declared node placement with this name (Helm
- * orchestrator.kubernetes.nodePlacements), or undefined when the deployment
+ * The declared node pool with this name (Helm
+ * orchestrator.kubernetes.nodePools), or undefined when the deployment
  * declares none by that name.
  */
-export function findNodePlacement(name: string): NodePlacement | undefined {
-  return config.orchestrator.kubernetes.nodePlacements.find(
-    (placement) => placement.name === name,
+export function findNodePool(name: string): NodePool | undefined {
+  return config.orchestrator.kubernetes.nodePools.find(
+    (nodePool) => nodePool.name === name,
   );
 }
 
 /** Where a pod's node pool was chosen, most specific first. */
-export type NodePlacementChoice =
+export type NodePoolChoice =
   | { from: "agent"; name: string }
   | { from: "environment"; name: string; environmentName: string }
   | { from: "organization"; name: string };
@@ -26,24 +26,24 @@ export type NodePlacementChoice =
  * privileged run, its default for privileged runs first). Null when nobody
  * chose one.
  */
-export function chooseAgentRunNodePlacement(params: {
+export function chooseAgentRunNodePool(params: {
   privileged: boolean;
-  agentPlacement?: string | null;
-  environment?: { name: string; placement: string | null } | null;
+  agentNodePool?: string | null;
+  environment?: { name: string; nodePool: string | null } | null;
   organization?: {
-    agentRuntimePlacement: string | null;
-    agentRuntimePrivilegedPlacement: string | null;
+    agentRuntimeNodePool: string | null;
+    agentRuntimePrivilegedNodePool: string | null;
   } | null;
-}): NodePlacementChoice | null {
-  if (params.agentPlacement) {
-    return { from: "agent", name: params.agentPlacement };
+}): NodePoolChoice | null {
+  if (params.agentNodePool) {
+    return { from: "agent", name: params.agentNodePool };
   }
   const fromEnvironment = environmentChoice(params.environment);
   if (fromEnvironment) return fromEnvironment;
   const name =
     (params.privileged
-      ? params.organization?.agentRuntimePrivilegedPlacement
-      : null) ?? params.organization?.agentRuntimePlacement;
+      ? params.organization?.agentRuntimePrivilegedNodePool
+      : null) ?? params.organization?.agentRuntimeNodePool;
   return name ? { from: "organization", name } : null;
 }
 
@@ -52,40 +52,38 @@ export function chooseAgentRunNodePlacement(params: {
  * then the organization's default for MCP servers. Null when nobody chose
  * one, which keeps the platform pod's scheduling.
  */
-export function chooseMcpServerNodePlacement(params: {
-  environment?: { name: string; placement: string | null } | null;
-  organization?: { mcpServerPlacement: string | null } | null;
-}): NodePlacementChoice | null {
+export function chooseMcpServerNodePool(params: {
+  environment?: { name: string; nodePool: string | null } | null;
+  organization?: { mcpServerNodePool: string | null } | null;
+}): NodePoolChoice | null {
   const fromEnvironment = environmentChoice(params.environment);
   if (fromEnvironment) return fromEnvironment;
-  const name = params.organization?.mcpServerPlacement;
+  const name = params.organization?.mcpServerNodePool;
   return name ? { from: "organization", name } : null;
 }
 
 /**
- * The declared node placement behind a choice, or null when nothing was
+ * The declared node pool behind a choice, or null when nothing was
  * chosen. A choice the deployment no longer declares is refused: running the
  * pod on the default nodes would quietly undo the isolation the node pool
  * was for.
  */
-export function resolveNodePlacement(
-  choice: NodePlacementChoice | null,
-): NodePlacement | null {
+export function resolveNodePool(
+  choice: NodePoolChoice | null,
+): NodePool | null {
   if (!choice) return null;
-  const placement = findNodePlacement(choice.name);
-  if (!placement) {
+  const nodePool = findNodePool(choice.name);
+  if (!nodePool) {
     throw new ApiError(
       409,
       `${undeclaredSubject(choice)} the node pool "${choice.name}", which this deployment does not declare. ${undeclaredRemedy(choice)}, or ask the deployment operator to declare it again.`,
     );
   }
-  return placement;
+  return nodePool;
 }
 
 /** Who chose a node pool, for a sentence that names it. */
-export function describeNodePlacementChoice(
-  choice: NodePlacementChoice,
-): string {
+export function describeNodePoolChoice(choice: NodePoolChoice): string {
   switch (choice.from) {
     case "agent":
       return `its own node pool "${choice.name}"`;
@@ -100,12 +98,10 @@ export function describeNodePlacementChoice(
  * Refuse a node pool name the deployment does not declare, naming the ones it
  * does. Null (the deployment default) always passes.
  */
-export function assertNodePlacementDeclared(
-  name: string | null | undefined,
-): void {
-  if (name == null || findNodePlacement(name)) return;
-  const declared = config.orchestrator.kubernetes.nodePlacements.map(
-    (placement) => placement.name,
+export function assertNodePoolDeclared(name: string | null | undefined): void {
+  if (name == null || findNodePool(name)) return;
+  const declared = config.orchestrator.kubernetes.nodePools.map(
+    (nodePool) => nodePool.name,
   );
   throw new ApiError(
     400,
@@ -116,19 +112,16 @@ export function assertNodePlacementDeclared(
 }
 
 /**
- * Put a pod on a node placement: its nodeSelector entries (over any the pod
+ * Put a pod on a node pool: its nodeSelector entries (over any the pod
  * already has under the same keys), their tolerations beside the pod's own,
- * and its RuntimeClass when the placement names one.
+ * and its RuntimeClass when the node pool names one.
  */
-export function applyNodePlacement(
-  pod: k8s.V1PodSpec,
-  placement: NodePlacement,
-): void {
-  pod.nodeSelector = { ...pod.nodeSelector, ...placement.nodeSelector };
+export function applyNodePool(pod: k8s.V1PodSpec, nodePool: NodePool): void {
+  pod.nodeSelector = { ...pod.nodeSelector, ...nodePool.nodeSelector };
   const tolerations = pod.tolerations ?? [];
   pod.tolerations = [
     ...tolerations,
-    ...nodeSelectorTolerations(placement.nodeSelector).filter(
+    ...nodeSelectorTolerations(nodePool.nodeSelector).filter(
       (wanted) =>
         !tolerations.some(
           (existing) =>
@@ -139,26 +132,26 @@ export function applyNodePlacement(
         ),
     ),
   ];
-  if (placement.runtimeClassName) {
-    pod.runtimeClassName = placement.runtimeClassName;
+  if (nodePool.runtimeClassName) {
+    pod.runtimeClassName = nodePool.runtimeClassName;
   }
 }
 
 // === Internal helpers ===
 
 function environmentChoice(
-  environment: { name: string; placement: string | null } | null | undefined,
-): NodePlacementChoice | null {
-  return environment?.placement
+  environment: { name: string; nodePool: string | null } | null | undefined,
+): NodePoolChoice | null {
+  return environment?.nodePool
     ? {
         from: "environment",
-        name: environment.placement,
+        name: environment.nodePool,
         environmentName: environment.name,
       }
     : null;
 }
 
-function undeclaredSubject(choice: NodePlacementChoice): string {
+function undeclaredSubject(choice: NodePoolChoice): string {
   switch (choice.from) {
     case "agent":
       return "This Agent runs on";
@@ -169,7 +162,7 @@ function undeclaredSubject(choice: NodePlacementChoice): string {
   }
 }
 
-function undeclaredRemedy(choice: NodePlacementChoice): string {
+function undeclaredRemedy(choice: NodePoolChoice): string {
   switch (choice.from) {
     case "agent":
       return "Choose another node pool for the Agent";
@@ -181,7 +174,7 @@ function undeclaredRemedy(choice: NodePlacementChoice): string {
 }
 
 /**
- * The tolerations that go with a placement's nodeSelector: one NoSchedule
+ * The tolerations that go with a node pool's nodeSelector: one NoSchedule
  * toleration per entry, so a pool tainted with the same pairs admits exactly
  * the pods steered onto it. The same convention Agent Runtime pods follow.
  */

@@ -594,9 +594,11 @@ the injection.
 - name: ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES
   value: {{ join "," .Values.archestra.orchestrator.kubernetes.rbac.environmentNamespaces | quote }}
 {{- end }}
-{{- if and .Values.archestra.orchestrator.kubernetes.nodePlacements (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS")) }}
-- name: ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS
-  value: {{ .Values.archestra.orchestrator.kubernetes.nodePlacements | toJson | quote }}
+{{- /* nodePlacements is the name the 1.6 release candidates used; read until 1.7. */}}
+{{- $nodePools := .Values.archestra.orchestrator.kubernetes.nodePools | default .Values.archestra.orchestrator.kubernetes.nodePlacements }}
+{{- if and $nodePools (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_NODE_POOLS")) (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS")) }}
+- name: ARCHESTRA_ORCHESTRATOR_NODE_POOLS
+  value: {{ $nodePools | toJson | quote }}
 {{- end }}
 {{- if and .Values.archestra.orchestrator.kubernetes.rbac.retiredNamespaces (not (hasKey .Values.archestra.env "ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES")) }}
 - name: ARCHESTRA_ORCHESTRATOR_K8S_RETIRED_NAMESPACES

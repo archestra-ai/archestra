@@ -7,9 +7,9 @@ import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import config from "@/config";
 import {
-  chooseAgentRunNodePlacement,
-  findNodePlacement,
-} from "@/k8s/environment-node-placement";
+  chooseAgentRunNodePool,
+  findNodePool,
+} from "@/k8s/environment-node-pool";
 import { retiredWorkloadNamespaces } from "@/k8s/retired-namespaces";
 import {
   createK8sClients,
@@ -50,7 +50,7 @@ import { AGENT_RUNTIME_WORKSPACE_LABEL, agentRuntimeLabels } from "./naming";
 import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
-} from "./node-placement";
+} from "./node-pool";
 import {
   resolveAgentRuntimeNamespace,
   unlistedAgentRuntimeNamespace,
@@ -230,25 +230,25 @@ class AgentWarmPoolManager {
         // when the deployment no longer declares the pool, or when the run
         // is privileged and the pool does not take privileged runs, so
         // neither gets a pool of spares.
-        const placementChoice = chooseAgentRunNodePlacement({
+        const nodePoolChoice = chooseAgentRunNodePool({
           privileged: runtime.privileged,
-          agentPlacement: agent.agentPlacement,
+          agentNodePool: agent.agentNodePool,
           environment:
             agent.environmentName === null
               ? null
-              : { name: agent.environmentName, placement: agent.placement },
+              : { name: agent.environmentName, nodePool: agent.nodePool },
           organization: {
-            agentRuntimePlacement: agent.organizationPlacement,
-            agentRuntimePrivilegedPlacement:
-              agent.organizationPrivilegedPlacement,
+            agentRuntimeNodePool: agent.organizationNodePool,
+            agentRuntimePrivilegedNodePool:
+              agent.organizationPrivilegedNodePool,
           },
         });
-        const placement = placementChoice
-          ? findNodePlacement(placementChoice.name)
+        const nodePool = nodePoolChoice
+          ? findNodePool(nodePoolChoice.name)
           : null;
         if (
-          placement === undefined ||
-          (placement && runtime.privileged && !placement.allowPrivileged)
+          nodePool === undefined ||
+          (nodePool && runtime.privileged && !nodePool.allowPrivileged)
         )
           continue;
         const namespaceSources = {
@@ -290,10 +290,10 @@ class AgentWarmPoolManager {
           warmTiers: [],
           workspaceStorageSize: resolveRunWorkspaceStorageSize(tier, tiers),
           workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
-          nodeSelector: resolveAgentRuntimeNodeSelector({ placement }),
+          nodeSelector: resolveAgentRuntimeNodeSelector({ nodePool }),
           runtimeClassName: resolveAgentRuntimeClassName({
             privileged: runtime.privileged,
-            placement,
+            nodePool,
           }),
           imagePullSecrets: [],
           effectiveNetworkPolicy,

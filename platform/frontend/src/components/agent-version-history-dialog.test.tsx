@@ -82,7 +82,7 @@ const snapshot = (
   environmentId: null,
   networkPolicy: null,
   runtimeNamespace: null,
-  runtimePlacement: null,
+  runtimeNodePool: null,
   subagentLoadBalancing: null,
   tools: [],
   excludedTools: [],

@@ -62,7 +62,7 @@ import {
   UpdateAuthSettingsSchema,
   UpdateConnectionSettingsSchema,
   UpdateDefaultEnvironmentSchema,
-  UpdateWorkloadPlacementSchema,
+  UpdateKubernetesDefaultsSchema,
   UpdateIntegrationSettingsSchema,
   UpdateKnowledgeSettingsSchema,
   UpdateMcpSettingsSchema,
@@ -75,7 +75,7 @@ import {
   updateAuthSettings,
   updateConnectionSettings,
   updateDefaultEnvironment,
-  updateWorkloadPlacement,
+  updateKubernetesDefaults,
   updateKnowledgeSettings,
   updateMcpSettings,
   updateSecuritySettings,
@@ -473,20 +473,20 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.patch(
-    "/api/organization/workload-placement",
+    "/api/organization/kubernetes-defaults",
     {
       schema: {
-        operationId: RouteId.UpdateWorkloadPlacement,
+        operationId: RouteId.UpdateKubernetesDefaults,
         description:
           "Configure where the organization's pods run when nothing more specific says: the namespace and node pool for Agent Runtime pods, the node pool for privileged runs, and the node pool for self-hosted MCP servers. An Agent's own choice and its environment's come first. Omitted fields are left unchanged; null clears one. Changing the MCP server node pool restarts the MCP servers that follow it.",
         tags: ["Organization"],
-        body: UpdateWorkloadPlacementSchema,
+        body: UpdateKubernetesDefaultsSchema,
         response: constructResponseSchema(SelectOrganizationSchema),
       },
     },
     async ({ organizationId, body }, reply) => {
       return reply.send(
-        await updateWorkloadPlacement({ organizationId, body }),
+        await updateKubernetesDefaults({ organizationId, body }),
       );
     },
   );

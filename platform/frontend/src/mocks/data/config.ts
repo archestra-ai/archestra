@@ -73,7 +73,7 @@ export function makeConfig(
       orchestratorK8sNamespace: "",
       environmentNamespaces: [],
       workloadNamespaces: ["default"],
-      nodePlacements: [],
+      nodePools: [],
       isQuickstart: false,
       ngrokDomain: "",
       virtualKeyDefaultExpirationSeconds: 30 * 24 * 60 * 60,

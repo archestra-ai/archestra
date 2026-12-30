@@ -21,12 +21,12 @@ import { resolveAgentRunEgress } from "@/k8s/agent-runtime/egress-image";
 import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
-} from "@/k8s/agent-runtime/node-placement";
+} from "@/k8s/agent-runtime/node-pool";
 import {
-  chooseAgentRunNodePlacement,
-  describeNodePlacementChoice,
-  resolveNodePlacement,
-} from "@/k8s/environment-node-placement";
+  chooseAgentRunNodePool,
+  describeNodePoolChoice,
+  resolveNodePool,
+} from "@/k8s/environment-node-pool";
 import {
   AgentModel,
   AgentWorkspaceModel,
@@ -137,17 +137,17 @@ export async function buildAgentRunLaunchSpec(params: {
   organizationId: string;
   runtimeScope: string;
   /**
-   * The Agent's Environment, when it has one: its node placement decides
+   * The Agent's Environment, when it has one: its node pool decides
    * which nodes the run lands on.
    */
-  environment?: Pick<Environment, "name" | "placement"> | null;
+  environment?: Pick<Environment, "name" | "nodePool"> | null;
   /**
    * The Agent's organization: its default node pools apply when neither the
    * Agent nor its Environment names one.
    */
   organization?: Pick<
     Organization,
-    "agentRuntimePlacement" | "agentRuntimePrivilegedPlacement"
+    "agentRuntimeNodePool" | "agentRuntimePrivilegedNodePool"
   > | null;
   effectiveNetworkPolicy: EffectiveNetworkPolicy;
   /** White-label product name rendered by the built-in terminal UI. */
@@ -206,22 +206,22 @@ export async function buildAgentRunLaunchSpec(params: {
   // The run's node pool decides the same thing for its own nodes. The pool
   // can change after the Agent was saved: the Agent moves to another
   // Environment, or an administrator changes a default.
-  const placementChoice = chooseAgentRunNodePlacement({
+  const nodePoolChoice = chooseAgentRunNodePool({
     privileged: params.runtime.privileged,
-    agentPlacement: params.runtime.runtimePlacement,
+    agentNodePool: params.runtime.runtimeNodePool,
     environment: params.environment,
     organization: params.organization,
   });
-  const placement = resolveNodePlacement(placementChoice);
+  const nodePool = resolveNodePool(nodePoolChoice);
   if (
     params.runtime.privileged &&
-    placementChoice &&
-    placement &&
-    !placement.allowPrivileged
+    nodePoolChoice &&
+    nodePool &&
+    !nodePool.allowPrivileged
   ) {
     throw new ApiError(
       403,
-      `This Agent's background deployment is privileged, and it runs on ${describeNodePlacementChoice(placementChoice)}, which does not take privileged runs. Turn off privileged mode on the Agent, or give it a node pool that allows privileged runs.`,
+      `This Agent's background deployment is privileged, and it runs on ${describeNodePoolChoice(nodePoolChoice)}, which does not take privileged runs. Turn off privileged mode on the Agent, or give it a node pool that allows privileged runs.`,
     );
   }
 
@@ -688,10 +688,10 @@ export async function buildAgentRunLaunchSpec(params: {
         tiers,
       ),
       workspaceStorageClass: config.agentRuntime.workspaceStorageClass,
-      nodeSelector: resolveAgentRuntimeNodeSelector({ placement }),
+      nodeSelector: resolveAgentRuntimeNodeSelector({ nodePool }),
       runtimeClassName: resolveAgentRuntimeClassName({
         privileged: params.runtime.privileged,
-        placement,
+        nodePool,
       }),
       imagePullSecrets: params.imagePullSecrets ?? [],
       effectiveNetworkPolicy: params.effectiveNetworkPolicy,

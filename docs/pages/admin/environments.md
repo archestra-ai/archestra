@@ -64,7 +64,7 @@ Give pods nodes of their own, for example to keep agents that read public issues
    archestra:
      orchestrator:
        kubernetes:
-         nodePlacements:
+         nodePools:
            - name: untrusted
              nodeSelector:
                archestra.io/pool: untrusted

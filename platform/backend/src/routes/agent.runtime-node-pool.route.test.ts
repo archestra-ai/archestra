@@ -11,12 +11,12 @@ vi.mock("@/observability");
 describe("an agent's own namespace and node pool", () => {
   const ctx = useRouteTestApp(routes);
   const previous = {
-    nodePlacements: config.orchestrator.kubernetes.nodePlacements,
+    nodePools: config.orchestrator.kubernetes.nodePools,
     environmentNamespaces: config.orchestrator.kubernetes.environmentNamespaces,
   };
 
   beforeEach(() => {
-    config.orchestrator.kubernetes.nodePlacements = [
+    config.orchestrator.kubernetes.nodePools = [
       {
         name: "untrusted",
         nodeSelector: { pool: "untrusted" },
@@ -50,22 +50,22 @@ describe("an agent's own namespace and node pool", () => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
     const created = await create({
       runtimeNamespace: "untrusted-runs",
-      runtimePlacement: "untrusted",
+      runtimeNodePool: "untrusted",
     });
     expect(created.statusCode, created.body).toBe(200);
     expect(created.json()).toMatchObject({
       runtimeNamespace: "untrusted-runs",
-      runtimePlacement: "untrusted",
+      runtimeNodePool: "untrusted",
     });
     expect(mcpServerRuntimeManager.validateNamespace).toHaveBeenCalledWith(
       "untrusted-runs",
     );
 
-    const cleared = await update(created.json().id, { runtimePlacement: null });
+    const cleared = await update(created.json().id, { runtimeNodePool: null });
     expect(cleared.statusCode, cleared.body).toBe(200);
     expect(await AgentModel.findById(created.json().id)).toMatchObject({
       runtimeNamespace: "untrusted-runs",
-      runtimePlacement: null,
+      runtimeNodePool: null,
     });
   });
 
@@ -74,7 +74,7 @@ describe("an agent's own namespace and node pool", () => {
   }) => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
     for (const payload of [
-      { runtimePlacement: "elsewhere" },
+      { runtimeNodePool: "elsewhere" },
       { runtimeNamespace: "kube-system" },
     ]) {
       const response = await create(payload);
@@ -92,7 +92,7 @@ describe("an agent's own namespace and node pool", () => {
     });
     await makeMember(ctx.user.id, ctx.organizationId, { role: role.role });
 
-    const refused = await create({ runtimePlacement: "untrusted" });
+    const refused = await create({ runtimeNodePool: "untrusted" });
     expect(refused.statusCode, refused.body).toBe(403);
 
     // One an administrator placed, on a pool the operator has since removed.
@@ -100,18 +100,18 @@ describe("an agent's own namespace and node pool", () => {
       agentType: "agent",
       organizationId: ctx.organizationId,
       authorId: ctx.user.id,
-      runtimePlacement: "retired",
+      runtimeNodePool: "retired",
     });
     const renamed = await update(placed.id, {
       name: "Renamed",
-      runtimePlacement: "retired",
+      runtimeNodePool: "retired",
     });
     expect(renamed.statusCode, renamed.body).toBe(200);
-    const moved = await update(placed.id, { runtimePlacement: null });
+    const moved = await update(placed.id, { runtimeNodePool: null });
     expect(moved.statusCode, moved.body).toBe(403);
     expect(await AgentModel.findById(placed.id)).toMatchObject({
       name: "Renamed",
-      runtimePlacement: "retired",
+      runtimeNodePool: "retired",
     });
   });
 });

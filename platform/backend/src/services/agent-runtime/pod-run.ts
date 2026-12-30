@@ -535,7 +535,7 @@ export function resolveAgentRuntime(
     | "runtimeSecretId"
     | "networkPolicy"
     | "runtimeNamespace"
-    | "runtimePlacement"
+    | "runtimeNodePool"
   >,
 ): ResolvedAgentRuntime | null {
   if (!agent.runtime) {
@@ -562,7 +562,7 @@ export function resolveAgentRuntime(
     secretId: agent.runtimeSecretId,
     agentNetworkPolicy: agent.networkPolicy ?? null,
     runtimeNamespace: agent.runtimeNamespace ?? null,
-    runtimePlacement: agent.runtimePlacement ?? null,
+    runtimeNodePool: agent.runtimeNodePool ?? null,
   };
 }
 

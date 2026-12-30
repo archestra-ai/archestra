@@ -25,7 +25,7 @@ import {
   assertCanWriteAgentNetworkPolicy,
   sameNetworkPolicy,
 } from "@/services/agent-network-policy";
-import { assertCanWriteAgentRuntimePlacement } from "@/services/agent-runtime-placement";
+import { assertCanWriteAgentRuntimeNodePool } from "@/services/agent-runtime-node-pool";
 import {
   agentPairToCheck,
   assertAgentModelSelectionAvailable,
@@ -523,27 +523,27 @@ async function planScalars(params: {
     scalars.networkPolicy = snapshotNetworkPolicy;
   }
 
-  const snapshotRuntimePlacement = {
+  const snapshotRuntimeNodePool = {
     runtimeNamespace: snapshot.runtimeNamespace ?? null,
-    runtimePlacement: snapshot.runtimePlacement ?? null,
+    runtimeNodePool: snapshot.runtimeNodePool ?? null,
   };
-  await assertCanWriteAgentRuntimePlacement({
+  await assertCanWriteAgentRuntimeNodePool({
     userId,
     organizationId,
     before: current,
-    after: snapshotRuntimePlacement,
+    after: snapshotRuntimeNodePool,
   });
   if (
-    snapshotRuntimePlacement.runtimeNamespace !==
+    snapshotRuntimeNodePool.runtimeNamespace !==
     (current.runtimeNamespace ?? null)
   ) {
-    scalars.runtimeNamespace = snapshotRuntimePlacement.runtimeNamespace;
+    scalars.runtimeNamespace = snapshotRuntimeNodePool.runtimeNamespace;
   }
   if (
-    snapshotRuntimePlacement.runtimePlacement !==
-    (current.runtimePlacement ?? null)
+    snapshotRuntimeNodePool.runtimeNodePool !==
+    (current.runtimeNodePool ?? null)
   ) {
-    scalars.runtimePlacement = snapshotRuntimePlacement.runtimePlacement;
+    scalars.runtimeNodePool = snapshotRuntimeNodePool.runtimeNodePool;
   }
 
   const snapshotSubagentLoadBalancing = snapshot.subagentLoadBalancing ?? null;

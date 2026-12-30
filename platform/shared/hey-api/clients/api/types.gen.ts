@@ -18091,7 +18091,7 @@ export type GetAgentCatalogResponses = {
                     allowedCidrs: Array<string>;
                 } | null;
                 runtimeNamespace?: string | null;
-                runtimePlacement?: string | null;
+                runtimeNodePool?: string | null;
                 runtime: {
                     image: string;
                     command: Array<string> | null;
@@ -18498,7 +18498,7 @@ export type GetAgentsResponses = {
                 allowedCidrs: Array<string>;
             } | null;
             runtimeNamespace?: string | null;
-            runtimePlacement?: string | null;
+            runtimeNodePool?: string | null;
             runtime: {
                 image: string;
                 command: Array<string> | null;
@@ -18678,7 +18678,7 @@ export type CreateAgentData = {
         /**
          * Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
          */
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime?: {
             image: string;
             command: Array<string> | null;
@@ -18966,7 +18966,7 @@ export type CreateAgentResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -20266,7 +20266,7 @@ export type GetDefaultMcpGatewayResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -20592,7 +20592,7 @@ export type ImportAgentResponses = {
                 allowedCidrs: Array<string>;
             } | null;
             runtimeNamespace?: string | null;
-            runtimePlacement?: string | null;
+            runtimeNodePool?: string | null;
             runtime: {
                 image: string;
                 command: Array<string> | null;
@@ -20927,7 +20927,7 @@ export type GetAgentResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -21089,7 +21089,7 @@ export type UpdateAgentData = {
         /**
          * Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.
          */
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime?: {
             image: string;
             command: Array<string> | null;
@@ -21283,7 +21283,7 @@ export type UpdateAgentResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -21914,7 +21914,7 @@ export type GetAgentVersionResponses = {
                 allowedCidrs: Array<string>;
             } | null;
             runtimeNamespace: string | null;
-            runtimePlacement: string | null;
+            runtimeNodePool: string | null;
             subagentLoadBalancing: {
                 enabled: boolean;
                 algorithm: 'round_robin' | 'weighted' | 'random';
@@ -22087,7 +22087,7 @@ export type RestoreAgentVersionResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -22354,7 +22354,7 @@ export type CloneAgentResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -24926,7 +24926,7 @@ export type RestoreAgentResponses = {
             allowedCidrs: Array<string>;
         } | null;
         runtimeNamespace?: string | null;
-        runtimePlacement?: string | null;
+        runtimeNodePool?: string | null;
         runtime: {
             image: string;
             command: Array<string> | null;
@@ -49509,9 +49509,9 @@ export type GetBootstrapResponses = {
             defaultEnvironmentName: string | null;
             defaultEnvironmentNamespace: string | null;
             agentRuntimeNamespace: string | null;
-            agentRuntimePlacement: string | null;
-            agentRuntimePrivilegedPlacement: string | null;
-            mcpServerPlacement: string | null;
+            agentRuntimeNodePool: string | null;
+            agentRuntimePrivilegedNodePool: string | null;
+            mcpServerNodePool: string | null;
             defaultEnvironmentDescription: string | null;
             defaultNetworkPolicy: {
                 egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -49607,7 +49607,7 @@ export type GetBootstrapResponses = {
                 orchestratorK8sNamespace: string;
                 environmentNamespaces: Array<string>;
                 workloadNamespaces: Array<string>;
-                nodePlacements: Array<{
+                nodePools: Array<{
                     name: string;
                     allowPrivileged: boolean;
                 }>;
@@ -50011,7 +50011,7 @@ export type GetNewChatBootstrapResponses = {
                     allowedCidrs: Array<string>;
                 } | null;
                 runtimeNamespace?: string | null;
-                runtimePlacement?: string | null;
+                runtimeNodePool?: string | null;
                 runtime: {
                     image: string;
                     command: Array<string> | null;
@@ -50653,7 +50653,7 @@ export type GetConversationBootstrapResponses = {
                         allowedCidrs: Array<string>;
                     } | null;
                     runtimeNamespace?: string | null;
-                    runtimePlacement?: string | null;
+                    runtimeNodePool?: string | null;
                     runtime: {
                         image: string;
                         command: Array<string> | null;
@@ -61156,7 +61156,7 @@ export type GetConfigResponses = {
             orchestratorK8sNamespace: string;
             environmentNamespaces: Array<string>;
             workloadNamespaces: Array<string>;
-            nodePlacements: Array<{
+            nodePools: Array<{
                 name: string;
                 allowPrivileged: boolean;
             }>;
@@ -65667,7 +65667,7 @@ export type ListEnvironmentsResponses = {
             name: string;
             description: string | null;
             namespace: string | null;
-            placement: string | null;
+            nodePool: string | null;
             networkPolicy: {
                 egressMode: 'off' | 'restricted' | 'unrestricted';
                 domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -65714,7 +65714,7 @@ export type CreateEnvironmentData = {
         /**
          * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
          */
-        placement?: string | null;
+        nodePool?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -65814,7 +65814,7 @@ export type CreateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
-        placement: string | null;
+        nodePool: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -66010,7 +66010,7 @@ export type GetEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
-        placement: string | null;
+        nodePool: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -66050,7 +66050,7 @@ export type UpdateEnvironmentData = {
         /**
          * Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.
          */
-        placement?: string | null;
+        nodePool?: string | null;
         networkPolicy?: {
             egressMode?: 'off' | 'restricted' | 'unrestricted';
             domainPreset?: 'none' | 'common_dependencies' | 'package_managers';
@@ -66152,7 +66152,7 @@ export type UpdateEnvironmentResponses = {
         name: string;
         description: string | null;
         namespace: string | null;
-        placement: string | null;
+        nodePool: string | null;
         networkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
             domainPreset: 'none' | 'common_dependencies' | 'package_managers';
@@ -138888,9 +138888,9 @@ export type GetOrganizationResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139392,9 +139392,9 @@ export type UpdateAppearanceSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139664,9 +139664,9 @@ export type UpdateSecuritySettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -139924,9 +139924,9 @@ export type UpdateMcpSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -140183,9 +140183,9 @@ export type UpdateSkillsSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -140867,9 +140867,9 @@ export type UpdateAgentSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141150,9 +141150,9 @@ export type UpdateConnectionSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141473,9 +141473,9 @@ export type UpdateIntegrationSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141742,9 +141742,9 @@ export type UpdateDefaultEnvironmentResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -141779,7 +141779,7 @@ export type UpdateDefaultEnvironmentResponses = {
 
 export type UpdateDefaultEnvironmentResponse = UpdateDefaultEnvironmentResponses[keyof UpdateDefaultEnvironmentResponses];
 
-export type UpdateWorkloadPlacementData = {
+export type UpdateKubernetesDefaultsData = {
     body: {
         /**
          * Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.
@@ -141788,11 +141788,11 @@ export type UpdateWorkloadPlacementData = {
         /**
          * Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.
          */
-        agentRuntimePlacement?: string | null;
+        agentRuntimeNodePool?: string | null;
         /**
-         * Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.
+         * Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimeNodePool.
          */
-        agentRuntimePrivilegedPlacement?: string | null;
+        agentRuntimePrivilegedNodePool?: string | null;
         /**
          * Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.
          */
@@ -141800,14 +141800,14 @@ export type UpdateWorkloadPlacementData = {
         /**
          * Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.
          */
-        mcpServerPlacement?: string | null;
+        mcpServerNodePool?: string | null;
     };
     path?: never;
     query?: never;
-    url: '/api/organization/workload-placement';
+    url: '/api/organization/kubernetes-defaults';
 };
 
-export type UpdateWorkloadPlacementErrors = {
+export type UpdateKubernetesDefaultsErrors = {
     /**
      * Default Response
      */
@@ -141873,9 +141873,9 @@ export type UpdateWorkloadPlacementErrors = {
     };
 };
 
-export type UpdateWorkloadPlacementError = UpdateWorkloadPlacementErrors[keyof UpdateWorkloadPlacementErrors];
+export type UpdateKubernetesDefaultsError = UpdateKubernetesDefaultsErrors[keyof UpdateKubernetesDefaultsErrors];
 
-export type UpdateWorkloadPlacementResponses = {
+export type UpdateKubernetesDefaultsResponses = {
     /**
      * Default Response
      */
@@ -142019,9 +142019,9 @@ export type UpdateWorkloadPlacementResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -142054,7 +142054,7 @@ export type UpdateWorkloadPlacementResponses = {
     };
 };
 
-export type UpdateWorkloadPlacementResponse = UpdateWorkloadPlacementResponses[keyof UpdateWorkloadPlacementResponses];
+export type UpdateKubernetesDefaultsResponse = UpdateKubernetesDefaultsResponses[keyof UpdateKubernetesDefaultsResponses];
 
 export type UpdateAuthSettingsData = {
     body: {
@@ -142288,9 +142288,9 @@ export type UpdateAuthSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -142554,9 +142554,9 @@ export type UpdateKnowledgeSettingsResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -142810,9 +142810,9 @@ export type DropEmbeddingConfigResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';
@@ -143428,9 +143428,9 @@ export type CompleteOnboardingResponses = {
         defaultEnvironmentName: string | null;
         defaultEnvironmentNamespace: string | null;
         agentRuntimeNamespace: string | null;
-        agentRuntimePlacement: string | null;
-        agentRuntimePrivilegedPlacement: string | null;
-        mcpServerPlacement: string | null;
+        agentRuntimeNodePool: string | null;
+        agentRuntimePrivilegedNodePool: string | null;
+        mcpServerNodePool: string | null;
         defaultEnvironmentDescription: string | null;
         defaultNetworkPolicy: {
             egressMode: 'off' | 'restricted' | 'unrestricted';

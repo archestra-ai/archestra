@@ -13,7 +13,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
-  useUpdateWorkloadPlacement,
+  useUpdateKubernetesDefaults,
 } from "@/lib/organization.query";
 import NextEnvironmentsPage from "./page";
 
@@ -56,7 +56,7 @@ function environment(
     name: "Production",
     description: null,
     namespace: "prod",
-    placement: null,
+    nodePool: null,
     networkPolicy: {
       egressMode: "restricted",
       domainPreset: "package_managers",
@@ -123,10 +123,10 @@ beforeEach(() => {
   vi.mocked(useOrganization).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useOrganization>);
-  vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+  vi.mocked(useUpdateKubernetesDefaults).mockReturnValue({
     mutate: vi.fn(),
     isPending: false,
-  } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
+  } as unknown as ReturnType<typeof useUpdateKubernetesDefaults>);
   vi.mocked(useDefaultEnvironment).mockReturnValue({
     name: "Default",
     namespace: null,
@@ -174,12 +174,12 @@ describe("Settings → Environments", () => {
   test("on Docker, a default node pool left in the settings can be removed", async () => {
     onDocker();
     const mutate = vi.fn();
-    vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+    vi.mocked(useUpdateKubernetesDefaults).mockReturnValue({
       mutate,
       isPending: false,
-    } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
+    } as unknown as ReturnType<typeof useUpdateKubernetesDefaults>);
     vi.mocked(useOrganization).mockReturnValue({
-      data: { mcpServerPlacement: "gpu" },
+      data: { mcpServerNodePool: "gpu" },
     } as unknown as ReturnType<typeof useOrganization>);
     setEnvironments([]);
     render(<NextEnvironmentsPage />);
@@ -187,11 +187,11 @@ describe("Settings → Environments", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Remove Default node pool gpu" }),
     );
-    expect(mutate).toHaveBeenCalledWith({ mcpServerPlacement: null });
+    expect(mutate).toHaveBeenCalledWith({ mcpServerNodePool: null });
   });
 
   test("lists Default first, then each environment with its namespace, node pool and egress", () => {
-    setEnvironments([environment({ placement: "untrusted" })]);
+    setEnvironments([environment({ nodePool: "untrusted" })]);
     render(<NextEnvironmentsPage />);
     const links = within(
       screen.getByRole("region", { name: "Environments" }),
@@ -213,7 +213,7 @@ describe("Settings → Environments", () => {
   });
 
   test("marks a node pool the deployment no longer has", () => {
-    setEnvironments([environment({ placement: "gone" })]);
+    setEnvironments([environment({ nodePool: "gone" })]);
     render(<NextEnvironmentsPage />);
     expect(screen.getByLabelText("Node pool not available")).toBeVisible();
   });

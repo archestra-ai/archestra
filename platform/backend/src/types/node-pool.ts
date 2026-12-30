@@ -1,15 +1,15 @@
 import { z } from "zod";
 
 /**
- * A named node placement the deployment operator declares (Helm
- * `archestra.orchestrator.kubernetes.nodePlacements`). An Environment picks
+ * A named node pool the deployment operator declares (Helm
+ * `archestra.orchestrator.kubernetes.nodePools`). An Environment picks
  * one by name; its Agent Runtime and MCP server pods then run on the nodes
- * the placement selects.
+ * the node pool selects.
  *
  * In a file of its own because config.ts parses it, and the other type
  * modules load the database, which loads config.ts.
  */
-export const NodePlacementSchema = z
+export const NodePoolSchema = z
   .object({
     name: z
       .string()
@@ -34,4 +34,4 @@ export const NodePlacementSchema = z
   })
   .strict();
 
-export type NodePlacement = z.infer<typeof NodePlacementSchema>;
+export type NodePool = z.infer<typeof NodePoolSchema>;

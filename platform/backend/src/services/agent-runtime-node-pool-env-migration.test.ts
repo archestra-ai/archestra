@@ -1,19 +1,18 @@
 import config from "@/config";
 import { OrganizationModel } from "@/models";
 import { afterEach, describe, expect, test } from "@/test";
-import { migrateAgentRuntimePlacementEnv } from "./agent-runtime-placement-env-migration";
+import { migrateAgentRuntimeNodePoolEnv } from "./agent-runtime-node-pool-env-migration";
 
-describe("migrateAgentRuntimePlacementEnv", () => {
+describe("migrateAgentRuntimeNodePoolEnv", () => {
   const previous = {
     namespace: config.agentRuntime.namespace,
-    legacyNodePlacementNames:
-      config.orchestrator.kubernetes.legacyNodePlacementNames,
+    legacyNodePoolNames: config.orchestrator.kubernetes.legacyNodePoolNames,
   };
 
   afterEach(() => {
     config.agentRuntime.namespace = previous.namespace;
-    config.orchestrator.kubernetes.legacyNodePlacementNames =
-      previous.legacyNodePlacementNames;
+    config.orchestrator.kubernetes.legacyNodePoolNames =
+      previous.legacyNodePoolNames;
   });
 
   test("copies the variables into each organization's defaults once, and keeps what an administrator chose", async ({
@@ -22,25 +21,25 @@ describe("migrateAgentRuntimePlacementEnv", () => {
     const untouched = await makeOrganization();
     const chosen = await makeOrganization();
     await OrganizationModel.patch(chosen.id, {
-      agentRuntimePlacement: "untrusted",
+      agentRuntimeNodePool: "untrusted",
     });
     config.agentRuntime.namespace = "agent-runs";
-    config.orchestrator.kubernetes.legacyNodePlacementNames = [
+    config.orchestrator.kubernetes.legacyNodePoolNames = [
       "agent-runtime",
       "agent-runtime-privileged",
     ];
 
-    await migrateAgentRuntimePlacementEnv();
+    await migrateAgentRuntimeNodePoolEnv();
 
     expect(await OrganizationModel.getById(untouched.id)).toMatchObject({
       agentRuntimeNamespace: "agent-runs",
-      agentRuntimePlacement: "agent-runtime",
-      agentRuntimePrivilegedPlacement: "agent-runtime-privileged",
-      mcpServerPlacement: null,
+      agentRuntimeNodePool: "agent-runtime",
+      agentRuntimePrivilegedNodePool: "agent-runtime-privileged",
+      mcpServerNodePool: null,
     });
     expect(await OrganizationModel.getById(chosen.id)).toMatchObject({
       agentRuntimeNamespace: "agent-runs",
-      agentRuntimePlacement: "untrusted",
+      agentRuntimeNodePool: "untrusted",
     });
 
     // The settings decide from here: a cleared default is not filled again,
@@ -49,10 +48,10 @@ describe("migrateAgentRuntimePlacementEnv", () => {
       agentRuntimeNamespace: null,
     });
     config.agentRuntime.namespace = "elsewhere";
-    await migrateAgentRuntimePlacementEnv();
+    await migrateAgentRuntimeNodePoolEnv();
     expect(await OrganizationModel.getById(untouched.id)).toMatchObject({
       agentRuntimeNamespace: null,
-      agentRuntimePlacement: "agent-runtime",
+      agentRuntimeNodePool: "agent-runtime",
     });
   });
 
@@ -61,20 +60,20 @@ describe("migrateAgentRuntimePlacementEnv", () => {
   }) => {
     const organization = await makeOrganization();
     config.agentRuntime.namespace = undefined;
-    config.orchestrator.kubernetes.legacyNodePlacementNames = [];
-    await migrateAgentRuntimePlacementEnv();
+    config.orchestrator.kubernetes.legacyNodePoolNames = [];
+    await migrateAgentRuntimeNodePoolEnv();
     expect(await OrganizationModel.getById(organization.id)).toMatchObject({
       agentRuntimeNamespace: null,
-      agentRuntimePlacement: null,
-      agentRuntimePrivilegedPlacement: null,
+      agentRuntimeNodePool: null,
+      agentRuntimePrivilegedNodePool: null,
     });
 
-    config.orchestrator.kubernetes.legacyNodePlacementNames = ["agent-runtime"];
-    await migrateAgentRuntimePlacementEnv();
+    config.orchestrator.kubernetes.legacyNodePoolNames = ["agent-runtime"];
+    await migrateAgentRuntimeNodePoolEnv();
     expect(await OrganizationModel.getById(organization.id)).toMatchObject({
       agentRuntimeNamespace: null,
-      agentRuntimePlacement: "agent-runtime",
-      agentRuntimePrivilegedPlacement: null,
+      agentRuntimeNodePool: "agent-runtime",
+      agentRuntimePrivilegedNodePool: null,
     });
   });
 });

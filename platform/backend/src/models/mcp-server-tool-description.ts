@@ -1,10 +1,24 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNull,
+  ne,
+  not,
+  notExists,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
+import { notDeleted } from "@/database/schemas/soft-deletable-table";
 
 /**
  * Tool descriptions as each MCP server installation reported them. See the
  * `mcp_server_tool_descriptions` schema for why the shared `tools` row is not
- * enough.
+ * enough. The rows of an installation are also the tools it listed when it was
+ * last asked, see {@link lacksTool}.
  */
 class McpServerToolDescriptionModel {
   /**
@@ -50,7 +64,8 @@ class McpServerToolDescriptionModel {
           ],
           set: {
             description: sql`excluded.description`,
-            updatedAt: new Date(),
+            // The database's clock, as `tools.created_at`: the two are compared.
+            updatedAt: sql`now()`,
           },
         });
     });
@@ -82,6 +97,94 @@ class McpServerToolDescriptionModel {
         ),
       );
     return new Set(rows.map((row) => row.toolId));
+  }
+
+  /**
+   * Forget that an installation listed `toolIds`, and return the ones that
+   * another active installation of their catalog item still lists, or may list
+   * because it was not asked since the tool was found.
+   *
+   * Forgetting comes first, so when several installations drop a tool at the
+   * same time, the last of them sees that nobody lists it.
+   */
+  static async withdrawTools(params: {
+    mcpServerId: string;
+    toolIds: string[];
+  }): Promise<Set<string>> {
+    const { mcpServerId, toolIds } = params;
+    if (toolIds.length === 0) {
+      return new Set();
+    }
+    await db
+      .delete(schema.mcpServerToolDescriptionsTable)
+      .where(
+        and(
+          eq(schema.mcpServerToolDescriptionsTable.mcpServerId, mcpServerId),
+          inArray(schema.mcpServerToolDescriptionsTable.toolId, toolIds),
+        ),
+      );
+    const rows = await db
+      .selectDistinct({ toolId: schema.toolsTable.id })
+      .from(schema.toolsTable)
+      .innerJoin(
+        schema.mcpServersTable,
+        eq(schema.mcpServersTable.catalogId, schema.toolsTable.catalogId),
+      )
+      .where(
+        and(
+          inArray(schema.toolsTable.id, toolIds),
+          ne(schema.mcpServersTable.id, mcpServerId),
+          notDeleted(schema.mcpServersTable),
+          not(lacksTool()),
+        ),
+      );
+    return new Set(rows.map((row) => row.toolId));
+  }
+
+  /**
+   * The installations that are known not to offer a tool their catalog item
+   * has, as tool id -> installation ids. Tools every installation offers are
+   * absent.
+   *
+   * Leaves out enterprise-managed catalog items: each caller signs in to those
+   * with a credential of their own, so what the installation listed does not
+   * say what the caller has.
+   */
+  static async findInstallsLackingTools(
+    toolIds: string[],
+  ): Promise<Map<string, Set<string>>> {
+    const lacking = new Map<string, Set<string>>();
+    if (toolIds.length === 0) {
+      return lacking;
+    }
+    const rows = await db
+      .select({
+        toolId: schema.toolsTable.id,
+        mcpServerId: schema.mcpServersTable.id,
+      })
+      .from(schema.toolsTable)
+      .innerJoin(
+        schema.internalMcpCatalogTable,
+        eq(schema.internalMcpCatalogTable.id, schema.toolsTable.catalogId),
+      )
+      .innerJoin(
+        schema.mcpServersTable,
+        eq(schema.mcpServersTable.catalogId, schema.toolsTable.catalogId),
+      )
+      .where(
+        and(
+          inArray(schema.toolsTable.id, toolIds),
+          isNull(schema.internalMcpCatalogTable.enterpriseManagedConfig),
+          notDeleted(schema.mcpServersTable),
+          lacksTool(),
+        ),
+      );
+    for (const row of rows) {
+      const installs = lacking.get(row.toolId) ?? new Set();
+      installs.add(row.mcpServerId);
+      lacking.set(row.toolId, installs);
+    }
+    return lacking;
   }
 
   /**
@@ -127,3 +230,33 @@ class McpServerToolDescriptionModel {
 }
 
 export default McpServerToolDescriptionModel;
+
+// ===== Internal helpers =====
+
+/**
+ * Whether the installation in `mcp_server` is known not to offer the tool in
+ * `tools`: it was asked for its list after the tool was found, and did not
+ * report it. An installation that was not asked since is not known to lack the
+ * tool, because the server may have added it for everyone.
+ */
+function lacksTool() {
+  const reported = schema.mcpServerToolDescriptionsTable;
+  const byInstall = eq(reported.mcpServerId, schema.mcpServersTable.id);
+  const lacks = and(
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(reported)
+        .where(and(byInstall, eq(reported.toolId, schema.toolsTable.id))),
+    ),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(reported)
+        .where(
+          and(byInstall, gte(reported.updatedAt, schema.toolsTable.createdAt)),
+        ),
+    ),
+  );
+  return sql`(${lacks})`;
+}

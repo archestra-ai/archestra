@@ -21,7 +21,12 @@ import { eq } from "drizzle-orm";
 import { executeArchestraTool } from "@/archestra-mcp-server";
 import config from "@/config";
 import db, { schema } from "@/database";
-import { AgentModel, McpServerModel, ToolModel } from "@/models";
+import {
+  AgentModel,
+  AgentToolModel,
+  McpServerModel,
+  ToolModel,
+} from "@/models";
 import { buildAgentMcpToolList } from "@/routes/mcp-gateway/utils";
 import { beforeEach, describe, expect, test } from "@/test";
 import type { McpServer } from "@/types";
@@ -231,6 +236,282 @@ describe("per-installation tool descriptions", () => {
   });
 });
 
+describe("connections of one server that list different tools", () => {
+  test("refreshing one connection keeps a tool, and its assignments, that another connection lists", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { org, editorInstall, readerInstall, toolNamed } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    const editNote = await toolNamed("edit_note");
+    const agent = await makeAgent({ organizationId: org.id });
+    await makeAgentTool(agent.id, editNote.id);
+
+    const result = await reloadToolsForServer(readerInstall);
+
+    expect(result.deleted).toBe(0);
+    expect((await toolNamed("edit_note")).id).toBe(editNote.id);
+    expect(await AgentToolModel.findToolIdsByAgent(agent.id)).toContain(
+      editNote.id,
+    );
+  });
+
+  test("a tool goes once the last connection that listed it stops listing it", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { editorInstall, readerInstall, rawNames, toolsByInstall } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    await reloadToolsForServer(readerInstall);
+
+    toolsByInstall.set(editorInstall.id, ["read_note"]);
+    const result = await reloadToolsForServer(editorInstall);
+
+    expect(result.deleted).toBe(1);
+    expect(await rawNames()).toEqual(["read_note"]);
+  });
+
+  test("an uninstalled connection no longer keeps its tools", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { editorInstall, readerInstall, rawNames } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    await McpServerModel.delete(editorInstall.id);
+
+    await reloadToolsForServer(readerInstall);
+
+    expect(await rawNames()).toEqual(["read_note"]);
+  });
+
+  test("a gateway's tools/list has only the tools of the connection it is pinned to", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { org, editor, editorInstall, readerInstall, toolNamed } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    await reloadToolsForServer(readerInstall);
+
+    const listThrough = async (mcpServerId: string) => {
+      const agent = await makeAgent({
+        organizationId: org.id,
+        agentType: "mcp_gateway",
+        toolExposureMode: "full",
+      });
+      for (const rawName of ["read_note", "edit_note"]) {
+        await makeAgentTool(agent.id, (await toolNamed(rawName)).id, {
+          credentialResolutionMode: "static",
+          mcpServerId,
+        });
+      }
+      return listNotes({
+        agentId: agent.id,
+        organizationId: org.id,
+        userId: editor.id,
+      });
+    };
+
+    expect(await listThrough(readerInstall.id)).toEqual(["read_note"]);
+    expect(await listThrough(editorInstall.id)).toEqual([
+      "edit_note",
+      "read_note",
+    ]);
+  });
+
+  test("tools/list keeps every tool when each caller signs in with a credential of their own", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { org, editor, catalog, editorInstall, readerInstall, toolNamed } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    await reloadToolsForServer(readerInstall);
+    await db
+      .update(schema.internalMcpCatalogTable)
+      .set({
+        enterpriseManagedConfig: {
+          requestedCredentialType: "bearer_token",
+          tokenInjectionMode: "authorization_bearer",
+        },
+      })
+      .where(eq(schema.internalMcpCatalogTable.id, catalog.id));
+    const agent = await makeAgent({
+      organizationId: org.id,
+      toolExposureMode: "full",
+    });
+    await makeAgentTool(agent.id, (await toolNamed("edit_note")).id, {
+      credentialResolutionMode: "static",
+      mcpServerId: readerInstall.id,
+    });
+
+    expect(
+      await listNotes({
+        agentId: agent.id,
+        organizationId: org.id,
+        userId: editor.id,
+      }),
+    ).toEqual(["edit_note"]);
+  });
+
+  test("search_tools finds only the tools of the caller's own connection", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    seedAndAssignArchestraTools,
+  }) => {
+    const { org, editor, reader, editorInstall, readerInstall, toolNamed } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(editorInstall);
+    await reloadToolsForServer(readerInstall);
+    const agent = await makeAgent({ organizationId: org.id });
+    await seedAndAssignArchestraTools(agent.id);
+    for (const rawName of ["read_note", "edit_note"]) {
+      await makeAgentTool(agent.id, (await toolNamed(rawName)).id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+
+    const searchAs = async (userId: string) => {
+      const result = await executeArchestraTool(
+        TOOL_SEARCH_TOOLS_FULL_NAME,
+        { query: "note" },
+        {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          organizationId: org.id,
+          userId,
+          tokenAuth: {
+            tokenId: "test-token",
+            teamId: null,
+            isOrganizationToken: false,
+            userId,
+            organizationId: org.id,
+          },
+        },
+      );
+      const { tools } = result.structuredContent as {
+        tools: Array<{ toolName: string }>;
+      };
+      return noteTools(tools.map((entry) => entry.toolName));
+    };
+
+    expect(await searchAs(reader.id)).toEqual(["read_note"]);
+    expect(await searchAs(editor.id)).toEqual(["edit_note", "read_note"]);
+  });
+
+  test("a tool found after a connection's last refresh stays listed for it until the connection is asked again", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { org, reader, editorInstall, readerInstall, toolNamed } =
+      await seedEditorAndReader({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    await reloadToolsForServer(readerInstall);
+    await reloadToolsForServer(editorInstall);
+    const agent = await makeAgent({
+      organizationId: org.id,
+      toolExposureMode: "full",
+    });
+    for (const rawName of ["read_note", "edit_note"]) {
+      await makeAgentTool(agent.id, (await toolNamed(rawName)).id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+    const listAsReader = () =>
+      listNotes({
+        agentId: agent.id,
+        organizationId: org.id,
+        userId: reader.id,
+      });
+
+    // The server may have added the tool for everyone: not known yet.
+    expect(await listAsReader()).toEqual(["edit_note", "read_note"]);
+
+    await backfillMcpToolDescriptions();
+    expect(await listAsReader()).toEqual(["read_note"]);
+
+    // Every connection is up to date now, so the next pass asks nobody.
+    vi.mocked(McpServerModel.getToolsFromServer).mockClear();
+    await backfillMcpToolDescriptions();
+    expect(McpServerModel.getToolsFromServer).not.toHaveBeenCalled();
+  });
+});
+
 describe("backfill of installations that predate per-installation descriptions", () => {
   test("records each existing installation's own description without touching the shared rows", async ({
     makeUser,
@@ -307,6 +588,74 @@ describe("backfill of installations that predate per-installation descriptions",
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+/**
+ * One server connected twice: the editor's connection lists `read_note` and
+ * `edit_note`, the reader's only `read_note`.
+ */
+async function seedEditorAndReader(
+  fixtures: Parameters<typeof seedTwoPersonalInstalls>[0],
+) {
+  const { org, alice, bob, catalog, aliceInstall, bobInstall } =
+    await seedTwoPersonalInstalls(fixtures);
+  const toolsByInstall = new Map([
+    [aliceInstall.id, ["read_note", "edit_note"]],
+    [bobInstall.id, ["read_note"]],
+  ]);
+  vi.spyOn(McpServerModel, "getToolsFromServer").mockImplementation(
+    async (server) =>
+      (toolsByInstall.get(server.id) ?? []).map((name) => ({
+        name,
+        description: `${name} works on a note.`,
+        inputSchema: { type: "object", properties: {} },
+      })),
+  );
+  const rows = () =>
+    db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+  return {
+    org,
+    catalog,
+    editor: alice,
+    reader: bob,
+    editorInstall: aliceInstall,
+    readerInstall: bobInstall,
+    toolsByInstall,
+    rawNames: async () => (await rows()).map((row) => row.rawName).sort(),
+    toolNamed: async (rawName: string) => {
+      const row = (await rows()).find((entry) => entry.rawName === rawName);
+      if (!row) throw new Error(`${rawName} is not in the catalog`);
+      return row;
+    },
+  };
+}
+
+/** The note tools in a caller's gateway tools/list, by upstream name. */
+async function listNotes(params: {
+  agentId: string;
+  organizationId: string;
+  userId: string;
+}): Promise<string[]> {
+  const gateway = await AgentModel.findGatewayAgentById(params.agentId);
+  if (!gateway) throw new Error("gateway agent not found");
+  const { tools } = await buildAgentMcpToolList({
+    agent: gateway,
+    tokenAuth: {
+      userId: params.userId,
+      organizationId: params.organizationId,
+    },
+  });
+  return noteTools(tools.map((listed) => listed.name));
+}
+
+function noteTools(names: string[]): string[] {
+  return names
+    .map((name) => ToolModel.unslugifyName(name))
+    .filter((name) => name.endsWith("_note"))
+    .sort();
+}
 
 async function seedTwoPersonalInstalls(fixtures: {
   makeUser: (overrides?: { email?: string }) => Promise<{ id: string }>;

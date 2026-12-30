@@ -497,13 +497,15 @@ function MembersList() {
         open={bulkRemoving}
         onOpenChange={setBulkRemoving}
         title={`Remove ${selected.length === 1 ? "1 user" : `${selected.length} users`}?`}
-        description={`Pending invitations are withdrawn, and members lose access. What they share with others, and the teams they created, move to ${defaultNewOwner.name}; what only they could see is deleted.${bulkBlocks.text ? ` ${bulkBlocks.text}` : ""}`}
+        description={`Pending invitations are withdrawn, and members lose access. What they share with others, and the teams they created, move to ${defaultNewOwner.name}; what only they could see is deleted.`}
         confirmLabel="Remove users"
         pendingLabel="Removing…"
         isPending={bulkDelete.isPending}
         confirmDisabled={bulkBlocks.allBlocked}
         onConfirm={removeSelected}
-      />
+      >
+        {bulkBlocks.notice}
+      </ConfirmDialog>
     </section>
   );
 }

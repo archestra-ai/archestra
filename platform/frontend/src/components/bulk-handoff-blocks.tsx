@@ -50,8 +50,6 @@ export function useBulkHandoffBlocks(params: {
 
   return {
     allBlocked,
-    /** The warning as one sentence, for a dialog that takes only text. */
-    text: blocked.length > 0 ? `${title}: ${body}` : null,
     isChecking: results.some((result) => result.isPending),
     notice:
       blocked.length > 0 ? (

@@ -468,7 +468,7 @@ export default function NextServiceAccountsPage() {
         open={bulkDeleting}
         onOpenChange={setBulkDeleting}
         title={`Delete ${selected.length === 1 ? "1 service account" : `${selected.length} service accounts`}?`}
-        description={`Their API keys stop working at once. What they created, and the projects they own, move to ${defaultNewOwner.name}. To stop them and keep them, disable them instead.${bulkBlocks.text ? ` ${bulkBlocks.text}` : ""}`}
+        description={`Their API keys stop working at once. What they created, and the projects they own, move to ${defaultNewOwner.name}. To stop them and keep them, disable them instead.`}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         isPending={bulkDelete.isPending}
@@ -487,7 +487,9 @@ export default function NextServiceAccountsPage() {
             },
           })
         }
-      />
+      >
+        {bulkBlocks.notice}
+      </ConfirmDialog>
     </div>
   );
 }

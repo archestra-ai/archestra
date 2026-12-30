@@ -74,6 +74,7 @@ const pool: ModelPool = {
       createdAt: "2026-01-01T00:00:00.000Z",
       benchedUntil: null,
       benchReason: null,
+      notListed: false,
     },
     {
       id: "member-anthropic",
@@ -89,6 +90,7 @@ const pool: ModelPool = {
       createdAt: "2026-01-01T00:00:00.000Z",
       benchedUntil: null,
       benchReason: null,
+      notListed: false,
     },
   ],
 };

@@ -10,9 +10,9 @@ import {
 } from "@/services/model-pool";
 import {
   constructResponseSchema,
+  ListedModelPoolSchema,
   ModelPoolInputSchema,
   ModelPoolWithHealthSchema,
-  SelectModelPoolSchema,
 } from "@/types";
 import { withMemberHealth } from "../proxy/model-pool-failover";
 
@@ -25,7 +25,7 @@ const modelPoolRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetModelPools,
         description:
-          "List the organization's model pools with their members, and which members are benched after a failure",
+          "List the organization's model pools with their members, which members are benched after a failure, and which name a model their key does not list",
         tags: ["Model Pools"],
         response: constructResponseSchema(z.array(ModelPoolWithHealthSchema)),
       },
@@ -69,7 +69,7 @@ const modelPoolRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Create a model pool: a model name served by provider keys on any provider, each with its own model id, tried by priority and split by weight",
         tags: ["Model Pools"],
         body: ModelPoolInputSchema,
-        response: constructResponseSchema(SelectModelPoolSchema),
+        response: constructResponseSchema(ListedModelPoolSchema),
       },
     },
     async ({ organizationId, user, body }, reply) => {
@@ -91,7 +91,7 @@ const modelPoolRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["Model Pools"],
         params: ModelPoolParamsSchema,
         body: ModelPoolInputSchema,
-        response: constructResponseSchema(SelectModelPoolSchema),
+        response: constructResponseSchema(ListedModelPoolSchema),
       },
     },
     async ({ organizationId, user, params, body }, reply) => {

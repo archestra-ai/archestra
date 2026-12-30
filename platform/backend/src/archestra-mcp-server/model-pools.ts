@@ -11,7 +11,7 @@ import {
   listModelPools,
   updateModelPool,
 } from "@/services/model-pool";
-import { type ModelPool, ModelPoolInputSchema } from "@/types";
+import { type ListedModelPool, ModelPoolInputSchema } from "@/types";
 import {
   defineArchestraTool,
   defineArchestraTools,
@@ -53,7 +53,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_LIST_MODEL_POOLS_SHORT_NAME,
     title: "List Model Pools",
     description:
-      "List the organization's model pools: a model name served by several provider keys, with each member's key, model ID, priority and weight.",
+      "List the organization's model pools: a model name served by several provider keys, with each member's key, model ID, priority and weight. A member marked notListed names a model its key's synced list doesn't have: requests to it fail unless the provider serves it anyway. Saving a pool refreshes such a key's list first.",
     schema: z.object({}).strict(),
     async handler({ context }) {
       const caller = toolCaller(context);
@@ -137,6 +137,6 @@ function toInput(args: z.infer<typeof ModelPoolToolArgsSchema>) {
 }
 
 /** Dates as ISO text, which is how a tool result carries them. */
-function serialize(modelPool: ModelPool): Record<string, unknown> {
+function serialize(modelPool: ListedModelPool): Record<string, unknown> {
   return JSON.parse(JSON.stringify(modelPool));
 }

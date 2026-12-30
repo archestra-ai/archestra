@@ -484995,7 +484995,7 @@
         "tags": [
           "Model Pools"
         ],
-        "description": "List the organization's model pools with their members, and which members are benched after a failure\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmModel:read`](/docs/reference/permissions#llmModel:read): View synced LLM models and capabilities",
+        "description": "List the organization's model pools with their members, which members are benched after a failure, and which name a model their key does not list\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`llmModel:read`](/docs/reference/permissions#llmModel:read): View synced LLM models and capabilities",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -485219,6 +485219,9 @@
                                 "jev"
                               ]
                             },
+                            "notListed": {
+                              "type": "boolean"
+                            },
                             "benchedUntil": {
                               "nullable": true,
                               "type": "string",
@@ -485242,6 +485245,7 @@
                             "createdAt",
                             "providerApiKeyName",
                             "provider",
+                            "notListed",
                             "benchedUntil",
                             "benchReason"
                           ],
@@ -485919,6 +485923,9 @@
                               "voyage",
                               "jev"
                             ]
+                          },
+                          "notListed": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -485932,7 +485939,8 @@
                           "retrySettings",
                           "createdAt",
                           "providerApiKeyName",
-                          "provider"
+                          "provider",
+                          "notListed"
                         ],
                         "additionalProperties": false
                       }
@@ -486932,6 +486940,9 @@
                               "voyage",
                               "jev"
                             ]
+                          },
+                          "notListed": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -486945,7 +486956,8 @@
                           "retrySettings",
                           "createdAt",
                           "providerApiKeyName",
-                          "provider"
+                          "provider",
+                          "notListed"
                         ],
                         "additionalProperties": false
                       }

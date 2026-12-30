@@ -10023,7 +10023,7 @@ export const mistralChatCompletionsWithAgent = <ThrowOnError extends boolean = f
 });
 
 /**
- * List the organization's model pools with their members, and which members are benched after a failure
+ * List the organization's model pools with their members, which members are benched after a failure, and which name a model their key does not list
  *
  * Authentication:
  *

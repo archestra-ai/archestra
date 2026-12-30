@@ -5,9 +5,20 @@ import {
   isModelPoolProvider,
   type SupportedProvider,
 } from "@archestra/shared";
-import { Layers, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Layers,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { memberSummary } from "@/app/llm/model-pools/_parts/pool-form";
+import {
+  hasNotListedMember,
+  memberSummary,
+  POOL_NOT_LISTED_NOTE,
+} from "@/app/llm/model-pools/_parts/pool-form";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -605,7 +616,18 @@ function PoolRow({
         </div>
       </Td>
       <Td className={cn("whitespace-nowrap", COLUMN.members)}>
-        {memberSummary(pool)}
+        <span className="inline-flex items-center gap-1.5">
+          {memberSummary(pool)}
+          {hasNotListedMember(pool) ? (
+            <Tooltip content={POOL_NOT_LISTED_NOTE}>
+              <TriangleAlert
+                role="img"
+                aria-label={POOL_NOT_LISTED_NOTE}
+                className="relative z-10 size-3.5 text-warning"
+              />
+            </Tooltip>
+          ) : null}
+        </span>
       </Td>
       <Td className={COLUMN.status}>
         <PoolHealthChip pool={pool} />

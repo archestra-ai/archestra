@@ -63,6 +63,41 @@ export type PoolForm = UseFormReturn<PoolFormValues>;
 
 export type SavedMember = ModelPool["members"][number];
 
+/**
+ * Whether a member's key has synced models and the member's is not one of
+ * them. The saved pool answers for a member as it was saved; for one being
+ * edited, the key's list as the form has it. A key with no synced models
+ * says nothing.
+ */
+export function isMemberNotListed(params: {
+  member: { providerApiKeyId: string; modelId: string };
+  saved: SavedMember | null;
+  keyModels: ReadonlySet<string> | undefined;
+}): boolean {
+  const { member, saved, keyModels } = params;
+  const modelId = member.modelId.trim();
+  if (!modelId) return false;
+  if (
+    saved &&
+    saved.providerApiKeyId === member.providerApiKeyId &&
+    saved.modelId === modelId
+  )
+    return saved.notListed;
+  return !!keyModels && keyModels.size > 0 && !keyModels.has(modelId);
+}
+
+/** What a member row says when its key does not list its model. */
+export const NOT_LISTED_NOTE =
+  "Not in this key's model list. Requests to it will fail if the provider does not serve it.";
+
+/** What the pool list says of a pool that has such a member. */
+export const POOL_NOT_LISTED_NOTE =
+  "A member's model is not in its key's model list. Requests to it will fail if the provider does not serve it.";
+
+export function hasNotListedMember(pool: ModelPool): boolean {
+  return pool.members.some((member) => member.notListed);
+}
+
 /** A member's key and model id, which no two members may share. */
 export function memberKey(member: {
   providerApiKeyId: string;
@@ -207,6 +242,17 @@ export function usePoolOptions() {
     }
     return byKey;
   }, [chatModels]);
+  // Everything each key lists, which is what says a member's model is not
+  // among them: the suggestions above leave out models that can't be pooled.
+  const listedModelIdsByKey = useMemo(() => {
+    const byKey = new Map<string, Set<string>>();
+    for (const model of models) {
+      for (const key of model.apiKeys) {
+        byKey.set(key.id, (byKey.get(key.id) ?? new Set()).add(model.modelId));
+      }
+    }
+    return byKey;
+  }, [models]);
   // Every model id a provider's keys list, offered for a key that has synced
   // none of its own yet.
   const modelIdsByProvider = useMemo(() => {
@@ -236,6 +282,7 @@ export function usePoolOptions() {
     availableKeys,
     keysById,
     modelIdsByKey,
+    listedModelIdsByKey,
     modelIdsByProvider,
     modelNames,
   };

@@ -79,6 +79,7 @@ function pool(benchedUntil: string | null): ModelPool {
       benchedUntil: modelId === "glm-5" ? benchedUntil : null,
       benchReason:
         modelId === "glm-5" && benchedUntil ? "rate_limited (429)" : null,
+      notListed: false,
     })),
   } as ModelPool;
 }
@@ -283,6 +284,30 @@ describe("PoolDialog", () => {
       screen.getAllByRole("spinbutton", { name: /Weight/ })[0],
     ).toHaveValue(5);
     expect(screen.getByText(/Cooling down · \d+ s/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("notes a member whose key does not list its model, and still saves", async () => {
+    const user = userEvent.setup();
+    const saved = pool(null);
+    saved.members[1].notListed = true;
+    vi.mocked(useModelPools).mockReturnValue({
+      data: [saved],
+    } as unknown as ReturnType<typeof useModelPools>);
+    render(<PoolDialog pool={saved} onOpenChange={() => {}} />);
+
+    const notes = screen.getAllByText(
+      "Not in this key's model list. Requests to it will fail if the provider does not serve it.",
+    );
+    expect(notes).toHaveLength(1);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.find((row) => row.contains(notes[0]))).toHaveTextContent(
+      "glm-5-air",
+    );
+
+    const weight = screen.getAllByRole("spinbutton", { name: /Weight/ })[0];
+    await user.clear(weight);
+    await user.type(weight, "5");
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 

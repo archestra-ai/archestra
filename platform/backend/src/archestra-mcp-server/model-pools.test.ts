@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import { LlmProviderApiKeyModelLinkModel, ModelModel } from "@/models";
 import ModelPoolModel from "@/models/model-pool";
 import { beforeEach, describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -120,6 +121,60 @@ describe("model pool tools", () => {
     ] as const) {
       expect((await call(tool, args, memberContext)).isError, tool).toBe(true);
     }
+  });
+
+  test("says which members name a model their key does not list", async ({
+    makeLlmProviderApiKey,
+  }) => {
+    const key = await makeLlmProviderApiKey(organizationId, null, {
+      provider: "openai",
+    });
+    const live = await ModelModel.upsert({
+      externalId: "openai/gpt-live",
+      provider: "openai",
+      modelId: "gpt-live",
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [live.id]);
+
+    const created = await call("create_model_pool", {
+      name: "gpt-ha",
+      members: [{ providerApiKeyId: key.id, modelId: "gpt-retired" }],
+    });
+    expect(created.isError, text(created)).toBe(false);
+    expect(created.structuredContent).toMatchObject({
+      members: [{ modelId: "gpt-retired", notListed: true }],
+    });
+
+    const updated = await call("update_model_pool", {
+      id: (created.structuredContent as { id: string }).id,
+      name: "gpt-ha",
+      members: [
+        { providerApiKeyId: key.id, modelId: "gpt-retired" },
+        { providerApiKeyId: key.id, modelId: "gpt-live", priority: 2 },
+      ],
+    });
+    expect(updated.isError, text(updated)).toBe(false);
+    expect(updated.structuredContent).toMatchObject({
+      members: [
+        { modelId: "gpt-retired", notListed: true },
+        { modelId: "gpt-live", notListed: false },
+      ],
+    });
+    expect(
+      (await call("list_model_pools", {})).structuredContent,
+    ).toMatchObject({
+      pools: [
+        {
+          members: [
+            { modelId: "gpt-retired", notListed: true },
+            { modelId: "gpt-live", notListed: false },
+          ],
+        },
+      ],
+    });
   });
 
   test("a pool that does not exist reads as not found", async () => {

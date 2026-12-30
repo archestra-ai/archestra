@@ -37,8 +37,10 @@ import {
   suggestModelId,
 } from "@/app/llm/model-pools/_parts/model-name";
 import {
+  isMemberNotListed,
   isValidWeight,
   MAX_WEIGHT,
+  NOT_LISTED_NOTE,
   type PoolForm,
   type PoolOptions,
   type SavedMember,
@@ -599,6 +601,18 @@ function MemberRow({
     notes.push(
       <span key="other" className="text-warning">
         Not the same model as {poolName}.
+      </span>,
+    );
+  if (
+    isMemberNotListed({
+      member,
+      saved: row.saved,
+      keyModels: options.listedModelIdsByKey.get(member.providerApiKeyId),
+    })
+  )
+    notes.push(
+      <span key="not-listed" className="text-warning">
+        {NOT_LISTED_NOTE}
       </span>,
     );
   if (shared && !weightValid)

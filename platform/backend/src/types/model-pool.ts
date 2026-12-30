@@ -25,10 +25,25 @@ export const SelectModelPoolSchema = createSelectSchema(
   virtualApiKeyIds: z.array(z.string()),
 });
 
+const ListedModelPoolMemberSchema = SelectModelPoolMemberSchema.extend({
+  /**
+   * The key's synced models don't include the member's model. False when the
+   * key has synced no models, since nothing can be said then. A provider's
+   * list can leave out a model the key serves, so this is a hint, not a
+   * verdict.
+   */
+  notListed: z.boolean(),
+});
+
+/** A pool as it is read and saved: each member with whether its key lists it. */
+export const ListedModelPoolSchema = SelectModelPoolSchema.extend({
+  members: z.array(ListedModelPoolMemberSchema),
+});
+
 /** A pool as the admin page lists it: each member with whether it is benched. */
-export const ModelPoolWithHealthSchema = SelectModelPoolSchema.extend({
+export const ModelPoolWithHealthSchema = ListedModelPoolSchema.extend({
   members: z.array(
-    SelectModelPoolMemberSchema.extend({
+    ListedModelPoolMemberSchema.extend({
       benchedUntil: z.string().datetime().nullable(),
       benchReason: z.string().nullable(),
     }),
@@ -63,5 +78,6 @@ export const ModelPoolIdsInputSchema = z
 
 export type ModelPoolMember = z.infer<typeof SelectModelPoolMemberSchema>;
 export type ModelPool = z.infer<typeof SelectModelPoolSchema>;
+export type ListedModelPool = z.infer<typeof ListedModelPoolSchema>;
 export type ModelPoolWithHealth = z.infer<typeof ModelPoolWithHealthSchema>;
 export type ModelPoolInput = z.infer<typeof ModelPoolInputSchema>;

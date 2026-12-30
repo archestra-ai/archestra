@@ -19,8 +19,10 @@ import { cn } from "@/lib/utils/tailwind";
 import { MemberCooldown } from "./member-status";
 import { poolModelName, suggestModelId } from "./model-name";
 import {
+  isMemberNotListed,
   isValidWeight,
   MAX_WEIGHT,
+  NOT_LISTED_NOTE,
   type PoolForm,
   type PoolOptions,
   type SavedMember,
@@ -91,6 +93,11 @@ export function MemberRow({
     options.modelNames.includes(poolName) &&
     options.modelNames.includes(modelName) &&
     modelName !== poolName;
+  const notListed = isMemberNotListed({
+    member,
+    saved: row.saved,
+    keyModels: options.listedModelIdsByKey.get(member.providerApiKeyId),
+  });
   const repeated = repeatsOrder !== null;
 
   return (
@@ -182,6 +189,15 @@ export function MemberRow({
             <p className="flex items-center gap-1 pl-1 text-[11px] text-amber-700 dark:text-amber-400">
               <TriangleAlert className="size-3 shrink-0" aria-hidden="true" />
               <span>Not the same model as {poolName}.</span>
+            </p>
+          ) : null}
+          {notListed ? (
+            <p className="flex items-start gap-1 pl-1 text-[11px] text-amber-700 dark:text-amber-400">
+              <TriangleAlert
+                className="mt-0.5 size-3 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{NOT_LISTED_NOTE}</span>
             </p>
           ) : null}
         </div>

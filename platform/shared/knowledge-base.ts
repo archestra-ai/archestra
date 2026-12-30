@@ -116,6 +116,13 @@ export const DEFAULT_CONTEXT_EXPANSION_RADIUS = 1;
 export const MAX_CONTEXT_EXPANSION_RADIUS = 4;
 
 /**
+ * How many results one knowledge search returns. A result is a passage, not a
+ * document, so several can come from one document.
+ */
+export const DEFAULT_SEARCH_RESULT_COUNT = 10;
+export const MAX_SEARCH_RESULT_COUNT = 100;
+
+/**
  * Bounds for the child-chunk size used by parent/child (multi-granularity)
  * indexing. A document is split at {@link DEFAULT_CHUNK_SIZE_TOKENS} into
  * parent passages, and each parent is subdivided into children of this size.

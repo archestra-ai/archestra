@@ -22,6 +22,7 @@ import {
   DEFAULT_CHILD_CHUNK_SIZE_TOKENS,
   DEFAULT_CHUNK_SIZE_TOKENS,
   DEFAULT_CONTEXT_EXPANSION_RADIUS,
+  DEFAULT_SEARCH_RESULT_COUNT,
   DEFAULT_VAULT_TOKEN,
   getAgentCatalogImages,
   gibFromMiB,
@@ -30,6 +31,7 @@ import {
   type LogContentMode,
   MAX_CHUNK_SIZE_TOKENS,
   MAX_CONTEXT_EXPANSION_RADIUS,
+  MAX_SEARCH_RESULT_COUNT,
   MCP_ORCHESTRATOR_DEFAULTS,
   MIN_CHILD_CHUNK_SIZE_TOKENS,
   MIN_CHUNK_SIZE_TOKENS,
@@ -65,6 +67,7 @@ import {
   type PrivateDestinationAllowlist,
   parsePrivateDestinationAllowlist,
 } from "@/utils/private-destination-allowlist";
+import { DEFAULT_TOOL_RESULT_CONTEXT_BYTES } from "@/utils/tool-result-cap";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -962,6 +965,11 @@ function parsePoolSize(params: {
   return parsed;
 }
 
+// The floor leaves room for the notices a cut result carries; the ceiling keeps
+// one result from filling a context window.
+const MIN_CHAT_TOOL_RESULT_MAX_BYTES = 4_096;
+const MAX_CHAT_TOOL_RESULT_MAX_BYTES = 1_048_576;
+
 /** @public — exported for testability */
 export const isChatMaxOutputTokensConfigured = (envValue?: string): boolean => {
   if (!envValue?.trim()) return false;
@@ -1315,6 +1323,32 @@ export const parseClampedInt = (
   const parsed = Number.parseInt(envValue, 10);
   if (Number.isNaN(parsed)) return defaultValue;
   return Math.min(Math.max(parsed, min), max);
+};
+
+/**
+ * The default and the maximum number of results of one knowledge search. An
+ * unset maximum is the default, so a deployment that sets neither keeps
+ * returning what it always did; a maximum below the default is raised to it.
+ *
+ * @public — exported for testability
+ */
+export const parseSearchResultCount = (params: {
+  defaultValue: string | undefined;
+  maxValue: string | undefined;
+}): { default: number; max: number } => {
+  const defaultCount = parseClampedInt(
+    params.defaultValue,
+    DEFAULT_SEARCH_RESULT_COUNT,
+    1,
+    MAX_SEARCH_RESULT_COUNT,
+  );
+  const maxCount = parseClampedInt(
+    params.maxValue,
+    defaultCount,
+    1,
+    MAX_SEARCH_RESULT_COUNT,
+  );
+  return { default: defaultCount, max: Math.max(defaultCount, maxCount) };
 };
 
 /**
@@ -3833,6 +3867,18 @@ const config = {
       process.env.ARCHESTRA_CHAT_RATE_METERED_MAX_OUTPUT_TOKENS,
     ),
     /**
+     * How much of one tool result the model reads, in UTF-8 bytes. The rest
+     * stays in the sandbox, or is cut when there is none. It bounds model
+     * context only and is independent of the policy's result cap
+     * (`max_body_bytes`).
+     */
+    toolResultMaxBytes: parseClampedInt(
+      process.env.ARCHESTRA_CHAT_TOOL_RESULT_MAX_BYTES,
+      DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
+      MIN_CHAT_TOOL_RESULT_MAX_BYTES,
+      MAX_CHAT_TOOL_RESULT_MAX_BYTES,
+    ),
+    /**
      * Largest single upload a chat turn may store as a conversation
      * attachment. Independent of the sandbox artifact limit: bigger files skip
      * sandbox staging but still land in the Files panel. Raising this needs
@@ -4494,6 +4540,16 @@ const config = {
       0,
       MAX_CONTEXT_EXPANSION_RADIUS,
     ),
+    /**
+     * How many results a knowledge search returns: the number used when the
+     * caller names none, and the most a caller may ask for. The reranker scores
+     * a candidate window sized from the number returned, so a larger search
+     * costs proportionally more.
+     */
+    searchResultCount: parseSearchResultCount({
+      defaultValue: process.env.ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS,
+      maxValue: process.env.ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS,
+    }),
     /**
      * Contextual retrieval: summarize each document once at ingest and index
      * that summary alongside every one of its chunks, so a chunk that never

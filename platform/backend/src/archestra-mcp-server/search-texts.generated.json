@@ -776,8 +776,8 @@
     "searchText": "publish share app with teams or whole organization, grant read and use access permissions, team names or IDs, org-wide sharing, promote app from personal scope, make app available to colleagues, returns standalone page link"
   },
   "query_knowledge_sources": {
-    "definitionHash": "892db3469a6d62baed7eea3f0fd3d3630ec83ff0d3c144f9ffd89e91507b8b85",
-    "searchText": "search organization knowledge base, internal documents, files, images, photos, records from connected sources, enterprise search, find look up company docs, wiki pages, RAG retrieval, filter by metadata space key labels, answer questions about internal material"
+    "definitionHash": "bccde931ca9e515b80d8d76bf4b4a2ed49f34603795ea36f26a12d8dc19447f7",
+    "searchText": "search organization knowledge base, internal documents, files, images, photos, records from connected sources, enterprise search, find look up company docs, wiki pages, RAG retrieval, filter by metadata space key labels, limit number of results, get more passages, answer questions about internal material"
   },
   "read_app": {
     "definitionHash": "5518b5d319213f90edc7dac98a68c4ca548257e15edce84e007319e9e0a9a06e",

@@ -8,7 +8,7 @@ import { SKILL_SANDBOX_HOME } from "@/skills-sandbox/runtime-image";
 import { afterAll, beforeEach, describe, expect, test } from "@/test";
 import {
   CAPPED_TOOL_RESULT_META_KEY,
-  MAX_TOOL_RESULT_CONTEXT_BYTES,
+  DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
   readCappedToolResult,
 } from "@/utils/tool-result-cap";
 import { capChatToolResult, saveEmbeddedFiles } from "./tool-result-spill";
@@ -72,7 +72,7 @@ describe("capChatToolResult", () => {
     (config.codeRuntime as { enabled: boolean }).enabled = originalSandbox;
   });
 
-  const oversized = `${"row,".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES / 2)}END`;
+  const oversized = `${"row,".repeat(DEFAULT_TOOL_RESULT_CONTEXT_BYTES / 2)}END`;
 
   test("appends hook feedback to a result under the cap, keeping its shape", async () => {
     const rich = {
@@ -139,7 +139,7 @@ describe("capChatToolResult", () => {
         new RegExp(`^${SKILL_SANDBOX_HOME}/tool-results/.+\\.txt$`),
       );
       expect(capped.content.length).toBeLessThanOrEqual(
-        MAX_TOOL_RESULT_CONTEXT_BYTES,
+        DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
       );
       expect(capped.content.startsWith(`[Tool result too large`)).toBe(true);
       expect(capped.content).toContain(marker?.path ?? "missing");
@@ -349,7 +349,7 @@ describe("capChatToolResult", () => {
 
     expect(typeof capped).toBe("string");
     expect((capped as string).length).toBeLessThanOrEqual(
-      MAX_TOOL_RESULT_CONTEXT_BYTES,
+      DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
     );
     expect(oversized.startsWith((capped as string).split("\n\n")[1])).toBe(
       true,
@@ -370,7 +370,7 @@ async function assignedRunCommandName(agentId: string): Promise<string> {
 /** What the model reads for an oversized result and for a returned file. */
 async function sandboxNotices(context: SpillContext) {
   const capped = await capChatToolResult({
-    result: "x".repeat(MAX_TOOL_RESULT_CONTEXT_BYTES * 2),
+    result: "x".repeat(DEFAULT_TOOL_RESULT_CONTEXT_BYTES * 2),
     hookFeedback: null,
     context,
     toolCallId: "call-oversized",
@@ -409,6 +409,6 @@ function expectTruncatedWithoutPath(
     [CAPPED_TOOL_RESULT_META_KEY]: { totalChars: expect.any(Number) },
   });
   expect(capped.content.length).toBeLessThanOrEqual(
-    MAX_TOOL_RESULT_CONTEXT_BYTES,
+    DEFAULT_TOOL_RESULT_CONTEXT_BYTES,
   );
 }

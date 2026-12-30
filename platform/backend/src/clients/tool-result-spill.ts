@@ -16,7 +16,6 @@ import {
   CAPPED_TOOL_RESULT_META_KEY,
   type CappedToolResult,
   capToolResultText,
-  MAX_TOOL_RESULT_CONTEXT_BYTES,
   utf8Length,
 } from "@/utils/tool-result-cap";
 import { uuidv5 } from "@/utils/uuid";
@@ -36,8 +35,8 @@ export interface SpillContext {
 type ToolResult = string | { content: string; [key: string]: unknown };
 
 /**
- * Bounds a chat tool result to {@link MAX_TOOL_RESULT_CONTEXT_BYTES} of
- * model-facing text, appending PostToolUse `hookFeedback` when present. An
+ * Bounds a chat tool result to the deployment's limit
+ * (`config.chat.toolResultMaxBytes`) of model-facing text, appending PostToolUse `hookFeedback` when present. An
  * oversized result is saved in full to the run's default sandbox so
  * the model can grep it with `run_command`; when that is not possible the
  * result is just truncated. Rich fields other than `content` stay intact for
@@ -53,7 +52,8 @@ export async function capChatToolResult(params: {
   const text = typeof result === "string" ? result : result.content;
   const suffix = hookFeedback ? `\n\n[hook feedback] ${hookFeedback}` : "";
   const textBytes = utf8Length(text);
-  if (textBytes + utf8Length(suffix) <= MAX_TOOL_RESULT_CONTEXT_BYTES) {
+  const maxBytes = config.chat.toolResultMaxBytes;
+  if (textBytes + utf8Length(suffix) <= maxBytes) {
     return withContent(result, text + suffix);
   }
 
@@ -69,6 +69,7 @@ export async function capChatToolResult(params: {
     path,
     suffix,
     inspectTool: archestraMcpBranding.getToolName(TOOL_RUN_COMMAND_SHORT_NAME),
+    maxBytes,
   });
   if (typeof result === "string") return content;
   const marker: CappedToolResult = {

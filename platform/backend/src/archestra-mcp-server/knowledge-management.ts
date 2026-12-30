@@ -295,6 +295,14 @@ const QueryKnowledgeSourcesToolArgsSchema = z
         "with a real one.",
       ].join(" "),
     ),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "Optional. How many results to return. Omit it for the usual number. A result is a passage, so several can come from one document. Ask for more only when the first results did not hold the answer, or when the request needs wide coverage of many documents. A number above the most one search may return is lowered to it, and the response says so.",
+      ),
   })
   .strict();
 
@@ -826,6 +834,9 @@ async function handleQueryKnowledgeSources(params: {
 
     const bypassAcl = access?.canReadAll ?? false;
     const documentFilter = args.documentFilter;
+    const { default: defaultLimit, max: maxLimit } =
+      config.kb.searchResultCount;
+    const limit = Math.min(args.limit ?? defaultLimit, maxLimit);
     const results = await queryService.query({
       connectorIds,
       organizationId,
@@ -836,7 +847,7 @@ async function handleQueryKnowledgeSources(params: {
       // the chunk search re-checks the connector environment.
       environmentId: agentEnvironmentId,
       metadataFilter: documentFilter,
-      limit: 10,
+      limit,
     });
 
     // A filter that matches nothing is the failure mode worth spending a query
@@ -915,12 +926,15 @@ async function handleQueryKnowledgeSources(params: {
       results: wireResults,
     };
     const omitted = results.length - hits.length;
-    // The note is for the model alone, so only the text carries it.
-    const text = JSON.stringify(
-      omitted > 0
-        ? { omittedResults: omittedResultsNote(omitted), ...output }
-        : output,
-    );
+    // The notes are for the model alone, so only the text carries them.
+    const text = JSON.stringify({
+      ...(omitted > 0 && { omittedResults: omittedResultsNote(omitted) }),
+      ...(args.limit !== undefined &&
+        args.limit > limit && {
+          limitNote: loweredLimitNote(limit),
+        }),
+      ...output,
+    });
     const toolResult = structuredSuccessResult(output, text);
     toolResult.content.push(...imageParts);
     return toolResult;
@@ -1823,6 +1837,7 @@ function leadingHitsWithin<T extends { media?: unknown }>(
   let bytes = utf8Length(
     JSON.stringify({
       omittedResults: omittedResultsNote(results.length),
+      limitNote: loweredLimitNote(results.length),
       citationInstruction: `${QUOTE_CITATION_INSTRUCTION} ${MEDIA_CITATION_NOTE}`,
       totalChunks: results.length,
       results: [],
@@ -1838,6 +1853,10 @@ function leadingHitsWithin<T extends { media?: unknown }>(
 
 function omittedResultsNote(omitted: number): string {
   return `${omitted} lower-ranked ${omitted === 1 ? "result was" : "results were"} left out to keep this answer within the size limit. Search again with a narrower query to find more.`;
+}
+
+function loweredLimitNote(limit: number): string {
+  return `limit was lowered to ${limit}, the most one search returns here.`;
 }
 
 /** At most this many retrieved images ride along as inline image parts. */

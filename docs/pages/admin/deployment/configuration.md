@@ -741,6 +741,13 @@ At startup, Archestra creates an organization-wide key from each `ARCHESTRA_CHAT
   - Values: `1` to `1000000`
   - On low Groq tiers, a larger request fails with HTTP 413 before generating anything. Raise it on higher tiers.
 
+- **`ARCHESTRA_CHAT_TOOL_RESULT_MAX_BYTES`** - How much of one tool result the model reads, in bytes, in chat and in headless runs.
+  - Default: `32768`
+  - Values: `4096` to `1048576`
+  - It applies to every tool. The rest of a larger result is saved to the [Code Sandbox](/docs/agents/index-agentic#code-sandbox), or cut when there is no sandbox.
+  - A knowledge search leaves out its lowest-ranked results to fit. Raise this value when you raise [`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS`](/docs/admin/deployment/configuration#ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS).
+  - A larger value uses more of the model's context window on every tool call.
+
 - **`ARCHESTRA_CHAT_MODEL_STREAM_IDLE_TIMEOUT_MS`** - How long a chat model response may go without sending data before Archestra ends the turn, in milliseconds.
   - Default: `300000` (5 minutes)
   - Keep-alive messages from the provider or a proxy do not count as data. Time spent running tools does not count either.
@@ -1215,6 +1222,18 @@ Embedding, reranking, and OCR models for the [Knowledge Base](/docs/knowledge) a
   - Default: `1`
   - Values: `0`–`4`. `0` returns the hit alone.
   - Each step adds up to two chunks per result, so the model reads more tokens.
+
+- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS`** - Number of results a knowledge search returns when the agent names no number.
+  - Default: `10`
+  - Values: `1`–`100`
+  - A result is a passage, not a document, so several results can come from one document.
+  - The reranker scores twice this many candidates with hybrid search, so a larger number costs more per search.
+
+- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS`** - Most results an agent can ask one knowledge search for, with the `limit` argument of `query_knowledge_sources`.
+  - Default: the value of [`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS`](/docs/admin/deployment/configuration#ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS)
+  - Values: `1`–`100`. A value below the default is raised to it.
+  - A request above this value is lowered to it.
+  - In chat and in headless runs, results that do not fit in [`ARCHESTRA_CHAT_TOOL_RESULT_MAX_BYTES`](/docs/admin/deployment/configuration#ARCHESTRA_CHAT_TOOL_RESULT_MAX_BYTES) are left out, lowest-ranked first. With the default size, about 10 results fit, so raise both values together.
 
 - **`ARCHESTRA_KNOWLEDGE_BASE_CONTEXTUAL_RETRIEVAL_ENABLED`** - Default [contextual retrieval](/docs/knowledge/settings#contextual-retrieval) mode for organizations that have not chosen one in **Settings → Knowledge**.
   - Default: `false` (no context)

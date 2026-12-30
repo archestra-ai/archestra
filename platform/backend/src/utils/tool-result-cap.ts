@@ -1,14 +1,19 @@
 import type { ChatMessage } from "@/types";
 
-// How much of a chat tool result the model gets to read, in UTF-8 bytes: ~8k
+// How much of a chat tool result the model gets to read, in UTF-8 bytes, unless
+// the deployment sets another size (`config.chat.toolResultMaxBytes`): ~8k
 // tokens; the rest stays readable in the sandbox. It bounds model context only
 // and is independent of the policy's result cap (`max_body_bytes`).
-export const MAX_TOOL_RESULT_CONTEXT_BYTES = 32_768;
+export const DEFAULT_TOOL_RESULT_CONTEXT_BYTES = 32_768;
 
-// What a tool that sizes its own result may fill. The rest is for what the chat
-// adds to the text after the tool returns: image markers, a notice, hook feedback.
-export const MAX_SELF_SIZED_RESULT_BYTES =
-  MAX_TOOL_RESULT_CONTEXT_BYTES - 1_024;
+/**
+ * What a tool that sizes its own result may fill of `maxBytes`. The rest is for
+ * what the chat adds to the text after the tool returns: image markers, a
+ * notice, hook feedback.
+ */
+export function selfSizedResultBytes(maxBytes: number): number {
+  return maxBytes - 1_024;
+}
 
 export function utf8Length(text: string): number {
   return Buffer.byteLength(text, "utf8");
@@ -31,7 +36,7 @@ export interface CappedToolResult {
 }
 
 /**
- * Bounds a tool result's model-facing text to {@link MAX_TOOL_RESULT_CONTEXT_BYTES}.
+ * Bounds a tool result's model-facing text to `maxBytes`.
  * The notice leads so it survives any later prefix slice; `suffix` (hook
  * feedback) trails and is always kept. `inspectTool` is the name the model has
  * for the sandbox command tool.
@@ -41,17 +46,14 @@ export function capToolResultText(params: {
   path: string | null;
   suffix: string;
   inspectTool: string;
+  maxBytes: number;
 }): string {
-  const { text, path, suffix, inspectTool } = params;
+  const { text, path, suffix, inspectTool, maxBytes } = params;
   const notice = path
     ? `[Tool result too large: ${text.length} chars. The full result is saved in the sandbox at ${path} — inspect it with ${inspectTool} (e.g. grep -n, sed -n 'START,ENDp', jq). Beginning of the result:]\n\n`
     : `[Tool result too large: ${text.length} chars. Only the beginning is shown:]\n\n`;
-  const keptSuffix = sliceUtf8(
-    suffix,
-    MAX_TOOL_RESULT_CONTEXT_BYTES - utf8Length(notice),
-  );
-  const headBudget =
-    MAX_TOOL_RESULT_CONTEXT_BYTES - utf8Length(notice) - utf8Length(keptSuffix);
+  const keptSuffix = sliceUtf8(suffix, maxBytes - utf8Length(notice));
+  const headBudget = maxBytes - utf8Length(notice) - utf8Length(keptSuffix);
   return `${notice}${sliceUtf8(text, headBudget)}${keptSuffix}`;
 }
 

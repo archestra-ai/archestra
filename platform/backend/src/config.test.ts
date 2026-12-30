@@ -52,6 +52,7 @@ import config, {
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
   parseSandboxDeniedCidrs,
+  parseSearchResultCount,
   parseFilesystemBlobProviderVolume,
   parseFileStorageProvider,
   parseFileStorageS3Config,
@@ -3965,6 +3966,41 @@ describe("parseNonNegativeInt", () => {
   test("accepts positive values and rejects negative ones", () => {
     expect(parseNonNegativeInt("30", 90)).toBe(30);
     expect(parseNonNegativeInt("-5", 90)).toBe(90);
+  });
+});
+
+describe("parseSearchResultCount", () => {
+  test("returns 10 results, and no more, when neither value is set", () => {
+    expect(
+      parseSearchResultCount({ defaultValue: undefined, maxValue: undefined }),
+    ).toEqual({ default: 10, max: 10 });
+  });
+
+  test("lets a caller ask for up to the maximum", () => {
+    expect(
+      parseSearchResultCount({ defaultValue: undefined, maxValue: "50" }),
+    ).toEqual({ default: 10, max: 50 });
+  });
+
+  test("raises the maximum to a default set above it", () => {
+    expect(
+      parseSearchResultCount({ defaultValue: "25", maxValue: undefined }),
+    ).toEqual({ default: 25, max: 25 });
+    expect(
+      parseSearchResultCount({ defaultValue: "25", maxValue: "5" }),
+    ).toEqual({ default: 25, max: 25 });
+  });
+
+  test("clamps both values to 1..100", () => {
+    expect(
+      parseSearchResultCount({ defaultValue: "0", maxValue: "1000" }),
+    ).toEqual({ default: 1, max: 100 });
+  });
+
+  test("ignores a value that is not a number", () => {
+    expect(
+      parseSearchResultCount({ defaultValue: "many", maxValue: "lots" }),
+    ).toEqual({ default: 10, max: 10 });
   });
 });
 

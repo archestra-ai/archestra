@@ -35,10 +35,10 @@ import {
   ensureStringIsRfc1123Compliant,
 } from "@/k8s/deployment-names";
 import {
-  applyNodePlacement,
-  chooseMcpServerNodePlacement,
-  resolveNodePlacement,
-} from "@/k8s/environment-node-placement";
+  applyNodePool,
+  chooseMcpServerNodePool,
+  resolveNodePool,
+} from "@/k8s/environment-node-pool";
 import {
   describeK8sApiError,
   isK8sConflictError,
@@ -3521,24 +3521,24 @@ export default class K8sDeployment implements McpWorkload {
       const environment = catalogItem.environmentId
         ? await EnvironmentModel.findById(catalogItem.environmentId)
         : null;
-      const nodePlacement = resolveNodePlacement(
-        chooseMcpServerNodePlacement({
+      const nodePool = resolveNodePool(
+        chooseMcpServerNodePool({
           environment,
           organization:
-            environment?.placement || !catalogItem.organizationId
+            environment?.nodePool || !catalogItem.organizationId
               ? null
               : {
-                  mcpServerPlacement:
-                    await OrganizationModel.getMcpServerPlacement(
+                  mcpServerNodePool:
+                    await OrganizationModel.getMcpServerNodePool(
                       catalogItem.organizationId,
                     ),
                 },
         }),
       );
-      const platformNodeSelector = nodePlacement
+      const platformNodeSelector = nodePool
         ? null
         : getCachedPlatformNodeSelector();
-      const platformTolerations = nodePlacement
+      const platformTolerations = nodePool
         ? null
         : getCachedPlatformTolerations();
       // Read once per process (startup normally already did): the deployment
@@ -3571,8 +3571,8 @@ export default class K8sDeployment implements McpWorkload {
           ),
         );
         const podSpec = deploymentSpec.spec?.template?.spec;
-        if (nodePlacement && podSpec) {
-          applyNodePlacement(podSpec, nodePlacement);
+        if (nodePool && podSpec) {
+          applyNodePool(podSpec, nodePool);
         }
         await lifecycle?.assertOwned?.();
         const egress = this.egress;

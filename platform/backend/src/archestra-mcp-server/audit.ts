@@ -705,7 +705,7 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   update_default_environment: organizationSettingsSpec(
     "organization.environment_settings_updated",
   ),
-  update_workload_placement: organizationSettingsSpec(
+  update_kubernetes_defaults: organizationSettingsSpec(
     "organization.environment_settings_updated",
   ),
 

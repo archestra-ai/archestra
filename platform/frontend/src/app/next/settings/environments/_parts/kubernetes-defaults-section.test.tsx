@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
 import {
   useOrganization,
-  useUpdateWorkloadPlacement,
+  useUpdateKubernetesDefaults,
 } from "@/lib/organization.query";
-import { WorkloadPlacementSection } from "./workload-placement-section";
+import { KubernetesDefaultsSection } from "./kubernetes-defaults-section";
 
 // Radix pickers use pointer capture and scrolling APIs that jsdom lacks.
 Element.prototype.scrollIntoView = vi.fn();
@@ -26,14 +26,14 @@ function setup(
   vi.mocked(useOrganization).mockReturnValue({
     data: {
       agentRuntimeNamespace: null,
-      agentRuntimePlacement: null,
-      agentRuntimePrivilegedPlacement: null,
+      agentRuntimeNodePool: null,
+      agentRuntimePrivilegedNodePool: null,
       defaultEnvironmentNamespace: null,
-      mcpServerPlacement: null,
+      mcpServerNodePool: null,
       ...organization,
     },
   } as unknown as ReturnType<typeof useOrganization>);
-  render(<WorkloadPlacementSection canEdit={canEdit} />);
+  render(<KubernetesDefaultsSection canEdit={canEdit} />);
   return userEvent.setup();
 }
 
@@ -49,7 +49,7 @@ async function pick(
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useFeature).mockImplementation(((name: string) =>
-    name === "nodePlacements"
+    name === "nodePools"
       ? [
           { name: "untrusted", allowPrivileged: false },
           { name: "docker", allowPrivileged: true },
@@ -57,21 +57,21 @@ beforeEach(() => {
       : name === "workloadNamespaces"
         ? ["platform", "agent-runs"]
         : undefined) as typeof useFeature);
-  vi.mocked(useUpdateWorkloadPlacement).mockReturnValue({
+  vi.mocked(useUpdateKubernetesDefaults).mockReturnValue({
     mutate,
     isPending: false,
-  } as unknown as ReturnType<typeof useUpdateWorkloadPlacement>);
+  } as unknown as ReturnType<typeof useUpdateKubernetesDefaults>);
 });
 
-describe("WorkloadPlacementSection", () => {
+describe("KubernetesDefaultsSection", () => {
   test("each choice saves as it is made", async () => {
-    const user = setup({ agentRuntimePlacement: "untrusted" });
+    const user = setup({ agentRuntimeNodePool: "untrusted" });
     await pick(user, "Agent run namespace", "agent-runs");
     expect(mutate).toHaveBeenLastCalledWith({
       agentRuntimeNamespace: "agent-runs",
     });
     await pick(user, "Agent run node pool", "Cluster default");
-    expect(mutate).toHaveBeenLastCalledWith({ agentRuntimePlacement: null });
+    expect(mutate).toHaveBeenLastCalledWith({ agentRuntimeNodePool: null });
   });
 
   test("the MCP server node pool asks before it restarts the servers", async () => {
@@ -82,7 +82,7 @@ describe("WorkloadPlacementSection", () => {
       await screen.findByRole("button", { name: "Change and restart" }),
     );
     expect(mutate).toHaveBeenCalledWith(
-      { mcpServerPlacement: "untrusted" },
+      { mcpServerNodePool: "untrusted" },
       expect.anything(),
     );
   });
@@ -110,7 +110,7 @@ describe("WorkloadPlacementSection", () => {
   });
 
   test("a saved pool the deployment no longer has stays listed as not available", async () => {
-    const user = setup({ agentRuntimePlacement: "gone" });
+    const user = setup({ agentRuntimeNodePool: "gone" });
     await user.click(
       screen.getByRole("combobox", { name: "Agent run node pool" }),
     );
@@ -121,7 +121,7 @@ describe("WorkloadPlacementSection", () => {
 
   test("the namespace rows are left out when the deployment has only one", () => {
     vi.mocked(useFeature).mockImplementation(((name: string) =>
-      name === "nodePlacements"
+      name === "nodePools"
         ? [{ name: "untrusted", allowPrivileged: false }]
         : undefined) as typeof useFeature);
     setup();

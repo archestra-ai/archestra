@@ -46,9 +46,9 @@ import {
   syncAgentNetworkRuntimes,
 } from "@/services/agent-network-policy";
 import {
-  type AgentRuntimePlacementFields,
-  assertCanWriteAgentRuntimePlacement,
-} from "@/services/agent-runtime-placement";
+  type AgentRuntimeNodePoolFields,
+  assertCanWriteAgentRuntimeNodePool,
+} from "@/services/agent-runtime-node-pool";
 import {
   agentPairToCheck,
   assertAgentConnectionModels,
@@ -419,7 +419,7 @@ export async function handleCreateResource<
     runtime?: AgentRuntimeToolInput;
     networkPolicy?: NetworkPolicyInput;
     runtimeNamespace?: string | null;
-    runtimePlacement?: string | null;
+    runtimeNodePool?: string | null;
     llmApiKeyId?: string;
     modelId?: string;
   },
@@ -515,7 +515,7 @@ export async function handleCreateResource<
     }
     Object.assign(
       createParams,
-      await resolveRuntimePlacementForWrite({ context, args, existing: null }),
+      await resolveRuntimeNodePoolForWrite({ context, args, existing: null }),
     );
 
     // A template-backed agent starts with what the catalog card would give
@@ -857,7 +857,7 @@ export async function handleEditResource<
     runtime?: AgentRuntimeToolInput | null;
     networkPolicy?: NetworkPolicyInput | null;
     runtimeNamespace?: string | null;
-    runtimePlacement?: string | null;
+    runtimeNodePool?: string | null;
     llmApiKeyId?: string | null;
     modelId?: string | null;
   },
@@ -1000,7 +1000,7 @@ export async function handleEditResource<
     }
     Object.assign(
       updateData,
-      await resolveRuntimePlacementForWrite({
+      await resolveRuntimeNodePoolForWrite({
         context,
         args,
         existing: existingAgent,
@@ -1159,18 +1159,18 @@ async function resolveNetworkPolicyForWrite(params: {
  * Check an agent's own namespace and node pool the way the agents REST routes
  * do, and return only the fields the call sent.
  */
-async function resolveRuntimePlacementForWrite(params: {
+async function resolveRuntimeNodePoolForWrite(params: {
   context: ArchestraContext;
-  args: AgentRuntimePlacementFields;
-  existing: AgentRuntimePlacementFields | null;
-}): Promise<AgentRuntimePlacementFields> {
+  args: AgentRuntimeNodePoolFields;
+  existing: AgentRuntimeNodePoolFields | null;
+}): Promise<AgentRuntimeNodePoolFields> {
   const { context, args, existing } = params;
-  const fields: AgentRuntimePlacementFields = {};
+  const fields: AgentRuntimeNodePoolFields = {};
   if (args.runtimeNamespace !== undefined) {
     fields.runtimeNamespace = args.runtimeNamespace;
   }
-  if (args.runtimePlacement !== undefined) {
-    fields.runtimePlacement = args.runtimePlacement;
+  if (args.runtimeNodePool !== undefined) {
+    fields.runtimeNodePool = args.runtimeNodePool;
   }
   if (Object.keys(fields).length === 0) return fields;
   if (!context.userId || !context.organizationId) {
@@ -1179,7 +1179,7 @@ async function resolveRuntimePlacementForWrite(params: {
       "User and organization context are required to set a namespace or node pool.",
     );
   }
-  await assertCanWriteAgentRuntimePlacement({
+  await assertCanWriteAgentRuntimeNodePool({
     userId: context.userId,
     organizationId: context.organizationId,
     before: existing,

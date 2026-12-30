@@ -283,10 +283,10 @@ export const KubernetesNamespaceSchema = z
   );
 
 /**
- * The name of a node placement the deployment declares. Whether it is one of
+ * The name of a node pool the deployment declares. Whether it is one of
  * them is checked against the deployment's configuration on save.
  */
-const EnvironmentPlacementSchema = z
+const EnvironmentNodePoolSchema = z
   .string()
   .trim()
   .min(1)
@@ -301,7 +301,7 @@ export const CreateEnvironmentSchema = z.object({
   name: z.string().trim().min(1).max(50),
   description: z.string().trim().max(500).nullable().optional(),
   namespace: KubernetesNamespaceSchema.nullable().optional(),
-  placement: EnvironmentPlacementSchema,
+  nodePool: EnvironmentNodePoolSchema,
   networkPolicy: NetworkPolicyInputSchema.nullable().optional(),
   restricted: RetiredSharingUpdateFieldSchema,
   validationRegex: ValidationRegexSchema.nullable().optional(),
@@ -311,13 +311,13 @@ export const CreateEnvironmentSchema = z.object({
 
 /**
  * All editable fields. Send `null` to clear the nullable ones (namespace,
- * placement, description, validationRegex, trustedImageRegistries).
+ * nodePool, description, validationRegex, trustedImageRegistries).
  */
 export const UpdateEnvironmentSchema = z.object({
   name: z.string().trim().min(1).max(50).optional(),
   description: z.string().trim().max(500).nullable().optional(),
   namespace: KubernetesNamespaceSchema.nullable().optional(),
-  placement: EnvironmentPlacementSchema,
+  nodePool: EnvironmentNodePoolSchema,
   networkPolicy: NetworkPolicyInputSchema.nullable().optional(),
   restricted: RetiredSharingUpdateFieldSchema,
   validationRegex: ValidationRegexSchema.nullable().optional(),

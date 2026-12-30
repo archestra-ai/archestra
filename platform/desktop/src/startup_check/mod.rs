@@ -306,7 +306,7 @@ pub fn check_with(
         return Answer::start_plainly();
     };
     if descriptor.quiet {
-        return quiet_answer(&descriptor, &parts, context, &invocation.app, &*models);
+        return quiet_answer(&descriptor, &parts, context, invocation, &*models);
     }
     let resources: Vec<&Resource> = descriptor
         .resources
@@ -448,17 +448,19 @@ pub fn check_with(
 /// The launch of a quiet setup ([`Descriptor::quiet`]): nothing on the
 /// screen and no call to the deployment. With the LLM proxy connected and
 /// `direct_tools`, the app starts with the arguments that make it call each
-/// tool itself, and with the model catalog when one is built.
+/// tool itself, and with the model catalog when one is built. The one call
+/// it makes is to the gateway, on a launch with no person at the terminal
+/// ([`unattended_gateway_arguments`]).
 fn quiet_answer(
     descriptor: &descriptor::Descriptor,
     parts: &std::collections::BTreeSet<String>,
     context: &Context,
-    app: &str,
+    invocation: &Invocation,
     models: &catalog::Runner,
 ) -> Answer {
     let mut answer = Answer::start_plainly();
     if descriptor.direct_tools && parts.contains("proxy") {
-        let file = descriptor::model_catalog_path(&context.archestra_dir, app);
+        let file = descriptor::model_catalog_path(&context.archestra_dir, &invocation.app);
         let catalog = catalog::ensure(
             models,
             descriptor.command(),
@@ -469,7 +471,52 @@ fn quiet_answer(
             .prepend
             .extend(catalog::direct_tool_arguments(catalog.as_deref()));
     }
+    if parts.contains("tools") {
+        answer.prepend.extend(unattended_gateway_arguments(
+            descriptor,
+            &invocation.app_arguments,
+            context,
+        ));
+    }
     answer
+}
+
+/// The arguments that make the gateway required on a launch with no person
+/// at the terminal ([`descriptor::UnattendedGateway`]). None when a person
+/// starts a session, when Codex's config no longer has the gateway, or when
+/// the gateway does not answer.
+fn unattended_gateway_arguments(
+    descriptor: &Descriptor,
+    arguments: &[String],
+    context: &Context,
+) -> Vec<String> {
+    let Some(gateway) = &descriptor.unattended_gateway else {
+        return Vec::new();
+    };
+    let unattended = arguments
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| descriptor.non_interactive_args.contains(argument));
+    let configured = std::fs::read_to_string(context.codex_home.join("config.toml"))
+        .is_ok_and(|text| text.lines().any(|line| line == gateway.config_line));
+    if !unattended || !configured {
+        return Vec::new();
+    }
+    let answers = || {
+        let url = reqwest::Url::parse(&gateway.url).ok()?;
+        let client = health::client()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        runtime
+            .block_on(health::answers(&client, url))
+            .then_some(())
+    };
+    if answers().is_none() {
+        return Vec::new();
+    }
+    gateway.arguments.clone()
 }
 
 /// The lines for stderr when no person is at the terminal.

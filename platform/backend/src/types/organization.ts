@@ -795,36 +795,36 @@ const NodePoolNameSchema = z.string().trim().min(1).max(63);
  * MCP servers follow their environment's node pool, then this one. Omitting
  * a field leaves it unchanged; null clears it.
  */
-export const UpdateWorkloadPlacementSchema = z.object({
+export const UpdateKubernetesDefaultsSchema = z.object({
   agentRuntimeNamespace: KubernetesNamespaceSchema.nullable()
     .optional()
     .describe(
       "Namespace for Agent Runtime pods whose Agent and environment name none. One of the namespaces the deployment lists. Null follows mcpServerNamespace.",
     ),
-  agentRuntimePlacement: NodePoolNameSchema.nullable()
+  agentRuntimeNodePool: NodePoolNameSchema.nullable()
     .optional()
     .describe(
       "Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.",
     ),
-  agentRuntimePrivilegedPlacement: NodePoolNameSchema.nullable()
+  agentRuntimePrivilegedNodePool: NodePoolNameSchema.nullable()
     .optional()
     .describe(
-      "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+      "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimeNodePool.",
     ),
   mcpServerNamespace: KubernetesNamespaceSchema.nullable()
     .optional()
     .describe(
       "Namespace for self-hosted MCP server pods and code sandboxes whose environment names none. One of the namespaces the deployment lists. Null uses the platform's own namespace. Changing it restarts those MCP servers.",
     ),
-  mcpServerPlacement: NodePoolNameSchema.nullable()
+  mcpServerNodePool: NodePoolNameSchema.nullable()
     .optional()
     .describe(
       "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",
     ),
 });
 
-export type UpdateWorkloadPlacement = z.infer<
-  typeof UpdateWorkloadPlacementSchema
+export type UpdateKubernetesDefaults = z.infer<
+  typeof UpdateKubernetesDefaultsSchema
 >;
 
 export const CompleteOnboardingSchema = z.object({

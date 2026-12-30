@@ -106,7 +106,7 @@ async function findUnsupported(
       namespace: server.environmentId
         ? environment?.namespace
         : organization?.defaultEnvironmentNamespace,
-      nodePool: environment?.placement ?? organization?.mcpServerPlacement,
+      nodePool: environment?.nodePool ?? organization?.mcpServerNodePool,
       networkPolicy:
         networkPolicy === undefined
           ? (environment?.networkPolicy ?? organization?.defaultNetworkPolicy)

@@ -27,8 +27,8 @@ class AgentRuntimeClassDetector {
   /** Check every declared node pool's class at startup and log the missing ones. */
   async checkAtStartup(): Promise<void> {
     const names = new Set(
-      config.orchestrator.kubernetes.nodePlacements.flatMap(
-        ({ runtimeClassName }) => (runtimeClassName ? [runtimeClassName] : []),
+      config.orchestrator.kubernetes.nodePools.flatMap(({ runtimeClassName }) =>
+        runtimeClassName ? [runtimeClassName] : [],
       ),
     );
     await Promise.all(

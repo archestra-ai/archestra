@@ -53,13 +53,13 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
   useOrganization,
-  useUpdateWorkloadPlacement,
+  useUpdateKubernetesDefaults,
 } from "@/lib/organization.query";
 import { DocsButton, SettingsFrame } from "../_parts/settings-frame";
+import { KubernetesDefaultsSection } from "./_parts/kubernetes-defaults-section";
 import { ENVIRONMENTS_HREF, environmentHref } from "./_parts/links";
 import { NeedsKubernetes } from "./_parts/needs-kubernetes";
 import { ResourceDefaultsSection } from "./_parts/resource-defaults-section";
-import { WorkloadPlacementSection } from "./_parts/workload-placement-section";
 
 /** A search box appears once the list is longer than this. */
 const SEARCH_FROM = 10;
@@ -85,8 +85,8 @@ export default function NextEnvironmentsPage() {
   const defaultEnvironment = useDefaultEnvironment();
   const { isDocker } = useOrchestrator();
   const { data: organization } = useOrganization();
-  const updatePlacement = useUpdateWorkloadPlacement();
-  const nodePlacements = useFeature("nodePlacements") || [];
+  const updateNodePool = useUpdateKubernetesDefaults();
+  const nodePools = useFeature("nodePools") || [];
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
   const { data: capabilities } = useK8sCapabilities(canEdit === true);
   const iacManagedLabel = useIacManagedLabel();
@@ -232,17 +232,17 @@ export default function NextEnvironmentsPage() {
         {/* Shown when the deployment gives a choice: a node pool, or a
             second namespace besides the platform's own. */}
         {!isDocker &&
-          (nodePlacements.length > 0 || workloadNamespaces.length > 1) && (
-            <WorkloadPlacementSection canEdit={canEdit === true} />
+          (nodePools.length > 0 || workloadNamespaces.length > 1) && (
+            <KubernetesDefaultsSection canEdit={canEdit === true} />
           )}
-        {isDocker && organization?.mcpServerPlacement && (
-          <Section title="Placement">
+        {isDocker && organization?.mcpServerNodePool && (
+          <Section title="Kubernetes defaults">
             <NeedsKubernetes
-              setting={`Default node pool ${organization.mcpServerPlacement}`}
+              setting={`Default node pool ${organization.mcpServerNodePool}`}
               onRemove={() =>
-                updatePlacement.mutate({ mcpServerPlacement: null })
+                updateNodePool.mutate({ mcpServerNodePool: null })
               }
-              disabled={canEdit !== true || updatePlacement.isPending}
+              disabled={canEdit !== true || updateNodePool.isPending}
             />
           </Section>
         )}
@@ -296,7 +296,7 @@ function EnvironmentListRow({
   const egressModeLabel = useEgressModeLabel();
   const runtimeEnabled = useFeature("orchestratorK8sRuntime");
   const orchestratorNamespace = useFeature("orchestratorK8sNamespace");
-  const nodePlacements = useFeature("nodePlacements") || [];
+  const nodePools = useFeature("nodePools") || [];
   // Without its own, an environment uses the organization's MCP server
   // namespace, then the platform's.
   const defaultEnvironment = useDefaultEnvironment();
@@ -305,11 +305,10 @@ function EnvironmentListRow({
     : (row.namespace ??
       defaultEnvironment.namespace ??
       (runtimeEnabled ? orchestratorNamespace : null));
-  const placement =
-    row.kind === "environment" && !isDocker ? row.placement : null;
-  const placementMissing =
-    placement !== null &&
-    !nodePlacements.some(({ name }) => name === placement);
+  const nodePool =
+    row.kind === "environment" && !isDocker ? row.nodePool : null;
+  const nodePoolMissing =
+    nodePool !== null && !nodePools.some(({ name }) => name === nodePool);
   const deleteReason =
     lockedReason ??
     (row.kind === "environment" && row.builtIn
@@ -336,9 +335,9 @@ function EnvironmentListRow({
         <Truncate>
           {namespace && <span className="font-mono">{namespace}</span>}
           {namespace && <span> · </span>}
-          {placement && (
+          {nodePool && (
             <>
-              <span className="font-mono">{placement}</span>
+              <span className="font-mono">{nodePool}</span>
               <span> · </span>
             </>
           )}
@@ -357,7 +356,7 @@ function EnvironmentListRow({
       }
       trailing={
         <>
-          {placementMissing && (
+          {nodePoolMissing && (
             <Tooltip content="This deployment no longer has this node pool. Agent runs and MCP servers here are refused until you choose another.">
               <TriangleAlert
                 aria-label="Node pool not available"

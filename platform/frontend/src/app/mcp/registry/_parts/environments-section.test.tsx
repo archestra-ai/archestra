@@ -175,7 +175,7 @@ describe("EnvironmentsSection filters", () => {
       new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
     );
     vi.mocked(useFeature).mockImplementation((feature) =>
-      feature === "environmentNamespaces" || feature === "nodePlacements"
+      feature === "environmentNamespaces" || feature === "nodePools"
         ? []
         : false,
     );
@@ -311,7 +311,7 @@ describe("EnvironmentsSection filters", () => {
     );
     vi.mocked(useFeature).mockImplementation((feature) => {
       if (feature === "environmentNamespaces") return [];
-      if (feature === "nodePlacements") return [];
+      if (feature === "nodePools") return [];
       if (feature === "orchestratorK8sRuntime") return true;
       if (feature === "localMcpServers") return true;
       return false;
@@ -359,7 +359,7 @@ describe("EnvironmentsSection filters", () => {
     vi.mocked(useFeature).mockImplementation(((feature: string) => {
       if (feature === "orchestratorBackend") return "docker";
       if (feature === "localMcpServers") return true;
-      return feature === "environmentNamespaces" || feature === "nodePlacements"
+      return feature === "environmentNamespaces" || feature === "nodePools"
         ? []
         : false;
     }) as never);

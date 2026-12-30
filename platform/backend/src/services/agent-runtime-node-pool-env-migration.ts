@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import config, {
-  LEGACY_AGENT_RUNTIME_PLACEMENT,
-  LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT,
+  LEGACY_AGENT_RUNTIME_NODE_POOL,
+  LEGACY_AGENT_RUNTIME_PRIVILEGED_NODE_POOL,
 } from "@/config";
 import { schema } from "@/database";
 import logger from "@/logging";
@@ -19,12 +19,12 @@ import StartupMigrationModel from "@/models/startup-migration";
  * to a variable is not copied again: the settings decide from then on.
  * Removed in 1.7.0 together with the variables.
  */
-export async function migrateAgentRuntimePlacementEnv(): Promise<void> {
+export async function migrateAgentRuntimeNodePoolEnv(): Promise<void> {
   const legacy = legacyDefaults();
   if (!legacy) return;
 
   for (const organizationId of await OrganizationModel.findAllIds()) {
-    const id = `agent-runtime-placement-env-to-settings-v1:${organizationId}`;
+    const id = `agent-runtime-node-pool-env-to-settings-v1:${organizationId}`;
     if (await StartupMigrationModel.isCompleted(id)) continue;
     const copied = await StartupMigrationModel.tryRun({
       id,
@@ -55,7 +55,7 @@ export async function migrateAgentRuntimePlacementEnv(): Promise<void> {
   }
 
   logger.warn(
-    `ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE, ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR, ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR and ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME are deprecated and will be removed in 1.7.0. Their values were copied into the environment settings, which decide where agent runs go from now on; changing a variable no longer changes that. Before 1.7.0, list the namespace in orchestrator.kubernetes.rbac.environmentNamespaces, declare the node pools "${LEGACY_AGENT_RUNTIME_PLACEMENT}" and "${LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT}" (or others, and choose them in the settings) in orchestrator.kubernetes.nodePlacements, and remove the variables.`,
+    `ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE, ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR, ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR and ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME are deprecated and will be removed in 1.7.0. Their values were copied into the environment settings, which decide where agent runs go from now on; changing a variable no longer changes that. Before 1.7.0, list the namespace in orchestrator.kubernetes.rbac.environmentNamespaces, declare the node pools "${LEGACY_AGENT_RUNTIME_NODE_POOL}" and "${LEGACY_AGENT_RUNTIME_PRIVILEGED_NODE_POOL}" (or others, and choose them in the settings) in orchestrator.kubernetes.nodePools, and remove the variables.`,
   );
 }
 
@@ -63,14 +63,14 @@ export async function migrateAgentRuntimePlacementEnv(): Promise<void> {
 
 /** What the variables say, by the organization column each goes to. */
 function legacyDefaults() {
-  const names = config.orchestrator.kubernetes.legacyNodePlacementNames;
+  const names = config.orchestrator.kubernetes.legacyNodePoolNames;
   const defaults = {
     agentRuntimeNamespace: config.agentRuntime.namespace,
-    agentRuntimePlacement: names.find(
-      (name) => name === LEGACY_AGENT_RUNTIME_PLACEMENT,
+    agentRuntimeNodePool: names.find(
+      (name) => name === LEGACY_AGENT_RUNTIME_NODE_POOL,
     ),
-    agentRuntimePrivilegedPlacement: names.find(
-      (name) => name === LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT,
+    agentRuntimePrivilegedNodePool: names.find(
+      (name) => name === LEGACY_AGENT_RUNTIME_PRIVILEGED_NODE_POOL,
     ),
   };
   return Object.values(defaults).some(Boolean) ? defaults : null;

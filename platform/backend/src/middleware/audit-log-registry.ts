@@ -1227,7 +1227,7 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   "/api/organization/default-environment": organizationSettings(
     "organization.environment_settings_updated",
   ),
-  "/api/organization/workload-placement": organizationSettings(
+  "/api/organization/kubernetes-defaults": organizationSettings(
     "organization.environment_settings_updated",
   ),
   "/api/organization/knowledge-settings": organizationSettings(

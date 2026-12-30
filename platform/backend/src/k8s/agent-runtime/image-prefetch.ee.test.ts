@@ -36,11 +36,11 @@ beforeEach(() => {
     registry: "registry.example.test",
     tag: "v1",
   });
-  config.orchestrator.kubernetes.nodePlacements = [
+  config.orchestrator.kubernetes.nodePools = [
     { name: "runs", nodeSelector: { runtime: "true" }, allowPrivileged: false },
     { name: "other", nodeSelector: { other: "true" }, allowPrivileged: false },
   ];
-  vi.spyOn(OrganizationModel, "listAgentRuntimePlacements").mockResolvedValue([
+  vi.spyOn(OrganizationModel, "listAgentRuntimeNodePools").mockResolvedValue([
     "runs",
   ]);
   config.agentRuntime.imagePrefetchEnabled = true;
@@ -215,7 +215,7 @@ test("in-use scope pulls only the catalog images some Agent launches, and the cr
 });
 
 test("warms each distinct node pool organizations run agents on, and every node for one without a pool", async () => {
-  vi.spyOn(OrganizationModel, "listAgentRuntimePlacements").mockResolvedValue([
+  vi.spyOn(OrganizationModel, "listAgentRuntimeNodePools").mockResolvedValue([
     "runs",
     "other",
     null,

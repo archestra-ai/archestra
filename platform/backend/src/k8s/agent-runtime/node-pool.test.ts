@@ -1,11 +1,11 @@
 import { expect, test } from "vitest";
-import type { NodePlacement } from "@/types/node-placement";
+import type { NodePool } from "@/types/node-pool";
 import {
   resolveAgentRuntimeClassName,
   resolveAgentRuntimeNodeSelector,
-} from "./node-placement";
+} from "./node-pool";
 
-const placement = (overrides: Partial<NodePlacement> = {}): NodePlacement => ({
+const nodePool = (overrides: Partial<NodePool> = {}): NodePool => ({
   name: "untrusted",
   nodeSelector: { pool: "untrusted" },
   allowPrivileged: false,
@@ -13,26 +13,26 @@ const placement = (overrides: Partial<NodePlacement> = {}): NodePlacement => ({
 });
 
 test("a run without a node pool is scheduled like any other pod", () => {
-  expect(resolveAgentRuntimeNodeSelector({ placement: null })).toEqual({});
+  expect(resolveAgentRuntimeNodeSelector({ nodePool: null })).toEqual({});
   for (const privileged of [false, true]) {
     expect(
-      resolveAgentRuntimeClassName({ privileged, placement: null }),
+      resolveAgentRuntimeClassName({ privileged, nodePool: null }),
     ).toBeUndefined();
   }
 });
 
 test("a run gets its node pool's selector and RuntimeClass", () => {
-  expect(resolveAgentRuntimeNodeSelector({ placement: placement() })).toEqual({
+  expect(resolveAgentRuntimeNodeSelector({ nodePool: nodePool() })).toEqual({
     pool: "untrusted",
   });
   expect(
     resolveAgentRuntimeClassName({
       privileged: false,
-      placement: placement({ runtimeClassName: "gvisor" }),
+      nodePool: nodePool({ runtimeClassName: "gvisor" }),
     }),
   ).toBe("gvisor");
   expect(
-    resolveAgentRuntimeClassName({ privileged: false, placement: placement() }),
+    resolveAgentRuntimeClassName({ privileged: false, nodePool: nodePool() }),
   ).toBeUndefined();
 });
 
@@ -45,7 +45,7 @@ test("a privileged run keeps a VM runtime's RuntimeClass", () => {
     expect(
       resolveAgentRuntimeClassName({
         privileged: true,
-        placement: placement({ runtimeClassName, allowPrivileged: true }),
+        nodePool: nodePool({ runtimeClassName, allowPrivileged: true }),
       }),
     ).toBe(runtimeClassName);
   }
@@ -53,12 +53,12 @@ test("a privileged run keeps a VM runtime's RuntimeClass", () => {
 
 test("a privileged run leaves out a gVisor RuntimeClass, which cannot host it", () => {
   for (const runtimeClassName of ["gvisor", "runsc", "GVisor-sandbox"]) {
-    const pool = placement({ runtimeClassName, allowPrivileged: true });
+    const pool = nodePool({ runtimeClassName, allowPrivileged: true });
     expect(
-      resolveAgentRuntimeClassName({ privileged: false, placement: pool }),
+      resolveAgentRuntimeClassName({ privileged: false, nodePool: pool }),
     ).toBe(runtimeClassName);
     expect(
-      resolveAgentRuntimeClassName({ privileged: true, placement: pool }),
+      resolveAgentRuntimeClassName({ privileged: true, nodePool: pool }),
     ).toBeUndefined();
   }
 });

@@ -20,22 +20,22 @@ import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
  * environments can change it, because it overrides one. Renders nothing when
  * the deployment offers no choice and the agent has none saved.
  */
-export function AgentRuntimePlacementField({
+export function AgentRuntimeNodePoolField({
   namespace,
-  placement,
+  nodePool,
   onNamespaceChange,
-  onPlacementChange,
+  onNodePoolChange,
   disabled,
 }: {
   namespace: string | null;
-  placement: string | null;
+  nodePool: string | null;
   onNamespaceChange: (value: string | null) => void;
-  onPlacementChange: (value: string | null) => void;
+  onNodePoolChange: (value: string | null) => void;
   disabled: boolean;
 }) {
   const { isDocker } = useOrchestrator();
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
-  const nodePlacements = useFeature("nodePlacements") || [];
+  const nodePools = useFeature("nodePools") || [];
   const { data: canUpdateEnvironments } = useHasPermissions({
     environment: ["update"],
   });
@@ -43,33 +43,32 @@ export function AgentRuntimePlacementField({
 
   const namespaceMissing =
     namespace !== null && !workloadNamespaces.includes(namespace);
-  const placementMissing =
-    placement !== null &&
-    !nodePlacements.some(({ name }) => name === placement);
+  const nodePoolMissing =
+    nodePool !== null && !nodePools.some(({ name }) => name === nodePool);
   const namespaceOptions = [
     ...workloadNamespaces.map((name) => ({ name, note: null })),
     ...(namespaceMissing && namespace
       ? [{ name: namespace, note: "Not available" }]
       : []),
   ];
-  const placementOptions = [
-    ...nodePlacements.map(({ name, allowPrivileged }) => ({
+  const nodePoolOptions = [
+    ...nodePools.map(({ name, allowPrivileged }) => ({
       name,
       note: allowPrivileged ? "Allows privileged runs" : null,
     })),
-    ...(placementMissing && placement
-      ? [{ name: placement, note: "Not available" }]
+    ...(nodePoolMissing && nodePool
+      ? [{ name: nodePool, note: "Not available" }]
       : []),
   ];
   const showNamespace = workloadNamespaces.length > 1 || namespace !== null;
-  const showPlacement = nodePlacements.length > 0 || placement !== null;
+  const showNodePool = nodePools.length > 0 || nodePool !== null;
   // Agent Runtime does not run on Docker. What is stored is kept.
-  if (isDocker || (!showNamespace && !showPlacement)) return null;
+  if (isDocker || (!showNamespace && !showNodePool)) return null;
   // One line above both selects, so a warning never pushes one label out of
   // line with the other.
   const missing = [
     ...(namespaceMissing ? [`Namespace ${namespace}`] : []),
-    ...(placementMissing ? [`Node pool ${placement}`] : []),
+    ...(nodePoolMissing ? [`Node pool ${nodePool}`] : []),
   ];
 
   return (
@@ -93,7 +92,7 @@ export function AgentRuntimePlacementField({
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         {showNamespace && (
-          <PlacementSelect
+          <NodePoolSelect
             id="agent-runtime-namespace"
             label="Namespace"
             value={namespace}
@@ -102,13 +101,13 @@ export function AgentRuntimePlacementField({
             disabled={locked}
           />
         )}
-        {showPlacement && (
-          <PlacementSelect
-            id="agent-runtime-placement"
+        {showNodePool && (
+          <NodePoolSelect
+            id="agent-runtime-node-pool"
             label="Node pool"
-            value={placement}
-            options={placementOptions}
-            onChange={onPlacementChange}
+            value={nodePool}
+            options={nodePoolOptions}
+            onChange={onNodePoolChange}
             disabled={locked}
           />
         )}
@@ -126,7 +125,7 @@ export function AgentRuntimePlacementField({
 
 const INHERIT = "\u0000inherit";
 
-function PlacementSelect({
+function NodePoolSelect({
   id,
   label,
   value,

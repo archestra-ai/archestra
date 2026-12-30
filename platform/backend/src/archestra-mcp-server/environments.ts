@@ -88,7 +88,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_ENVIRONMENT_SHORT_NAME,
     title: "Create Environment",
     description:
-      "Create a deployment environment. A namespace must already exist in the cluster, and a placement must be a node pool the deployment operator declared. You get full access to the new environment.",
+      "Create a deployment environment. A namespace must already exist in the cluster, and a nodePool must be a node pool the deployment operator declared. You get full access to the new environment.",
     schema: CreateEnvironmentToolArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
@@ -104,7 +104,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_UPDATE_ENVIRONMENT_SHORT_NAME,
     title: "Update Environment",
     description:
-      "Change a deployment environment. Fields left out stay as they are; null clears a nullable one. Changing the namespace, placement (node pool) or network policy redeploys every MCP server assigned to the environment.",
+      "Change a deployment environment. Fields left out stay as they are; null clears a nullable one. Changing the namespace, nodePool (node pool) or network policy redeploys every MCP server assigned to the environment.",
     schema: UpdateEnvironmentToolArgsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);

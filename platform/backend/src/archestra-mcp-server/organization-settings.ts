@@ -9,7 +9,7 @@ import {
   TOOL_UPDATE_MCP_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SECURITY_SETTINGS_SHORT_NAME,
   TOOL_UPDATE_SKILLS_SETTINGS_SHORT_NAME,
-  TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
+  TOOL_UPDATE_KUBERNETES_DEFAULTS_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
 import { updateAgentSettings } from "@/agents/organization-agent-settings";
@@ -23,13 +23,13 @@ import {
   updateMcpSettings,
   updateSecuritySettings,
   updateSkillsSettings,
-  updateWorkloadPlacement,
+  updateKubernetesDefaults,
 } from "@/services/organization-settings";
 import {
   UpdateAgentSettingsSchema,
   UpdateConnectionSettingsSchema,
   UpdateDefaultEnvironmentSchema,
-  UpdateWorkloadPlacementSchema,
+  UpdateKubernetesDefaultsSchema,
   UpdateIntegrationSettingsSchema,
   UpdateKnowledgeSettingsSchema,
   UpdateAuthSettingsSchema,
@@ -199,16 +199,16 @@ const registry = defineArchestraTools([
     },
   }),
   defineArchestraTool({
-    shortName: TOOL_UPDATE_WORKLOAD_PLACEMENT_SHORT_NAME,
-    title: "Update Workload Placement",
+    shortName: TOOL_UPDATE_KUBERNETES_DEFAULTS_SHORT_NAME,
+    title: "Update Kubernetes Defaults",
     description: `Change where the organization's pods run when nothing more specific says: the namespace and node pool for Agent Runtime pods, the node pool for privileged runs, and the node pool for self-hosted MCP servers. An Agent's own choice and its environment's come first. Changing the MCP server node pool restarts the MCP servers that follow it. Fields left out keep their value; null clears one. Requires the environment:update permission.`,
-    schema: UpdateWorkloadPlacementSchema,
+    schema: UpdateKubernetesDefaultsSchema,
     async handler({ args, context }) {
       const caller = toolCaller(context);
       if (!caller) return errorResult(NO_CALLER_MESSAGE);
-      return callService("updating workload placement", async () =>
+      return callService("updating Kubernetes defaults", async () =>
         settingsResult(
-          await updateWorkloadPlacement({
+          await updateKubernetesDefaults({
             organizationId: caller.organizationId,
             body: args,
           }),

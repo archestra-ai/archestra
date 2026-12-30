@@ -34,11 +34,11 @@ const environmentsTable = pgTable(
      */
     namespace: text("namespace"),
     /**
-     * Name of the operator-declared node placement this environment's Agent
+     * Name of the operator-declared node pool this environment's Agent
      * Runtime and MCP server pods run on. NULL keeps the deployment's default
      * scheduling.
      */
-    placement: text("placement"),
+    nodePool: text("placement"),
     networkPolicy: jsonb("network_policy").$type<NetworkPolicy>(),
     /**
      * ALLOWLIST regex (JS source, no delimiters/flags) applied to user-supplied

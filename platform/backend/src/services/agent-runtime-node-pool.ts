@@ -1,5 +1,5 @@
 import { userHasPermission } from "@/auth";
-import { assertNodePlacementDeclared } from "@/k8s/environment-node-placement";
+import { assertNodePoolDeclared } from "@/k8s/environment-node-pool";
 import mcpServerRuntimeManager from "@/k8s/mcp-server-runtime/manager";
 import { assertWorkloadNamespaceListed } from "@/k8s/workload-namespaces";
 import { ApiError } from "@/types";
@@ -14,19 +14,19 @@ import { ApiError } from "@/types";
  * unchanged, is not checked, so an agent keeps saving after the operator
  * removes its node pool.
  */
-export async function assertCanWriteAgentRuntimePlacement(params: {
+export async function assertCanWriteAgentRuntimeNodePool(params: {
   userId: string;
   organizationId: string;
-  before: AgentRuntimePlacementFields | null;
-  after: AgentRuntimePlacementFields;
+  before: AgentRuntimeNodePoolFields | null;
+  after: AgentRuntimeNodePoolFields;
 }): Promise<void> {
   const { before, after } = params;
   const namespaceChanged =
     after.runtimeNamespace !== undefined &&
     after.runtimeNamespace !== (before?.runtimeNamespace ?? null);
   const placementChanged =
-    after.runtimePlacement !== undefined &&
-    after.runtimePlacement !== (before?.runtimePlacement ?? null);
+    after.runtimeNodePool !== undefined &&
+    after.runtimeNodePool !== (before?.runtimeNodePool ?? null);
   if (!namespaceChanged && !placementChanged) return;
   if (
     !(await userHasPermission(
@@ -54,10 +54,10 @@ export async function assertCanWriteAgentRuntimePlacement(params: {
       }
     }
   }
-  if (placementChanged) assertNodePlacementDeclared(after.runtimePlacement);
+  if (placementChanged) assertNodePoolDeclared(after.runtimeNodePool);
 }
 
-export type AgentRuntimePlacementFields = {
+export type AgentRuntimeNodePoolFields = {
   runtimeNamespace?: string | null;
-  runtimePlacement?: string | null;
+  runtimeNodePool?: string | null;
 };

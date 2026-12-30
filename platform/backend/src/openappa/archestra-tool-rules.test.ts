@@ -46,7 +46,7 @@ const UNNAMED: ArchestraToolShortName[] = [
   "llm_complete",
   // Not ruled yet: the pinned archestra battery predates this tool. It
   // belongs with `update_default_environment` there (trusted, internal).
-  "update_workload_placement",
+  "update_kubernetes_defaults",
 ];
 
 const ORGANIZATION_GRANT = {

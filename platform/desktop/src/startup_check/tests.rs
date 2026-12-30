@@ -945,6 +945,62 @@ fn a_quiet_codex_launch_only_makes_the_tool_calls_direct() {
     assert!(answer.run && answer.prepend.is_empty());
 }
 
+/// `codex exec` on a quiet setup waits for the gateway's tools, and only
+/// while Codex still has the gateway and the gateway answers. A session a
+/// person starts never gets the argument.
+#[test]
+fn a_quiet_codex_exec_requires_the_gateway_only_while_it_answers() {
+    let server = Server::new();
+    let origin = server.start();
+    let setup = codex_setup(&origin);
+    let path = descriptor::descriptor_path(&setup.context.archestra_dir, "codex");
+    let write = |url: &str| {
+        let mut descriptor: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        descriptor["quiet"] = serde_json::json!(true);
+        descriptor["unattendedGateway"] = serde_json::json!({
+            "configLine": "[mcp_servers.prod_gateway]",
+            "url": url,
+            "arguments": ["-c", "mcp_servers.prod_gateway.required=true"],
+        });
+        std::fs::write(&path, descriptor.to_string()).unwrap();
+    };
+    let required = ["-c", "mcp_servers.prod_gateway.required=true"].map(str::to_owned);
+    let check = |arguments: &[&str]| {
+        let mut connection = StandIn::with(&["tools", "launch"]);
+        codex_check(&setup, &mut connection, arguments, None).0
+    };
+    // Any answer counts: this route is a 404.
+    write(&format!("{origin}/v1/mcp/prod-gateway"));
+
+    // Codex does not have the gateway: the override would be a config error.
+    assert!(check(&["exec", "hi"]).prepend.is_empty());
+
+    std::fs::create_dir_all(&setup.context.codex_home).unwrap();
+    std::fs::write(
+        setup.context.codex_home.join("config.toml"),
+        "[mcp_servers.prod_gateway]\nurl = \"https://example\"\n",
+    )
+    .unwrap();
+    let answer = check(&["exec", "hi"]);
+    assert!(answer.run && answer.messages.is_empty());
+    assert_eq!(answer.prepend, required);
+
+    // A person's session, and `exec` as a word of the prompt.
+    assert!(check(&[]).prepend.is_empty());
+    assert!(check(&["--", "exec"]).prepend.is_empty());
+
+    // The gateway's tools were disconnected.
+    let mut connection = StandIn::with(&["proxy", "launch"]);
+    let (answer, _) = codex_check(&setup, &mut connection, &["exec", "hi"], None);
+    assert!(!answer.prepend.contains(&required[1]));
+
+    // Nothing listens there: the run starts without the gateway.
+    write("http://127.0.0.1:9/v1/mcp/prod-gateway");
+    let answer = check(&["exec", "hi"]);
+    assert!(answer.run && answer.prepend.is_empty());
+}
+
 #[test]
 fn a_codex_launch_calls_tools_directly_and_gets_the_instructions() {
     let server = Server::new();

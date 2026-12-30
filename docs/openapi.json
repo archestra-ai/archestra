@@ -66046,7 +66046,7 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
-                                  "runtimePlacement": {
+                                  "runtimeNodePool": {
                                     "nullable": true,
                                     "type": "string"
                                   },
@@ -67907,7 +67907,7 @@
                             "nullable": true,
                             "type": "string"
                           },
-                          "runtimePlacement": {
+                          "runtimeNodePool": {
                             "nullable": true,
                             "type": "string"
                           },
@@ -69124,7 +69124,7 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "runtimePlacement": {
+                  "runtimeNodePool": {
                     "description": "Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
                     "nullable": true,
                     "type": "string",
@@ -70071,7 +70071,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -75584,7 +75584,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -77140,7 +77140,7 @@
                           "nullable": true,
                           "type": "string"
                         },
-                        "runtimePlacement": {
+                        "runtimeNodePool": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -78363,7 +78363,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -79512,7 +79512,7 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "runtimePlacement": {
+                  "runtimeNodePool": {
                     "description": "Name of a node pool the deployment operator declared, for this agent's Agent Runtime pods. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
                     "nullable": true,
                     "type": "string",
@@ -80167,7 +80167,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -82958,7 +82958,7 @@
                           "nullable": true,
                           "type": "string"
                         },
-                        "runtimePlacement": {
+                        "runtimeNodePool": {
                           "default": null,
                           "nullable": true,
                           "type": "string"
@@ -83222,7 +83222,7 @@
                         "environmentId",
                         "networkPolicy",
                         "runtimeNamespace",
-                        "runtimePlacement",
+                        "runtimeNodePool",
                         "subagentLoadBalancing",
                         "tools",
                         "excludedTools",
@@ -83710,7 +83710,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -85077,7 +85077,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -93392,7 +93392,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "runtimePlacement": {
+                    "runtimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -184207,15 +184207,15 @@
                           "nullable": true,
                           "type": "string"
                         },
-                        "agentRuntimePlacement": {
+                        "agentRuntimeNodePool": {
                           "nullable": true,
                           "type": "string"
                         },
-                        "agentRuntimePrivilegedPlacement": {
+                        "agentRuntimePrivilegedNodePool": {
                           "nullable": true,
                           "type": "string"
                         },
-                        "mcpServerPlacement": {
+                        "mcpServerNodePool": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -184458,9 +184458,9 @@
                         "defaultEnvironmentName",
                         "defaultEnvironmentNamespace",
                         "agentRuntimeNamespace",
-                        "agentRuntimePlacement",
-                        "agentRuntimePrivilegedPlacement",
-                        "mcpServerPlacement",
+                        "agentRuntimeNodePool",
+                        "agentRuntimePrivilegedNodePool",
+                        "mcpServerNodePool",
                         "defaultEnvironmentDescription",
                         "defaultNetworkPolicy",
                         "mcpRuntimeTiers",
@@ -184701,7 +184701,7 @@
                                 "type": "string"
                               }
                             },
-                            "nodePlacements": {
+                            "nodePools": {
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -184815,7 +184815,7 @@
                             "orchestratorK8sNamespace",
                             "environmentNamespaces",
                             "workloadNamespaces",
-                            "nodePlacements",
+                            "nodePools",
                             "isQuickstart",
                             "ngrokDomain",
                             "virtualKeyDefaultExpirationSeconds",
@@ -186826,7 +186826,7 @@
                               "nullable": true,
                               "type": "string"
                             },
-                            "runtimePlacement": {
+                            "runtimeNodePool": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -190412,7 +190412,7 @@
                                   "nullable": true,
                                   "type": "string"
                                 },
-                                "runtimePlacement": {
+                                "runtimeNodePool": {
                                   "nullable": true,
                                   "type": "string"
                                 },
@@ -231666,7 +231666,7 @@
                             "type": "string"
                           }
                         },
-                        "nodePlacements": {
+                        "nodePools": {
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -231780,7 +231780,7 @@
                         "orchestratorK8sNamespace",
                         "environmentNamespaces",
                         "workloadNamespaces",
-                        "nodePlacements",
+                        "nodePools",
                         "isQuickstart",
                         "ngrokDomain",
                         "virtualKeyDefaultExpirationSeconds",
@@ -246821,7 +246821,7 @@
                             "nullable": true,
                             "type": "string"
                           },
-                          "placement": {
+                          "nodePool": {
                             "nullable": true,
                             "type": "string"
                           },
@@ -246958,7 +246958,7 @@
                           "name",
                           "description",
                           "namespace",
-                          "placement",
+                          "nodePool",
                           "networkPolicy",
                           "validationRegex",
                           "trustedImageRegistries",
@@ -247303,7 +247303,7 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "placement": {
+                  "nodePool": {
                     "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
                     "nullable": true,
                     "type": "string",
@@ -247432,7 +247432,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "placement": {
+                    "nodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -247512,7 +247512,7 @@
                     "name",
                     "description",
                     "namespace",
-                    "placement",
+                    "nodePool",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -247832,7 +247832,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "placement": {
+                    "nodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -248002,7 +248002,7 @@
                     "name",
                     "description",
                     "namespace",
-                    "placement",
+                    "nodePool",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -248288,7 +248288,7 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "placement": {
+                  "nodePool": {
                     "description": "Name of a node pool the deployment operator declared. The environment's Agent Runtime and MCP server pods run on its nodes; null keeps the deployment default.",
                     "nullable": true,
                     "type": "string",
@@ -248426,7 +248426,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "placement": {
+                    "nodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -248506,7 +248506,7 @@
                     "name",
                     "description",
                     "namespace",
-                    "placement",
+                    "nodePool",
                     "networkPolicy",
                     "validationRegex",
                     "trustedImageRegistries",
@@ -542075,15 +542075,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -542326,9 +542326,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -543989,15 +543989,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -544240,9 +544240,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -545618,15 +545618,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -545869,9 +545869,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -546844,15 +546844,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -547095,9 +547095,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -548067,15 +548067,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -548318,9 +548318,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -550780,15 +550780,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -551031,9 +551031,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -552138,15 +552138,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -552389,9 +552389,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -553570,15 +553570,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -553821,9 +553821,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -554862,15 +554862,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -555113,9 +555113,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -555374,9 +555374,9 @@
         }
       }
     },
-    "/api/organization/workload-placement": {
+    "/api/organization/kubernetes-defaults": {
       "patch": {
-        "operationId": "updateWorkloadPlacement",
+        "operationId": "updateKubernetesDefaults",
         "tags": [
           "Organization"
         ],
@@ -555396,15 +555396,15 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "agentRuntimePlacement": {
+                  "agentRuntimeNodePool": {
                     "description": "Node pool for Agent Runtime pods whose Agent and environment name none. Null keeps the cluster's default scheduling.",
                     "nullable": true,
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 63
                   },
-                  "agentRuntimePrivilegedPlacement": {
-                    "description": "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimePlacement.",
+                  "agentRuntimePrivilegedNodePool": {
+                    "description": "Node pool for privileged Agent Runtime pods whose Agent and environment name none; it must allow privileged runs. Null uses agentRuntimeNodePool.",
                     "nullable": true,
                     "type": "string",
                     "minLength": 1,
@@ -555418,7 +555418,7 @@
                     "maxLength": 63,
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                   },
-                  "mcpServerPlacement": {
+                  "mcpServerNodePool": {
                     "description": "Node pool for self-hosted MCP server pods whose environment names none. Null keeps the platform pod's scheduling.",
                     "nullable": true,
                     "type": "string",
@@ -556116,15 +556116,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -556367,9 +556367,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -557376,15 +557376,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -557627,9 +557627,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -558644,15 +558644,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -558895,9 +558895,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -559849,15 +559849,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -560100,9 +560100,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",
@@ -562258,15 +562258,15 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePlacement": {
+                    "agentRuntimeNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "agentRuntimePrivilegedPlacement": {
+                    "agentRuntimePrivilegedNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
-                    "mcpServerPlacement": {
+                    "mcpServerNodePool": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -562509,9 +562509,9 @@
                     "defaultEnvironmentName",
                     "defaultEnvironmentNamespace",
                     "agentRuntimeNamespace",
-                    "agentRuntimePlacement",
-                    "agentRuntimePrivilegedPlacement",
-                    "mcpServerPlacement",
+                    "agentRuntimeNodePool",
+                    "agentRuntimePrivilegedNodePool",
+                    "mcpServerNodePool",
                     "defaultEnvironmentDescription",
                     "defaultNetworkPolicy",
                     "mcpRuntimeTiers",

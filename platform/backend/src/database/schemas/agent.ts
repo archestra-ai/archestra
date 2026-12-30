@@ -175,11 +175,11 @@ const agentsTable = softDeletablePgTable(
     runtimeNamespace: text("runtime_namespace"),
 
     /**
-     * Optional node pool (a node placement the deployment declares) for this
+     * Optional node pool the deployment declares, for this
      * agent's Agent Runtime pods and warm spares. Null follows the
      * environment's node pool, then the organization's default for agent runs.
      */
-    runtimePlacement: text("runtime_placement"),
+    runtimeNodePool: text("runtime_placement"),
 
     /**
      * Optional dedicated runtime for durable and delegated work. Invocation

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { followAgentCatalogImage } from "@archestra/shared";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
-import { findNodePlacement } from "@/k8s/environment-node-placement";
+import { findNodePool } from "@/k8s/environment-node-pool";
 import { buildPrepullDaemonSet } from "@/k8s/mcp-server-runtime/image-prepuller.ee";
 import { resolveRuntimeOwnerReferences } from "@/k8s/mcp-server-runtime/runtime-owner";
 import {
@@ -214,10 +214,10 @@ const FINGERPRINT = "archestra.io/agent-image-prefetch-hash";
  */
 async function prefetchNodeSelectors(): Promise<Record<string, string>[]> {
   const selectors = new Map<string, Record<string, string>>();
-  for (const name of await OrganizationModel.listAgentRuntimePlacements()) {
-    const placement = name ? findNodePlacement(name) : null;
-    if (placement === undefined) continue;
-    const nodeSelector = placement?.nodeSelector ?? {};
+  for (const name of await OrganizationModel.listAgentRuntimeNodePools()) {
+    const nodePool = name ? findNodePool(name) : null;
+    if (nodePool === undefined) continue;
+    const nodeSelector = nodePool?.nodeSelector ?? {};
     selectors.set(
       JSON.stringify(Object.entries(nodeSelector).sort()),
       nodeSelector,

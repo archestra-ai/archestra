@@ -220,7 +220,7 @@ export const TOOL_PERMISSIONS: Record<
     action: "update",
   },
   update_default_environment: { resource: "environment", action: "update" },
-  update_workload_placement: { resource: "environment", action: "update" },
+  update_kubernetes_defaults: { resource: "environment", action: "update" },
   // Identity providers (read only; secrets removed)
   list_identity_providers: { resource: "identityProvider", action: "read" },
   get_identity_provider: { resource: "identityProvider", action: "read" },

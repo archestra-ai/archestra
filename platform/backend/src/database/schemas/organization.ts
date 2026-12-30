@@ -548,19 +548,19 @@ const organizationsTable = pgTable("organization", {
   /**
    * Where Agent Runtime pods run when neither the agent nor its environment
    * says: a namespace that keeps runs apart from MCP servers, a node pool
-   * (a node placement the deployment declares), and a node pool for
+   * the deployment declares, and a node pool for
    * privileged runs, which falls back to the first. NULL keeps the
    * environment's namespace and the cluster's default scheduling.
    */
   agentRuntimeNamespace: text("agent_runtime_namespace"),
-  agentRuntimePlacement: text("agent_runtime_placement"),
-  agentRuntimePrivilegedPlacement: text("agent_runtime_privileged_placement"),
+  agentRuntimeNodePool: text("agent_runtime_placement"),
+  agentRuntimePrivilegedNodePool: text("agent_runtime_privileged_placement"),
 
   /**
    * The node pool self-hosted MCP server pods run on when their environment
    * names none. NULL keeps the platform pod's scheduling.
    */
-  mcpServerPlacement: text("mcp_server_placement"),
+  mcpServerNodePool: text("mcp_server_placement"),
 
   /**
    * Optional human-readable description of the implicit "default" environment,

@@ -109,8 +109,8 @@ import {
   supportsClaudeCodeSubscription as runtimeSupportsClaudeCodeSubscription,
 } from "@/components/agent-runtime-fields";
 import { AgentRuntimeHowItWorks } from "@/components/agent-runtime-how-it-works";
+import { AgentRuntimeNodePoolField } from "@/components/agent-runtime-node-pool-field";
 import { AgentRuntimePicker } from "@/components/agent-runtime-picker";
-import { AgentRuntimePlacementField } from "@/components/agent-runtime-placement-field";
 import { AgentRuntimeToolSources } from "@/components/agent-runtime-tool-sources";
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -1726,7 +1726,7 @@ export function AgentForm({
   // The agent's own namespace and node pool for its runs; null follows its
   // environment.
   const [runtimeNamespace, setRuntimeNamespace] = useState<string | null>(null);
-  const [runtimePlacement, setRuntimePlacement] = useState<string | null>(null);
+  const [runtimeNodePool, setRuntimeNodePool] = useState<string | null>(null);
 
   // One definition of "in this record's environment", used by the Custom
   // picker's disabled state below and by the set of sources Auto mode offers
@@ -2274,7 +2274,7 @@ export function AgentForm({
           environmentId: agentData.environmentId ?? undefined,
           networkPolicy: agentData.networkPolicy ?? null,
           runtimeNamespace: agentData.runtimeNamespace ?? null,
-          runtimePlacement: agentData.runtimePlacement ?? null,
+          runtimeNodePool: agentData.runtimeNodePool ?? null,
           knowledgeBaseIds: agentData.knowledgeBaseIds,
           connectorIds: agentData.connectorIds,
           scope: agentData.scope,
@@ -2317,7 +2317,7 @@ export function AgentForm({
           environmentId: undefined,
           networkPolicy: null,
           runtimeNamespace: null,
-          runtimePlacement: null,
+          runtimeNodePool: null,
           knowledgeBaseIds: [],
           connectorIds: [],
           scope: "personal",
@@ -2353,7 +2353,7 @@ export function AgentForm({
     setEnvironmentId(nextValues.environmentId);
     setNetworkPolicy(nextValues.networkPolicy);
     setRuntimeNamespace(nextValues.runtimeNamespace);
-    setRuntimePlacement(nextValues.runtimePlacement);
+    setRuntimeNodePool(nextValues.runtimeNodePool);
     setKnowledgeBaseIds(nextValues.knowledgeBaseIds);
     setConnectorIds(nextValues.connectorIds);
     setScope(nextValues.scope);
@@ -3090,9 +3090,9 @@ export function AgentForm({
   const runtimeNamespaceChanged =
     !!persistedAgent &&
     (persistedAgent.runtimeNamespace ?? null) !== runtimeNamespace;
-  const runtimePlacementChanged =
+  const runtimeNodePoolChanged =
     !!persistedAgent &&
-    (persistedAgent.runtimePlacement ?? null) !== runtimePlacement;
+    (persistedAgent.runtimeNodePool ?? null) !== runtimeNodePool;
   // Saving it asks whether the editor may use its GitHub App, so it is sent
   // only when it changed.
   const identityBindingsToSave = agentIdentityBindingsToSave(identityBindings);
@@ -3403,7 +3403,7 @@ export function AgentForm({
               ...(isInternalAgent &&
                 runtimeNamespaceChanged && { runtimeNamespace }),
               ...(isInternalAgent &&
-                runtimePlacementChanged && { runtimePlacement }),
+                runtimeNodePoolChanged && { runtimeNodePool }),
               ...(supportsIdentityProvider && {
                 identityProviderId: identityProviderId || null,
               }),
@@ -3475,7 +3475,7 @@ export function AgentForm({
             environmentId !== undefined && { environmentId }),
           ...(isInternalAgent && networkPolicy && { networkPolicy }),
           ...(isInternalAgent && runtimeNamespace && { runtimeNamespace }),
-          ...(isInternalAgent && runtimePlacement && { runtimePlacement }),
+          ...(isInternalAgent && runtimeNodePool && { runtimeNodePool }),
           ...(supportsIdentityProvider && {
             identityProviderId: identityProviderId || null,
           }),
@@ -3798,8 +3798,8 @@ export function AgentForm({
     networkPolicyChanged,
     runtimeNamespace,
     runtimeNamespaceChanged,
-    runtimePlacement,
-    runtimePlacementChanged,
+    runtimeNodePool,
+    runtimeNodePoolChanged,
     toolExposureMode,
     missingCredentialBehavior,
     accessAllTools,
@@ -3918,7 +3918,7 @@ export function AgentForm({
     environmentId,
     networkPolicy,
     runtimeNamespace,
-    runtimePlacement,
+    runtimeNodePool,
     knowledgeBaseIds,
     connectorIds,
     scope,
@@ -6098,11 +6098,11 @@ export function AgentForm({
                     />
                   )}
                   {isInternalAgent && (
-                    <AgentRuntimePlacementField
+                    <AgentRuntimeNodePoolField
                       namespace={runtimeNamespace}
-                      placement={runtimePlacement}
+                      nodePool={runtimeNodePool}
                       onNamespaceChange={setRuntimeNamespace}
-                      onPlacementChange={setRuntimePlacement}
+                      onNodePoolChange={setRuntimeNodePool}
                       disabled={!!readOnly}
                     />
                   )}
@@ -6241,7 +6241,7 @@ type AgentFormFields = {
   environmentId: string | null | undefined;
   networkPolicy: AgentNetworkPolicy | null;
   runtimeNamespace: string | null;
-  runtimePlacement: string | null;
+  runtimeNodePool: string | null;
   knowledgeBaseIds: string[];
   connectorIds: string[];
   scope: AgentScope;

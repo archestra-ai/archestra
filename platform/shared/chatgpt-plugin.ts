@@ -91,9 +91,7 @@ export function chatgptConnectionPluginFiles(params: {
       composerIcon: logoPath,
     },
   };
-  const nativeServers = gatewayUrl
-    ? { [serverName]: { url: gatewayUrl, required: true } }
-    : {};
+  const nativeServers = gatewayUrl ? { [serverName]: { url: gatewayUrl } } : {};
   const portableServers = gatewayUrl
     ? {
         [serverName]: {

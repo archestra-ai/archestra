@@ -8,7 +8,7 @@ import { Select } from "@/components/kit/select";
 import { useFeature } from "@/lib/config/config.query";
 import {
   useOrganization,
-  useUpdateWorkloadPlacement,
+  useUpdateKubernetesDefaults,
 } from "@/lib/organization.query";
 
 /**
@@ -17,24 +17,24 @@ import {
  * choice saves as it is made, except the two for MCP servers, which ask
  * first: changing them restarts servers.
  */
-export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
+export function KubernetesDefaultsSection({ canEdit }: { canEdit: boolean }) {
   const { data: organization } = useOrganization();
   const workloadNamespaces = useFeature("workloadNamespaces") || [];
-  const nodePlacements = useFeature("nodePlacements") || [];
+  const nodePools = useFeature("nodePools") || [];
   const platformNamespace = useFeature("orchestratorK8sNamespace");
-  const update = useUpdateWorkloadPlacement();
+  const update = useUpdateKubernetesDefaults();
   // The MCP server change waiting for its restart to be confirmed.
   const [pendingRestart, setPendingRestart] = useState<
-    | { key: "mcpServerNamespace" | "mcpServerPlacement"; value: string | null }
+    | { key: "mcpServerNamespace" | "mcpServerNodePool"; value: string | null }
     | undefined
   >();
   const saved = {
     agentRuntimeNamespace: organization?.agentRuntimeNamespace ?? null,
-    agentRuntimePlacement: organization?.agentRuntimePlacement ?? null,
-    agentRuntimePrivilegedPlacement:
-      organization?.agentRuntimePrivilegedPlacement ?? null,
+    agentRuntimeNodePool: organization?.agentRuntimeNodePool ?? null,
+    agentRuntimePrivilegedNodePool:
+      organization?.agentRuntimePrivilegedNodePool ?? null,
     mcpServerNamespace: organization?.defaultEnvironmentNamespace ?? null,
-    mcpServerPlacement: organization?.mcpServerPlacement ?? null,
+    mcpServerNodePool: organization?.mcpServerNodePool ?? null,
   };
   const pending = update.isPending;
 
@@ -46,7 +46,7 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
     only: "all" | "privileged" = "all",
   ) => [
     { value: NONE, label: none },
-    ...nodePlacements
+    ...nodePools
       .filter(({ allowPrivileged }) => only === "all" || allowPrivileged)
       .map(({ name, allowPrivileged }) => ({
         value: name,
@@ -55,7 +55,7 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
           ? { description: "Allows privileged runs" }
           : {}),
       })),
-    ...(value && !nodePlacements.some(({ name }) => name === value)
+    ...(value && !nodePools.some(({ name }) => name === value)
       ? [{ value, label: value, badge: "Not available" }]
       : []),
   ];
@@ -75,7 +75,7 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
     !!saved.agentRuntimeNamespace ||
     !!saved.mcpServerNamespace;
   const save = (key: keyof typeof saved, value: string | null) => {
-    if (key === "mcpServerNamespace" || key === "mcpServerPlacement")
+    if (key === "mcpServerNamespace" || key === "mcpServerNodePool")
       setPendingRestart({ key, value });
     else update.mutate({ [key]: value });
   };
@@ -124,17 +124,17 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
               )
             : null,
           row(
-            "agentRuntimePlacement",
+            "agentRuntimeNodePool",
             "Agent run node pool",
             "The nodes agent runs start on.",
-            poolOptions(saved.agentRuntimePlacement, "Cluster default"),
+            poolOptions(saved.agentRuntimeNodePool, "Cluster default"),
           ),
           row(
-            "agentRuntimePrivilegedPlacement",
+            "agentRuntimePrivilegedNodePool",
             "Privileged run node pool",
             "For agents with Privileged mode on. Their containers can reach the node, so give them nodes of their own.",
             poolOptions(
-              saved.agentRuntimePrivilegedPlacement,
+              saved.agentRuntimePrivilegedNodePool,
               "Same as agent runs",
               "privileged",
             ),
@@ -151,10 +151,10 @@ export function WorkloadPlacementSection({ canEdit }: { canEdit: boolean }) {
               )
             : null,
           row(
-            "mcpServerPlacement",
+            "mcpServerNodePool",
             "MCP server node pool",
             "The nodes self-hosted MCP servers start on. Changing it restarts them.",
-            poolOptions(saved.mcpServerPlacement, "Same as the platform"),
+            poolOptions(saved.mcpServerNodePool, "Same as the platform"),
           ),
         ].filter(Boolean)}
       </RowList>

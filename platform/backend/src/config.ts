@@ -56,10 +56,7 @@ import {
   type EmailProviderType,
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
-import {
-  type NodePlacement,
-  NodePlacementSchema,
-} from "@/types/node-placement";
+import { type NodePool, NodePoolSchema } from "@/types/node-pool";
 import { isValidCidr } from "@/utils/network";
 import {
   type PrivateDestinationAllowlist,
@@ -1953,66 +1950,64 @@ export function parseServiceAccountBootstrap(
 }
 
 /**
- * Parse `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS`: a JSON array of the named
- * node placements Environments may choose (the Helm chart renders it from
- * `archestra.orchestrator.kubernetes.nodePlacements`). Unset or `[]` declares
- * none. A malformed entry or a repeated name fails startup: a placement that
+ * Parse `ARCHESTRA_ORCHESTRATOR_NODE_POOLS`: a JSON array of the named
+ * node pools Environments may choose (the Helm chart renders it from
+ * `archestra.orchestrator.kubernetes.nodePools`). Unset or `[]` declares
+ * none. A malformed entry or a repeated name fails startup: a node pool that
  * was silently dropped would let its Environment's pods run on shared nodes.
  * @public — exported for testability
  */
-export function parseNodePlacements(
-  rawValue: string | undefined,
-): NodePlacement[] {
+export function parseNodePools(rawValue: string | undefined): NodePool[] {
   const raw = rawValue?.trim();
   if (!raw) return [];
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error("ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be JSON");
+    throw new Error("ARCHESTRA_ORCHESTRATOR_NODE_POOLS must be JSON");
   }
   if (!Array.isArray(parsed)) {
     throw new Error(
-      'ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS must be a JSON array of node placements, such as [{"name": "untrusted", "nodeSelector": {"pool": "untrusted"}}]',
+      'ARCHESTRA_ORCHESTRATOR_NODE_POOLS must be a JSON array of node pools, such as [{"name": "untrusted", "nodeSelector": {"pool": "untrusted"}}]',
     );
   }
-  const placements = parsed.map((entry, index) => {
-    const result = NodePlacementSchema.safeParse(entry);
+  const nodePools = parsed.map((entry, index) => {
+    const result = NodePoolSchema.safeParse(entry);
     if (!result.success) {
       const [issue] = result.error.issues;
       const field = issue.path.join(".");
       throw new Error(
-        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS entry ${index + 1} is not a node placement: ${field ? `${field}: ` : ""}${issue.message}`,
+        `ARCHESTRA_ORCHESTRATOR_NODE_POOLS entry ${index + 1} is not a node pool: ${field ? `${field}: ` : ""}${issue.message}`,
       );
     }
     return result.data;
   });
   const names = new Set<string>();
-  for (const { name } of placements) {
+  for (const { name } of nodePools) {
     if (names.has(name)) {
       throw new Error(
-        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS declares the node placement "${name}" more than once`,
+        `ARCHESTRA_ORCHESTRATOR_NODE_POOLS declares the node pool "${name}" more than once`,
       );
     }
     names.add(name);
   }
-  return placements;
+  return nodePools;
 }
 
 /**
- * The node placements the deprecated Agent Runtime scheduling variables stand
+ * The node pools the deprecated Agent Runtime scheduling variables stand
  * for, so a deployment that still sets them keeps its runs on the same nodes
  * while those choices move to settings. Each is left out when the variables
- * say nothing for it, or when the operator declares a placement of that name,
+ * say nothing for it, or when the operator declares a node pool of that name,
  * which then takes its place. Removed in 1.7.0 together with the variables.
  * @public — exported for testability
  */
-export function legacyAgentRuntimePlacements(params: {
+export function legacyAgentRuntimeNodePools(params: {
   nodeSelector: string | undefined;
   privilegedNodeSelector: string | undefined;
   runtimeClassName: string | undefined;
-  declared: NodePlacement[];
-}): NodePlacement[] {
+  declared: NodePool[];
+}): NodePool[] {
   const nodeSelector = parseLabelSelector(
     params.nodeSelector,
     {},
@@ -2024,10 +2019,10 @@ export function legacyAgentRuntimePlacements(params: {
     "ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR",
   );
   const runtimeClassName = params.runtimeClassName?.trim() || undefined;
-  const placements: NodePlacement[] = [];
+  const nodePools: NodePool[] = [];
   if (Object.keys(nodeSelector).length > 0 || runtimeClassName) {
-    placements.push({
-      name: LEGACY_AGENT_RUNTIME_PLACEMENT,
+    nodePools.push({
+      name: LEGACY_AGENT_RUNTIME_NODE_POOL,
       nodeSelector,
       runtimeClassName,
       // Whether privileged runs start at all was, and still is, up to
@@ -2036,14 +2031,14 @@ export function legacyAgentRuntimePlacements(params: {
     });
   }
   if (Object.keys(privilegedNodeSelector).length > 0) {
-    placements.push({
-      name: LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT,
+    nodePools.push({
+      name: LEGACY_AGENT_RUNTIME_PRIVILEGED_NODE_POOL,
       nodeSelector: privilegedNodeSelector,
       runtimeClassName,
       allowPrivileged: true,
     });
   }
-  return placements.filter((legacy) => {
+  return nodePools.filter((legacy) => {
     const declared = params.declared.find(({ name }) => name === legacy.name);
     if (!declared) return true;
     // The operator took the name over. Only the same nodes and runtime may
@@ -2055,20 +2050,23 @@ export function legacyAgentRuntimePlacements(params: {
       declared.runtimeClassName !== legacy.runtimeClassName
     ) {
       throw new Error(
-        `ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS declares the node placement "${legacy.name}", the name that stands for the deprecated ARCHESTRA_AGENT_RUNTIME_* scheduling variables, with a different nodeSelector or runtimeClassName than those variables set. Make them the same, or remove the variables.`,
+        `ARCHESTRA_ORCHESTRATOR_NODE_POOLS declares the node pool "${legacy.name}", the name that stands for the deprecated ARCHESTRA_AGENT_RUNTIME_* scheduling variables, with a different nodeSelector or runtimeClassName than those variables set. Make them the same, or remove the variables.`,
       );
     }
     return false;
   });
 }
 
-/** Names of the node placements made from the deprecated variables. */
-export const LEGACY_AGENT_RUNTIME_PLACEMENT = "agent-runtime";
-export const LEGACY_AGENT_RUNTIME_PRIVILEGED_PLACEMENT =
+/** Names of the node pools made from the deprecated variables. */
+export const LEGACY_AGENT_RUNTIME_NODE_POOL = "agent-runtime";
+export const LEGACY_AGENT_RUNTIME_PRIVILEGED_NODE_POOL =
   "agent-runtime-privileged";
 
-const declaredNodePlacements = parseNodePlacements(
-  process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
+// ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS is the name the 1.6 release
+// candidates used. It is read until 1.7 so their deployments keep their pools.
+const declaredNodePools = parseNodePools(
+  process.env.ARCHESTRA_ORCHESTRATOR_NODE_POOLS ??
+    process.env.ARCHESTRA_ORCHESTRATOR_NODE_PLACEMENTS,
 );
 const legacyAgentRuntimeEnv = {
   nodeSelector: process.env.ARCHESTRA_AGENT_RUNTIME_NODE_SELECTOR,
@@ -2076,16 +2074,16 @@ const legacyAgentRuntimeEnv = {
     process.env.ARCHESTRA_AGENT_RUNTIME_PRIVILEGED_NODE_SELECTOR,
   runtimeClassName: process.env.ARCHESTRA_AGENT_RUNTIME_RUNTIME_CLASS_NAME,
 };
-const legacyNodePlacements = legacyAgentRuntimePlacements({
+const legacyNodePools = legacyAgentRuntimeNodePools({
   ...legacyAgentRuntimeEnv,
-  declared: declaredNodePlacements,
+  declared: declaredNodePools,
 });
 /**
  * The names the deprecated variables stand for, including one the operator
  * already declares with the same nodes: its organization default is still
  * copied from the variables.
  */
-const legacyNodePlacementNames = legacyAgentRuntimePlacements({
+const legacyNodePoolNames = legacyAgentRuntimeNodePools({
   ...legacyAgentRuntimeEnv,
   declared: [],
 }).map(({ name }) => name);
@@ -3087,7 +3085,7 @@ const config = {
     /**
      * Deprecated: the namespace for Agent Runtime pods is an organization
      * setting now. At startup this value is copied into that setting once
-     * (services/agent-runtime-placement-env-migration.ts); it stays one of
+     * (services/agent-runtime-node-pool-env-migration.ts); it stays one of
      * the namespaces the platform may use. Removed in 1.7.0.
      */
     namespace: parseOptionalNamespace(
@@ -3996,17 +3994,17 @@ const config = {
         process.env.ARCHESTRA_ORCHESTRATOR_ENVIRONMENT_NAMESPACES ?? "",
       ),
       /**
-       * Named node placements an Environment may choose (Helm
-       * orchestrator.kubernetes.nodePlacements). An Environment that names
+       * Named node pools an Environment may choose (Helm
+       * orchestrator.kubernetes.nodePools). An Environment that names
        * one runs its Agent Runtime and MCP server pods on the nodes it
        * selects. The names are surfaced to the UI for the environment editor.
        */
-      nodePlacements: [...declaredNodePlacements, ...legacyNodePlacements],
+      nodePools: [...declaredNodePools, ...legacyNodePools],
       /**
-       * Names of the placements above that stand for the deprecated Agent
+       * Names of the node pools above that stand for the deprecated Agent
        * Runtime scheduling variables. Removed in 1.7.0.
        */
-      legacyNodePlacementNames,
+      legacyNodePoolNames,
       // Namespaces workloads ran in before a namespace change (Helm
       // rbac.retiredNamespaces). The platform removes what it left there and
       // lets Agent Runtime sessions finish, then logs that it is done.

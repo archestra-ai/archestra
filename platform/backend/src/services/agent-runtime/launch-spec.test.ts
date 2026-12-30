@@ -937,13 +937,13 @@ describe("buildAgentRunLaunchSpec", () => {
     });
     const launch = (params: {
       privileged: boolean;
-      environment?: { name: string; placement: string | null } | null;
-      agentPlacement?: string;
+      environment?: { name: string; nodePool: string | null } | null;
+      agentNodePool?: string;
     }) => {
       const agentRuntime = {
         ...runtime(setup.agent, "openai_chat"),
         privileged: params.privileged,
-        runtimePlacement: params.agentPlacement ?? null,
+        runtimeNodePool: params.agentNodePool ?? null,
       };
       return buildAgentRunLaunchSpec({
         runtime: agentRuntime,
@@ -960,8 +960,8 @@ describe("buildAgentRunLaunchSpec", () => {
         runtimeScope: "agent-tests",
         environment: params.environment,
         organization: {
-          agentRuntimePlacement: "runtime",
-          agentRuntimePrivilegedPlacement: "untrusted-docker",
+          agentRuntimeNodePool: "runtime",
+          agentRuntimePrivilegedNodePool: "untrusted-docker",
         },
         effectiveNetworkPolicy: { source: "built_in", policy: null },
         appName: "Archestra",
@@ -969,7 +969,7 @@ describe("buildAgentRunLaunchSpec", () => {
       });
     };
     config.agentRuntime.allowPrivileged = true;
-    config.orchestrator.kubernetes.nodePlacements = [
+    config.orchestrator.kubernetes.nodePools = [
       {
         name: "runtime",
         nodeSelector: { pool: "runtime" },
@@ -990,7 +990,7 @@ describe("buildAgentRunLaunchSpec", () => {
     ];
 
     // No Environment, or one without a node pool: the organization's.
-    for (const environment of [null, { name: "Staging", placement: null }]) {
+    for (const environment of [null, { name: "Staging", nodePool: null }]) {
       const { spec } = await launch({ privileged: false, environment });
       expect(spec.nodeSelector).toEqual({ pool: "runtime" });
       expect(spec.runtimeClassName).toBe("kata-qemu");
@@ -1003,21 +1003,21 @@ describe("buildAgentRunLaunchSpec", () => {
     // The Agent's own node pool wins over its Environment's.
     const onOwnPool = await launch({
       privileged: false,
-      environment: { name: "Public", placement: "untrusted" },
-      agentPlacement: "runtime",
+      environment: { name: "Public", nodePool: "untrusted" },
+      agentNodePool: "runtime",
     });
     expect(onOwnPool.spec.nodeSelector).toEqual({ pool: "runtime" });
 
     const onPool = await launch({
       privileged: false,
-      environment: { name: "Public", placement: "untrusted" },
+      environment: { name: "Public", nodePool: "untrusted" },
     });
     expect(onPool.spec.nodeSelector).toEqual({ pool: "untrusted" });
     expect(onPool.spec.runtimeClassName).toBe("gvisor");
 
     const privilegedAllowed = await launch({
       privileged: true,
-      environment: { name: "Public Docker", placement: "untrusted-docker" },
+      environment: { name: "Public Docker", nodePool: "untrusted-docker" },
     });
     expect(privilegedAllowed.spec.privileged).toBe(true);
     expect(privilegedAllowed.spec.nodeSelector).toEqual({
@@ -1031,7 +1031,7 @@ describe("buildAgentRunLaunchSpec", () => {
     await expect(
       launch({
         privileged: true,
-        environment: { name: "Public", placement: "untrusted" },
+        environment: { name: "Public", nodePool: "untrusted" },
       }),
     ).rejects.toMatchObject({
       statusCode: 403,
@@ -1041,7 +1041,7 @@ describe("buildAgentRunLaunchSpec", () => {
     await expect(
       launch({
         privileged: false,
-        environment: { name: "Public", placement: "retired" },
+        environment: { name: "Public", nodePool: "retired" },
       }),
     ).rejects.toMatchObject({
       statusCode: 409,

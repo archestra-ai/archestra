@@ -22,7 +22,6 @@
       ],
       "value": {
         "url": "https://archestra.example.com/v1/mcp/prod-gateway",
-        "required": true,
         "http_headers_helper": "\"$HOME/.archestra/bin/archestra\" token --url https://archestra.example.com --for mcp --resource https://archestra.example.com/v1/mcp/prod-gateway --format headers",
         "tools": {
           "archestra__get_remedy_plans": {

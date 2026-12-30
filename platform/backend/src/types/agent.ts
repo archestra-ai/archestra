@@ -227,7 +227,7 @@ const selectExtendedFields = {
    * agent objects built in code without them still fit.
    */
   runtimeNamespace: z.string().nullable().optional(),
-  runtimePlacement: z.string().nullable().optional(),
+  runtimeNodePool: z.string().nullable().optional(),
   activationSkillMode: AgentActivationSkillModeSchema,
   /**
    * When anything last ran through this agent: the later of its newest MCP
@@ -248,7 +248,7 @@ export const AgentRuntimeNamespaceSchema = KubernetesNamespaceSchema.nullable()
   .describe(
     "Kubernetes namespace for this agent's Agent Runtime pods, one of the namespaces the deployment lists. Null follows the agent's environment, then the organization default. The agent keeps its environment's tools, knowledge and network policy. Requires the environment:update permission.",
   );
-export const AgentRuntimePlacementSchema = z
+export const AgentRuntimeNodePoolSchema = z
   .string()
   .trim()
   .min(1)
@@ -273,7 +273,7 @@ const insertExtendedFields = {
   runtime: AgentRuntimeSchema.nullable().optional(),
   networkPolicy: NetworkPolicyInputSchema.nullable().optional(),
   runtimeNamespace: AgentRuntimeNamespaceSchema,
-  runtimePlacement: AgentRuntimePlacementSchema,
+  runtimeNodePool: AgentRuntimeNodePoolSchema,
   activationSkillMode: AgentActivationSkillModeSchema.optional(),
 };
 

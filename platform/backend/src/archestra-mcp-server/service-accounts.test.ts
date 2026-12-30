@@ -107,6 +107,15 @@ describe("service account tools", () => {
       name: "Runbooks",
     });
 
+    const owned = await call("get_service_account_owned_resources", {
+      id: account.id,
+    });
+    expect(owned.isError, text(owned)).toBe(false);
+    expect(owned.structuredContent).toMatchObject({
+      shared: [{ kind: "project", id: project.id, name: "Runbooks" }],
+      deleted: [],
+    });
+
     const deleted = await call("delete_service_account", {
       id: account.id,
       new_owner_id: newOwner.id,

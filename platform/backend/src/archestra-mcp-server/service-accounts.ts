@@ -1,6 +1,7 @@
 import {
   TOOL_CREATE_SERVICE_ACCOUNT_SHORT_NAME,
   TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
+  TOOL_GET_SERVICE_ACCOUNT_OWNED_RESOURCES_SHORT_NAME,
   TOOL_GET_SERVICE_ACCOUNT_SHORT_NAME,
   TOOL_LIST_ROLES_SHORT_NAME,
   TOOL_LIST_SERVICE_ACCOUNTS_SHORT_NAME,
@@ -10,6 +11,7 @@ import { z } from "zod";
 import {
   createServiceAccount,
   deleteServiceAccount,
+  describeServiceAccountOwnedResources,
   getServiceAccount,
   listServiceAccounts,
   updateServiceAccount,
@@ -221,9 +223,24 @@ const registry = defineArchestraTools([
     },
   }),
   defineArchestraTool({
+    shortName: TOOL_GET_SERVICE_ACCOUNT_OWNED_RESOURCES_SHORT_NAME,
+    title: "Get Service Account Owned Resources",
+    description: `What deleting a service account does to what it made, before ${TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME} deletes it: what it created and the projects it owns, which move to the new owner, and how much is deleted with it. Requires read access to that account.`,
+    schema: IdArgsSchema,
+    async handler({ args, context }) {
+      const caller = toolCaller(context);
+      if (!caller) return errorResult(NO_CALLER_MESSAGE);
+      return callService("reading what the service account owns", async () =>
+        structuredSuccessResult(
+          await describeServiceAccountOwnedResources({ caller, id: args.id }),
+        ),
+      );
+    },
+  }),
+  defineArchestraTool({
     shortName: TOOL_DELETE_SERVICE_ACCOUNT_SHORT_NAME,
     title: "Delete Service Account",
-    description: `Delete a service account. Every key of the account stops working at once. What it created and the projects it owns move to new_owner_id. With new_owner_id left out, the organization's configured new owner takes over, else you. Requires delete access to that account.`,
+    description: `Delete a service account. Every key of the account stops working at once. Check what it owns with ${TOOL_GET_SERVICE_ACCOUNT_OWNED_RESOURCES_SHORT_NAME} first: what it created and the projects it owns move to new_owner_id. With new_owner_id left out, the organization's configured new owner takes over, else you. Requires delete access to that account.`,
     schema: z
       .object({
         id: UuidIdSchema,

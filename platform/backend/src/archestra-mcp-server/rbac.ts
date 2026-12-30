@@ -268,6 +268,7 @@ export const TOOL_PERMISSIONS: Record<
   // from grants on each one, as the routes do.
   list_service_accounts: null,
   get_service_account: null,
+  get_service_account_owned_resources: null,
   create_service_account: { resource: "serviceAccount", action: "create" },
   update_service_account: null,
   delete_service_account: null,

@@ -1229,7 +1229,7 @@ Embedding, reranking, and OCR models for the [Knowledge Base](/docs/knowledge) a
   - A result is a passage, not a document, so several results can come from one document.
   - The reranker scores twice this many candidates with hybrid search, so a larger number costs more per search.
 
-- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS`** - Most results an agent can ask one knowledge search for, with the `limit` argument of `query_knowledge_sources`.
+- **`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_MAX_RESULTS`** - Most results an agent can ask one knowledge search for, with the `limit` argument of [`query_knowledge_sources`](/docs/reference/archestra-mcp-server#query_knowledge_sources).
   - Default: the value of [`ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS`](/docs/admin/deployment/configuration#ARCHESTRA_KNOWLEDGE_BASE_SEARCH_DEFAULT_RESULTS)
   - Values: `1`–`100`. A value below the default is raised to it.
   - A request above this value is lowered to it.

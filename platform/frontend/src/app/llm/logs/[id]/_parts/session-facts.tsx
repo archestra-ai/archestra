@@ -1,7 +1,7 @@
 "use client";
 
 import type { SupportedProvider } from "@archestra/shared";
-import { GitBranch, GitFork, Sparkles } from "lucide-react";
+import { BookOpen, GitBranch, GitFork, Sparkles } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   describeModelOrigin,
@@ -68,9 +68,9 @@ export type SessionSkillLoad = {
   loadedAt: string;
 };
 
-function shortDigest(digest: string | null): string {
-  if (!digest) return "version not recorded";
-  return `${digest.replace(/^sha256:/, "").slice(0, 12)}…`;
+/** A version digest as git shows a commit: its first eight characters. */
+function shortDigest(digest: string): string {
+  return digest.replace(/^sha256:/, "").slice(0, 8);
 }
 
 /**
@@ -170,8 +170,15 @@ export function SessionFacts({
   return (
     <FactsStrip
       label="Session facts"
-      footerLabel="Trajectory"
-      footer={identity ? <TrajectoryRow t={identity} /> : null}
+      footerLabel={identity ? "Trajectory" : "Skills"}
+      footer={
+        identity || skills.length > 0 ? (
+          <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-4 lg:gap-y-1.5">
+            {identity ? <TrajectoryRow t={identity} /> : null}
+            {skills.length > 0 ? <SkillsPair skills={skills} /> : null}
+          </div>
+        ) : null
+      }
     >
       <Fact label="Status">
         <FactValue muted={!outcome}>
@@ -351,40 +358,6 @@ export function SessionFacts({
           <ModelsFact models={modelEntries} />
         )}
       </Fact>
-
-      {skills.length > 0 && (
-        <Fact
-          label={skills.length === 1 ? "MCP skill" : "MCP skills"}
-          className="col-span-2 lg:flex-[1_1_180px]"
-        >
-          <FactTip
-            tip={
-              <ul className="space-y-1.5">
-                {skills.map((skill) => (
-                  <li
-                    key={`${skill.mcpServerId}:${skill.uri}:${skill.loadedAt}`}
-                  >
-                    <div className="font-medium">
-                      {skill.skillName ?? skill.uri}
-                      {skill.serverName ? ` · ${skill.serverName}` : ""}
-                    </div>
-                    <div className="font-mono text-[11px] opacity-80">
-                      {skill.manifestDigest ?? "version not recorded"}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            }
-          >
-            <FactValue>{skills[0].skillName ?? skills[0].uri}</FactValue>
-            <FactSub>
-              {skills.length > 1
-                ? `+${skills.length - 1} more · versions on hover`
-                : shortDigest(skills[0].manifestDigest)}
-            </FactSub>
-          </FactTip>
-        </Fact>
-      )}
     </FactsStrip>
   );
 }
@@ -681,6 +654,47 @@ function TrajectoryRow({ t }: { t: Trajectory }) {
         </TrajectoryPair>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The MCP-served skills the session loaded. A session keeps the version of a
+ * skill it first loaded, so each name carries that version: short here, whole
+ * on hover, with the server it came from.
+ */
+function SkillsPair({ skills }: { skills: SessionSkillLoad[] }) {
+  return (
+    <TrajectoryPair
+      label={skills.length === 1 ? "Skill" : "Skills"}
+      hint="Skills this session loaded from an MCP server. A session keeps the version it first loaded, even if the server changes the skill later."
+      icon={<BookOpen className="size-3" aria-hidden="true" />}
+      className="text-xs"
+    >
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {skills.map((skill) => (
+          <Tooltip key={`${skill.mcpServerId}:${skill.uri}:${skill.loadedAt}`}>
+            <TooltipTrigger asChild>
+              <UnstyledButton className="inline-flex min-w-0 cursor-default items-center gap-1.5">
+                <span className="truncate">{skill.skillName ?? skill.uri}</span>
+                {skill.manifestDigest ? (
+                  <span className="shrink-0 rounded-sm bg-muted px-1 font-mono text-[11px] leading-[18px] text-muted-foreground">
+                    {shortDigest(skill.manifestDigest)}
+                  </span>
+                ) : null}
+              </UnstyledButton>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72 space-y-1">
+              {skill.serverName ? (
+                <p>From the MCP server {skill.serverName}</p>
+              ) : null}
+              <p className="font-mono text-[11px] break-all opacity-80">
+                {skill.manifestDigest ?? "Version not recorded"}
+              </p>
+            </TooltipContent>
+          </Tooltip>
+        ))}
+      </span>
+    </TrajectoryPair>
   );
 }
 

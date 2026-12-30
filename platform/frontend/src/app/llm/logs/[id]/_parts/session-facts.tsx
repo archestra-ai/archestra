@@ -683,7 +683,7 @@ function SkillsPair({ skills }: { skills: SessionSkillLoad[] }) {
                 ) : null}
               </UnstyledButton>
             </TooltipTrigger>
-            <TooltipContent className="max-w-72 space-y-1">
+            <TooltipContent side="bottom" className="max-w-72 space-y-1">
               {skill.serverName ? (
                 <p>From the MCP server {skill.serverName}</p>
               ) : null}

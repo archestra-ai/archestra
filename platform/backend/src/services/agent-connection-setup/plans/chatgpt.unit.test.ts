@@ -334,8 +334,11 @@ describe("buildChatGptPlan", () => {
     expect(step(built, "chatgpt.mcp", "tomlSet")).toMatchObject({
       at: ["mcp_servers", MCP.serverName],
       appKeys: [["tools"]],
-      value: { url: MCP.url, required: true },
+      value: { url: MCP.url },
     });
+    expect(step(built, "chatgpt.mcp", "tomlSet").value).not.toHaveProperty(
+      "required",
+    );
   });
 
   test("with a CLI grant the gateway's own table gets its token from the program, and nothing signs in", () => {
@@ -362,7 +365,6 @@ describe("buildChatGptPlan", () => {
       appKeys: [["tools"]],
       value: {
         url: MCP.url,
-        required: true,
         http_headers_helper: `"$HOME/.archestra/bin/archestra" token --url ${ORIGIN} --for mcp --resource ${MCP.url} --format headers`,
       },
     });

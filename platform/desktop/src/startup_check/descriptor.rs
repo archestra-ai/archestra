@@ -57,6 +57,11 @@ pub struct Descriptor {
     /// `direct_tools`. A program from before the field runs the whole check.
     #[serde(default)]
     pub quiet: bool,
+    /// Codex: the gateway is required on a launch with no person at the
+    /// terminal (`codex exec`), which otherwise sends its first request
+    /// before the gateway's tools exist.
+    #[serde(default)]
+    pub unattended_gateway: Option<UnattendedGateway>,
 }
 
 impl Descriptor {
@@ -137,6 +142,20 @@ pub struct Permissions {
     #[serde(default)]
     pub tool_names: Vec<String>,
     pub step_id: String,
+}
+
+/// What makes the gateway required on a launch with no person at the
+/// terminal. It applies only while `config_line` is a line of Codex's
+/// `config.toml` (the override on a server Codex does not have is a config
+/// error) and `url` answers: an unreachable gateway never stops a launch.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnattendedGateway {
+    pub config_line: String,
+    pub url: String,
+    /// Put before the person's arguments.
+    #[serde(default)]
+    pub arguments: Vec<String>,
 }
 
 /// The folder of the descriptors and the check's own files.

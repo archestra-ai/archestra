@@ -12,7 +12,11 @@ import {
   programVersionAtLeast,
 } from "@archestra/shared/connect";
 import { CODEX_HELPER_APPROVALS_NOTICE, codexSetup } from "../agents/codex";
-import { CODEX_GUARD_CLIENT } from "../guard/clients/codex";
+import {
+  CODEX_GUARD_CLIENT,
+  codexExecRequiredGateway,
+} from "../guard/clients/codex";
+import { buildStartupGuardContext } from "../guard/startup-guard";
 import { buildEnding } from "../steps/ending";
 import { legacyServerNames } from "../steps/mcp";
 import { sh } from "../steps/quoting";
@@ -280,6 +284,16 @@ interface CodexStartupDescriptor {
    * check.
    */
   quiet: true;
+  /**
+   * `codex exec` waits for the gateway's tools: the check makes the gateway
+   * required for that launch, while config.toml has `configLine` and `url`
+   * answers. A program from before the field starts `codex exec` plainly.
+   */
+  unattendedGateway: {
+    configLine: string;
+    url: string;
+    arguments: string[];
+  } | null;
 }
 
 function codexStartupDescriptor(
@@ -333,6 +347,7 @@ function codexStartupDescriptor(
     permissions: null,
     directTools: Boolean(ctx.proxy),
     quiet: true,
+    unattendedGateway: codexExecRequiredGateway(buildStartupGuardContext(ctx)),
   };
 }
 
@@ -365,15 +380,15 @@ function toolsSteps(
       type: "tomlSet",
       file: CONFIG,
       at: ["mcp_servers", mcp.serverName],
-      // `required`: Codex waits for the gateway before `codex exec`'s first
-      // request. The guardrail helpers run without a question each time,
-      // as Codex's "Always allow" would write it; other tools still ask.
+      // Not `required`: Codex would open no conversation while the gateway
+      // is unreachable. The launch check asks for it on `codex exec` alone.
+      // The guardrail helpers run without a question each time, as Codex's
+      // "Always allow" would write it; other tools still ask.
       // Codex writes the person's own "Always allow" under `tools` too: it
       // stays on a connect again and goes with the table on a disconnect.
       appKeys: [["tools"]],
       value: {
         url: mcp.url,
-        required: true,
         ...(helper ? { http_headers_helper: helper } : {}),
         tools: Object.fromEntries(
           [...REQUIRED_OPENAPPA_TOOL_SHORT_NAMES, TOOL_ASK_USER_SHORT_NAME].map(

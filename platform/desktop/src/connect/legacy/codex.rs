@@ -8,7 +8,7 @@
 //!
 //! | Piece | Where | Recognised by | Removed by |
 //! |---|---|---|---|
-//! | Gateway | `[mcp_servers.<name>]` of `config.toml`, with `required = true` and the `tools.<tool>` approvals under it | the name the startup check names, with an address of the setup | removing the table (`codex.mcp`) |
+//! | Gateway | `[mcp_servers.<name>]` of `config.toml`, with the `required = true` of an installer that still wrote it and the `tools.<tool>` approvals under it | the name the startup check names, with an address of the setup | removing the table (`codex.mcp`) |
 //! | LLM proxy | `[model_providers.<proxy>]` and its `http_headers`, between `# >>> archestra:<proxy> >>>` and `# <<< archestra:<proxy> <<<` | the markers (or an address the startup check names), and a base URL at an address of the setup | removing the table (`codex.proxy.provider`) |
 //! | Its selection | the top-level `model_provider = "<proxy>"` | that name | putting back the user's own value from `config.toml.archestra-backup`, or removing it (`codex.proxy.select`) |
 //! | Direct tool mode | the `# >>> archestra:codex-direct:<section> >>>` blocks: `web_search`, `model_catalog_json` and `[features] code_mode_host`, with the user's earlier lines as `# original: ...` | the markers | each key back to its `# original` value, or removed |

@@ -136,6 +136,91 @@ if (tables.some(table => refs.some(ref => table.name === ref || table.name.start
 }
 
 /**
+ * `codex exec` sends its first request without waiting for MCP servers, so a
+ * run can start before the gateway's tools exist. The launch wrapper makes
+ * the gateway `required` for that command alone, and only while the gateway
+ * answers: an unreachable gateway must never stop a launch.
+ *
+ * `configLine` has to be a line of config.toml, because the override on a
+ * server Codex does not have is a config error ("invalid transport"). Null
+ * when the connection plugin owns the server, and for a name Codex writes as
+ * a quoted key: Windows PowerShell 5.1 splits that override on its way to
+ * `codex.cmd`.
+ */
+export function codexExecRequiredGateway(ctx: StartupGuardContext) {
+  const mcp = ctx.mcp;
+  if (
+    !mcp ||
+    ctx.skills?.connectionPlugin ||
+    !/^[A-Za-z0-9_-]+$/.test(mcp.serverName)
+  ) {
+    return null;
+  }
+  return {
+    configLine: `[mcp_servers.${mcp.serverName}]`,
+    url: mcp.url,
+    arguments: ["-c", `mcp_servers.${mcp.serverName}.required=true`],
+  };
+}
+
+/**
+ * The bash wrapper's two parts of {@link codexExecRequiredGateway}: `detect`
+ * reads the person's arguments before the wrapper adds its own, and `apply`
+ * goes right before the launch, after every helper that reads `"$@"`.
+ */
+export function codexExecRequiredBash(ctx: StartupGuardContext): {
+  detect: string;
+  apply: string;
+} {
+  const gateway = codexExecRequiredGateway(ctx);
+  if (!gateway) return { detect: "", apply: "" };
+  return {
+    detect: `
+  local archestra_exec_required='' archestra_exec_arg
+  if [ -f "$HOME/${CODEX_GUARD_CLIENT.scriptRelpath}" ] && ! grep -qx mcp "$HOME/${CODEX_GUARD_CLIENT.skipRelpath}" 2>/dev/null; then
+    for archestra_exec_arg in "$@"; do
+      case "$archestra_exec_arg" in
+        --) break ;;
+        ${CODEX_GUARD_CLIENT.nonInteractiveArgPatterns.join("|")}) archestra_exec_required=1; break ;;
+      esac
+    done
+  fi
+  if [ -n "$archestra_exec_required" ] && { ! grep -qxF ${sh(gateway.configLine)} ${codexConfigShellPath()} 2>/dev/null || ! curl -sS -o /dev/null --connect-timeout 2 --max-time 3 ${sh(gateway.url)} 2>/dev/null; }; then
+    archestra_exec_required=''
+  fi`,
+    apply: `
+  if [ -n "$archestra_exec_required" ]; then set -- ${gateway.arguments.map(sh).join(" ")} "$@"; fi`,
+  };
+}
+
+/**
+ * PowerShell twin of {@link codexExecRequiredBash}: fills `$archExecRequired`,
+ * which the wrapper splats before the person's arguments. Any answer from the
+ * gateway counts as reachable, a `401` included.
+ */
+export function codexExecRequiredPowerShell(ctx: StartupGuardContext): string {
+  const gateway = codexExecRequiredGateway(ctx);
+  if (!gateway) return "$archExecRequired = @()";
+  return `$archExecRequired = @()
+    $archExecSkip = Join-Path $env:USERPROFILE ${psq(CODEX_GUARD_CLIENT.skipRelpath)}
+    if ((Test-Path $archGuard) -and -not ((Test-Path $archExecSkip) -and (Select-String -Path $archExecSkip -Pattern '^mcp$' -Quiet))) {
+      $archExec = $false
+      foreach ($archArg in $args) {
+        if ($archArg -ceq '--') { break }
+        if ($archArg -cin @(${CODEX_GUARD_CLIENT.nonInteractiveArgPatterns.map(psq).join(", ")})) { $archExec = $true; break }
+      }
+      $archCodexConfig = Join-Path ${codexHomePs()} 'config.toml'
+      if ($archExec -and (Test-Path $archCodexConfig) -and (@(Get-Content -Path $archCodexConfig) -ccontains ${psq(gateway.configLine)})) {
+        $archGatewayUp = $false
+        $ProgressPreference = 'SilentlyContinue'
+        try { $null = Invoke-WebRequest -Uri ${psq(gateway.url)} -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop; $archGatewayUp = $true }
+        catch { if ($_.Exception.Response) { $archGatewayUp = $true } }
+        if ($archGatewayUp) { $archExecRequired = @(${gateway.arguments.map(psq).join(", ")}) }
+      }
+    }`;
+}
+
+/**
  * Codex keeps its config where `CODEX_HOME` points, defaulting to `~/.codex`.
  * The vendor CLI honours that variable, so a guard that hardcoded `~/.codex`
  * would verify a different file than the one `codex mcp remove` just edited and

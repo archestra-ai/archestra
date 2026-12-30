@@ -617,8 +617,11 @@ if (overridden) {
 let prompt;
 try { prompt = readFileSync(process.argv[2], 'utf8'); }
 catch { process.exit(0); }
-// Windows npm installs expose codex.cmd. Only this fixed command enters the shell.
-const child = spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: process.platform === 'win32' });
+// Windows npm installs expose codex.cmd, which only a shell can run. The shell
+// gets one fixed command line: Node deprecates an argument list beside it (DEP0190).
+const child = process.platform === 'win32'
+  ? spawn('codex app-server', { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: true })
+  : spawn('codex', ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
 let finished = false;
 const timer = setTimeout(() => finish(), 3000);
 function finish(value) {

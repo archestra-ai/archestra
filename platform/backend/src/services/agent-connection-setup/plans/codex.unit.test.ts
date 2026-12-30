@@ -74,7 +74,7 @@ describe("buildCodexPlan", () => {
     expect(built).toMatchObject({ format: 1, clientId: "codex", revision: 1 });
   });
 
-  test("writes the gateway into config.toml, required, with the guardrail helpers approved", () => {
+  test("writes the gateway into config.toml, never required, with the guardrail helpers approved", () => {
     const value = step(plan(context()), "codex.mcp", "tomlSet");
     expect(value).toMatchObject({
       say: 'Adding Archestra tools as "prod_gateway"',
@@ -83,11 +83,11 @@ describe("buildCodexPlan", () => {
     });
     const server = value.value as {
       url: string;
-      required: boolean;
       tools: Record<string, unknown>;
     };
     expect(server.url).toBe(MCP.url);
-    expect(server.required).toBe(true);
+    // Required, Codex opens no conversation while the gateway is unreachable.
+    expect(server).not.toHaveProperty("required");
     expect(server.tools).toMatchObject({
       archestra__ask_user: { approval_mode: "approve" },
     });
@@ -241,6 +241,12 @@ describe("buildCodexPlan", () => {
       // The launcher shows nothing: a program that knows the field only
       // makes the tool calls direct.
       quiet: true,
+      // `codex exec` alone waits for the gateway's tools, while it answers.
+      unattendedGateway: {
+        configLine: "[mcp_servers.prod_gateway]",
+        url: MCP.url,
+        arguments: ["-c", "mcp_servers.prod_gateway.required=true"],
+      },
     });
     expect(read.utilitySubcommands).toContain("mcp");
     expect(read.prompt.skipSubcommands).toContain("app-server");
@@ -311,7 +317,6 @@ describe("buildCodexPlan", () => {
       expect(built.ending.signIn).toBeNull();
       return step(built, "codex.mcp", "tomlSet").value as {
         url: string;
-        required: boolean;
         http_headers_helper: string;
       };
     };
@@ -320,7 +325,6 @@ describe("buildCodexPlan", () => {
     for (const platform of ["macos", "linux"] as const) {
       expect(helper(platform)).toMatchObject({
         url: MCP.url,
-        required: true,
         http_headers_helper: `"$HOME/.archestra/bin/archestra" ${args}`,
       });
     }

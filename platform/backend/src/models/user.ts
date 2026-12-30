@@ -13,7 +13,6 @@ import {
   isNotNull,
   isNull,
   lt,
-  notExists,
   sql,
 } from "drizzle-orm";
 import config from "@/config";
@@ -570,36 +569,6 @@ class UserModel {
         and(
           eq(schema.usersTable.banReason, PENDING_DELETION_BAN_REASON),
           lt(schema.usersTable.updatedAt, params.before),
-        ),
-      )
-      .orderBy(schema.usersTable.updatedAt)
-      .limit(params.limit);
-    return rows.map((row) => row.id);
-  }
-
-  /**
-   * Users who belong to no organization and have not changed since `before`:
-   * what a member removal leaves when it loses its user delete. A user between
-   * sign-up and their first membership is newer than that.
-   */
-  static async findWithoutMembershipIds(params: {
-    before: Date;
-    limit: number;
-  }): Promise<string[]> {
-    const rows = await db
-      .select({ id: schema.usersTable.id })
-      .from(schema.usersTable)
-      .where(
-        and(
-          lt(schema.usersTable.createdAt, params.before),
-          lt(schema.usersTable.updatedAt, params.before),
-          sql`${schema.usersTable.banReason} is distinct from ${PENDING_DELETION_BAN_REASON}`,
-          notExists(
-            db
-              .select({ id: schema.membersTable.id })
-              .from(schema.membersTable)
-              .where(eq(schema.membersTable.userId, schema.usersTable.id)),
-          ),
         ),
       )
       .orderBy(schema.usersTable.updatedAt)

@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { MemberModel, UserModel } from "@/models";
+import { UserModel } from "@/models";
 import {
   handleUserDeletion,
   handleUserDeletionSweep,
@@ -187,25 +187,15 @@ describe("UserModel.detachLogRows", () => {
 });
 
 describe("handleUserDeletionSweep", () => {
-  test("deletes a user an earlier removal left without any organization, and not a new one", async ({
-    makeMember,
-    makeOrganization,
+  test("leaves a user who belongs to no organization alone, however old", async ({
     makeUser,
   }) => {
-    const organization = await makeOrganization();
-    const leftover = await makeUser();
-    const signingUp = await makeUser();
-    const member = await makeUser();
-    await makeMember(member.id, organization.id);
-    await age(leftover.id, 120);
-    await age(member.id, 120);
+    const withoutOrganization = await makeUser();
+    await age(withoutOrganization.id, 60 * 24 * 30);
 
     await handleUserDeletionSweep();
 
-    expect(await userRow(leftover.id)).toBeUndefined();
-    expect(await userRow(signingUp.id)).toBeDefined();
-    expect(await userRow(member.id)).toBeDefined();
-    expect(await MemberModel.hasAnyMembership(member.id)).toBe(true);
+    expect(await userRow(withoutOrganization.id)).toBeDefined();
   });
 
   test("retries a closed account whose deletion task died, and fails while it cannot be deleted", async ({

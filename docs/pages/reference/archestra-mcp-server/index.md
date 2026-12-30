@@ -425,7 +425,6 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="get_service_account"></span>[`get_service_account`](/docs/reference/archestra-mcp-server/organization#get_service_account)
 - <span id="create_service_account"></span>[`create_service_account`](/docs/reference/archestra-mcp-server/organization#create_service_account)
 - <span id="update_service_account"></span>[`update_service_account`](/docs/reference/archestra-mcp-server/organization#update_service_account)
-- <span id="get_service_account_owned_resources"></span>[`get_service_account_owned_resources`](/docs/reference/archestra-mcp-server/organization#get_service_account_owned_resources)
 - <span id="delete_service_account"></span>[`delete_service_account`](/docs/reference/archestra-mcp-server/organization#delete_service_account)
 
 <span id="plugins"></span>

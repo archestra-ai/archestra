@@ -897,6 +897,7 @@ describe("openThroughModelPool", () => {
     expect(recorded).toEqual([
       {
         modelPoolId: plan.poolId,
+        modelPoolMemberId: plan.members[0].memberId,
         providerApiKeyId: keyA,
         provider: "zhipuai",
         modelId: "glm-5",
@@ -907,6 +908,7 @@ describe("openThroughModelPool", () => {
     ]);
     expect(attempt).toEqual({
       modelPoolId: plan.poolId,
+      modelPoolMemberId: plan.members[1].memberId,
       providerApiKeyId: keyB,
       provider: "bedrock",
       modelId: "zai.glm-5",
@@ -1040,6 +1042,33 @@ describe("openThroughModelPool", () => {
     ]);
     expect(signals.get(keyA)?.aborted).toBe(true);
     expect(signals.get(keyB)?.aborted).toBe(false);
+  });
+
+  test("waits on a member that started answering, past the time a silent one gets", async () => {
+    const attempt: UpstreamAttempt = {};
+    const opened: string[] = [];
+
+    const result = await openThroughModelPool({
+      plan,
+      attempt,
+      transportFor: async (m) => transport(m.providerApiKeyId),
+      open: async (t, answering) => {
+        const key = (await t.execute({})) as string;
+        opened.push(key);
+        // Its first chunk arrived in time; its first output takes longer.
+        answering();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return `answer from ${key}`;
+      },
+      memberTimeoutMs: 20,
+      isRetryable: () => false,
+      shouldContinue: () => true,
+      prepareFailedAttempt: async () => async () => {},
+    });
+
+    expect(result).toBe(`answer from ${keyA}`);
+    expect(opened).toEqual([keyA]);
+    expect(attempt).toMatchObject({ attempt: 1, attemptOutcome: "answered" });
   });
 
   test("a slow request-level refusal neither times out nor fails over", async () => {

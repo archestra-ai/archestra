@@ -952,7 +952,7 @@ class SkillModel {
         resource: "skill",
         scope: skill.id,
         grants: params.initialPermissionGrants,
-        authorId: skill.authorId,
+        authorId: CreatedByModel.id(skill, skill.authorId) ?? null,
         publishToOrganization: params.publishToOrganization,
       });
       // SPDX-SnippetEnd

@@ -8,6 +8,7 @@ import config from "@/config";
 import {
   AgentModel,
   LlmProviderApiKeyModel,
+  LlmProviderApiKeyModelLinkModel,
   ModelModel,
   ModelPoolModel,
   OrganizationModel,
@@ -35,7 +36,7 @@ export async function listChatModelPools(params: {
     usableKeyIds(params),
   ]);
   return pools
-    .filter((pool) => anchorMember(pool, keyIds))
+    .filter((pool) => anchorMember(pool, keyIds, null))
     .map((pool) => ({
       id: pool.id,
       name: pool.name,
@@ -205,6 +206,8 @@ async function resolveModelPoolSelection(
     modelPoolId: string;
   },
   throughAgent: boolean,
+  /** Prefer a member whose key lists its model: see `applyAgentModelPool`. */
+  listedFirst = false,
 ): Promise<{ modelPoolId: string; chatApiKeyId: string; modelId: string }> {
   const pool = await ModelPoolModel.findById({
     organizationId: params.organizationId,
@@ -216,7 +219,11 @@ async function resolveModelPoolSelection(
     throughAgent || userId === null
       ? await agentKeyIds(pool, { ...params, userId })
       : await usableKeyIds({ ...params, userId });
-  const member = anchorMember(pool, keyIds);
+  const member = anchorMember(
+    pool,
+    keyIds,
+    listedFirst ? await listedMembers(pool) : null,
+  );
   if (!member) throw new ApiError(404, "Model pool not found");
   await ModelModel.ensureModelExists(member.modelId, member.provider);
   const model = await ModelModel.findByProviderAndModelId(
@@ -280,7 +287,9 @@ export async function applyAgentAutoRouter(
 /**
  * Applies an agent's model choice in place: a picked pool stores one of its
  * members as the agent's key and model, and picking a key or model leaves the
- * pool. An Agent Runtime agent's runs start on that member.
+ * pool. An Agent Runtime agent's runs start on that member, so `runtime`
+ * takes the first one whose key lists its model: a run cannot start on a
+ * model its key no longer has, while a request can fail over from one.
  */
 export async function applyAgentModelPool(
   body: {
@@ -288,13 +297,18 @@ export async function applyAgentModelPool(
     llmApiKeyId?: string | null;
     modelId?: string | null;
   },
-  params: { organizationId: string; userId: string },
+  params: { organizationId: string; userId: string; runtime?: boolean },
 ): Promise<void> {
   if (body.modelPoolId) {
-    const pooled = await resolveChatModelPool({
-      ...params,
-      modelPoolId: body.modelPoolId,
-    });
+    const pooled = await resolveModelPoolSelection(
+      {
+        organizationId: params.organizationId,
+        userId: params.userId,
+        modelPoolId: body.modelPoolId,
+      },
+      false,
+      params.runtime,
+    );
     body.llmApiKeyId = pooled.chatApiKeyId;
     body.modelId = pooled.modelId;
   } else if (
@@ -355,14 +369,41 @@ async function usableKeyIds(params: {
 /**
  * The member a pooled chat is anchored on: the first one the user can use, in
  * the pool's order. Bedrock members come last, because a request in Bedrock's
- * own format can't be translated for the other members.
+ * own format can't be translated for the other members. With `listed`, the
+ * members in it come before the rest.
  */
-function anchorMember(pool: ModelPool, keyIds: Set<string>) {
+function anchorMember(
+  pool: ModelPool,
+  keyIds: Set<string>,
+  listed: Set<ModelPool["members"][number]> | null,
+) {
   return pool.members
     .filter((member) => member.enabled && keyIds.has(member.providerApiKeyId))
     .sort(
       (a, b) =>
+        Number(!!listed && !listed.has(a)) -
+          Number(!!listed && !listed.has(b)) ||
         Number(a.provider === "bedrock") - Number(b.provider === "bedrock") ||
         a.priority - b.priority,
     )[0];
+}
+
+/** The members whose key lists their model. */
+async function listedMembers(
+  pool: ModelPool,
+): Promise<Set<ModelPool["members"][number]>> {
+  const listed = new Set(
+    (
+      await LlmProviderApiKeyModelLinkModel.getModelsForApiKeyIds(
+        pool.members.map((member) => member.providerApiKeyId),
+      )
+    ).flatMap(({ model, apiKeyIds }) =>
+      apiKeyIds.map((apiKeyId) => `${apiKeyId}:${model.modelId}`),
+    ),
+  );
+  return new Set(
+    pool.members.filter((member) =>
+      listed.has(`${member.providerApiKeyId}:${member.modelId}`),
+    ),
+  );
 }

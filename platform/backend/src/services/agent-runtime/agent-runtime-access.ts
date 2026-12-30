@@ -411,7 +411,11 @@ export async function applyAgentAccountWrite(params: {
     runtime,
     builtIn: params.builtIn,
   });
-  await applyAgentModelPool(account, { organizationId, userId });
+  await applyAgentModelPool(account, {
+    organizationId,
+    userId,
+    runtime: !!runtime,
+  });
   const runtimeConnection = await runtimeConnectionFor({
     organizationId,
     runtime,

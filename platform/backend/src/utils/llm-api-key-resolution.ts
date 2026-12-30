@@ -14,6 +14,7 @@ import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials"
 import config, { getProviderEnvApiKey } from "@/config";
 import logger from "@/logging";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
+import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
 import TeamModel from "@/models/team";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
@@ -312,6 +313,19 @@ async function preferKeyServingModel<
 
   const model = await ModelModel.findByProviderAndModelId(provider, modelName);
   if (!model) {
+    return resolved;
+  }
+  // The ranked key stays when its own endpoint serves the model, whichever
+  // other key serves it too.
+  if (
+    resolved &&
+    (
+      await LlmProviderApiKeyModelLinkModel.findApiKeyIdsServingModelId({
+        provider,
+        modelId: modelName,
+      })
+    )?.includes(resolved.id)
+  ) {
     return resolved;
   }
 

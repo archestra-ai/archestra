@@ -1084,10 +1084,27 @@ ${binary} "$@"
                 .trim()
                 .split("\n")
                 .map((line) => JSON.parse(line)),
-            ).toEqual([
-              { health: true },
-              { executable: path.join(directory, binary), args },
-            ]);
+            ).toEqual(
+              clientId === "codex"
+                ? [
+                    { health: true },
+                    // The wrapper's own look at the gateway, which answers:
+                    // `codex exec` waits for the gateway's tools.
+                    { health: true },
+                    {
+                      executable: path.join(directory, binary),
+                      args: [
+                        "-c",
+                        `mcp_servers.${MCP.serverName}.required=true`,
+                        ...args,
+                      ],
+                    },
+                  ]
+                : [
+                    { health: true },
+                    { executable: path.join(directory, binary), args },
+                  ],
+            );
             if (clientId === "codex") {
               await expect(
                 readFile(
@@ -1099,6 +1116,42 @@ ${binary} "$@"
               ).rejects.toMatchObject({ code: "ENOENT" });
             }
           }
+        }
+        if (clientId === "codex") {
+          // The gateway is required for `codex exec` alone, and never while
+          // it is unreachable or gone from config.toml: Codex would stop.
+          const launched = async (launchArgs: string[]) => {
+            await writeFile(callsPath, "");
+            await expect(
+              execFileAsync(
+                "bash",
+                [
+                  "--noprofile",
+                  "--norc",
+                  "-c",
+                  `source "$HOME/.bashrc"\n${binary} "$@"`,
+                  "invoke",
+                  ...launchArgs,
+                ],
+                { env, cwd: home },
+              ),
+            ).rejects.toMatchObject({ code: 23 });
+            return (await readFile(callsPath, "utf8"))
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line))
+              .filter((call) => call.executable)
+              .map((call) => call.args);
+          };
+          expect(await launched(["hello"])).toEqual([["hello"]]);
+          expect(await launched(["--", "exec"])).toEqual([["--", "exec"]]);
+          const configPath = path.join(env.CODEX_HOME, "config.toml");
+          const config = await readFile(configPath, "utf8");
+          await writeFile(configPath, "");
+          expect(await launched(["exec", "hi"])).toEqual([["exec", "hi"]]);
+          await writeFile(configPath, config);
+          await writeFile(path.join(bin, "curl"), "#!/bin/sh\nexit 7\n");
+          expect(await launched(["exec", "hi"])).toEqual([["exec", "hi"]]);
         }
       } finally {
         await rm(root, { recursive: true, force: true });
@@ -2762,32 +2815,6 @@ ${script.slice(start, end)}
     );
   });
 
-  test("codex: keeps the required-entry rewrite private under a permissive umask", async () => {
-    const script = renderSetupScript(fullContext("codex"));
-    const insertion = script.match(
-      /^cli codex mcp add [^\n]+\n([\s\S]*?)\ncat >> "\$CONFIG"/m,
-    )?.[1];
-    expect(insertion).toBeDefined();
-    const root = await mkdtemp(path.join(tmpdir(), "archestra-codex-private-"));
-    const configPath = path.join(root, "config.toml");
-    try {
-      await writeFile(
-        configPath,
-        `[mcp_servers.${MCP.serverName}]\nurl = "${MCP.url}"\n`,
-        { mode: 0o600 },
-      );
-      await execFileAsync("bash", ["-c", `umask 022\n${insertion}`], {
-        env: { ...process.env, CONFIG: configPath },
-      });
-      expect((await stat(configPath)).mode & 0o777).toBe(0o600);
-      expect(parseToml(await readFile(configPath, "utf8"))).toMatchObject({
-        mcp_servers: { [MCP.serverName]: { required: true } },
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   test("codex: approves the guardrail helpers once, under the gateway's own entry", async () => {
     const root = await mkdtemp(
       path.join(tmpdir(), "archestra-codex-approvals-"),
@@ -2831,8 +2858,9 @@ ${script.slice(start, end)}
       const configPath = path.join(codexHome, "config.toml");
       expect((await stat(configPath)).mode & 0o777).toBe(0o600);
       const raw = await readFile(configPath, "utf8");
-      // A rerun removes the server and writes the key again, so it stays once.
-      expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
+      // Never required: Codex would open no conversation while the gateway
+      // is unreachable.
+      expect(raw).not.toMatch(/^required\b/m);
       const config = parseToml(raw) as {
         model: string;
         mcp_servers: Record<
@@ -2859,15 +2887,8 @@ ${script.slice(start, end)}
       });
       expect(config.notice).toEqual({ hide_full_access_warning: true });
       expect(config.features).toEqual({ shell_tool: true });
-      expect(raw.indexOf("required = true")).toBeGreaterThan(
-        raw.indexOf(`[mcp_servers.${MCP.serverName}]`),
-      );
-      expect(raw.indexOf("required = true")).toBeLessThan(
-        raw.indexOf("[model_providers.custom_proxy]"),
-      );
       expect(config.mcp_servers[MCP.serverName]).toEqual({
         url: MCP.url,
-        required: true,
         // The tool runner and other gateway tools keep Codex's question.
         tools: Object.fromEntries(
           [
@@ -2891,7 +2912,6 @@ ${script.slice(start, end)}
         },
       );
       const removed = await readFile(configPath, "utf8");
-      expect(removed).not.toContain("required = true");
       expect(removed).not.toContain(`[mcp_servers.${MCP.serverName}]`);
       expect(removed).toContain("[mcp_servers.docs]");
       expect(removed).toContain("[model_providers.custom_proxy]");
@@ -2901,7 +2921,7 @@ ${script.slice(start, end)}
   });
 
   test.each(["my-gateway", "gw.with.dots"])(
-    "codex: writes required inside the inserted %s table, before a trailing table",
+    "codex: leaves the gateway optional in the inserted %s table, before a trailing table",
     async (serverName) => {
       const root = await mkdtemp(
         path.join(tmpdir(), "archestra-codex-required-"),
@@ -2944,21 +2964,15 @@ ${script.slice(start, end)}
         const header = /^[A-Za-z0-9_-]+$/.test(serverName)
           ? `[mcp_servers.${serverName}]`
           : `[mcp_servers."${serverName}"]`;
-        expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
-        expect(raw.indexOf("required = true")).toBeGreaterThan(
-          raw.indexOf(header),
-        );
-        expect(raw.indexOf("required = true")).toBeLessThan(
+        expect(raw).not.toMatch(/^required\b/m);
+        expect(raw.indexOf(header)).toBeLessThan(
           raw.indexOf("[model_providers.custom_proxy]"),
         );
         const config = parseToml(raw) as {
-          mcp_servers: Record<string, { required?: boolean }>;
-          model_providers: Record<string, { required?: boolean }>;
-          features: { required?: boolean };
+          mcp_servers: Record<string, { url?: string; required?: boolean }>;
         };
-        expect(config.mcp_servers[serverName]?.required).toBe(true);
-        expect(config.model_providers.custom_proxy.required).toBeUndefined();
-        expect(config.features.required).toBeUndefined();
+        expect(config.mcp_servers[serverName]?.url).toBe(MCP.url);
+        expect(config.mcp_servers[serverName]?.required).toBeUndefined();
         await execFileAsync(
           path.join(bin, "codex"),
           ["mcp", "remove", serverName],
@@ -2970,7 +2984,6 @@ ${script.slice(start, end)}
           path.join(codexHome, "config.toml"),
           "utf8",
         );
-        expect(removed).not.toContain("required = true");
         expect(removed).not.toContain(header);
         expect(removed).toContain("[model_providers.custom_proxy]");
       } finally {
@@ -3026,9 +3039,10 @@ if (command === "mcp" && action === "add") {
           },
           cwd: home,
         }),
-      ).rejects.toThrow(/Could not mark the gateway required/);
+      ).rejects.toThrow(/Codex did not write the expected gateway entry/);
       const raw = await readFile(path.join(codexHome, "config.toml"), "utf8");
-      expect(raw).not.toContain("required = true");
+      // No approval table either: alone it would define a gateway with no address.
+      expect(raw).not.toContain(`[mcp_servers.${MCP.serverName}`);
       expect(raw).toContain("[model_providers.custom_proxy]");
       expect(raw).toContain("shell_tool = true");
     } finally {

@@ -31,6 +31,7 @@ import { STARTUP_GUARD_REFRESH } from "../payloads/startup-guard-refresh";
 import { describeMarketplaceContents } from "../steps/marketplace-copy";
 import { sh } from "../steps/quoting";
 import type { SetupScriptContext, SetupScriptProxySection } from "../types";
+import { codexExecRequiredBash } from "./clients/codex";
 
 /**
  * Client-agnostic renderer for the CLI startup guard ("pre-loader"): a
@@ -1467,6 +1468,10 @@ export function buildStartupGuardInstallSection(
             : `rm -f "${guardPath}.handoff.mjs"`
           : "";
   const gatewayLaunchArgs = gatewayLaunchArgsFor(ctx, client);
+  const execRequired =
+    client.clientId === "codex"
+      ? codexExecRequiredBash(ctx)
+      : { detect: "", apply: "" };
   const launchArgs =
     client.clientId === "codex"
       ? `local archestra_prompt_config
@@ -1586,7 +1591,7 @@ ${client.binary}() {
   }
   if [ -x "$HOME/${client.scriptRelpath}" ]; then
     ${client.clientId === "copilot-cli" && ctx.proxy ? `${COPILOT_ENV_HANDLED_MARKER}="$archestra_copilot_strip" ` : ""}"$HOME/${client.scriptRelpath}" "$@" || true
-  fi${promptArgs}
+  fi${execRequired.detect}${promptArgs}
   ${
     gatewayLaunchArgs.length > 0
       ? `if [ -f "$HOME/${client.scriptRelpath}" ] && ! grep -qx mcp "$HOME/${client.skipRelpath}" 2>/dev/null; then
@@ -1607,7 +1612,7 @@ ${client.binary}() {
   fi
   `
       : ""
-  }
+  }${execRequired.apply}
   ${
     client.clientId === "copilot-cli"
       ? copilotBashLaunch(handoffEnabled, Boolean(ctx.proxy))

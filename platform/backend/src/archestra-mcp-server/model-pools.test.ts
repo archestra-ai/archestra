@@ -176,7 +176,22 @@ describe("model pool tools", () => {
     });
     expect(updated.isError, text(updated)).toBe(false);
     expect(updated.structuredContent).toMatchObject({
-      members: [{ modelId: "gpt-retired" }, { modelId: "gpt-live" }],
+      members: [
+        { modelId: "gpt-retired", notListed: true },
+        { modelId: "gpt-live", notListed: false },
+      ],
+    });
+    expect(
+      (await call("list_model_pools", {})).structuredContent,
+    ).toMatchObject({
+      pools: [
+        {
+          members: [
+            { modelId: "gpt-retired", notListed: true },
+            { modelId: "gpt-live", notListed: false },
+          ],
+        },
+      ],
     });
   });
 

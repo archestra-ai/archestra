@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  isMemberNotListed,
   isValidSeconds,
   orderShare,
   type PoolFormMember,
+  type SavedMember,
   toFormValues,
   toPoolInput,
   withRetryValue,
@@ -45,6 +47,7 @@ describe("toFormValues and toPoolInput", () => {
         createdAt: "",
         benchedUntil: null,
         benchReason: null,
+        notListed: false,
       })),
     });
     expect(
@@ -148,5 +151,59 @@ describe("orderShare", () => {
     expect(orderShare(members, 1)).toBe(25);
     expect(orderShare(members, 2)).toBeNull();
     expect(orderShare(members, 3)).toBeNull();
+  });
+});
+
+describe("isMemberNotListed", () => {
+  const saved = (notListed: boolean) =>
+    ({
+      providerApiKeyId: "key",
+      modelId: "gpt-retired",
+      notListed,
+    }) as SavedMember;
+  const listed = new Set(["gpt-live"]);
+
+  it("takes the saved pool's answer for a member as it was saved", () => {
+    const member = { providerApiKeyId: "key", modelId: "gpt-retired" };
+    expect(
+      isMemberNotListed({ member, saved: saved(true), keyModels: undefined }),
+    ).toBe(true);
+    expect(
+      isMemberNotListed({ member, saved: saved(false), keyModels: listed }),
+    ).toBe(false);
+  });
+
+  it("checks the key's list once the member's key or model is edited", () => {
+    expect(
+      isMemberNotListed({
+        member: { providerApiKeyId: "key", modelId: "gpt-live" },
+        saved: saved(true),
+        keyModels: listed,
+      }),
+    ).toBe(false);
+    expect(
+      isMemberNotListed({
+        member: { providerApiKeyId: "key", modelId: "gpt-typo" },
+        saved: null,
+        keyModels: listed,
+      }),
+    ).toBe(true);
+  });
+
+  it("says nothing for a key with no synced models or an empty model", () => {
+    const member = { providerApiKeyId: "key", modelId: "anything" };
+    expect(
+      isMemberNotListed({ member, saved: null, keyModels: undefined }),
+    ).toBe(false);
+    expect(
+      isMemberNotListed({ member, saved: null, keyModels: new Set() }),
+    ).toBe(false);
+    expect(
+      isMemberNotListed({
+        member: { providerApiKeyId: "key", modelId: " " },
+        saved: null,
+        keyModels: listed,
+      }),
+    ).toBe(false);
   });
 });

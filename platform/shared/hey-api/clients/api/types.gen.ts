@@ -123371,6 +123371,7 @@ export type GetModelPoolsResponses = {
             createdAt: string;
             providerApiKeyName: string;
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+            notListed: boolean;
             benchedUntil: string | null;
             benchReason: string | null;
         }>;
@@ -123537,6 +123538,7 @@ export type CreateModelPoolResponses = {
             createdAt: string;
             providerApiKeyName: string;
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+            notListed: boolean;
         }>;
         virtualApiKeyIds: Array<string>;
     };
@@ -123879,6 +123881,7 @@ export type UpdateModelPoolResponses = {
             createdAt: string;
             providerApiKeyName: string;
             provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+            notListed: boolean;
         }>;
         virtualApiKeyIds: Array<string>;
     };

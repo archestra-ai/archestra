@@ -9,7 +9,13 @@ import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelPoolModel from "@/models/model-pool";
 import { syncApiKeyModelsOnMiss } from "@/services/model-sync-schedule";
-import { ApiError, type LlmProviderApiKey, type ModelPoolInput } from "@/types";
+import {
+  ApiError,
+  type ListedModelPool,
+  type LlmProviderApiKey,
+  type ModelPool,
+  type ModelPoolInput,
+} from "@/types";
 
 /**
  * Model pool reads and writes, for the REST routes and the built-in tools
@@ -19,8 +25,10 @@ import { ApiError, type LlmProviderApiKey, type ModelPoolInput } from "@/types";
 
 type ModelPoolCaller = { userId: string; organizationId: string };
 
-export function listModelPools(organizationId: string) {
-  return ModelPoolModel.list(organizationId);
+export async function listModelPools(
+  organizationId: string,
+): Promise<ListedModelPool[]> {
+  return withMemberListing(await ModelPoolModel.list(organizationId));
 }
 
 export async function createModelPool(params: {
@@ -32,7 +40,8 @@ export async function createModelPool(params: {
   assertNameNotReserved(input);
   await assertValidMembers({ organizationId, userId, input });
   await assertNameHasNoOtherPool({ organizationId, input });
-  return ModelPoolModel.create({ organizationId, input });
+  const pool = await ModelPoolModel.create({ organizationId, input });
+  return (await withMemberListing([pool]))[0];
 }
 
 export async function updateModelPool(params: {
@@ -54,7 +63,7 @@ export async function updateModelPool(params: {
   await assertNameHasNoOtherPool({ organizationId, input, poolId: id });
   const pool = await ModelPoolModel.update({ organizationId, id, input });
   if (!pool) throw new ApiError(404, "Model pool not found");
-  return pool;
+  return (await withMemberListing([pool]))[0];
 }
 
 export async function deleteModelPool(params: {
@@ -67,6 +76,28 @@ export async function deleteModelPool(params: {
 }
 
 // === Internal helpers ===
+
+/**
+ * Marks each member whose key has synced models, none of them the member's.
+ * From what the last sync stored: reading a pool does not call a provider.
+ */
+async function withMemberListing(
+  pools: ModelPool[],
+): Promise<ListedModelPool[]> {
+  const listed = await LlmProviderApiKeyModelLinkModel.findListedModelIds([
+    ...new Set(
+      pools.flatMap((pool) => pool.members.map((m) => m.providerApiKeyId)),
+    ),
+  ]);
+  return pools.map((pool) => ({
+    ...pool,
+    members: pool.members.map((member) => ({
+      ...member,
+      notListed:
+        listed.get(member.providerApiKeyId)?.has(member.modelId) === false,
+    })),
+  }));
+}
 
 /** "auto" and "auto:<name>" name auto routers, which a pool must not shadow. */
 function assertNameNotReserved(input: ModelPoolInput): void {

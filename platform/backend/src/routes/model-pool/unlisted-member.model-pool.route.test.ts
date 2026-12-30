@@ -172,6 +172,46 @@ describe("a pool member whose key does not list its model", () => {
     ).toEqual(["gpt-retired", "gpt-live"]);
   });
 
+  test("is marked on every provider when the pool is read or saved, and a key with no list marks nothing", async ({
+    makeLlmProviderApiKey,
+  }) => {
+    const openai = await makeLlmProviderApiKey(organizationId, null, {
+      provider: "openai",
+    });
+    await list(openai, ["gpt-5.2"]);
+    const unsynced = await makeLlmProviderApiKey(organizationId, null, {
+      provider: "anthropic",
+    });
+    const marks = (pool: {
+      members: Array<{ modelId: string; notListed: boolean }>;
+    }) => pool.members.map((member) => [member.modelId, member.notListed]);
+    const expected = [
+      ["gpt-5.2", false],
+      ["gpt-typo", true],
+      ["claude-anything", false],
+    ];
+
+    const created = await save([
+      { providerApiKeyId: openai.id, modelId: "gpt-5.2" },
+      { providerApiKeyId: openai.id, modelId: "gpt-typo" },
+      { providerApiKeyId: unsynced.id, modelId: "claude-anything" },
+    ]);
+    expect(created.statusCode, created.body).toBe(200);
+    expect(marks(created.json())).toEqual(expected);
+
+    const read = await app.inject({ method: "GET", url: "/api/model-pools" });
+    expect(marks(read.json()[0])).toEqual(expected);
+
+    // The key lists the model after its next sync: the mark goes.
+    await list(openai, ["gpt-5.2", "gpt-typo"]);
+    const again = await app.inject({ method: "GET", url: "/api/model-pools" });
+    expect(marks(again.json()[0])).toEqual([
+      ["gpt-5.2", false],
+      ["gpt-typo", false],
+      ["claude-anything", false],
+    ]);
+  });
+
   test("is accepted once the resource has the deployment, without a manual refresh", async () => {
     // Deployed after the key's last sync.
     deployed = ["gpt-live", "gpt-new"];

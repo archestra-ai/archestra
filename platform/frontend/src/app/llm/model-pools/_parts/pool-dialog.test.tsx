@@ -79,6 +79,7 @@ function pool(benchedUntil: string | null): ModelPool {
       benchedUntil: modelId === "glm-5" ? benchedUntil : null,
       benchReason:
         modelId === "glm-5" && benchedUntil ? "rate_limited (429)" : null,
+      notListed: false,
     })),
   } as ModelPool;
 }

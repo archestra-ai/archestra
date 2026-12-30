@@ -283,9 +283,21 @@ export async function planModelPool(params: {
 }
 
 /** Each pool with when its benched members come back, for the admin page. */
-export async function withMemberHealth(
-  pools: ModelPool[],
-): Promise<ModelPoolWithHealth[]> {
+export async function withMemberHealth<Pool extends ModelPool>(
+  pools: Pool[],
+): Promise<
+  Array<
+    Omit<Pool, "members"> & {
+      members: Array<
+        Pool["members"][number] &
+          Pick<
+            ModelPoolWithHealth["members"][number],
+            "benchedUntil" | "benchReason"
+          >
+      >;
+    }
+  >
+> {
   return Promise.all(
     pools.map(async (pool) => {
       const benches = await readBenches(pool);

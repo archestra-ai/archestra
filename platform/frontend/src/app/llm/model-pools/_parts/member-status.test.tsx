@@ -23,6 +23,7 @@ function savedMember(overrides: {
     createdAt: NOW.toISOString(),
     benchedUntil: null,
     benchReason: null,
+    notListed: false,
     ...overrides,
   };
 }

@@ -473,6 +473,32 @@ class LlmProviderApiKeyModelLinkModel {
     return new Set(rows.map((row) => row.modelId));
   }
 
+  /**
+   * The model ids each of the given keys lists, ignored models included: a
+   * key that lists none has no entry.
+   */
+  static async findListedModelIds(
+    apiKeyIds: string[],
+  ): Promise<Map<string, Set<string>>> {
+    const listed = new Map<string, Set<string>>();
+    if (apiKeyIds.length === 0) return listed;
+    const links = schema.llmProviderApiKeyModelsTable;
+    const rows = await db
+      .select({
+        apiKeyId: links.apiKeyId,
+        modelId: schema.modelsTable.modelId,
+      })
+      .from(links)
+      .innerJoin(schema.modelsTable, eq(links.modelId, schema.modelsTable.id))
+      .where(inArray(links.apiKeyId, apiKeyIds));
+    for (const row of rows) {
+      const models = listed.get(row.apiKeyId) ?? new Set<string>();
+      models.add(row.modelId);
+      listed.set(row.apiKeyId, models);
+    }
+    return listed;
+  }
+
   /** The non-ignored models each of the given keys serves. */
   static async findModelsByKey(
     apiKeyIds: string[],

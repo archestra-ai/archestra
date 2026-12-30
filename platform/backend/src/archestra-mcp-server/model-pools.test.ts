@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_SERVER_NAME,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
 } from "@archestra/shared";
+import { LlmProviderApiKeyModelLinkModel, ModelModel } from "@/models";
 import ModelPoolModel from "@/models/model-pool";
 import { beforeEach, describe, expect, test } from "@/test";
 import { type ArchestraContext, executeArchestraTool } from ".";
@@ -120,6 +121,63 @@ describe("model pool tools", () => {
     ] as const) {
       expect((await call(tool, args, memberContext)).isError, tool).toBe(true);
     }
+  });
+
+  test("refuses a member whose Azure key lists other deployments, and keeps one a pool already has", async ({
+    makeLlmProviderApiKey,
+  }) => {
+    const key = await makeLlmProviderApiKey(organizationId, null, {
+      provider: "azure",
+      baseUrl: "https://lab-resource.openai.azure.com/openai",
+      name: "azure-lab",
+    });
+    const live = await ModelModel.upsert({
+      externalId: "azure/gpt-live",
+      provider: "azure",
+      modelId: "gpt-live",
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      lastSyncedAt: new Date(),
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [live.id]);
+
+    const refused = await call("create_model_pool", {
+      name: "gpt-ha",
+      members: [{ providerApiKeyId: key.id, modelId: "gpt-retired" }],
+    });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain(
+      'Provider key "azure-lab" has no model named "gpt-retired"',
+    );
+    expect(await ModelPoolModel.list(organizationId)).toEqual([]);
+
+    const pool = await ModelPoolModel.create({
+      organizationId,
+      input: {
+        name: "gpt-ha",
+        members: [
+          {
+            providerApiKeyId: key.id,
+            modelId: "gpt-retired",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const updated = await call("update_model_pool", {
+      id: pool.id,
+      name: "gpt-ha",
+      members: [
+        { providerApiKeyId: key.id, modelId: "gpt-retired" },
+        { providerApiKeyId: key.id, modelId: "gpt-live", priority: 2 },
+      ],
+    });
+    expect(updated.isError, text(updated)).toBe(false);
+    expect(updated.structuredContent).toMatchObject({
+      members: [{ modelId: "gpt-retired" }, { modelId: "gpt-live" }],
+    });
   });
 
   test("a pool that does not exist reads as not found", async () => {

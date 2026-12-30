@@ -16,6 +16,12 @@ import { LOAD_BALANCED_RUNTIME_ROUTER_META_KEY } from "./subagent-load-balancing
 export const MCP_EXECUTED_AS_META_KEY = "archestraExecutedAs";
 
 /**
+ * `_meta` key on a chat tool result of which the model read only a part. The
+ * result's `structuredContent` then holds the whole of it, for the page.
+ */
+export const CAPPED_TOOL_RESULT_META_KEY = "archestra/cappedToolResult";
+
+/**
  * Platform-reserved metadata keys: `archestraError` (error results),
  * the seeded-app-render marker, the executed-as identity, the human
  * ruling (reviewed remedy results), and the load-balanced runtime router

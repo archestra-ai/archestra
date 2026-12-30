@@ -85,6 +85,17 @@ describe("a2a v2 AgentCard conformance", () => {
       streaming: true,
       pushNotifications: true,
       extendedAgentCard: false,
+      // Every extension is optional: a client that sends none gets plain A2A.
+      extensions: [
+        "delegated-runs",
+        "activity",
+        "usage",
+        "runtime-selection",
+      ].map((name) => ({
+        uri: `https://archestra.ai/a2a/extensions/${name}/v1`,
+        description: expect.any(String),
+        required: false,
+      })),
     });
     // stateTransitionHistory is a pre-1.0 field; a strict validator rejects it.
     expect(card.capabilities).not.toHaveProperty("stateTransitionHistory");

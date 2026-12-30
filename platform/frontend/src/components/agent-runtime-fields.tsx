@@ -11,7 +11,7 @@ import {
   summarizeAgentRuntimeTier,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
-import { LockKeyhole } from "lucide-react";
+import { LockKeyhole, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
@@ -22,6 +22,7 @@ import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
+import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
@@ -141,7 +142,6 @@ export function AgentRuntimeFields({
   keepsRuntime?: boolean;
 }) {
   const enabledId = useId();
-  const credentialsHref = useCredentialsPageHref();
   const runtimeEnabled = useFeature("agentRuntime");
   const config = value ?? defaultAgentRuntime();
 
@@ -185,68 +185,234 @@ export function AgentRuntimeFields({
           </div>
         </SettingsSection>
         {value && (
-          <>
-            <SettingsSection
-              title="Container"
-              description="The image and client each run starts. It inherits this agent's network egress policy and image pull settings."
-            >
-              <fieldset disabled={locked} className="space-y-4">
-                <AgentRuntimeImageFields value={config} onChange={onChange} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <AgentRuntimeProtocolField
-                    value={config}
-                    onChange={onChange}
-                    constrainToHarness
-                    compact
-                  />
-                  <AgentRuntimeSteeringField
-                    value={config}
-                    onChange={onChange}
-                    compact
-                  />
-                </div>
-              </fieldset>
-            </SettingsSection>
-            <SettingsSection
-              title="Environment"
-              description={
-                <>
-                  Configuration and secrets passed to the container. Manage
-                  reusable credentials on the{" "}
-                  <Link
-                    href={credentialsHref}
-                    className="underline underline-offset-4"
-                  >
-                    Credentials
-                  </Link>{" "}
-                  page.
-                </>
-              }
-            >
-              <AgentRuntimeEnvironmentFields
-                value={config}
-                onChange={onChange}
-                hideLabel
-                hideDescription
-              />
-            </SettingsSection>
-            <SettingsSection
-              title="Limits"
-              description="Run lifetime, spend and container size. Blank fields use installation defaults."
-            >
-              <fieldset disabled={locked}>
-                <AgentRuntimeLimitFields value={config} onChange={onChange} />
-              </fieldset>
-            </SettingsSection>
-            <SettingsSection
-              title="Access"
-              description="The ports people can open on a run, and whether its container may reach its host."
-            >
-              <AgentRuntimeAccessFields value={config} onChange={onChange} />
-            </SettingsSection>
-          </>
+          <AgentRuntimeSettingsSections
+            config={config}
+            onChange={onChange}
+            locked={locked}
+          />
         )}
       </SettingsSectionGroup>
+    </div>
+  );
+}
+
+/** The settings of one runtime: its container, environment, limits, access. */
+function AgentRuntimeSettingsSections({
+  config,
+  onChange,
+  locked = false,
+}: {
+  config: AgentRuntimeConfig;
+  onChange: (value: AgentRuntimeConfig) => void;
+  locked?: boolean;
+}) {
+  const credentialsHref = useCredentialsPageHref();
+  return (
+    <>
+      <SettingsSection
+        title="Container"
+        description="The image and client each run starts. It inherits this agent's network egress policy and image pull settings."
+      >
+        <fieldset disabled={locked} className="space-y-4">
+          <AgentRuntimeImageFields value={config} onChange={onChange} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <AgentRuntimeProtocolField
+              value={config}
+              onChange={onChange}
+              constrainToHarness
+              compact
+            />
+            <AgentRuntimeSteeringField
+              value={config}
+              onChange={onChange}
+              compact
+            />
+          </div>
+        </fieldset>
+      </SettingsSection>
+      <SettingsSection
+        title="Environment"
+        description={
+          <>
+            Configuration and secrets passed to the container. Manage reusable
+            credentials on the{" "}
+            <Link
+              href={credentialsHref}
+              className="underline underline-offset-4"
+            >
+              Credentials
+            </Link>{" "}
+            page.
+          </>
+        }
+      >
+        <AgentRuntimeEnvironmentFields
+          value={config}
+          onChange={onChange}
+          hideLabel
+          hideDescription
+        />
+      </SettingsSection>
+      <SettingsSection
+        title="Limits"
+        description="Run lifetime, spend and container size. Blank fields use installation defaults."
+      >
+        <fieldset disabled={locked}>
+          <AgentRuntimeLimitFields value={config} onChange={onChange} />
+        </fieldset>
+      </SettingsSection>
+      <SettingsSection
+        title="Access"
+        description="The ports people can open on a run, and whether its container may reach its host."
+      >
+        <AgentRuntimeAccessFields value={config} onChange={onChange} />
+      </SettingsSection>
+    </>
+  );
+}
+
+const RUNTIME_OPTION_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_RUNTIME_OPTIONS = 8;
+
+export type AgentRuntimeOptionDraft = {
+  name: string;
+  runtime: AgentRuntimeConfig;
+};
+
+/** Why `name` cannot be saved as a runtime alternative's name, if it cannot. */
+export function runtimeOptionNameError(
+  name: string,
+  options: AgentRuntimeOptionDraft[],
+): string | null {
+  if (!name) return "Give this runtime a name.";
+  if (name.length > 40 || !RUNTIME_OPTION_NAME.test(name)) {
+    return "Use up to 40 lowercase letters, digits and single hyphens.";
+  }
+  if (name === "default") return "“default” names the agent's own runtime.";
+  if (options.filter((option) => option.name === name).length > 1) {
+    return "Another runtime already has this name.";
+  }
+  return null;
+}
+
+/**
+ * The runtimes a caller may pick for one run in place of the agent's own: each
+ * a name and a whole runtime. The agent's own runtime stays the default.
+ */
+export function AgentRuntimeOptionsFields({
+  value,
+  onChange,
+  defaultRuntime,
+}: {
+  value: AgentRuntimeOptionDraft[];
+  onChange: (value: AgentRuntimeOptionDraft[]) => void;
+  /** The agent's own runtime: what a new alternative starts as a copy of. */
+  defaultRuntime: AgentRuntimeConfig;
+}) {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // A row's name is what is being typed, so rows are keyed by an ID of their
+  // own, kept in step with the list as rows are added and removed.
+  const rowKeys = useRef<string[]>([]);
+  while (rowKeys.current.length < value.length) {
+    rowKeys.current.push(crypto.randomUUID());
+  }
+  rowKeys.current.length = value.length;
+  const replace = (index: number, next: AgentRuntimeOptionDraft) =>
+    onChange(value.map((option, i) => (i === index ? next : option)));
+
+  return (
+    <div data-testid="agent-runtime-options">
+      <SettingsSection
+        title="Alternative runtimes"
+        description="Other runtimes a caller may pick for one run, by name. A run that names none uses the runtime above."
+      >
+        <div className="space-y-3">
+          {value.length === 0 && (
+            <FieldDescription>
+              No alternatives: every run uses this agent's runtime.
+            </FieldDescription>
+          )}
+          {value.map((option, index) => {
+            const nameError = runtimeOptionNameError(option.name, value);
+            const open = openIndex === index;
+            return (
+              <div
+                key={rowKeys.current[index]}
+                className="rounded-md border"
+                data-testid="agent-runtime-option"
+              >
+                <div className="flex items-start gap-2 p-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <Input
+                      aria-label="Runtime name"
+                      placeholder="e.g. large-context"
+                      value={option.name}
+                      aria-invalid={nameError !== null}
+                      onChange={(event) =>
+                        replace(index, { ...option, name: event.target.value })
+                      }
+                    />
+                    <FieldDescription>
+                      {nameError ??
+                        (option.runtime.image || "No image set yet")}
+                    </FieldDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-expanded={open}
+                    onClick={() => setOpenIndex(open ? null : index)}
+                  >
+                    {open ? "Hide settings" : "Edit settings"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove runtime ${option.name || index + 1}`}
+                    onClick={() => {
+                      setOpenIndex(null);
+                      rowKeys.current.splice(index, 1);
+                      onChange(value.filter((_, i) => i !== index));
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+                {open && (
+                  <div className="border-t p-3">
+                    <SettingsSectionGroup>
+                      <AgentRuntimeSettingsSections
+                        config={option.runtime}
+                        onChange={(runtime) =>
+                          replace(index, { ...option, runtime })
+                        }
+                      />
+                    </SettingsSectionGroup>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={value.length >= MAX_RUNTIME_OPTIONS}
+            onClick={() => {
+              onChange([
+                ...value,
+                { name: "", runtime: structuredClone(defaultRuntime) },
+              ]);
+              setOpenIndex(value.length);
+            }}
+          >
+            <Plus />
+            Add a runtime
+          </Button>
+        </div>
+      </SettingsSection>
     </div>
   );
 }

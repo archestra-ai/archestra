@@ -62700,12 +62700,36 @@
                               },
                               "extendedAgentCard": {
                                 "type": "boolean"
+                              },
+                              "extensions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "uri": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string"
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "uri",
+                                    "description",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
                               }
                             },
                             "required": [
                               "streaming",
                               "pushNotifications",
-                              "extendedAgentCard"
+                              "extendedAgentCard",
+                              "extensions"
                             ],
                             "additionalProperties": false
                           },
@@ -62924,12 +62948,36 @@
                         },
                         "extendedAgentCard": {
                           "type": "boolean"
+                        },
+                        "extensions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "uri": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "uri",
+                              "description",
+                              "required"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
                         "streaming",
                         "pushNotifications",
-                        "extendedAgentCard"
+                        "extendedAgentCard",
+                        "extensions"
                       ],
                       "additionalProperties": false
                     },
@@ -66262,6 +66310,237 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "runtimeOptions": {
+                                    "nullable": true,
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "maxLength": 40,
+                                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                                        },
+                                        "runtime": {
+                                          "type": "object",
+                                          "properties": {
+                                            "image": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 2000
+                                            },
+                                            "command": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "inferenceProtocol": {
+                                              "type": "string",
+                                              "enum": [
+                                                "openai_responses",
+                                                "openai_chat",
+                                                "anthropic"
+                                              ]
+                                            },
+                                            "backend": {
+                                              "type": "string",
+                                              "enum": [
+                                                "kubernetes"
+                                              ]
+                                            },
+                                            "steerMode": {
+                                              "type": "string",
+                                              "enum": [
+                                                "pipe",
+                                                "tmux_keys"
+                                              ]
+                                            },
+                                            "privileged": {
+                                              "type": "boolean"
+                                            },
+                                            "tier": {
+                                              "nullable": true,
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 32
+                                            },
+                                            "maxTier": {
+                                              "nullable": true,
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 32
+                                            },
+                                            "ports": {
+                                              "maxItems": 20,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 65535
+                                              }
+                                            },
+                                            "environment": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "key": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "value": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "key",
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "credentials": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "key": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 128,
+                                                    "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                                  },
+                                                  "scope": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "shared",
+                                                      "per_user"
+                                                    ]
+                                                  },
+                                                  "credentialId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 128,
+                                                    "pattern": "^[a-z][a-z0-9._-]*$"
+                                                  },
+                                                  "label": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "description": {
+                                                    "type": "string",
+                                                    "maxLength": 1000
+                                                  },
+                                                  "required": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "key",
+                                                  "scope",
+                                                  "label",
+                                                  "required"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "allowAgentSuppliedCredentialValues": {
+                                              "type": "boolean"
+                                            },
+                                            "accountLock": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "subscription",
+                                                    "key"
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "string",
+                                                  "nullable": true,
+                                                  "enum": [
+                                                    null
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            "connectionModels": {
+                                              "type": "object",
+                                              "additionalProperties": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              }
+                                            },
+                                            "claudeCode": {
+                                              "type": "object",
+                                              "properties": {
+                                                "authentication": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "provider",
+                                                    "subscription"
+                                                  ]
+                                                },
+                                                "model": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 256
+                                                }
+                                              },
+                                              "required": [
+                                                "authentication"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "ttlHours": {
+                                              "nullable": true,
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 720
+                                            },
+                                            "maxCostUsd": {
+                                              "nullable": true,
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 100000
+                                            },
+                                            "idleTimeoutMinutes": {
+                                              "nullable": true,
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1440
+                                            }
+                                          },
+                                          "required": [
+                                            "image",
+                                            "command",
+                                            "inferenceProtocol",
+                                            "backend",
+                                            "steerMode",
+                                            "privileged",
+                                            "environment",
+                                            "credentials",
+                                            "ttlHours",
+                                            "idleTimeoutMinutes"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "runtime"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "runtimeSecretId": {
                                     "nullable": true,
                                     "type": "string",
@@ -68123,6 +68402,237 @@
                             ],
                             "additionalProperties": false
                           },
+                          "runtimeOptions": {
+                            "nullable": true,
+                            "maxItems": 8,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 40,
+                                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                                },
+                                "runtime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "image": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 2000
+                                    },
+                                    "command": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "inferenceProtocol": {
+                                      "type": "string",
+                                      "enum": [
+                                        "openai_responses",
+                                        "openai_chat",
+                                        "anthropic"
+                                      ]
+                                    },
+                                    "backend": {
+                                      "type": "string",
+                                      "enum": [
+                                        "kubernetes"
+                                      ]
+                                    },
+                                    "steerMode": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pipe",
+                                        "tmux_keys"
+                                      ]
+                                    },
+                                    "privileged": {
+                                      "type": "boolean"
+                                    },
+                                    "tier": {
+                                      "nullable": true,
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 32
+                                    },
+                                    "maxTier": {
+                                      "nullable": true,
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 32
+                                    },
+                                    "ports": {
+                                      "maxItems": 20,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 65535
+                                      }
+                                    },
+                                    "environment": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "key": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "value": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "value"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "credentials": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "key": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 128,
+                                            "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                          },
+                                          "scope": {
+                                            "type": "string",
+                                            "enum": [
+                                              "shared",
+                                              "per_user"
+                                            ]
+                                          },
+                                          "credentialId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 128,
+                                            "pattern": "^[a-z][a-z0-9._-]*$"
+                                          },
+                                          "label": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "description": {
+                                            "type": "string",
+                                            "maxLength": 1000
+                                          },
+                                          "required": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "scope",
+                                          "label",
+                                          "required"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "allowAgentSuppliedCredentialValues": {
+                                      "type": "boolean"
+                                    },
+                                    "accountLock": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "subscription",
+                                            "key"
+                                          ]
+                                        },
+                                        {
+                                          "type": "string",
+                                          "nullable": true,
+                                          "enum": [
+                                            null
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "connectionModels": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      }
+                                    },
+                                    "claudeCode": {
+                                      "type": "object",
+                                      "properties": {
+                                        "authentication": {
+                                          "type": "string",
+                                          "enum": [
+                                            "provider",
+                                            "subscription"
+                                          ]
+                                        },
+                                        "model": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 256
+                                        }
+                                      },
+                                      "required": [
+                                        "authentication"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "ttlHours": {
+                                      "nullable": true,
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 720
+                                    },
+                                    "maxCostUsd": {
+                                      "nullable": true,
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 100000
+                                    },
+                                    "idleTimeoutMinutes": {
+                                      "nullable": true,
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 1440
+                                    }
+                                  },
+                                  "required": [
+                                    "image",
+                                    "command",
+                                    "inferenceProtocol",
+                                    "backend",
+                                    "steerMode",
+                                    "privileged",
+                                    "environment",
+                                    "credentials",
+                                    "ttlHours",
+                                    "idleTimeoutMinutes"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "runtime"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
                           "runtimeSecretId": {
                             "nullable": true,
                             "type": "string",
@@ -69339,6 +69849,232 @@
                       "idleTimeoutMinutes"
                     ]
                   },
+                  "runtimeOptions": {
+                    "nullable": true,
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        },
+                        "runtime": {
+                          "type": "object",
+                          "properties": {
+                            "image": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "command": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "inferenceProtocol": {
+                              "type": "string",
+                              "enum": [
+                                "openai_responses",
+                                "openai_chat",
+                                "anthropic"
+                              ]
+                            },
+                            "backend": {
+                              "type": "string",
+                              "enum": [
+                                "kubernetes"
+                              ]
+                            },
+                            "steerMode": {
+                              "type": "string",
+                              "enum": [
+                                "pipe",
+                                "tmux_keys"
+                              ]
+                            },
+                            "privileged": {
+                              "type": "boolean"
+                            },
+                            "tier": {
+                              "nullable": true,
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32
+                            },
+                            "maxTier": {
+                              "nullable": true,
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32
+                            },
+                            "ports": {
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 65535
+                              }
+                            },
+                            "environment": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value"
+                                ]
+                              }
+                            },
+                            "credentials": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128,
+                                    "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                  },
+                                  "scope": {
+                                    "type": "string",
+                                    "enum": [
+                                      "shared",
+                                      "per_user"
+                                    ]
+                                  },
+                                  "credentialId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128,
+                                    "pattern": "^[a-z][a-z0-9._-]*$"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "required": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "scope",
+                                  "label",
+                                  "required"
+                                ]
+                              }
+                            },
+                            "allowAgentSuppliedCredentialValues": {
+                              "type": "boolean"
+                            },
+                            "accountLock": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "subscription",
+                                    "key"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            },
+                            "connectionModels": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            },
+                            "claudeCode": {
+                              "type": "object",
+                              "properties": {
+                                "authentication": {
+                                  "type": "string",
+                                  "enum": [
+                                    "provider",
+                                    "subscription"
+                                  ]
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "required": [
+                                "authentication"
+                              ]
+                            },
+                            "ttlHours": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 720
+                            },
+                            "maxCostUsd": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100000
+                            },
+                            "idleTimeoutMinutes": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1440
+                            }
+                          },
+                          "required": [
+                            "image",
+                            "command",
+                            "inferenceProtocol",
+                            "backend",
+                            "steerMode",
+                            "privileged",
+                            "environment",
+                            "credentials",
+                            "ttlHours",
+                            "idleTimeoutMinutes"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "runtime"
+                      ]
+                    }
+                  },
                   "passthroughHeaders": {
                     "nullable": true,
                     "maxItems": 20,
@@ -70286,6 +71022,237 @@
                         "idleTimeoutMinutes"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "runtimeSecretId": {
                       "nullable": true,
@@ -75800,6 +76767,237 @@
                       ],
                       "additionalProperties": false
                     },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "runtimeSecretId": {
                       "nullable": true,
                       "type": "string",
@@ -77356,6 +78554,237 @@
                           ],
                           "additionalProperties": false
                         },
+                        "runtimeOptions": {
+                          "nullable": true,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "maxLength": 40,
+                                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                              },
+                              "runtime": {
+                                "type": "object",
+                                "properties": {
+                                  "image": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 2000
+                                  },
+                                  "command": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "inferenceProtocol": {
+                                    "type": "string",
+                                    "enum": [
+                                      "openai_responses",
+                                      "openai_chat",
+                                      "anthropic"
+                                    ]
+                                  },
+                                  "backend": {
+                                    "type": "string",
+                                    "enum": [
+                                      "kubernetes"
+                                    ]
+                                  },
+                                  "steerMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "pipe",
+                                      "tmux_keys"
+                                    ]
+                                  },
+                                  "privileged": {
+                                    "type": "boolean"
+                                  },
+                                  "tier": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 32
+                                  },
+                                  "maxTier": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 32
+                                  },
+                                  "ports": {
+                                    "maxItems": 20,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 65535
+                                    }
+                                  },
+                                  "environment": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "key": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "value": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "key",
+                                        "value"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "credentials": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "key": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 128,
+                                          "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                        },
+                                        "scope": {
+                                          "type": "string",
+                                          "enum": [
+                                            "shared",
+                                            "per_user"
+                                          ]
+                                        },
+                                        "credentialId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 128,
+                                          "pattern": "^[a-z][a-z0-9._-]*$"
+                                        },
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "description": {
+                                          "type": "string",
+                                          "maxLength": 1000
+                                        },
+                                        "required": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "key",
+                                        "scope",
+                                        "label",
+                                        "required"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "allowAgentSuppliedCredentialValues": {
+                                    "type": "boolean"
+                                  },
+                                  "accountLock": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "subscription",
+                                          "key"
+                                        ]
+                                      },
+                                      {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "enum": [
+                                          null
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "connectionModels": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    }
+                                  },
+                                  "claudeCode": {
+                                    "type": "object",
+                                    "properties": {
+                                      "authentication": {
+                                        "type": "string",
+                                        "enum": [
+                                          "provider",
+                                          "subscription"
+                                        ]
+                                      },
+                                      "model": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 256
+                                      }
+                                    },
+                                    "required": [
+                                      "authentication"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "ttlHours": {
+                                    "nullable": true,
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 720
+                                  },
+                                  "maxCostUsd": {
+                                    "nullable": true,
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 100000
+                                  },
+                                  "idleTimeoutMinutes": {
+                                    "nullable": true,
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 1440
+                                  }
+                                },
+                                "required": [
+                                  "image",
+                                  "command",
+                                  "inferenceProtocol",
+                                  "backend",
+                                  "steerMode",
+                                  "privileged",
+                                  "environment",
+                                  "credentials",
+                                  "ttlHours",
+                                  "idleTimeoutMinutes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "runtime"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "runtimeSecretId": {
                           "nullable": true,
                           "type": "string",
@@ -78579,6 +80008,237 @@
                       ],
                       "additionalProperties": false
                     },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "runtimeSecretId": {
                       "nullable": true,
                       "type": "string",
@@ -79727,6 +81387,232 @@
                       "idleTimeoutMinutes"
                     ]
                   },
+                  "runtimeOptions": {
+                    "nullable": true,
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "maxLength": 40,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        },
+                        "runtime": {
+                          "type": "object",
+                          "properties": {
+                            "image": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "command": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "inferenceProtocol": {
+                              "type": "string",
+                              "enum": [
+                                "openai_responses",
+                                "openai_chat",
+                                "anthropic"
+                              ]
+                            },
+                            "backend": {
+                              "type": "string",
+                              "enum": [
+                                "kubernetes"
+                              ]
+                            },
+                            "steerMode": {
+                              "type": "string",
+                              "enum": [
+                                "pipe",
+                                "tmux_keys"
+                              ]
+                            },
+                            "privileged": {
+                              "type": "boolean"
+                            },
+                            "tier": {
+                              "nullable": true,
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32
+                            },
+                            "maxTier": {
+                              "nullable": true,
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 32
+                            },
+                            "ports": {
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 65535
+                              }
+                            },
+                            "environment": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value"
+                                ]
+                              }
+                            },
+                            "credentials": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128,
+                                    "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                  },
+                                  "scope": {
+                                    "type": "string",
+                                    "enum": [
+                                      "shared",
+                                      "per_user"
+                                    ]
+                                  },
+                                  "credentialId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 128,
+                                    "pattern": "^[a-z][a-z0-9._-]*$"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "required": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "scope",
+                                  "label",
+                                  "required"
+                                ]
+                              }
+                            },
+                            "allowAgentSuppliedCredentialValues": {
+                              "type": "boolean"
+                            },
+                            "accountLock": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "subscription",
+                                    "key"
+                                  ]
+                                },
+                                {
+                                  "type": "string",
+                                  "nullable": true,
+                                  "enum": [
+                                    null
+                                  ]
+                                }
+                              ]
+                            },
+                            "connectionModels": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            },
+                            "claudeCode": {
+                              "type": "object",
+                              "properties": {
+                                "authentication": {
+                                  "type": "string",
+                                  "enum": [
+                                    "provider",
+                                    "subscription"
+                                  ]
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "required": [
+                                "authentication"
+                              ]
+                            },
+                            "ttlHours": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 720
+                            },
+                            "maxCostUsd": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100000
+                            },
+                            "idleTimeoutMinutes": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1440
+                            }
+                          },
+                          "required": [
+                            "image",
+                            "command",
+                            "inferenceProtocol",
+                            "backend",
+                            "steerMode",
+                            "privileged",
+                            "environment",
+                            "credentials",
+                            "ttlHours",
+                            "idleTimeoutMinutes"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "runtime"
+                      ]
+                    }
+                  },
                   "passthroughHeaders": {
                     "nullable": true,
                     "maxItems": 20,
@@ -80382,6 +82268,237 @@
                         "idleTimeoutMinutes"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "runtimeSecretId": {
                       "nullable": true,
@@ -83926,6 +86043,237 @@
                       ],
                       "additionalProperties": false
                     },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "runtimeSecretId": {
                       "nullable": true,
                       "type": "string",
@@ -85292,6 +87640,237 @@
                         "idleTimeoutMinutes"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "runtimeSecretId": {
                       "nullable": true,
@@ -93607,6 +96186,237 @@
                         "idleTimeoutMinutes"
                       ],
                       "additionalProperties": false
+                    },
+                    "runtimeOptions": {
+                      "nullable": true,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "maxLength": 40,
+                            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                          },
+                          "runtime": {
+                            "type": "object",
+                            "properties": {
+                              "image": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "command": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "inferenceProtocol": {
+                                "type": "string",
+                                "enum": [
+                                  "openai_responses",
+                                  "openai_chat",
+                                  "anthropic"
+                                ]
+                              },
+                              "backend": {
+                                "type": "string",
+                                "enum": [
+                                  "kubernetes"
+                                ]
+                              },
+                              "steerMode": {
+                                "type": "string",
+                                "enum": [
+                                  "pipe",
+                                  "tmux_keys"
+                                ]
+                              },
+                              "privileged": {
+                                "type": "boolean"
+                              },
+                              "tier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "maxTier": {
+                                "nullable": true,
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 32
+                              },
+                              "ports": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 65535
+                                }
+                              },
+                              "environment": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credentials": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                    },
+                                    "scope": {
+                                      "type": "string",
+                                      "enum": [
+                                        "shared",
+                                        "per_user"
+                                      ]
+                                    },
+                                    "credentialId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^[a-z][a-z0-9._-]*$"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "maxLength": 1000
+                                    },
+                                    "required": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "scope",
+                                    "label",
+                                    "required"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "allowAgentSuppliedCredentialValues": {
+                                "type": "boolean"
+                              },
+                              "accountLock": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "subscription",
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "enum": [
+                                      null
+                                    ]
+                                  }
+                                ]
+                              },
+                              "connectionModels": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "claudeCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authentication": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "subscription"
+                                    ]
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "authentication"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "ttlHours": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 720
+                              },
+                              "maxCostUsd": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000
+                              },
+                              "idleTimeoutMinutes": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1440
+                              }
+                            },
+                            "required": [
+                              "image",
+                              "command",
+                              "inferenceProtocol",
+                              "backend",
+                              "steerMode",
+                              "privileged",
+                              "environment",
+                              "credentials",
+                              "ttlHours",
+                              "idleTimeoutMinutes"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "runtime"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "runtimeSecretId": {
                       "nullable": true,
@@ -102250,6 +105060,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "runtimeOption": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "startedAt": {
                         "type": "string",
                         "format": "date-time"
@@ -102408,6 +105222,7 @@
                       "virtualApiKeyId",
                       "gatewayTokenId",
                       "oauthClientId",
+                      "runtimeOption",
                       "startedAt",
                       "endedAt",
                       "state",
@@ -102755,6 +105570,12 @@
                         "maximum": 100000
                       }
                     }
+                  },
+                  "runtimeOption": {
+                    "description": "Which of the agent's runtimes the run uses, by name: `default` or one of its runtime options. The run keeps it for every later turn.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   }
                 },
                 "required": [
@@ -103335,6 +106156,10 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "runtimeOption": {
+                            "nullable": true,
+                            "type": "string"
+                          },
                           "startedAt": {
                             "type": "string",
                             "format": "date-time"
@@ -103465,6 +106290,7 @@
                           "virtualApiKeyId",
                           "gatewayTokenId",
                           "oauthClientId",
+                          "runtimeOption",
                           "startedAt",
                           "endedAt",
                           "state",
@@ -103937,6 +106763,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "runtimeOption": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "startedAt": {
                       "type": "string",
                       "format": "date-time"
@@ -104187,6 +107017,7 @@
                     "virtualApiKeyId",
                     "gatewayTokenId",
                     "oauthClientId",
+                    "runtimeOption",
                     "startedAt",
                     "endedAt",
                     "state",
@@ -104639,6 +107470,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "runtimeOption": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "startedAt": {
                       "type": "string",
                       "format": "date-time"
@@ -104766,6 +107601,7 @@
                     "virtualApiKeyId",
                     "gatewayTokenId",
                     "oauthClientId",
+                    "runtimeOption",
                     "startedAt",
                     "endedAt",
                     "state",
@@ -187042,6 +189878,237 @@
                               ],
                               "additionalProperties": false
                             },
+                            "runtimeOptions": {
+                              "nullable": true,
+                              "maxItems": 8,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 40,
+                                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                                  },
+                                  "runtime": {
+                                    "type": "object",
+                                    "properties": {
+                                      "image": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 2000
+                                      },
+                                      "command": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "inferenceProtocol": {
+                                        "type": "string",
+                                        "enum": [
+                                          "openai_responses",
+                                          "openai_chat",
+                                          "anthropic"
+                                        ]
+                                      },
+                                      "backend": {
+                                        "type": "string",
+                                        "enum": [
+                                          "kubernetes"
+                                        ]
+                                      },
+                                      "steerMode": {
+                                        "type": "string",
+                                        "enum": [
+                                          "pipe",
+                                          "tmux_keys"
+                                        ]
+                                      },
+                                      "privileged": {
+                                        "type": "boolean"
+                                      },
+                                      "tier": {
+                                        "nullable": true,
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 32
+                                      },
+                                      "maxTier": {
+                                        "nullable": true,
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 32
+                                      },
+                                      "ports": {
+                                        "maxItems": 20,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 65535
+                                        }
+                                      },
+                                      "environment": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "key": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "value": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "key",
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "credentials": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "key": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 128,
+                                              "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                            },
+                                            "scope": {
+                                              "type": "string",
+                                              "enum": [
+                                                "shared",
+                                                "per_user"
+                                              ]
+                                            },
+                                            "credentialId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 128,
+                                              "pattern": "^[a-z][a-z0-9._-]*$"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            },
+                                            "description": {
+                                              "type": "string",
+                                              "maxLength": 1000
+                                            },
+                                            "required": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "key",
+                                            "scope",
+                                            "label",
+                                            "required"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "allowAgentSuppliedCredentialValues": {
+                                        "type": "boolean"
+                                      },
+                                      "accountLock": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "subscription",
+                                              "key"
+                                            ]
+                                          },
+                                          {
+                                            "type": "string",
+                                            "nullable": true,
+                                            "enum": [
+                                              null
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      "connectionModels": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        }
+                                      },
+                                      "claudeCode": {
+                                        "type": "object",
+                                        "properties": {
+                                          "authentication": {
+                                            "type": "string",
+                                            "enum": [
+                                              "provider",
+                                              "subscription"
+                                            ]
+                                          },
+                                          "model": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 256
+                                          }
+                                        },
+                                        "required": [
+                                          "authentication"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "ttlHours": {
+                                        "nullable": true,
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 720
+                                      },
+                                      "maxCostUsd": {
+                                        "nullable": true,
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 100000
+                                      },
+                                      "idleTimeoutMinutes": {
+                                        "nullable": true,
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1440
+                                      }
+                                    },
+                                    "required": [
+                                      "image",
+                                      "command",
+                                      "inferenceProtocol",
+                                      "backend",
+                                      "steerMode",
+                                      "privileged",
+                                      "environment",
+                                      "credentials",
+                                      "ttlHours",
+                                      "idleTimeoutMinutes"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "runtime"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "runtimeSecretId": {
                               "nullable": true,
                               "type": "string",
@@ -190627,6 +193694,237 @@
                                     "idleTimeoutMinutes"
                                   ],
                                   "additionalProperties": false
+                                },
+                                "runtimeOptions": {
+                                  "nullable": true,
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 40,
+                                        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                                      },
+                                      "runtime": {
+                                        "type": "object",
+                                        "properties": {
+                                          "image": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 2000
+                                          },
+                                          "command": {
+                                            "nullable": true,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "inferenceProtocol": {
+                                            "type": "string",
+                                            "enum": [
+                                              "openai_responses",
+                                              "openai_chat",
+                                              "anthropic"
+                                            ]
+                                          },
+                                          "backend": {
+                                            "type": "string",
+                                            "enum": [
+                                              "kubernetes"
+                                            ]
+                                          },
+                                          "steerMode": {
+                                            "type": "string",
+                                            "enum": [
+                                              "pipe",
+                                              "tmux_keys"
+                                            ]
+                                          },
+                                          "privileged": {
+                                            "type": "boolean"
+                                          },
+                                          "tier": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 32
+                                          },
+                                          "maxTier": {
+                                            "nullable": true,
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 32
+                                          },
+                                          "ports": {
+                                            "maxItems": 20,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 65535
+                                            }
+                                          },
+                                          "environment": {
+                                            "nullable": true,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "key": {
+                                                  "type": "string",
+                                                  "minLength": 1
+                                                },
+                                                "value": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "key",
+                                                "value"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "credentials": {
+                                            "nullable": true,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "key": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 128,
+                                                  "pattern": "^[A-Z_][A-Z0-9_]*$"
+                                                },
+                                                "scope": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "shared",
+                                                    "per_user"
+                                                  ]
+                                                },
+                                                "credentialId": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 128,
+                                                  "pattern": "^[a-z][a-z0-9._-]*$"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "description": {
+                                                  "type": "string",
+                                                  "maxLength": 1000
+                                                },
+                                                "required": {
+                                                  "type": "boolean"
+                                                }
+                                              },
+                                              "required": [
+                                                "key",
+                                                "scope",
+                                                "label",
+                                                "required"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "allowAgentSuppliedCredentialValues": {
+                                            "type": "boolean"
+                                          },
+                                          "accountLock": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "subscription",
+                                                  "key"
+                                                ]
+                                              },
+                                              {
+                                                "type": "string",
+                                                "nullable": true,
+                                                "enum": [
+                                                  null
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          "connectionModels": {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                              "type": "string",
+                                              "format": "uuid",
+                                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            }
+                                          },
+                                          "claudeCode": {
+                                            "type": "object",
+                                            "properties": {
+                                              "authentication": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "provider",
+                                                  "subscription"
+                                                ]
+                                              },
+                                              "model": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 256
+                                              }
+                                            },
+                                            "required": [
+                                              "authentication"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "ttlHours": {
+                                            "nullable": true,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 720
+                                          },
+                                          "maxCostUsd": {
+                                            "nullable": true,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 100000
+                                          },
+                                          "idleTimeoutMinutes": {
+                                            "nullable": true,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 1440
+                                          }
+                                        },
+                                        "required": [
+                                          "image",
+                                          "command",
+                                          "inferenceProtocol",
+                                          "backend",
+                                          "steerMode",
+                                          "privileged",
+                                          "environment",
+                                          "credentials",
+                                          "ttlHours",
+                                          "idleTimeoutMinutes"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "runtime"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 },
                                 "runtimeSecretId": {
                                   "nullable": true,
@@ -249840,6 +253138,12 @@
                           "additionalProperties": false
                         }
                       },
+                      "requiredTools": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "usageCount": {
                         "type": "integer",
                         "minimum": 0,
@@ -249868,6 +253172,7 @@
                       "description",
                       "uri",
                       "resources",
+                      "requiredTools",
                       "usageCount",
                       "usageUserCount",
                       "lastUsedAt"
@@ -250572,6 +253877,12 @@
                         "additionalProperties": false
                       }
                     },
+                    "requiredTools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "usageCount": {
                       "type": "integer",
                       "minimum": 0,
@@ -250588,6 +253899,9 @@
                       "format": "date-time"
                     },
                     "content": {
+                      "type": "string"
+                    },
+                    "manifestDigest": {
                       "type": "string"
                     },
                     "files": {
@@ -250639,10 +253953,12 @@
                     "description",
                     "uri",
                     "resources",
+                    "requiredTools",
                     "usageCount",
                     "usageUserCount",
                     "lastUsedAt",
                     "content",
+                    "manifestDigest",
                     "files"
                   ],
                   "additionalProperties": false
@@ -335994,6 +339310,331 @@
                     "forkedFrom",
                     "forks",
                     "forksTruncated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "log:read"
+          ]
+        }
+      }
+    },
+    "/api/llm-proxy-logs/sessions/{sessionId}/mcp-skills": {
+      "get": {
+        "operationId": "getLlmProxyLogSessionMcpSkills",
+        "tags": [
+          "LLM Proxy Logs"
+        ],
+        "description": "Get the MCP-served skills a session loaded, oldest first, each with the version it loaded: the digest of its SKILL.md. [`log:read`](/docs/reference/permissions#log:read) covers the caller's own loads; [`log:admin`](/docs/reference/permissions#log:admin) covers every load in the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "path",
+            "name": "sessionId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "mcpServerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "uri": {
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "skillName": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "manifestDigest": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "loadedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "mcpServerId",
+                          "uri",
+                          "serverName",
+                          "skillName",
+                          "manifestDigest",
+                          "agentId",
+                          "loadedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "skills"
                   ],
                   "additionalProperties": false
                 }
@@ -584742,6 +588383,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "runtimeOption": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "startedAt": {
                         "type": "string",
                         "format": "date-time"
@@ -584992,6 +588637,7 @@
                       "virtualApiKeyId",
                       "gatewayTokenId",
                       "oauthClientId",
+                      "runtimeOption",
                       "startedAt",
                       "endedAt",
                       "state",

@@ -2,12 +2,20 @@
 
 import type { SubscriptionCredentialKind } from "@archestra/shared";
 import { AlertTriangle, InfoIcon, KeyRound, Lock } from "lucide-react";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useId, useState } from "react";
 import { SubscriptionSignInButton } from "@/components/account-subscription-controls";
 import { ClaudeCodeAccount } from "@/components/claude-code-account";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { getApiRefusal } from "@/lib/utils/api";
 import { lazyComponent } from "@/lib/utils/preloadable-lazy";
 
@@ -340,4 +348,51 @@ export function AgentRuntimePreflightError({
 function formatList(items: string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+const OWN_RUNTIME = "default";
+
+/**
+ * Which of an agent's runtimes the next run starts on: its own, or one of the
+ * alternatives it offers by name.
+ */
+export function AgentRuntimeOptionPicker({
+  options,
+  value,
+  onChange,
+}: {
+  options: Array<{ name: string; runtime: { image: string } }>;
+  /** The chosen alternative's name; undefined is the agent's own runtime. */
+  value: string | undefined;
+  onChange: (name: string | undefined) => void;
+}) {
+  const id = useId();
+  return (
+    <div
+      className="mb-3 flex flex-wrap items-center gap-2 text-sm"
+      data-testid="agent-runtime-option-picker"
+    >
+      <Label htmlFor={id} className="text-muted-foreground">
+        Runtime
+      </Label>
+      <Select
+        value={value ?? OWN_RUNTIME}
+        onValueChange={(next) =>
+          onChange(next === OWN_RUNTIME ? undefined : next)
+        }
+      >
+        <SelectTrigger id={id} size="sm" className="min-w-40">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={OWN_RUNTIME}>Default</SelectItem>
+          {options.map((option) => (
+            <SelectItem key={option.name} value={option.name}>
+              {option.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
 }

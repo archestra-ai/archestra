@@ -65,18 +65,22 @@ import {
   assertAccountLockWrite,
   withStoredAccountLock,
 } from "@/services/agent-runtime/agent-runtime-access";
+import { prepareAgentRuntimeOptionsWrite } from "@/services/agent-runtime/agent-runtime-options";
 import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { SKILL_CATALOG_UNTRUSTED_NOTE } from "@/skills/skill-catalog-prompt";
 import type {
   Agent,
   AgentRuntime,
+  AgentRuntimeOption,
   NetworkPolicy,
   NetworkPolicyInput,
   ToolExposureMode,
 } from "@/types";
 import {
   AgentActivationSkillSchema,
+  AgentRuntimeOptionSchema,
+  AgentRuntimeOptionsSchema,
   AgentRuntimeSchema,
   AgentScopeSchema,
   AgentToolAssignmentInputSchema,
@@ -230,6 +234,25 @@ export const AgentRuntimeToolInputSchema = z
 
 type AgentRuntimeToolInput = z.infer<typeof AgentRuntimeToolInputSchema>;
 
+export const AgentRuntimeOptionsToolInputSchema = z
+  .array(
+    z.object({
+      name: AgentRuntimeOptionSchema.shape.name.describe(
+        "What a run asks for the runtime by. Lowercase letters, digits and hyphens.",
+      ),
+      runtime: AgentRuntimeToolInputSchema,
+    }),
+  )
+  .max(8)
+  .describe(
+    "Other runtimes a run of this agent may ask for by name, next to the agent's own runtime (named 'default'). " +
+      "Each is built like runtime. The agent needs a runtime of its own. Replaces the whole list: pass every alternative to keep.",
+  );
+
+type AgentRuntimeOptionToolInput = z.infer<
+  typeof AgentRuntimeOptionsToolInputSchema
+>[number];
+
 export const AgentModelToolInputSchemas = {
   llmApiKeyId: UuidIdSchema.describe(
     `Provider API key the agent uses. Set together with modelId; an Agent Runtime agent may set it alone, and each person who runs it then picks the model. Use ${TOOL_LIST_LLM_MODELS_SHORT_NAME} to find both.`,
@@ -329,6 +352,11 @@ export const AgentDetailOutputSchema = ResourceDetailOutputSchema.extend({
     .describe(
       "The Agent Runtime container this agent runs in, or null for the built-in chat harness.",
     ),
+  runtimeOptions: AgentRuntimeOptionsSchema.nullable()
+    .optional()
+    .describe(
+      "Other runtimes a run of this agent may ask for by name, or null when it has none.",
+    ),
   llmApiKeyId: z
     .string()
     .nullable()
@@ -417,6 +445,7 @@ export async function handleCreateResource<
     progressiveSubagentLoading?: boolean;
     subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput;
+    runtimeOptions?: AgentRuntimeOptionToolInput[] | null;
     networkPolicy?: NetworkPolicyInput;
     runtimeNamespace?: string | null;
     runtimeNodePool?: string | null;
@@ -472,6 +501,14 @@ export async function handleCreateResource<
       modelId: args.modelId,
       existing: null,
     });
+    const runtimeOptions = await resolveRuntimeOptionsForWrite({
+      context,
+      agentType: targetAgentType,
+      isAgentAdmin,
+      input: args.runtimeOptions,
+      existing: null,
+      runtime: runtimeAndModel.runtime,
+    });
 
     // Initial grants are checked against the id the agent is created with.
     const resourceId = crypto.randomUUID();
@@ -506,6 +543,9 @@ export async function handleCreateResource<
       createParams.subagentLoadBalancing = args.subagentLoadBalancing;
     }
     Object.assign(createParams, runtimeAndModel);
+    if (runtimeOptions !== undefined) {
+      createParams.runtimeOptions = runtimeOptions;
+    }
     if (args.networkPolicy !== undefined) {
       createParams.networkPolicy = await resolveNetworkPolicyForWrite({
         context,
@@ -855,6 +895,7 @@ export async function handleEditResource<
     progressiveSubagentLoading?: boolean;
     subagentLoadBalancing?: SubagentLoadBalancingConfig | null;
     runtime?: AgentRuntimeToolInput | null;
+    runtimeOptions?: AgentRuntimeOptionToolInput[] | null;
     networkPolicy?: NetworkPolicyInput | null;
     runtimeNamespace?: string | null;
     runtimeNodePool?: string | null;
@@ -968,7 +1009,22 @@ export async function handleEditResource<
       existing: existingAgent,
     });
 
+    const runtimeOptions = await resolveRuntimeOptionsForWrite({
+      context,
+      agentType: existingAgent.agentType,
+      isAgentAdmin: checker.isAdmin(existingAgent.agentType),
+      input: args.runtimeOptions,
+      existing: existingAgent,
+      runtime:
+        runtimeAndModel.runtime !== undefined
+          ? runtimeAndModel.runtime
+          : existingAgent.runtime,
+    });
+
     const updateData: Record<string, unknown> = { ...runtimeAndModel };
+    if (runtimeOptions !== undefined) {
+      updateData.runtimeOptions = runtimeOptions;
+    }
     if (args.name !== undefined) updateData.name = args.name;
     if (args.description !== undefined)
       updateData.description = args.description;
@@ -1345,6 +1401,54 @@ async function resolveRuntimeAndModelForWrite(params: {
       autoRouterId: account.autoRouterId,
     }),
   };
+}
+
+/**
+ * Check a write of the agent's runtime alternatives with the service the REST
+ * routes use, after building each alternative's runtime the way the `runtime`
+ * argument is built.
+ */
+async function resolveRuntimeOptionsForWrite(params: {
+  context: ArchestraContext;
+  agentType: Agent["agentType"];
+  isAgentAdmin: boolean;
+  input: AgentRuntimeOptionToolInput[] | null | undefined;
+  existing: Pick<Agent, "runtimeOptions"> | null;
+  /** The agent's own runtime once this write is stored. */
+  runtime: AgentRuntime | null | undefined;
+}): Promise<AgentRuntimeOption[] | null | undefined> {
+  const { context, input } = params;
+  if (!context.userId || !context.organizationId) {
+    if (input === undefined) return undefined;
+    throw new ApiError(400, "user/organization context not available.");
+  }
+  const organizationId = context.organizationId;
+  const previous = params.existing?.runtimeOptions ?? null;
+  return await prepareAgentRuntimeOptionsWrite({
+    organizationId,
+    userId: context.userId,
+    agentType: params.agentType,
+    isAdmin: params.isAgentAdmin,
+    previous,
+    runtime: params.runtime,
+    options:
+      input == null
+        ? input
+        : AgentRuntimeOptionsSchema.parse(
+            await Promise.all(
+              input.map(async (option) => ({
+                name: option.name,
+                runtime: await resolveAgentRuntimeToolInput({
+                  input: option.runtime,
+                  organizationId,
+                  existing:
+                    previous?.find((stored) => stored.name === option.name)
+                      ?.runtime ?? null,
+                }),
+              })),
+            ),
+          ),
+  });
 }
 
 type AgentModelField = "runtime" | "llmApiKeyId" | "modelId";

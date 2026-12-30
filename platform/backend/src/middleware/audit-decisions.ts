@@ -860,6 +860,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "append-only usage metric written by the system on every activation; not a user-driven state change",
   },
+  externalMcpSkillSessionPinsTable: {
+    audited: false,
+    reason:
+      "per-session record of the skill version a session loaded, written by the system on a skill's first load; not a user-driven state change",
+  },
   externalMcpSkillUsageEventsTable: {
     audited: false,
     reason:

@@ -40,6 +40,7 @@ import {
   useSessionChatErrors,
   useSessionHandoffs,
   useSessionLineage,
+  useSessionMcpSkills,
 } from "@/lib/interactions/interaction.query";
 import {
   LLM_LOG_FOCUS_PARAM,
@@ -165,6 +166,10 @@ export default function SessionDetailPage() {
   const { data: lineage } = useSessionLineage({
     sessionId,
     enabled: openappaEnabled,
+  });
+  const { data: sessionSkills } = useSessionMcpSkills({
+    sessionId,
+    enabled: Boolean(sessionId),
   });
   // Read only for a session whose chat showed errors, so other sessions do
   // not pay for a request that would come back empty.
@@ -543,6 +548,7 @@ export default function SessionDetailPage() {
             trajectory={
               openappaEnabled ? { session: sessionData, lineage } : null
             }
+            skills={sessionSkills}
             status={sessionData ?? null}
           />
 

@@ -28,6 +28,10 @@ const externalMcpSkillUsageEventsTable = pgTable(
      */
     userId: text("user_id"),
     sessionId: text("session_id"),
+    /** Agent that loaded the Skill. Not a foreign key, like `userId`. */
+    agentId: uuid("agent_id"),
+    /** `sha256:` digest of the SKILL.md bytes the agent was given. */
+    manifestDigest: text("manifest_digest"),
     contextTokens: integer("context_tokens"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
@@ -37,6 +41,7 @@ const externalMcpSkillUsageEventsTable = pgTable(
       table.uri,
       table.createdAt,
     ),
+    index("external_skill_usage_session_idx").on(table.sessionId),
   ],
 );
 

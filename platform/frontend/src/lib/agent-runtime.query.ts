@@ -250,16 +250,19 @@ export function useStartAgentRun() {
       message,
       files,
       projectId,
+      runtimeOption,
     }: {
       agentId: string;
       message: string;
       files?: FileUIPart[];
       projectId?: string;
+      /** One of the agent's runtime alternatives; absent runs its own. */
+      runtimeOption?: string;
     }) => {
       const attachments = files?.map(runAttachmentFromFile);
       const { data, error } = await startAgentRun({
         path: { id: agentId },
-        body: { message, attachments, projectId },
+        body: { message, attachments, projectId, runtimeOption },
       });
       if (error) throw reportApiError(error);
       return data;

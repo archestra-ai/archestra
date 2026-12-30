@@ -7,7 +7,16 @@ import {
 import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { isA2AActivityEvent } from "@/agents/a2a/a2a-activity";
 import { type A2AActor, A2AError, A2AErrorKind } from "@/agents/a2a/a2a-base";
+import {
+  A2A_ACTIVITY_EXTENSION_URI,
+  A2A_EXTENSIONS_HEADER,
+  A2A_USAGE_EXTENSION_URI,
+  type A2AActivatedExtensions,
+  buildA2AAgentCardExtensions,
+  resolveActivatedA2AExtensions,
+} from "@/agents/a2a/a2a-extensions";
 import { resolveInboundFileParts } from "@/agents/a2a/a2a-file-parts";
 import { A2AManager } from "@/agents/a2a/a2a-manager";
 import {
@@ -37,6 +46,11 @@ import {
   SUPPORTED_A2A_VERSION_LIST,
 } from "@/agents/a2a/a2a-protocol";
 import { a2aTaskEventNotifier } from "@/agents/a2a/a2a-task-event-notifier";
+import {
+  addA2AExtensionMetadata,
+  addA2AMessageUsage,
+  readA2ATaskUsage,
+} from "@/agents/a2a/a2a-task-extension-metadata";
 import { requireOAuthApplicationRuntimeAccess } from "@/agents/a2a/oauth-runtime-access";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
@@ -96,6 +110,13 @@ const A2AAgentCardSchema = z.object({
     streaming: z.boolean(),
     pushNotifications: z.boolean(),
     extendedAgentCard: z.boolean(),
+    extensions: z.array(
+      z.object({
+        uri: z.string(),
+        description: z.string(),
+        required: z.boolean(),
+      }),
+    ),
   }),
   securitySchemes: z.record(z.string(), A2AAgentCardSecuritySchemeSchema),
   securityRequirements: z.array(z.record(z.string(), z.array(z.string()))),
@@ -419,6 +440,16 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // authenticated client's setting, decided where the run starts.
       const callerTraceContext = readCallerTraceContext(request.headers);
 
+      // Extensions are off until a request names them. The response names
+      // the ones that took effect, so a client can tell an ignored URI.
+      const extensions = resolveActivatedA2AExtensions(
+        request.headers[A2A_EXTENSIONS_HEADER],
+      );
+      const extensionsHeader = [...extensions].join(", ");
+      if (extensionsHeader) {
+        reply.header("A2A-Extensions", extensionsHeader);
+      }
+
       // The streaming methods return an SSE stream (text/event-stream) rather
       // than a single buffered JSON-RPC reply; hand off to the dedicated
       // handler. Pre-flight failures there still surface as a normal JSON-RPC
@@ -432,6 +463,8 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
           version,
           reply,
           callerTraceContext,
+          extensions,
+          lastEventId: request.headers["last-event-id"],
         });
       }
 
@@ -441,6 +474,7 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
           token,
           request.body,
           callerTraceContext,
+          extensions,
         );
         return reply.send({
           jsonrpc: "2.0" as const,
@@ -496,8 +530,11 @@ async function streamA2AResponse(params: {
   version: A2AProtocolVersion;
   reply: FastifyReply;
   callerTraceContext: CallerTraceContext | null;
+  extensions: A2AActivatedExtensions;
+  /** `Last-Event-ID`: where a reconnecting SubscribeToTask stream resumes. */
+  lastEventId: string | string[] | undefined;
 }): Promise<FastifyReply | undefined> {
-  const { router, agentId, token, body, version, reply } = params;
+  const { router, agentId, token, body, version, reply, extensions } = params;
   const { id } = body;
 
   // Pre-flight: validate the method/params and resolve the agent + actor before
@@ -507,7 +544,12 @@ async function streamA2AResponse(params: {
   // says finished work is fetched with GetTask, not subscribed to.
   let prepared: Awaited<ReturnType<A2AV2Router["prepareStreamingRequest"]>>;
   try {
-    prepared = await router.prepareStreamingRequest(agentId, token, body);
+    prepared = await router.prepareStreamingRequest(
+      agentId,
+      token,
+      body,
+      parseLastEventId(params.lastEventId),
+    );
   } catch (error) {
     return reply.send(buildJsonRpcErrorEnvelope(id, error));
   }
@@ -522,13 +564,29 @@ async function streamA2AResponse(params: {
     "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive",
     "Content-Encoding": "none",
+    // The reply is hijacked, so the header set on it is not written.
+    ...(extensions.size > 0
+      ? { "A2A-Extensions": [...extensions].join(", ") }
+      : {}),
   });
 
   // The client can disconnect at any point mid-stream; writing to the
   // destroyed socket then throws ERR_STREAM_DESTROYED. Skip the write instead.
-  const writeEvent = (result: A2AProtocolStreamResponse) => {
+  // `seq` is the event's place in the task's event log. Sent as the SSE
+  // event ID, it is what a client returns in `Last-Event-ID` to resume.
+  const writeEvent = (result: A2AProtocolStreamResponse, seq?: number) => {
     if (raw.destroyed) return;
-    raw.write(`data: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`);
+    raw.write(
+      `${seq === undefined ? "" : `id: ${seq}\n`}data: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`,
+    );
+  };
+  const withExtensionMetadata = async (task: A2AProtocolTask) => {
+    await addA2AExtensionMetadata({
+      tasks: [task],
+      actor: prepared.actor,
+      extensions,
+    });
+    return task;
   };
 
   // A long agent turn can run for a minute-plus (e.g. a slow first tool call)
@@ -559,13 +617,22 @@ async function streamA2AResponse(params: {
       // SubscribeToTask: snapshot first, then follow the event log from the
       // snapshot's watermark. Always the v1.0 shape — the method itself is
       // v1.0-era, so there is no legacy stream contract to reproduce.
-      writeEvent({ task: prepared.subscription.task });
+      // A resumed stream has no snapshot: the client holds the task as of
+      // its cursor, and replaying on top of a newer snapshot would apply the
+      // events between the two twice.
+      if (!prepared.subscription.resumed) {
+        writeEvent(
+          { task: await withExtensionMetadata(prepared.subscription.task) },
+          prepared.subscription.watermark,
+        );
+      }
       await followTaskEvents({
         router,
         agentId,
         actor: prepared.actor,
         taskId: prepared.subscription.taskId,
         fromSeq: prepared.subscription.watermark,
+        extensions,
         version: "v1",
         writeEvent,
         clientGone: clientGone.signal,
@@ -598,7 +665,10 @@ async function streamA2AResponse(params: {
     }
 
     if (version === "v1") {
-      writeEvent({ task: response.task });
+      writeEvent(
+        { task: await withExtensionMetadata(response.task) },
+        detachedRun ? detachedRun.followFromSeq : undefined,
+      );
     } else {
       writeEvent({
         statusUpdate: {
@@ -617,6 +687,7 @@ async function streamA2AResponse(params: {
         actor: prepared.actor,
         taskId: detachedRun.taskId,
         fromSeq: detachedRun.followFromSeq,
+        extensions,
         version,
         writeEvent,
         clientGone: clientGone.signal,
@@ -674,8 +745,9 @@ async function followTaskEvents(params: {
   actor: A2AActor;
   taskId: string;
   fromSeq: number;
+  extensions: A2AActivatedExtensions;
   version: A2AProtocolVersion;
-  writeEvent: (event: A2AProtocolStreamResponse) => void;
+  writeEvent: (event: A2AProtocolStreamResponse, seq?: number) => void;
   clientGone: AbortSignal;
   /**
    * The legacy SendStreamingMessage contract ends an approval-interrupted
@@ -700,11 +772,20 @@ async function followTaskEvents(params: {
 
     for (const event of snapshot.events) {
       lastSeq = event.seq;
+      // Activity events are in every task's log. They reach only a client
+      // that activated the extension, and never the pre-1.0 stream shape.
+      if (
+        isA2AActivityEvent(event.payload) &&
+        (version !== "v1" || !params.extensions.has(A2A_ACTIVITY_EXTENSION_URI))
+      ) {
+        continue;
+      }
+      await addUsageToTerminalEvent(event.payload, params.extensions);
       for (const translated of translateEventForVersion(
         event.payload,
         version,
       )) {
-        writeEvent(translated);
+        writeEvent(translated, event.seq);
       }
     }
 
@@ -740,6 +821,43 @@ async function followTaskEvents(params: {
       abortSignal: params.clientGone,
     });
   }
+}
+
+/**
+ * `Last-Event-ID` as an event sequence number, or undefined when the header
+ * is absent or is not one of ours. An unusable value is ignored, as SSE asks:
+ * the stream then starts from a snapshot like a first subscription.
+ */
+function parseLastEventId(
+  header: string | string[] | undefined,
+): number | undefined {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (value === undefined || !/^\d{1,9}$/.test(value.trim())) return undefined;
+  return Number(value.trim());
+}
+
+/**
+ * With the usage extension active, the event that ends a task carries the
+ * usage read at that moment. Runs the task delegated may still be working;
+ * `complete` says so, and a later GetTask returns the final totals.
+ */
+async function addUsageToTerminalEvent(
+  event: A2AProtocolStreamResponse,
+  extensions: A2AActivatedExtensions,
+): Promise<void> {
+  const update = event.statusUpdate;
+  if (
+    !update ||
+    !extensions.has(A2A_USAGE_EXTENSION_URI) ||
+    !isTerminalA2ATaskState(update.status.state)
+  ) {
+    return;
+  }
+  const usage = await readA2ATaskUsage([update.taskId]);
+  update.metadata = {
+    ...update.metadata,
+    [A2A_USAGE_EXTENSION_URI]: usage.get(update.taskId),
+  };
 }
 
 /**
@@ -868,6 +986,8 @@ function buildAgentCard(params: {
       // We serve exactly one card, and it is already authenticated, so there
       // is no separate extended card to fetch.
       extendedAgentCard: false,
+      // Inactive until a request names them in `A2A-Extensions`.
+      extensions: buildA2AAgentCardExtensions(),
     },
     securitySchemes,
     // Any one of the declared schemes is sufficient; each alternative is its
@@ -1122,8 +1242,33 @@ type PreparedStreamingRequest =
         task: A2AProtocolTask;
         taskId: string;
         watermark: number;
+        resumed: boolean;
       };
     };
+
+/**
+ * The tasks a method's result carries: the task itself (GetTask, CancelTask),
+ * the task of a send, or a page of tasks (ListTasks).
+ */
+function tasksInResult(result: unknown): A2AProtocolTask[] {
+  if (typeof result !== "object" || result === null) return [];
+  const { task, tasks } = result as { task?: unknown; tasks?: unknown };
+  if (Array.isArray(tasks)) return tasks as A2AProtocolTask[];
+  if (typeof task === "object" && task !== null)
+    return [task as A2AProtocolTask];
+  return "id" in result && "status" in result
+    ? [result as A2AProtocolTask]
+    : [];
+}
+
+/** The message a send was answered with, when it was answered with no task. */
+function messageInResult(
+  result: unknown,
+): { metadata?: Record<string, unknown> } | null {
+  if (typeof result !== "object" || result === null) return null;
+  const { message } = result as { message?: unknown };
+  return typeof message === "object" && message !== null ? message : null;
+}
 
 class A2AV2Router {
   private readonly manager: A2AManager;
@@ -1135,6 +1280,7 @@ class A2AV2Router {
     this.manager = new A2AManager({
       taskMode: "full",
       callerAnswersOpenappaReviews: true,
+      deliversDelegatedResults: true,
     });
   }
 
@@ -1142,7 +1288,8 @@ class A2AV2Router {
     agentId: string,
     token: string,
     request: unknown,
-    callerTraceContext?: CallerTraceContext | null,
+    callerTraceContext: CallerTraceContext | null,
+    extensions: A2AActivatedExtensions,
   ) {
     const { method, params } = A2AJsonRpcRequestSchema.parse(request);
     const agent = await this.getAgentById(agentId);
@@ -1171,12 +1318,30 @@ class A2AV2Router {
       captureMessageReceived({ actor, streaming: false });
     }
 
-    return await func({
+    const startedAt = new Date();
+    const result = await func({
       actor,
       agentId: agent.id,
       request: parsed,
       callerTraceContext,
     });
+    await addA2AExtensionMetadata({
+      tasks: tasksInResult(result),
+      actor,
+      extensions,
+    });
+    const reply = messageInResult(result);
+    if (method === "SendMessage" && reply) {
+      await addA2AMessageUsage({
+        message: reply,
+        requestMessageId: (parsed as A2AProtocolSendMessageRequest).message
+          .messageId,
+        agent,
+        since: startedAt,
+        extensions,
+      });
+    }
+    return result;
   }
 
   /**
@@ -1190,6 +1355,7 @@ class A2AV2Router {
     agentId: string,
     token: string,
     request: unknown,
+    resumeAfterSeq?: number,
   ): Promise<PreparedStreamingRequest> {
     const { method, params } = A2AJsonRpcRequestSchema.parse(request);
     if (!STREAMING_METHODS.has(method)) {
@@ -1204,6 +1370,7 @@ class A2AV2Router {
         actor,
         agentId: agent.id,
         request: parsed,
+        resumeAfterSeq,
       });
       return { kind: "subscribe", actor, agentId: agent.id, subscription };
     }

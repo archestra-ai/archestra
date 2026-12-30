@@ -58,7 +58,10 @@ import {
   setAgentRuntimeCredential,
 } from "@/services/agent-runtime/credentials";
 import { getResolvedAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
-import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
+import {
+  resolveAgentRuntime,
+  unknownAgentRuntimeOptionReason,
+} from "@/services/agent-runtime/pod-run";
 import {
   runAccountBindProblem,
   runSetsOwnClaudeToken,
@@ -913,12 +916,23 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
           attachments: agentRunAttachmentsSchema(),
           /** Each value must stay within the Agent's own; a larger one is refused. */
           limits: AgentRunLimitsRequestSchema.optional(),
+          runtimeOption: z
+            .string()
+            .min(1)
+            .max(40)
+            .optional()
+            .describe(
+              "Which of the agent's runtimes the run uses, by name: `default` or one of its runtime options. The run keeps it for every later turn.",
+            ),
         }),
         response: constructResponseSchema(StartAgentRunResponseSchema),
       },
     },
     async (request, reply) => {
-      const { agent, runtime } = await requireReadableAgentRuntime(request);
+      const { agent, runtime } = await requireReadableAgentRuntime(
+        request,
+        request.body.runtimeOption,
+      );
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1019,6 +1033,7 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? "one_shot"
             : "interactive",
           runtimeLimits: limits,
+          lineage: { runtimeOption: request.body.runtimeOption },
         },
       });
       request.auditResourceId = { value: task.id };
@@ -1028,6 +1043,7 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         state: task.state,
         attachmentCount: request.body.attachments?.length ?? 0,
         projectId: request.body.projectId ?? null,
+        runtimeOption: task.runtimeOption,
       };
       return reply.send({
         taskId: task.id,
@@ -1316,7 +1332,12 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         systemParams: {
           resumeFromTaskId: run.taskId,
           runtimeMode: "interactive",
-          completionTarget: session?.completionTarget ?? undefined,
+          // A person took the run over on its page: what they do next is
+          // theirs to read there, not a result for the agent that started it.
+          completionTarget:
+            session?.completionTarget?.type === "a2a"
+              ? undefined
+              : (session?.completionTarget ?? undefined),
           projectId: run.projectId ?? undefined,
         },
       });
@@ -2000,12 +2021,18 @@ async function requireReadableProject(params: {
 
 async function requireReadableAgentRuntime(
   request: AgentRequest,
+  /** One of the agent's runtimes by name, for a run that asks for it. */
+  runtimeOption?: string,
 ): Promise<{ agent: Agent; runtime: ResolvedAgentRuntime }> {
   if (!isAnyAgentRuntimeBackendDriverEnabled()) {
     throw new ApiError(404, "Not found");
   }
   const agent = await requireReadableAgent(request);
-  const runtime = resolveAgentRuntime(agent);
+  const unknownOption = unknownAgentRuntimeOptionReason(agent, runtimeOption);
+  if (unknownOption) {
+    throw new ApiError(400, unknownOption);
+  }
+  const runtime = resolveAgentRuntime(agent, runtimeOption);
   if (!runtime) {
     throw new ApiError(404, "Agent Runtime is not configured");
   }

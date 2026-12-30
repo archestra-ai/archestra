@@ -24,6 +24,14 @@ export async function startDetachedAgentTask(params: {
   agentId: string;
   message: string;
   attachments?: A2AAttachment[];
+  /** Add the task to this context of the actor's, not to a new one. */
+  contextId?: string;
+  /**
+   * The submission's own ID. A caller that may repeat a start after a crash
+   * passes the same one each time: the repeat then answers with the task the
+   * first one created.
+   */
+  messageId?: string;
   systemParams?: A2ASystemParams;
   /** Persist the caller's durable task association before execution starts. */
   onTaskCreated?: (taskId: string) => Promise<void>;
@@ -35,7 +43,8 @@ export async function startDetachedAgentTask(params: {
     agentId: params.agentId,
     request: {
       message: {
-        messageId: randomUUID(),
+        messageId: params.messageId ?? randomUUID(),
+        ...(params.contextId ? { contextId: params.contextId } : {}),
         role: A2AProtocolRole.User,
         parts: [
           { text: params.message },

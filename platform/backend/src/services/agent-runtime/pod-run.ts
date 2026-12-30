@@ -48,7 +48,13 @@ import type {
   AgentType,
   ResolvedAgentRuntime,
 } from "@/types";
-import { type AgentRunLimits, ApiError, OWN_ACCOUNT_ONLY } from "@/types";
+import {
+  type AgentRunLimits,
+  type AgentRuntimeOption,
+  ApiError,
+  DEFAULT_AGENT_RUNTIME_OPTION_NAME,
+  OWN_ACCOUNT_ONLY,
+} from "@/types";
 import { trackBackgroundWork } from "@/utils/background-work";
 import {
   continueInterruptedTurn,
@@ -135,6 +141,8 @@ async function startAgentRunSession(params: {
   organizationId: string;
   projectId?: string | null;
   completionTarget?: AgentRunCompletionTarget;
+  /** Name of the agent's runtime alternative `runtime` was resolved from. */
+  runtimeOption?: string | null;
   onRuntimeSessionCreated?: RuntimeSessionCreatedCallback;
   task?: string | null;
   title?: string;
@@ -331,6 +339,7 @@ async function startAgentRunSession(params: {
     virtualApiKeyId,
     gatewayTokenId,
     completionTarget: params.completionTarget,
+    runtimeOption: params.runtimeOption ?? null,
     unavailableCredentials:
       unavailableCredentials.length > 0 ? unavailableCredentials : null,
     replacePriorAttempt: params.replacePriorAttempt,
@@ -524,7 +533,46 @@ async function startAgentRunSession(params: {
   return session;
 }
 
-/** Runtime-ready runtime for an Agent that opted into Agent Runtime. */
+/**
+ * The names a run of this agent may pick its runtime by: `default`, then the
+ * agent's alternatives. Empty for an agent that does not run in Agent Runtime.
+ */
+function agentRuntimeOptionNames(
+  agent: Pick<Agent, "runtime" | "runtimeOptions">,
+): string[] {
+  if (!agent.runtime) return [];
+  return [
+    DEFAULT_AGENT_RUNTIME_OPTION_NAME,
+    ...(agent.runtimeOptions ?? []).map((option) => option.name),
+  ];
+}
+
+/**
+ * Why a run of this agent cannot use the runtime it asked for by name, or
+ * null when it can. `default` and no name both mean the agent's own runtime.
+ */
+export function unknownAgentRuntimeOptionReason(
+  agent: Pick<Agent, "runtime" | "runtimeOptions">,
+  requested: string | null | undefined,
+): string | null {
+  if (!requested || requested === DEFAULT_AGENT_RUNTIME_OPTION_NAME) {
+    return null;
+  }
+  const names = agentRuntimeOptionNames(agent);
+  if (names.includes(requested)) return null;
+  return names.length > 0
+    ? `"${requested}" is not one of this agent's runtimes: ${names.join(", ")}`
+    : `"${requested}" was asked for, but this agent does not run in Agent Runtime`;
+}
+
+/**
+ * Runtime-ready runtime for an Agent that opted into Agent Runtime. With
+ * `optionName`, the alternative of that name instead of the agent's own
+ * runtime. Everything else about the run (environment, namespace, egress,
+ * shared secrets) stays the agent's. Throws for a name the agent does not
+ * have: check it against {@link agentRuntimeOptionNames} first where the name
+ * comes from a caller.
+ */
 export function resolveAgentRuntime(
   agent: Pick<
     Agent,
@@ -536,26 +584,37 @@ export function resolveAgentRuntime(
     | "networkPolicy"
     | "runtimeNamespace"
     | "runtimeNodePool"
-  >,
+  > & { runtimeOptions?: AgentRuntimeOption[] | null },
+  optionName?: string | null,
 ): ResolvedAgentRuntime | null {
   if (!agent.runtime) {
     return null;
+  }
+  const runtime =
+    !optionName || optionName === DEFAULT_AGENT_RUNTIME_OPTION_NAME
+      ? agent.runtime
+      : agent.runtimeOptions?.find((option) => option.name === optionName)
+          ?.runtime;
+  if (!runtime) {
+    throw new Error(
+      `Agent ${agent.id} has no runtime option named "${optionName}"`,
+    );
   }
   return {
     // An agent saved before people could choose its account runs on the
     // Claude account it always ran on.
     ...withClaudeAccountItRuns({
-      runtime: agent.runtime,
-      savedBeforeChoosing: agent.runtime.accountLock === undefined,
+      runtime,
+      savedBeforeChoosing: runtime.accountLock === undefined,
     }),
     image: followAgentCatalogImage({
-      image: agent.runtime.image,
+      image: runtime.image,
       catalogImages: config.agentRuntime.catalogImages,
     }),
     accountLock:
-      agent.runtime.accountLock === undefined
+      runtime.accountLock === undefined
         ? OWN_ACCOUNT_ONLY
-        : agent.runtime.accountLock,
+        : runtime.accountLock,
     agentId: agent.id,
     organizationId: agent.organizationId,
     environmentId: agent.environmentId,
@@ -618,6 +677,8 @@ export async function runTaskInAgentRuntime(params: {
   organizationId: string;
   projectId?: string | null;
   completionTarget?: AgentRunCompletionTarget;
+  /** Name of the agent's runtime alternative `runtime` was resolved from. */
+  runtimeOption?: string | null;
   onRuntimeSessionCreated?: RuntimeSessionCreatedCallback;
   task?: string | null;
   title?: string;

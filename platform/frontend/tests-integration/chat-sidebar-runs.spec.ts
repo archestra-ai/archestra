@@ -100,6 +100,7 @@ function makeRun({
     hardDeadlineAt: time,
     lastModelActivityAt: null,
     attentionState: null,
+    runtimeOption: null,
     statusReason: null,
     failure: null,
     projectId: null,

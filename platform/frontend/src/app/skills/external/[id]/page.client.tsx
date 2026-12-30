@@ -89,6 +89,39 @@ export function ExternalMcpSkillPage({ id }: { id: string }) {
           page to read the latest source bytes.
         </InlineNoticeText>
       </InlineNotice>
+      <dl
+        className="mb-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2"
+        data-testid="external-skill-facts"
+      >
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">Version</dt>
+          <dd className="mt-1 truncate font-mono text-xs">
+            {skill.manifestDigest}
+          </dd>
+          <dd className="mt-1 text-xs text-muted-foreground">
+            The digest of SKILL.md as read now. A session keeps the version it
+            first loaded.
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">Required tools</dt>
+          <dd className="mt-1 flex flex-wrap gap-1.5">
+            {skill.requiredTools.length === 0 ? (
+              <span className="text-muted-foreground">None</span>
+            ) : (
+              skill.requiredTools.map((tool) => (
+                <Badge key={tool} variant="secondary" className="font-mono">
+                  {tool}
+                </Badge>
+              ))
+            )}
+          </dd>
+          <dd className="mt-1 text-xs text-muted-foreground">
+            Only agents that can call every one of these tools on this server
+            are offered the skill.
+          </dd>
+        </div>
+      </dl>
       <SkillContentEditor
         manifest={manifest}
         files={skill.files}

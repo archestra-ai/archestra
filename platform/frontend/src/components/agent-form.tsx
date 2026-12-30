@@ -104,7 +104,10 @@ import { useAgentCatalogImages } from "@/components/agent-pages/agent-catalog";
 import {
   type AgentRuntimeConfig,
   AgentRuntimeFields,
+  type AgentRuntimeOptionDraft,
+  AgentRuntimeOptionsFields,
   isClaudeCodeRuntimeConfig,
+  runtimeOptionNameError,
   RuntimeSettingsNotice,
   supportsClaudeCodeSubscription as runtimeSupportsClaudeCodeSubscription,
 } from "@/components/agent-runtime-fields";
@@ -1783,6 +1786,9 @@ export function AgentForm({
     [],
   );
   const [runtime, setAgentRuntime] = useState<AgentRuntimeConfig | null>(null);
+  const [runtimeOptions, setRuntimeOptions] = useState<
+    AgentRuntimeOptionDraft[]
+  >([]);
   const originalRuntimeId =
     initialRuntimeId ??
     (initialValues?.runtime
@@ -2287,6 +2293,9 @@ export function AgentForm({
             agentData.accessAllSubagents ?? false,
           ),
           runtime: (agentData.runtime as AgentRuntimeConfig | null) ?? null,
+          runtimeOptions:
+            (agentData.runtimeOptions as AgentRuntimeOptionDraft[] | null) ??
+            [],
           toolExposureMode: agentData.toolExposureMode ?? "full",
           missingCredentialBehavior:
             agentData.missingCredentialBehavior ?? "allow",
@@ -2326,6 +2335,7 @@ export function AgentForm({
           githubActionsAccess: null,
           subagentLoadBalancing: null,
           runtime: initialValues?.runtime ?? null,
+          runtimeOptions: [],
           // New agents default to "Auto" (implicit access to all tools);
           // admins can switch to "Custom" (explicitly assigned tools).
           toolExposureMode: "search_and_run_only",
@@ -2362,6 +2372,7 @@ export function AgentForm({
     setGithubActionsAccess(nextValues.githubActionsAccess);
     setSubagentLoadBalancing(nextValues.subagentLoadBalancing);
     setAgentRuntime(nextValues.runtime);
+    setRuntimeOptions(nextValues.runtimeOptions);
     accountBeforeWaysRef.current = null;
     setToolExposureMode(nextValues.toolExposureMode);
     setMissingCredentialBehavior(nextValues.missingCredentialBehavior);
@@ -3192,10 +3203,19 @@ export function AgentForm({
     !hasCompleteLlmSelection && (!persistedAgent || llmSelectionChanged);
   // Nothing provides a default command any more, so a new runtime or a new
   // image names its own. A saved runtime without one keeps its image's command.
-  const needsRuntimeContainer =
+  // An alternative is a whole runtime: it needs its own name and image too.
+  const runtimeOptionsIncomplete =
     !!runtime &&
-    (!runtime.image.trim() ||
-      (!runtime.command?.length && runtime.image !== agent?.runtime?.image));
+    runtimeOptions.some(
+      (option) =>
+        runtimeOptionNameError(option.name, runtimeOptions) !== null ||
+        !option.runtime.image.trim(),
+    );
+  const needsRuntimeContainer =
+    runtimeOptionsIncomplete ||
+    (!!runtime &&
+      (!runtime.image.trim() ||
+        (!runtime.command?.length && runtime.image !== agent?.runtime?.image)));
 
   // Moving an agent out of the environment its tools belong to strands them.
   // The tools editor refuses that itself, but the Configuration step does not
@@ -3429,7 +3449,11 @@ export function AgentForm({
             }),
             ...(showRuntimeSection &&
               runtimeEditable &&
-              canConfigureRuntime === true && { runtime: runtimeToSave }),
+              canConfigureRuntime === true && {
+                runtime: runtimeToSave,
+                // Alternatives exist beside a runtime, never instead of one.
+                runtimeOptions: runtimeToSave ? runtimeOptions : null,
+              }),
             // The tools group: what the agent may reach, and how.
             ...(showToolsSections && {
               knowledgeBaseIds: knowledgeBaseIds,
@@ -3511,6 +3535,8 @@ export function AgentForm({
           }),
           ...(agentRuntimeEnabled && {
             runtime: runtimeToSave,
+            ...(runtimeToSave &&
+              runtimeOptions.length > 0 && { runtimeOptions }),
           }),
         });
         if (!created) return false;
@@ -3824,6 +3850,7 @@ export function AgentForm({
     runtimeEditable,
     canConfigureRuntime,
     runtime,
+    runtimeOptions,
     channelAssignmentsDirty,
     isClaudeCodeRuntime,
     supportsClaudeCodeSubscription,
@@ -3945,6 +3972,7 @@ export function AgentForm({
     accessAllSubagents,
     progressiveSubagentLoading,
     runtime,
+    runtimeOptions,
   });
   const isDirty =
     !readOnly &&
@@ -5676,6 +5704,13 @@ export function AgentForm({
                     locked={!!runtimeSettingsReadOnlyBy}
                     keepsRuntime={!!agent?.runtime}
                   />
+                  {runtime && (
+                    <AgentRuntimeOptionsFields
+                      value={runtimeOptions}
+                      onChange={setRuntimeOptions}
+                      defaultRuntime={runtime}
+                    />
+                  )}
                 </fieldset>
               </div>
             )}
@@ -6286,6 +6321,7 @@ type AgentFormFields = {
   githubActionsAccess: GitHubActionsAccess | null;
   subagentLoadBalancing: SubagentLoadBalancingConfig | null;
   runtime: AgentRuntimeConfig | null;
+  runtimeOptions: AgentRuntimeOptionDraft[];
   toolExposureMode: ToolExposureMode;
   missingCredentialBehavior: MissingCredentialBehavior;
   accessAllTools: boolean;

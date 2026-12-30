@@ -373,6 +373,14 @@ export function AgentRunChatSession({
               addSuffix: true,
             })}
           </DropdownMenuLabel>
+          {run.runtimeOption && (
+            <DropdownMenuLabel
+              className="text-xs font-normal text-muted-foreground"
+              data-testid="agent-run-runtime-option"
+            >
+              Runtime <span className="font-mono">{run.runtimeOption}</span>
+            </DropdownMenuLabel>
+          )}
           {mobile && live && (
             <DropdownMenuLabel className="max-w-64 whitespace-normal text-xs font-normal text-muted-foreground">
               <AgentRunLivenessSummary run={run} />
@@ -765,6 +773,14 @@ export function AgentRunChatSession({
                     />
                   </dd>
                 </div>
+                {run.runtimeOption && (
+                  <div className="col-span-2">
+                    <dt className="text-xs text-muted-foreground">Runtime</dt>
+                    <dd className="mt-1 font-mono text-xs">
+                      {run.runtimeOption}
+                    </dd>
+                  </div>
+                )}
                 {run.projectId && (
                   <div className="col-span-2">
                     <dt className="text-xs text-muted-foreground">Project</dt>

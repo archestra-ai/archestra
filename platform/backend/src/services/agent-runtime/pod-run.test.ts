@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest";
 import config from "@/config";
 import type { AgentRuntime } from "@/types";
-import { extractFinalAnswer, resolveAgentRuntime } from "./pod-run";
+import {
+  extractFinalAnswer,
+  resolveAgentRuntime,
+  unknownAgentRuntimeOptionReason,
+} from "./pod-run";
 
 describe("resolveAgentRuntime", () => {
   test("keeps an Agent without a runtime in the foreground", () => {
@@ -77,6 +81,56 @@ describe("resolveAgentRuntime", () => {
         })?.image,
       ).toBe(image);
     }
+  });
+});
+
+describe("an agent's alternative runtimes", () => {
+  const agent = () => ({
+    ...agentWithRuntime,
+    runtimeOptions: [
+      {
+        name: "large-context",
+        runtime: { ...runtime, image: "example.com/coding-agent:large" },
+      },
+    ],
+  });
+
+  test("a named alternative replaces the runtime and nothing else about the run", () => {
+    const own = resolveAgentRuntime(agent());
+    const picked = resolveAgentRuntime(agent(), "large-context");
+    expect(own?.image).toBe("example.com/coding-agent:latest");
+    expect(picked).toEqual({ ...own, image: "example.com/coding-agent:large" });
+  });
+
+  test("no name and the default name both mean the agent's own runtime", () => {
+    const own = resolveAgentRuntime(agent());
+    expect(resolveAgentRuntime(agent(), null)).toEqual(own);
+    expect(resolveAgentRuntime(agent(), "default")).toEqual(own);
+  });
+
+  test("a name the agent does not have is refused, never run on the default", () => {
+    expect(() => resolveAgentRuntime(agent(), "huge")).toThrow(
+      'has no runtime option named "huge"',
+    );
+  });
+
+  test("says which runtimes an agent has when asked for one it lacks", () => {
+    expect(
+      unknownAgentRuntimeOptionReason(agent(), "large-context"),
+    ).toBeNull();
+    expect(unknownAgentRuntimeOptionReason(agent(), "default")).toBeNull();
+    expect(unknownAgentRuntimeOptionReason(agent(), undefined)).toBeNull();
+    expect(unknownAgentRuntimeOptionReason(agent(), "huge")).toBe(
+      '"huge" is not one of this agent\'s runtimes: default, large-context',
+    );
+    expect(
+      unknownAgentRuntimeOptionReason(
+        { runtime: null, runtimeOptions: null },
+        "huge",
+      ),
+    ).toBe(
+      '"huge" was asked for, but this agent does not run in Agent Runtime',
+    );
   });
 });
 

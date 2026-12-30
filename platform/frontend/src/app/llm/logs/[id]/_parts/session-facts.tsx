@@ -59,6 +59,20 @@ export type SessionLineage = {
   forksTruncated: boolean;
 };
 
+export type SessionSkillLoad = {
+  mcpServerId: string;
+  uri: string;
+  serverName: string | null;
+  skillName: string | null;
+  manifestDigest: string | null;
+  loadedAt: string;
+};
+
+function shortDigest(digest: string | null): string {
+  if (!digest) return "version not recorded";
+  return `${digest.replace(/^sha256:/, "").slice(0, 12)}…`;
+}
+
 /**
  * Started, Requests, Tokens, Cost and Models as one tight facts card. With
  * OpenAPPA on, the trajectory identity it bound (the session id, what bound
@@ -76,7 +90,10 @@ export function SessionFacts({
   providerLabel,
   trajectory,
   status,
+  skills = [],
 }: {
+  /** The MCP-served skills the session loaded, oldest first. */
+  skills?: SessionSkillLoad[];
   totals: SessionTotals;
   totalRequests: number;
   /** The requests on this page, for latency figures. */
@@ -334,6 +351,40 @@ export function SessionFacts({
           <ModelsFact models={modelEntries} />
         )}
       </Fact>
+
+      {skills.length > 0 && (
+        <Fact
+          label={skills.length === 1 ? "MCP skill" : "MCP skills"}
+          className="col-span-2 lg:flex-[1_1_180px]"
+        >
+          <FactTip
+            tip={
+              <ul className="space-y-1.5">
+                {skills.map((skill) => (
+                  <li
+                    key={`${skill.mcpServerId}:${skill.uri}:${skill.loadedAt}`}
+                  >
+                    <div className="font-medium">
+                      {skill.skillName ?? skill.uri}
+                      {skill.serverName ? ` · ${skill.serverName}` : ""}
+                    </div>
+                    <div className="font-mono text-[11px] opacity-80">
+                      {skill.manifestDigest ?? "version not recorded"}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            }
+          >
+            <FactValue>{skills[0].skillName ?? skills[0].uri}</FactValue>
+            <FactSub>
+              {skills.length > 1
+                ? `+${skills.length - 1} more · versions on hover`
+                : shortDigest(skills[0].manifestDigest)}
+            </FactSub>
+          </FactTip>
+        </Fact>
+      )}
     </FactsStrip>
   );
 }

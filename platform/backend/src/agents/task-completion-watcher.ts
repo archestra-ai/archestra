@@ -426,6 +426,20 @@ async function deliver(params: {
     return;
   }
 
+  if (params.target.type === "a2a") {
+    // Loaded here: starting a task reaches the A2A manager, which reaches
+    // this module through the run tools.
+    const { deliverDelegatedResultToA2AContext } =
+      await import("@/agents/a2a/a2a-delegated-result-delivery");
+    await deliverDelegatedResultToA2AContext({
+      taskId: params.taskId,
+      target: params.target,
+      agentName: params.agentName,
+      text: params.text,
+    });
+    return;
+  }
+
   const { getEmailProvider } = await import("@/agents/incoming-email");
   const provider = getEmailProvider();
   if (!provider || provider.providerId !== params.target.providerId) {
@@ -446,7 +460,9 @@ async function traceCompletionDelivery(params: {
   callback: () => Promise<void>;
 }): Promise<void> {
   const messagingSystem =
-    params.target.type === "email" ? params.target.providerId : "chatops";
+    params.target.type === "email"
+      ? params.target.providerId
+      : params.target.type;
   return trace.getTracer("archestra").startActiveSpan(
     `send_completion ${messagingSystem}`,
     {

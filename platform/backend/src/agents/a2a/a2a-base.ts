@@ -21,6 +21,7 @@ export enum A2AErrorKind {
   InvalidPushNotificationUrl,
   PushNotificationConfigNotFound,
   InvalidFilePart,
+  UnknownRuntimeOption,
 }
 const A2A_ERRORS: Record<A2AErrorKind, { code: number; message: string }> = {
   [A2AErrorKind.InvalidToken]: {
@@ -102,6 +103,10 @@ const A2A_ERRORS: Record<A2AErrorKind, { code: number; message: string }> = {
   [A2AErrorKind.InvalidFilePart]: {
     code: -32602,
     message: "Invalid file part",
+  },
+  [A2AErrorKind.UnknownRuntimeOption]: {
+    code: -32602,
+    message: "Unknown runtime option",
   },
 };
 

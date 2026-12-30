@@ -1418,7 +1418,10 @@ describe("Model Router auto model", () => {
     async function sendPlatformCall(
       org: Org,
       params: {
-        userId: string;
+        /** The user the call is for; a service account's call names none. */
+        userId?: string;
+        /** The service account the in-process caller acts as. */
+        serviceAccountId?: string;
         agentId?: string;
         model?: string;
         routable?: boolean;
@@ -1437,10 +1440,12 @@ describe("Model Router auto model", () => {
         url: `/v1/openai/${params.agentId ?? org.agentId}/chat/completions`,
         remoteAddress: "127.0.0.1",
         headers: {
-          ...(params.internal === false ? {} : internalCallHeader()),
+          ...(params.internal === false
+            ? {}
+            : internalCallHeader(params.serviceAccountId)),
           authorization: "Bearer sk-openai",
           [CHAT_API_KEY_ID_HEADER]: params.callKeyId ?? org.providerApiKeyId,
-          [USER_ID_HEADER]: params.userId,
+          ...(params.userId ? { [USER_ID_HEADER]: params.userId } : {}),
           [PROVIDER_BASE_URL_HEADER]: params.baseUrl ?? UPSTREAM,
           "x-archestra-session-id": "chat-1",
           ...(params.routable === false
@@ -2045,6 +2050,93 @@ describe("Model Router auto model", () => {
           providerApiKeyId: org.providerApiKeyId,
         })),
       );
+    });
+
+    test("a service account's agent run is routed like a user's, and logged under the account", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeServiceAccount,
+      makeAgent,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+      const account = await makeServiceAccount(org.organizationId);
+      const agent = await makeAgent({
+        organizationId: org.organizationId,
+        agentType: "agent",
+      });
+
+      const first = await sendPlatformCall(org, {
+        serviceAccountId: account.id,
+        agentId: agent.id,
+      });
+      const replay = await sendPlatformCall(org, {
+        serviceAccountId: account.id,
+        agentId: agent.id,
+      });
+
+      expect(first.statusCode, first.body).toBe(200);
+      expect(replay.statusCode, replay.body).toBe(200);
+      // Both calls of the session run on its routed tier, not the default.
+      expect(upstreamModels).toEqual([
+        org.trio[2].modelId,
+        org.trio[2].modelId,
+      ]);
+      expect(jevCalls).toBe(1);
+      const [decision] = await decisions(org.organizationId);
+      expect(decision).toMatchObject({ tierIndex: 2, modelId: org.trio[2].id });
+      expect(await usage(decision.id)).toHaveLength(2);
+      const rows = await db
+        .select({
+          model: schema.interactionsTable.model,
+          serviceAccountId: schema.interactionsTable.serviceAccountId,
+          userId: schema.interactionsTable.userId,
+        })
+        .from(schema.interactionsTable)
+        .where(eq(schema.interactionsTable.profileId, agent.id));
+      expect(rows).toEqual(
+        [1, 2].map(() => ({
+          model: org.trio[2].modelId,
+          serviceAccountId: account.id,
+          userId: null,
+        })),
+      );
+    });
+
+    test("a service account without a grant on a tier runs on the default model, undecided", async ({
+      makeOrganization,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeServiceAccount,
+      makeUser,
+      makeMember,
+    }) => {
+      const org = await setupOrganization({
+        makeOrganization,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      await publishPlan(org);
+      const account = await makeServiceAccount(org.organizationId);
+      const userId = await member(org, makeUser, makeMember);
+      // The smart tier is granted to one person; the account is not reached.
+      await grantOnly(org, org.trio[2], [
+        { subject: { type: "user", id: userId }, actions: ["read", "use"] },
+      ]);
+
+      const response = await sendPlatformCall(org, {
+        serviceAccountId: account.id,
+      });
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(upstreamModels).toEqual([org.trio[1].modelId]);
+      expect(jevCalls).toBe(0);
+      expect(await decisions(org.organizationId)).toEqual([]);
     });
 
     test("with routing off, an agent inheriting the default runs on the default model", async ({

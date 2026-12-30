@@ -218,7 +218,7 @@ describe("ToolOutput for results that are not plain text", () => {
 
     expect(
       screen.getByText(
-        "The model was sent the first 1 of these 2 results. It can read the other 1 from a file in its sandbox.",
+        "These 2 results were too large to send to the model at once, so it was sent the first 1. It can read the other 1 from a file in its sandbox.",
       ),
     ).toBeVisible();
     expect(container).toHaveTextContent('"second"');

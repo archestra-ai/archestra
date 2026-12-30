@@ -616,9 +616,9 @@ function cappedOutputNotice(output: ToolUIPart["output"]): string {
   const sent = marker?.sentItems;
   const total = marker?.totalItems;
   if (typeof sent === "number" && typeof total === "number" && total > sent) {
-    return `The model was sent the first ${sent} of these ${total} results. It can read the other ${total - sent} from a file in its sandbox.`;
+    return `These ${total} results were too large to send to the model at once, so it was sent the first ${sent}. It can read the other ${total - sent} from a file in its sandbox.`;
   }
-  return "The model was sent only the beginning of this result. It can read all of it from a file in its sandbox.";
+  return "This result was too large to send to the model at once, so it was sent the beginning. It can read all of it from a file in its sandbox.";
 }
 
 /** True when the model read only a part of the result, and the rest is kept. */

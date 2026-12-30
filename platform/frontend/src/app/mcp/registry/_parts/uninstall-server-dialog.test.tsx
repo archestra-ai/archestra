@@ -183,6 +183,34 @@ describe("UninstallServerDialog", () => {
     },
   );
 
+  it("names the server by its catalog item, without the install's generated suffix", () => {
+    serveAgents({ "srv-1": [] });
+    renderDialog(
+      <UninstallServerDialog
+        open
+        onClose={vi.fn()}
+        installs={[
+          {
+            server: {
+              id: "srv-1",
+              name: "Shipping Rates-ANIpUKuQoJOiQZV6aIwFZctjxCAwNLOU",
+              catalogName: "Shipping Rates",
+              scope: "personal",
+              ownedByViewer: false,
+              ownerEmail: "kim@example.com",
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /^Are you sure you want to uninstall kim@example\.com's connection to "Shipping Rates"\?/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("marks other users' personal connections in a bulk uninstall", () => {
     const others = { ownedByViewer: false, ownerEmail: "kim@example.com" };
     serveAgents({ "srv-1": [], "srv-2": [], "srv-3": [], "srv-4": [] });

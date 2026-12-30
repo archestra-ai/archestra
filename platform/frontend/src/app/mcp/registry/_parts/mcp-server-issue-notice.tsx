@@ -324,6 +324,7 @@ export function McpServerIssueNotice({
           server: {
             id: removableConnection.id,
             name: removableConnection.name,
+            catalogName: removableConnection.catalogName,
             scope: removableConnection.scope,
             teamId: removableConnection.teamId,
             ownedByViewer: removableConnection.ownerId === viewer.userId,

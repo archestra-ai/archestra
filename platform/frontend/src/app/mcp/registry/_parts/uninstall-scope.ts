@@ -76,6 +76,18 @@ export function othersConnectionLabel(server: {
   return `${server.ownerEmail?.trim() || "another user"}'s connection`;
 }
 
+/**
+ * The name an install is shown by. A local install is stored under its
+ * catalog item's name plus the id of its owner or team, which means nothing
+ * to a reader, so the catalog item's name is shown when it is known.
+ */
+export function installDisplayName(server: {
+  name: string;
+  catalogName?: string | null;
+}): string {
+  return server.catalogName?.trim() || server.name;
+}
+
 // ===
 
 function resolveInstallScope(server: {

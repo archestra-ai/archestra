@@ -154,6 +154,7 @@ import {
 import { buildTmuxSteerCommand } from "./steering";
 import { withTranscriptRecoveryPod } from "./transcript-recovery";
 import {
+  AgentAllocationRejectedError,
   agentWarmPoolManager,
   readWorkspaceSandbox,
   SANDBOX_CLAIM_API,
@@ -335,7 +336,15 @@ class AgentRuntimeManager {
       api: clients.customObjectsApi,
       spec: withOwner,
     });
-    if (claimed) {
+    if (
+      claimed &&
+      (await this.awaitClaimedSandbox({
+        api: clients.customObjectsApi,
+        namespace: withOwner.namespace,
+        name: spec.frozenName,
+        taskId: spec.taskId,
+      }))
+    ) {
       if (claimed.tier !== withOwner.tier)
         await AgentRunModel.updateRuntimeLimitsTier({
           taskId: spec.taskId,
@@ -344,31 +353,6 @@ class AgentRuntimeManager {
             (candidate) => candidate.tier === claimed.tier,
           )?.workspaceGiB,
         });
-      const deadline =
-        Date.now() + config.agentRuntime.podStartTimeoutSeconds * 1000;
-      let pollDelayMs = 250;
-      while (true) {
-        try {
-          const sandbox = await readWorkspaceSandbox({
-            api: clients.customObjectsApi,
-            namespace: withOwner.namespace,
-            name: spec.frozenName,
-          });
-          if (!sandbox.metadata.deletionTimestamp) break;
-          if (Date.now() >= deadline) {
-            throw tagAgentRunFailure(
-              new Error(
-                `Timed out waiting for Agent Sandbox ${spec.frozenName} allocation`,
-              ),
-              "launch.capacity_timeout",
-            );
-          }
-        } catch (error) {
-          if (!isK8sNotFoundError(error) || Date.now() >= deadline) throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
-        pollDelayMs = Math.min(pollDelayMs * 2, 1000);
-      }
       const session = await AgentRunModel.findByTaskId(spec.taskId);
       if (!session) throw new Error("This run no longer exists");
       // A larger pool may have served it: tell the run the size it has.
@@ -395,6 +379,70 @@ class AgentRuntimeManager {
         "Adopting an existing Agent Sandbox with the same frozen name",
       );
     });
+  }
+
+  /**
+   * Wait for the cluster to give a run's SandboxClaim its Sandbox. False when
+   * the warm pool the claim names is gone: warm pools are replaced whenever
+   * their template changes (a new runtime image, a resized tier), and a claim
+   * made just as its pool is retired finds nothing to take. The claim is
+   * removed so the caller can cold-start under the same name.
+   */
+  private async awaitClaimedSandbox(params: {
+    api: K8sClients["customObjectsApi"];
+    namespace: string;
+    name: string;
+    taskId: string;
+  }): Promise<boolean> {
+    const { api, namespace, name } = params;
+    const deadline =
+      Date.now() + config.agentRuntime.podStartTimeoutSeconds * 1000;
+    const timedOut = () =>
+      tagAgentRunFailure(
+        new Error(`Timed out waiting for Agent Sandbox ${name} allocation`),
+        "launch.capacity_timeout",
+      );
+    let poolGone = false;
+    let pollDelayMs = 250;
+    while (true) {
+      try {
+        const sandbox = await readWorkspaceSandbox({ api, namespace, name });
+        if (!sandbox.metadata.deletionTimestamp) return true;
+        if (Date.now() >= deadline) throw timedOut();
+      } catch (error) {
+        if (
+          error instanceof AgentAllocationRejectedError &&
+          error.reason === "InvalidTemplate"
+        ) {
+          if (!poolGone) {
+            poolGone = true;
+            logger.info(
+              { taskId: params.taskId, sandbox: name },
+              "The warm pool an Agent run claimed from is gone; starting the run cold",
+            );
+            await api
+              .deleteNamespacedCustomObject({
+                ...SANDBOX_CLAIM_API,
+                namespace,
+                name,
+                propagationPolicy: "Foreground",
+              })
+              .catch((deleteError) => {
+                if (!isK8sNotFoundError(deleteError)) throw deleteError;
+              });
+          }
+          // The Sandbox takes the claim's name: wait for the claim to go.
+          if (Date.now() >= deadline) throw timedOut();
+        } else if (isK8sNotFoundError(error)) {
+          if (poolGone) return false;
+          if (Date.now() >= deadline) throw error;
+        } else {
+          throw error;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
+      pollDelayMs = Math.min(pollDelayMs * 2, 1000);
+    }
   }
 
   /** Read or atomically replace a bounded file in the owning workspace. */

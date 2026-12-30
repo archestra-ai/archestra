@@ -60,6 +60,7 @@ function removalResult(
 function ownedResources(data: {
   shared: object[];
   personal: object[];
+  blockedReason?: string | null;
 }): Awaited<ReturnType<typeof archestraApiSdk.getMemberOwnedResources>> {
   return { data, error: undefined } as unknown as Awaited<
     ReturnType<typeof archestraApiSdk.getMemberOwnedResources>
@@ -201,6 +202,29 @@ describe("RemoveUserDialog", () => {
     expect(screen.getByText("Field team").closest("li")).toHaveTextContent(
       "1 member",
     );
+  });
+
+  it("shows why the removal is not allowed under the picker, before anything is tried", async () => {
+    getMemberOwnedResources.mockResolvedValue(
+      ownedResources({
+        shared: [
+          {
+            id: "team-1",
+            kind: "team",
+            name: "Field team",
+            sharedWith: { organization: false, teams: [], people: 1 },
+          },
+        ],
+        personal: [],
+        blockedReason: "Ask an administrator.",
+      }),
+    );
+    renderDialog(vi.fn());
+
+    expect(await screen.findByText("Ask an administrator.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove user" })).toBeDisabled();
+    expect(bulkDeleteMembers).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("lists the scheduled tasks and webhook triggers that run as them as moving, paused", async () => {

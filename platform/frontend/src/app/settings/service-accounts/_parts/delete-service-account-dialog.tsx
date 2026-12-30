@@ -7,16 +7,9 @@ import {
   type LucideIcon,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
-import {
-  groupOwnedResources,
-  newOwnerHint,
-} from "@/components/owned-resource-groups";
+import { useNewOwnerPicker } from "@/components/new-owner-picker";
+import { groupOwnedResources } from "@/components/owned-resource-groups";
 import { ReassignDialog } from "@/components/reassign-dialog";
-import { RemoteUserSelect } from "@/components/remote-user-select";
-import { useSession } from "@/lib/auth/auth.query";
-import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
-import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type ServiceAccountOwnedResources,
   useDeleteServiceAccount,
@@ -39,32 +32,18 @@ export function DeleteServiceAccountDialog({
   onOpenChange: (open: boolean) => void;
   onDeleted?: () => void;
 }) {
-  const { data: session } = useSession();
-  const currentUserId = session?.user.id ?? "";
   const owned = useServiceAccountOwnedResources(account.id);
   const deleteAccount = useDeleteServiceAccount();
   const shared = owned.data?.shared ?? [];
   const deleted = owned.data?.deleted ?? [];
   const hasShared = shared.length > 0;
-
-  // Start on whoever would take over with nobody picked.
-  const defaultOwnerId = useDefaultNewOwner().id;
-  const [pickedOwnerId, setNewOwnerId] = useState<string | null>(null);
-  const newOwnerId = pickedOwnerId ?? defaultOwnerId;
-
-  const ownerLookup = useMemberOptionsReferences({
-    ids: newOwnerId && newOwnerId !== currentUserId ? [newOwnerId] : [],
+  const owner = useNewOwnerPicker({
+    shared,
+    blockedReason: owned.data?.blockedReason,
   });
-  const pickedRow = ownerLookup.data?.find((row) => row.id === newOwnerId);
-  const ownerName = !newOwnerId
-    ? "the new owner"
-    : newOwnerId === currentUserId
-      ? "you"
-      : pickedRow?.name || pickedRow?.email || "the new owner";
+  const { ownerName } = owner;
   const canConfirm =
-    !deleteAccount.isPending &&
-    !owned.isPending &&
-    (!hasShared || !!newOwnerId);
+    !deleteAccount.isPending && !owned.isPending && owner.canConfirm;
 
   return (
     <ReassignDialog
@@ -75,32 +54,7 @@ export function DeleteServiceAccountDialog({
           ? `${account.name} is deleted and its API keys stop working at once. Pick who looks after what it created.`
           : `${account.name} is deleted and its API keys stop working at once. To stop it and keep it, disable it instead.`
       }
-      picker={
-        hasShared
-          ? {
-              label: "New owner",
-              control: (
-                <RemoteUserSelect
-                  source="members"
-                  value={newOwnerId}
-                  onValueChange={setNewOwnerId}
-                  placeholder="Choose a member"
-                  ariaLabel="New owner"
-                  className="w-full"
-                  pinnedOption={
-                    session
-                      ? {
-                          value: currentUserId,
-                          label: `You (${session.user.name})`,
-                        }
-                      : undefined
-                  }
-                />
-              ),
-              hint: <span>{newOwnerHint(shared)}</span>,
-            }
-          : undefined
-      }
+      picker={owner.picker}
       moving={{
         title: (
           <span key={ownerName}>
@@ -148,7 +102,7 @@ export function DeleteServiceAccountDialog({
           deleteAccount.mutate(
             {
               id: account.id,
-              newOwnerId: hasShared ? newOwnerId : undefined,
+              newOwnerId: owner.newOwnerId,
             },
             {
               onSuccess: () => {

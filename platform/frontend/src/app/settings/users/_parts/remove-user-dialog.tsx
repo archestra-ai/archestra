@@ -1,17 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useNewOwnerPicker } from "@/components/new-owner-picker";
 import {
   groupOwnedResources,
-  newOwnerHint,
   OWNED_RESOURCE_KIND_ICONS,
   ownedResourceKindLabel,
 } from "@/components/owned-resource-groups";
 import { ReassignDialog } from "@/components/reassign-dialog";
-import { RemoteUserSelect } from "@/components/remote-user-select";
-import { useSession } from "@/lib/auth/auth.query";
-import { useDefaultNewOwner } from "@/lib/default-new-owner.query";
-import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import {
   type Member,
   useMemberOwnedResources,
@@ -30,34 +25,20 @@ export function RemoveUserDialog({
   member: Member;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data: session } = useSession();
-  const currentUserId = session?.user.id ?? "";
   const owned = useMemberOwnedResources(member.userId);
   const removeMember = useRemoveMember();
   const memberName = member.name || member.email;
   const shared = owned.data?.shared ?? [];
   const personal = owned.data?.personal ?? [];
   const hasShared = shared.length > 0;
-
-  // Start on whoever would take over with nobody picked.
-  const defaultOwnerId = useDefaultNewOwner([member.userId]).id;
-  const [pickedOwnerId, setNewOwnerId] = useState<string | null>(null);
-  const newOwnerId = pickedOwnerId ?? defaultOwnerId;
-
-  const ownerLookup = useMemberOptionsReferences({
-    ids: newOwnerId && newOwnerId !== currentUserId ? [newOwnerId] : [],
+  const owner = useNewOwnerPicker({
+    shared,
+    blockedReason: owned.data?.blockedReason,
+    excluded: { userId: member.userId, name: memberName },
   });
-  const pickedRow = ownerLookup.data?.find((row) => row.id === newOwnerId);
-  const ownerName = !newOwnerId
-    ? "the new owner"
-    : newOwnerId === currentUserId
-      ? "you"
-      : pickedRow?.name || pickedRow?.email || "the new owner";
-  const pickedMember = newOwnerId === member.userId;
+  const { ownerName } = owner;
   const canConfirm =
-    !removeMember.isPending &&
-    !owned.isPending &&
-    (!hasShared || (!!newOwnerId && !pickedMember));
+    !removeMember.isPending && !owned.isPending && owner.canConfirm;
 
   return (
     <ReassignDialog
@@ -68,36 +49,7 @@ export function RemoveUserDialog({
           ? `${memberName} leaves the organization. Pick who looks after what they share with others.`
           : `${memberName} leaves the organization and loses access to everything in it.`
       }
-      picker={
-        hasShared
-          ? {
-              label: "New owner",
-              control: (
-                <RemoteUserSelect
-                  source="members"
-                  value={newOwnerId}
-                  onValueChange={setNewOwnerId}
-                  placeholder="Choose a member"
-                  ariaLabel="New owner"
-                  className="w-full"
-                  excludeIds={[member.userId]}
-                  pinnedOption={
-                    session
-                      ? {
-                          value: currentUserId,
-                          label: `You (${session.user.name})`,
-                        }
-                      : undefined
-                  }
-                />
-              ),
-              hint: <span>{newOwnerHint(shared)}</span>,
-              error: pickedMember ? (
-                <span>Choose someone other than {memberName}.</span>
-              ) : undefined,
-            }
-          : undefined
-      }
+      picker={owner.picker}
       moving={{
         title: (
           <span key={ownerName}>
@@ -140,7 +92,7 @@ export function RemoveUserDialog({
           removeMember.mutate(
             {
               memberId: member.id,
-              newOwnerId: hasShared ? newOwnerId : undefined,
+              newOwnerId: owner.newOwnerId,
             },
             { onSuccess: () => onOpenChange(false) },
           );

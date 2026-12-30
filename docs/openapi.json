@@ -476262,6 +476262,11 @@
                       },
                       "description": "Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members."
                     },
+                    "blockedReason": {
+                      "nullable": true,
+                      "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
+                      "type": "string"
+                    },
                     "personal": {
                       "type": "array",
                       "items": {
@@ -476300,6 +476305,7 @@
                   },
                   "required": [
                     "shared",
+                    "blockedReason",
                     "personal"
                   ],
                   "additionalProperties": false
@@ -600323,6 +600329,11 @@
                       },
                       "description": "What the service account created, the projects it owns, and the scheduled tasks and webhook triggers that run as it. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its members."
                     },
+                    "blockedReason": {
+                      "nullable": true,
+                      "description": "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
+                      "type": "string"
+                    },
                     "deleted": {
                       "type": "array",
                       "items": {
@@ -600354,6 +600365,7 @@
                   },
                   "required": [
                     "shared",
+                    "blockedReason",
                     "deleted"
                   ],
                   "additionalProperties": false

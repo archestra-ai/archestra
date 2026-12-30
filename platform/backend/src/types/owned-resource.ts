@@ -26,3 +26,10 @@ export const MovingOwnedResourceSchema = z.object({
     people: z.number().int(),
   }),
 });
+
+export const HandoffBlockedReasonSchema = z
+  .string()
+  .nullable()
+  .describe(
+    "Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.",
+  );

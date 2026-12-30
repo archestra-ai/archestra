@@ -2,7 +2,7 @@ import { ADMIN_ROLE_NAME, RouteId } from "@archestra/shared";
 import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { ProjectModel } from "@/models";
+import { ProjectModel, SkillModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import memberRoutes from "./member";
@@ -157,6 +157,50 @@ describe("GET /api/members/:userId/owned-resources", () => {
     );
     expect(body.shared).toHaveLength(2);
     expect(body.personal).toEqual([{ kind: "project", count: 1 }]);
+  });
+
+  test("someone who may remove members but holds less than the member is told so, and the removal is refused", async ({
+    makeCustomRole,
+    makeMember,
+    makeSkill,
+    makeUser,
+  }) => {
+    // The new owner gets full access to what moves. A role that can remove
+    // members and nothing else must not collect an admin's work that way.
+    const offboarder = await makeUser();
+    const role = await makeCustomRole(organizationId, {
+      permission: { member: ["read", "delete"] },
+    });
+    await makeMember(offboarder.id, organizationId, { role: role.role });
+    const departing = await makeUser();
+    const membership = await makeMember(departing.id, organizationId, {
+      role: ADMIN_ROLE_NAME,
+    });
+    const skill = await makeSkill(organizationId, {
+      authorId: departing.id,
+      access: "org",
+    });
+
+    // An admin asking sees no warning.
+    const asAdmin = await app.inject({
+      url: `/api/members/${departing.id}/owned-resources`,
+    });
+    expect(asAdmin.json().blockedReason).toBeNull();
+
+    user = offboarder;
+    const owned = await app.inject({
+      url: `/api/members/${departing.id}/owned-resources`,
+    });
+    expect(owned.json().blockedReason).toContain("Ask an administrator");
+
+    const removal = await app.inject({
+      method: "DELETE",
+      url: "/api/members/bulk",
+      payload: { targets: [{ kind: "member", id: membership.id }] },
+    });
+    expect(removal.json().succeeded).toEqual([]);
+    expect(removal.json().failed[0].error).toBe(owned.json().blockedReason);
+    expect((await SkillModel.findById(skill.id))?.authorId).toBe(departing.id);
   });
 
   test("answers 404 for someone outside the organization", async ({

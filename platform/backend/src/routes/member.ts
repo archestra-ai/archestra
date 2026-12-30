@@ -15,6 +15,7 @@ import {
 } from "@/services/organization-member";
 import {
   constructResponseSchema,
+  HandoffBlockedReasonSchema,
   MemberListItemSchema,
   MovingOwnedResourceSchema,
   OwnedResourceKindSchema,
@@ -26,6 +27,7 @@ const MemberOwnedResourcesSchema = z.object({
     .describe(
       "Resources others use, the teams the member created, and the scheduled tasks and webhook triggers that run as the member. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its other members.",
     ),
+  blockedReason: HandoffBlockedReasonSchema,
   personal: z
     .array(z.object({ kind: OwnedResourceKindSchema, count: z.number().int() }))
     .describe(
@@ -78,11 +80,12 @@ const memberRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(MemberOwnedResourcesSchema),
       },
     },
-    async ({ params, organizationId }, reply) => {
+    async ({ params, organizationId, user }, reply) => {
       return reply.send(
         await describeMemberOwnedResources({
           userId: params.userId,
           organizationId,
+          callerId: user.id,
         }),
       );
     },

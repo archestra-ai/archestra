@@ -120779,6 +120779,10 @@ export type GetMemberOwnedResourcesResponses = {
             };
         }>;
         /**
+         * Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.
+         */
+        blockedReason: string | null;
+        /**
          * Resources only this member can reach, by kind. They are deleted with the member.
          */
         personal: Array<{
@@ -153657,6 +153661,10 @@ export type GetServiceAccountOwnedResourcesResponses = {
                 people: number;
             };
         }>;
+        /**
+         * Why the caller may not delete this while it has resources to hand over, to show before they try; null when they may.
+         */
+        blockedReason: string | null;
         /**
          * What is deleted with the service account, by kind: its API keys, its OAuth clients and federated credentials, and the files it wrote outside any project.
          */

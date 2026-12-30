@@ -304,7 +304,7 @@ export function useMemberOwnedResources(
         path: { userId },
       });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? { shared: [], personal: [] };
+      return data ?? { shared: [], personal: [], blockedReason: null };
     },
     enabled,
   });

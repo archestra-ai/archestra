@@ -112,6 +112,7 @@ const registry = defineArchestraTools([
           await describeMemberOwnedResources({
             userId: args.user_id,
             organizationId: caller.organizationId,
+            callerId: caller.userId,
           }),
         ),
       );

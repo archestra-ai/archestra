@@ -109,9 +109,12 @@ describe("service account object grants", () => {
     });
 
     expect(refused.statusCode, refused.body).toBe(403);
-    expect(refused.json().error.message).toContain(
-      "Ask an administrator to delete it",
-    );
+    expect(refused.json().error.message).toContain("Ask an administrator");
+    // The dialog learns the same thing before anyone clicks Delete.
+    const owned = await app.inject({
+      url: `/api/service-accounts/${account.id}/owned-resources`,
+    });
+    expect(owned.json().blockedReason).toBe(refused.json().error.message);
     expect(
       await ServiceAccountModel.findAccount(account.id, organizationId),
     ).not.toBeNull();

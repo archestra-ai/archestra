@@ -3,7 +3,10 @@ import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import { schema } from "@/database/schema";
 import { LabelWithDetailsSchema } from "./label";
-import { MovingOwnedResourceSchema } from "./owned-resource";
+import {
+  HandoffBlockedReasonSchema,
+  MovingOwnedResourceSchema,
+} from "./owned-resource";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -199,6 +202,7 @@ export const ServiceAccountOwnedResourcesSchema = z.object({
     .describe(
       "What the service account created, the projects it owns, and the scheduled tasks and webhook triggers that run as it. They move to the new owner; the tasks and triggers are paused. For a team, sharedWith.people counts its members.",
     ),
+  blockedReason: HandoffBlockedReasonSchema,
   deleted: z
     .array(
       z.object({

@@ -3,12 +3,17 @@ import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
 import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
-import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
-import OrganizationRoleModel from "@/models/organization-role";
+import { userHasPermission } from "@/auth/utils";
 import OwnedResourceModel from "@/models/owned-resource";
 import ProjectModel from "@/models/project";
 import ServiceAccountModel from "@/models/service-account";
 import TeamModel from "@/models/team";
+// SPDX-SnippetEnd
+import {
+  findHandoffBlock,
+  validateActingAuthority,
+  validateRoleOrThrow,
+} from "@/services/acting-authority";
 import {
   assertEligibleNewOwner,
   describeOwnedResources,
@@ -19,7 +24,6 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
-// SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -34,7 +38,6 @@ import { canManageTeam } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
-  type SelectServiceAccount,
   type UpdateServiceAccountBodySchema,
 } from "@/types";
 
@@ -247,8 +250,11 @@ export async function describeServiceAccountOwnedResources(params: {
     id: params.id,
     action: "read",
   });
-  if (!(await ServiceAccountModel.findAccount(params.id, organizationId)))
-    throw new ApiError(404, "Service account not found");
+  const account = await ServiceAccountModel.findAccount(
+    params.id,
+    organizationId,
+  );
+  if (!account) throw new ApiError(404, "Service account not found");
   const [{ shared }, counts] = await Promise.all([
     describeOwnedResources({
       userId: serviceAccountUserId(params.id),
@@ -258,6 +264,14 @@ export async function describeServiceAccountOwnedResources(params: {
   ]);
   return {
     shared,
+    blockedReason:
+      shared.length > 0
+        ? await findHandoffBlock({
+            organizationId,
+            userId,
+            principal: { kind: "serviceAccount", account },
+          })
+        : null,
     deleted: Object.entries(counts)
       .filter(([, count]) => count > 0)
       .map(([kind, count]) => ({
@@ -297,15 +311,12 @@ export async function deleteServiceAccount(params: {
     organizationId,
   });
   if (handedOver.length > 0) {
-    try {
-      await validateActingAuthority({ account, organizationId, userId });
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.statusCode !== 403) throw error;
-      throw new ApiError(
-        403,
-        `${account.name} created things that would move to a new owner, who gets full access to them. Deleting it needs the access ${account.name} itself has. Ask an administrator to delete it.`,
-      );
-    }
+    const blocked = await findHandoffBlock({
+      organizationId,
+      userId,
+      principal: { kind: "serviceAccount", account },
+    });
+    if (blocked) throw new ApiError(403, blocked);
   }
   if (params.newOwnerId)
     await assertEligibleNewOwner({
@@ -378,88 +389,6 @@ async function withOnBehalfOf<T extends { id: string }>(
     }),
   };
   // SPDX-SnippetEnd
-}
-
-/**
- * An account acts with its role, the grants made to it, and the grants of its
- * team and that team's ancestors.
- */
-async function validateActingAuthority(params: {
-  account: Pick<SelectServiceAccount, "id" | "role" | "teamId">;
-  organizationId: string;
-  userId: string;
-}) {
-  const { account, ...caller } = params;
-  await validateRoleOrThrow({ ...caller, role: account.role });
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    ...caller,
-    subjects: [{ type: "serviceAccount", id: account.id }],
-  });
-  if (account.teamId) {
-    await validateServiceAccountTeamLink({ ...caller, teamId: account.teamId });
-  }
-  // SPDX-SnippetEnd
-}
-
-/**
- * A service-account token authenticates with the full permission set of the
- * role stored on the account, so assigning a role is granting those
- * permissions to anyone holding a token. Existence alone is therefore not
- * enough to check: predefined roles resolve here too, so without the subset
- * rule below `serviceAccount:create` / `serviceAccount:update` would be enough
- * to mint a token that outranks the caller. The comparison uses the same
- * `validateRolePermissions` rule custom-role authoring uses, and resolves the
- * caller through `getPermissionsForUserContext` so a service-account caller is
- * measured against its own role rather than a synthetic user.
- */
-async function validateRoleOrThrow(params: {
-  role: string;
-  organizationId: string;
-  userId: string;
-}) {
-  if (params.role.includes(",")) {
-    for (const role of new Set(
-      params.role.split(",").map((role) => role.trim()),
-    )) {
-      await validateRoleOrThrow({ ...params, role });
-    }
-    return;
-  }
-  const resolvedRole = await OrganizationRoleModel.getByIdentifier(
-    params.role,
-    params.organizationId,
-  );
-  if (!resolvedRole) {
-    throw new ApiError(400, "Role not found");
-  }
-
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  await ResourcePermissions.validateSubjectAssignment({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    subjects: [{ type: "role", id: resolvedRole.id }],
-  });
-  // SPDX-SnippetEnd
-  const callerPermissions = await getPermissionsForUserContext({
-    userId: params.userId,
-    organizationId: params.organizationId,
-  });
-  const { valid, missingPermissions } =
-    OrganizationRoleModel.validateRolePermissions(
-      callerPermissions,
-      resolvedRole.permission,
-    );
-  if (!valid) {
-    throw new ApiError(
-      403,
-      `You cannot grant permissions you don't have: ${missingPermissions.join(", ")}`,
-    );
-  }
 }
 
 /**

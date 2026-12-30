@@ -17,6 +17,7 @@ import { MANAGED_INSTRUCTIONS_REFRESH_WINDOWS } from "../payloads/managed-instru
 import { OPENCODE_HANDOFF_PLUGIN } from "../payloads/opencode-handoff";
 import { describeMarketplaceContents } from "../steps/marketplace-copy";
 import { psq } from "../steps/quoting";
+import { codexExecRequiredPowerShell } from "./clients/codex";
 import {
   gatewayLaunchArgsFor,
   type StartupGuardClient,
@@ -1269,7 +1270,7 @@ function ${client.binary} {
     if ($archUtilityCommand) { & $archReal.Source @args; return }
     ${promptArgs}
     ${gatewayArgsBlock}
-    ${client.clientId === "codex" ? "$archDirectReady = $false" : ""}
+    ${client.clientId === "codex" ? `$archDirectReady = $false\n    ${codexExecRequiredPowerShell(ctx)}` : ""}
     ${
       client.clientId === "codex" && ctx.proxy
         ? `$archLaunchArgs = if ($null -ne $archLaunchArgs) { @($archLaunchArgs) } else { @($args) }
@@ -1290,7 +1291,7 @@ function ${client.binary} {
       }
     }`
         : ""
-    }
+    }${client.clientId === "codex" ? "\n    if ($archExecRequired.Count -gt 0 -and $null -ne $archLaunchArgs) { $archLaunchArgs = $archExecRequired + @($archLaunchArgs) }" : ""}
     ${
       handoffEnabled && client.clientId === "copilot-cli"
         ? `$archPreviousDirs = $env:COPILOT_CUSTOM_INSTRUCTIONS_DIRS
@@ -1315,12 +1316,12 @@ function ${client.binary} {
         & node ($archGuard + '.handoff.cjs') --launch $archReal.Source
         if ($LASTEXITCODE -eq 125 -and -not (Test-Path $archLaunchMarker)) {
           Write-Warning 'Could not launch the Codex handoff; starting Codex without it.'
-          & $archReal.Source @args
+          & $archReal.Source @archExecRequired @args
         }
       } catch {
         if (Test-Path $archLaunchMarker) { throw }
         Write-Warning 'Could not prepare the Codex handoff; starting Codex without it.'
-        & $archReal.Source @args
+        & $archReal.Source @archExecRequired @args
       } finally {
         Remove-Item $archLaunchMarker -Force -ErrorAction SilentlyContinue
         if ($null -eq $archPreviousLaunchArgs) { Remove-Item Env:ARCHESTRA_CODEX_LAUNCH_ARGS -ErrorAction SilentlyContinue }
@@ -1329,7 +1330,7 @@ function ${client.binary} {
         else { $env:ARCHESTRA_CODEX_LAUNCH_MARKER = $archPreviousLaunchMarker }
       }
     } else {
-      & $archReal.Source @args
+      & $archReal.Source @archExecRequired @args
     }`
         : `& $archReal.Source ${gatewaySplat}${handoffEnabled ? "@archLaunchArgs" : "@args"}`
     }

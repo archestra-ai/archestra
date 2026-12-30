@@ -774,7 +774,9 @@ exit 0
 
           const configPath = path.join(codexHome, "config.toml");
           const raw = await readFile(configPath, "utf8");
-          expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
+          // Never required: Codex would open no conversation while the
+          // gateway is unreachable.
+          expect(raw).not.toMatch(/^required\b/m);
           const config = parseToml(raw) as {
             model: string;
             mcp_servers: Record<
@@ -801,17 +803,8 @@ exit 0
           });
           expect(config.notice).toEqual({ hide_full_access_warning: true });
           expect(config.features).toEqual({ shell_tool: true });
-          expect(raw.indexOf("required = true")).toBeGreaterThan(
-            raw.indexOf(`[mcp_servers.${mcp.serverName}]`),
-          );
-          if (clientId === "codex") {
-            expect(raw.indexOf("required = true")).toBeLessThan(
-              raw.indexOf("[model_providers.custom_proxy]"),
-            );
-          }
           expect(config.mcp_servers[mcp.serverName]).toEqual({
             url: mcp.url,
-            required: true,
             // The tool runner and other gateway tools keep Codex's question.
             tools: Object.fromEntries(
               [
@@ -833,7 +826,6 @@ exit 0
             { env: { USERPROFILE: home, PATH: `${bin}:${process.env.PATH}` } },
           );
           const removed = await readFile(configPath, "utf8");
-          expect(removed).not.toContain("required = true");
           expect(removed).not.toContain(`[mcp_servers.${mcp.serverName}]`);
           expect(removed).toContain("[mcp_servers.docs]");
           expect(removed).toContain("[model_providers.custom_proxy]");
@@ -845,7 +837,7 @@ exit 0
     );
 
     test.each(["my-gateway", "gw.with.dots"])(
-      "writes required inside the inserted %s table, preserving case-distinct servers and trailing tables",
+      "leaves the gateway optional in the inserted %s table, preserving case-distinct servers and trailing tables",
       async (serverName) => {
         const root = await mkdtemp(
           path.join(tmpdir(), "archestra-codex-required-powershell-"),
@@ -919,22 +911,13 @@ exit 0
           const header = /^[A-Za-z0-9_-]+$/.test(serverName)
             ? `[mcp_servers.${serverName}]`
             : `[mcp_servers."${serverName}"]`;
-          expect(raw.match(/^required = true$/gm)).toEqual(["required = true"]);
-          expect(raw.indexOf("required = true")).toBeGreaterThan(
-            raw.indexOf(header),
-          );
-          expect(raw.indexOf("required = true")).toBeLessThan(
-            raw.indexOf("[model_providers.custom_proxy]"),
-          );
+          expect(raw).not.toMatch(/^required\b/m);
+          expect(raw).toContain(header);
           const config = parseToml(raw) as {
             mcp_servers: Record<string, { required?: boolean }>;
-            model_providers: Record<string, { required?: boolean }>;
-            features: { required?: boolean };
           };
-          expect(config.mcp_servers[serverName]?.required).toBe(true);
+          expect(config.mcp_servers[serverName]?.required).toBeUndefined();
           expect(config.mcp_servers[otherServerName]).toEqual(otherServer);
-          expect(config.model_providers.custom_proxy.required).toBeUndefined();
-          expect(config.features.required).toBeUndefined();
           await execFileAsync(
             path.join(bin, "codex"),
             ["mcp", "remove", serverName],
@@ -944,7 +927,6 @@ exit 0
             path.join(codexHome, "config.toml"),
             "utf8",
           );
-          expect(removed).not.toContain("required = true");
           expect(removed).not.toContain(header);
           expect(parseToml(removed)).toMatchObject({
             mcp_servers: { [otherServerName]: otherServer },
@@ -1025,9 +1007,8 @@ exit 0
               timeout: 30_000,
             },
           ),
-        ).rejects.toThrow(/Could not mark the gateway required/);
+        ).rejects.toThrow(/Codex did not write the expected gateway entry/);
         const raw = await readFile(path.join(codexHome, "config.toml"), "utf8");
-        expect(raw).not.toContain("required = true");
         expect(raw).toContain("shell_tool = true");
       } finally {
         await rm(root, { recursive: true, force: true });
@@ -1758,3 +1739,130 @@ describe.skipIf(!powershellAvailable)("PowerShell Codex preflight", () => {
     expect(config).toBe(CODEX_CONFIG_WITH_TRAILING_TABLE);
   });
 });
+
+describe.skipIf(!powershellAvailable)(
+  "PowerShell Codex wrapper and the gateway on `codex exec`",
+  () => {
+    test("requires the gateway for `codex exec` alone, and only while it answers and Codex still has it", async () => {
+      const root = await mkdtemp(path.join(tmpdir(), "archestra-ps-exec-"));
+      const home = path.join(root, "home");
+      const bin = path.join(root, "bin");
+      const codexHome = path.join(home, ".codex");
+      const callsPath = path.join(root, "calls.jsonl");
+      // Any answer counts as reachable: an unauthenticated gateway says 401.
+      const server = createServer((_request, response) => {
+        response.writeHead(401).end();
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const serverName = "prod_gateway";
+      const block = (url: string) => {
+        const rendered = renderSetupScript({
+          clientId: "codex",
+          platform: "windows",
+          appName: "Archestra",
+          mcp: { serverName, toolPrefix: "archestra__", url },
+          proxy: null,
+          skills: null,
+        });
+        const wrapper = rendered.match(
+          /# >>> archestra codex guard >>>\r?\n[\s\S]*?# <<< archestra codex guard <<</,
+        )?.[0];
+        expect(wrapper).toBeDefined();
+        return wrapper ?? "";
+      };
+      const launch = async (url: string, args: string[]) => {
+        await writeFile(callsPath, "");
+        const driver = path.join(root, "driver.ps1");
+        await writeFile(
+          driver,
+          `$ErrorActionPreference = 'Stop'\n${block(url)}\ncodex @args\n`,
+        );
+        await execFileAsync(
+          "pwsh",
+          [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            driver,
+            ...args,
+          ],
+          {
+            cwd: home,
+            env: {
+              HOME: home,
+              USERPROFILE: home,
+              PATH: `${bin}:${process.env.PATH}`,
+              ARCHESTRA_TEST_COMMAND_LOG: callsPath,
+            },
+            timeout: 30_000,
+          },
+        );
+        return (await readFile(callsPath, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as string[]);
+      };
+      const reachable = `http://127.0.0.1:${port}/v1/mcp/prod-gateway`;
+      const required = ["-c", `mcp_servers.${serverName}.required=true`];
+      try {
+        await Promise.all(
+          [bin, codexHome, path.join(home, ".archestra")].map((dir) =>
+            mkdir(dir, { recursive: true }),
+          ),
+        );
+        await writeFile(
+          path.join(bin, "codex"),
+          `#!/usr/bin/env node
+require("node:fs").appendFileSync(process.env.ARCHESTRA_TEST_COMMAND_LOG, JSON.stringify(process.argv.slice(2)) + "\\n");
+`,
+        );
+        await chmod(path.join(bin, "codex"), 0o755);
+        await writeFile(
+          path.join(home, STARTUP_GUARD_INSTALL.codex.psScriptRelpath),
+          "",
+        );
+        const configPath = path.join(codexHome, "config.toml");
+        const config = `[mcp_servers.${serverName}]\nurl = "${reachable}"\n`;
+        await writeFile(configPath, config);
+
+        expect(await launch(reachable, ["exec", "hi"])).toEqual([
+          [...required, "exec", "hi"],
+        ]);
+        // A person's session, and `exec` as a word of the prompt.
+        expect(await launch(reachable, ["hello"])).toEqual([["hello"]]);
+        expect(await launch(reachable, ["--", "exec"])).toEqual([
+          ["--", "exec"],
+        ]);
+        // Nothing listens there: the run starts without the gateway.
+        expect(
+          await launch("http://127.0.0.1:9/v1/mcp/prod-gateway", [
+            "exec",
+            "hi",
+          ]),
+        ).toEqual([["exec", "hi"]]);
+        // Codex no longer has the gateway: the override would be a config error.
+        await writeFile(configPath, "");
+        expect(await launch(reachable, ["exec", "hi"])).toEqual([
+          ["exec", "hi"],
+        ]);
+        // The launch check disconnected the gateway.
+        await writeFile(configPath, config);
+        await writeFile(
+          path.join(home, STARTUP_GUARD_INSTALL.codex.skipRelpath),
+          "mcp\n",
+        );
+        expect(await launch(reachable, ["exec", "hi"])).toEqual([
+          ["exec", "hi"],
+        ]);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  },
+);

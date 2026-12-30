@@ -56,13 +56,62 @@ export async function openUpstreamWithRetry<T>(params: {
  * the caller's loop. The returned stream yields that chunk first. If the
  * caller stops early, the upstream stream is closed, as `for await` would.
  */
-export async function withFirstChunk<T>(
+export function withFirstChunk<T>(
   stream: AsyncIterable<T>,
 ): Promise<AsyncIterable<T>> {
+  return withFirstOutput(stream, { isPreamble: () => false });
+}
+
+/**
+ * Reads a stream up to its first chunk of output now, so a failure the
+ * provider reports before it wrote anything fails here, where another attempt
+ * can still take its place. The chunks before the output (`isPreamble`) are
+ * kept and yielded first by the returned stream; a failed attempt's are
+ * dropped with it.
+ *
+ * `holdMs` bounds the wait after the first chunk: a provider that sends its
+ * preamble and then thinks for a long time is released with what it sent, and
+ * its later failure goes to the caller's loop as before.
+ */
+export async function withFirstOutput<T>(
+  stream: AsyncIterable<T>,
+  options: {
+    isPreamble: (chunk: T) => boolean;
+    holdMs?: number;
+    /** The provider started answering: called once, with the first chunk. */
+    onFirstChunk?: () => void;
+  },
+): Promise<AsyncIterable<T>> {
   const iterator = stream[Symbol.asyncIterator]();
-  let first: IteratorResult<T>;
+  const held: T[] = [];
+  let pending = iterator.next();
+  let timer: NodeJS.Timeout | undefined;
+  let released: Promise<"released"> | undefined;
+  let answering = false;
   try {
-    first = await iterator.next();
+    for (;;) {
+      const next = released
+        ? await Promise.race([pending, released])
+        : await pending;
+      if (next === "released") {
+        // Whoever reads the returned stream takes the failure, if one comes.
+        pending.catch(() => {});
+        break;
+      }
+      if (next.done) break;
+      if (!answering) {
+        answering = true;
+        options.onFirstChunk?.();
+      }
+      if (!options.isPreamble(next.value)) break;
+      const { holdMs } = options;
+      if (!released && holdMs !== undefined)
+        released = new Promise((resolve) => {
+          timer = setTimeout(() => resolve("released"), holdMs);
+        });
+      held.push(next.value);
+      pending = iterator.next();
+    }
   } catch (error) {
     // Release a failed attempt before opening another, preserving its cause.
     try {
@@ -71,6 +120,8 @@ export async function withFirstChunk<T>(
       // Cleanup must not replace the transport error used to classify retries.
     }
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
   let consumed = false;
   return {
@@ -79,7 +130,7 @@ export async function withFirstChunk<T>(
         throw new Error("This upstream stream can be read only once");
       }
       consumed = true;
-      return replay(first, iterator);
+      return replay(held, pending, iterator);
     },
   };
 }
@@ -90,28 +141,28 @@ export async function withFirstChunk<T>(
 const UPSTREAM_RETRY_DELAYS_MS: readonly number[] = [250, 1_000];
 
 async function* replay<T>(
-  first: IteratorResult<T>,
+  held: T[],
+  pending: Promise<IteratorResult<T>>,
   iterator: AsyncIterator<T>,
 ): AsyncGenerator<T> {
   // True once the upstream iterator has ended or failed by itself. Only a
   // caller that stops early leaves it open, and only then is it closed here.
-  let upstreamEnded = first.done === true;
+  let upstreamEnded = false;
   try {
-    if (upstreamEnded) return;
-    yield first.value;
-    for (;;) {
-      let next: IteratorResult<T>;
+    yield* held;
+    for (let next = pending; ; next = iterator.next()) {
+      let result: IteratorResult<T>;
       try {
-        next = await iterator.next();
+        result = await next;
       } catch (error) {
         upstreamEnded = true;
         throw error;
       }
-      if (next.done) {
+      if (result.done) {
         upstreamEnded = true;
         return;
       }
-      yield next.value;
+      yield result.value;
     }
   } finally {
     if (!upstreamEnded) {

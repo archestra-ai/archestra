@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   openUpstreamWithRetry,
   withFirstChunk,
+  withFirstOutput,
 } from "./upstream-connection-retry";
 
 describe("openUpstreamWithRetry", () => {
@@ -343,5 +344,149 @@ describe("withFirstChunk", () => {
 
     expect(chunks).toEqual(["first"]);
     expect(closed).toBe(true);
+  });
+});
+
+describe("withFirstOutput", () => {
+  const isPreamble = (chunk: string) => chunk.startsWith("opening");
+
+  /** A stream whose chunks the test hands out one at a time. */
+  function handFed() {
+    const waiting: Array<{
+      resolve: (result: IteratorResult<string>) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const close = vi.fn().mockResolvedValue({ done: true });
+    const settle = async (act: (reader: (typeof waiting)[number]) => void) => {
+      await vi.waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+      act(waiting.shift() as (typeof waiting)[number]);
+    };
+    return {
+      close,
+      stream: {
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise<IteratorResult<string>>((resolve, reject) => {
+              waiting.push({ resolve, reject });
+            }),
+          return: close,
+        }),
+      },
+      send: (value: string) =>
+        settle(({ resolve }) => resolve({ done: false, value })),
+      fail: (error: unknown) => settle(({ reject }) => reject(error)),
+      end: () =>
+        settle(({ resolve }) => resolve({ done: true, value: undefined })),
+    };
+  }
+
+  test("resolves at the first output and replays the opening before it", async () => {
+    const upstream = handFed();
+    const onFirstChunk = vi.fn();
+    let resolved = false;
+    const opened = withFirstOutput(upstream.stream, {
+      isPreamble,
+      onFirstChunk,
+    }).then((stream) => {
+      resolved = true;
+      return stream;
+    });
+
+    await upstream.send("opening 1");
+    await upstream.send("opening 2");
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(onFirstChunk).toHaveBeenCalledTimes(1);
+
+    await upstream.send("output");
+    const stream = await opened;
+    const chunks: string[] = [];
+    const reading = (async () => {
+      for await (const chunk of stream) chunks.push(chunk);
+    })();
+    await upstream.send("more output");
+    await upstream.end();
+    await reading;
+
+    expect(chunks).toEqual(["opening 1", "opening 2", "output", "more output"]);
+    expect(onFirstChunk).toHaveBeenCalledTimes(1);
+    expect(upstream.close).not.toHaveBeenCalled();
+  });
+
+  test("fails with the provider's error, and none of the opening, when it comes before any output", async () => {
+    const upstream = handFed();
+    const error = new Error("rate limited inside the stream");
+    const opened = withFirstOutput(upstream.stream, { isPreamble });
+    const outcome = opened.then(
+      () => "resolved",
+      (reason: unknown) => reason,
+    );
+
+    await upstream.send("opening 1");
+    await upstream.fail(error);
+
+    expect(await outcome).toBe(error);
+    expect(upstream.close).toHaveBeenCalledTimes(1);
+  });
+
+  test("lets go of the opening after the hold, and leaves a later failure to the reader", async () => {
+    vi.useFakeTimers();
+    try {
+      const upstream = handFed();
+      const error = new Error("failed long after the stream opened");
+      const opened = withFirstOutput(upstream.stream, {
+        isPreamble,
+        holdMs: 5_000,
+      });
+      let resolved = false;
+      void opened.then(() => {
+        resolved = true;
+      });
+
+      await upstream.send("opening 1");
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const stream = await opened;
+
+      const chunks: string[] = [];
+      const reading = (async () => {
+        for await (const chunk of stream) chunks.push(chunk);
+      })();
+      await upstream.fail(error);
+
+      await expect(reading).rejects.toBe(error);
+      expect(chunks).toEqual(["opening 1"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not start the hold before the stream's first chunk", async () => {
+    vi.useFakeTimers();
+    try {
+      const upstream = handFed();
+      const opened = withFirstOutput(upstream.stream, {
+        isPreamble,
+        holdMs: 5_000,
+      });
+      let resolved = false;
+      void opened.then(() => {
+        resolved = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(resolved).toBe(false);
+
+      await upstream.send("output");
+      const chunks: string[] = [];
+      for await (const chunk of await opened) {
+        chunks.push(chunk);
+        break;
+      }
+      expect(chunks).toEqual(["output"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

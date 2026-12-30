@@ -953,6 +953,9 @@ const CONNECTION_BOUND_ITEM = /\bdoes not belong to this connection\b/i;
  * errors, timeouts and unreachable upstreams are member-local, and so are a
  * member's rejected credential (401/403) and a model it does not serve (404).
  * Input another member produced also fails over, without blaming this one.
+ * A failure a provider reports inside a stream it already opened carries no
+ * status; it counts as the status the same failure has as an HTTP response
+ * (see `inStreamFailureStatus`).
  */
 export function poolFailoverReason(
   error: unknown,
@@ -960,8 +963,8 @@ export function poolFailoverReason(
 ): { reason: string; status: number; retryAfterMs?: number } | undefined {
   if (error instanceof ObservedProviderUsageError) return undefined;
   if (error instanceof ApiError || isClientAbortError(error)) return undefined;
-  const status =
-    explicitHttpStatus(error) ?? classifyTransientUpstreamError(error);
+  const stated = explicitHttpStatus(error) ?? inStreamFailureStatus(error);
+  const status = stated ?? classifyTransientUpstreamError(error);
   if (status === undefined) return undefined;
   // Credit exhaustion is not a transient rate limit. Match structured quota
   // codes and Anthropic's specific balance and spend-limit refusals (a plain
@@ -1018,10 +1021,31 @@ export function poolFailoverReason(
           ? "model_not_found"
           : status === 408 || status === 504
             ? "timeout"
-            : explicitHttpStatus(error) === undefined
+            : stated === undefined
               ? "unreachable"
               : "server_error";
   return { reason: `${reason} (${status})`, status, retryAfterMs };
+}
+
+/**
+ * The HTTP status a provider's in-stream failure stands for, from the code or
+ * type its error names: a rate limit, an exhausted quota, an overload or a
+ * server fault. Undefined for every other kind (a bad request, a content
+ * filter), which would fail on any member.
+ *
+ * The names are the providers' own: OpenAI's `response.failed` and stream
+ * error codes, Azure's mid-stream error types, Anthropic's error types, and
+ * Bedrock's stream exceptions.
+ */
+export function inStreamFailureStatusOf(
+  ...names: unknown[]
+): number | undefined {
+  for (const name of names) {
+    if (typeof name !== "string") continue;
+    const status = IN_STREAM_FAILURE_STATUS[name];
+    if (status !== undefined) return status;
+  }
+  return undefined;
 }
 
 /**
@@ -1470,6 +1494,34 @@ function explicitHttpStatus(error: unknown): number | undefined {
     return errorObj.$metadata.httpStatusCode;
   }
   return undefined;
+}
+
+const IN_STREAM_FAILURE_STATUS: Record<string, number | undefined> = {
+  rate_limit_exceeded: 429,
+  insufficient_quota: 429,
+  too_many_requests: 429,
+  rate_limit_error: 429,
+  throttlingException: 429,
+  billing_error: 402,
+  modelTimeoutException: 408,
+  server_error: 500,
+  api_error: 500,
+  internalServerException: 500,
+  serviceUnavailableException: 503,
+  timeout_error: 504,
+  overloaded_error: 529,
+};
+
+/**
+ * `inStreamFailureStatusOf` for the error a provider SDK throws when a stream
+ * carries an error payload: it has the payload and no HTTP status.
+ */
+function inStreamFailureStatus(error: unknown): number | undefined {
+  if (!(error instanceof Error) || !hasUpstreamErrorPayload(error))
+    return undefined;
+  const payload = asRecord((error as Error & { error?: unknown }).error);
+  const detail = asRecord(payload?.error) ?? payload;
+  return inStreamFailureStatusOf(detail?.code, detail?.type);
 }
 
 /**

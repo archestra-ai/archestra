@@ -59,6 +59,48 @@ describe("retryWhilePolicyMoved", () => {
     expect(second).toBeLessThan(500);
   });
 
+  test("retries a decision that took longer than the deadline before the policy moved", async () => {
+    let clock = 0;
+    let attempts = 0;
+    const decided = await retryWhilePolicyMoved({
+      random: () => 0.5,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      run: async () => {
+        attempts++;
+        // The decision waits on an annotator; the policy moves meanwhile.
+        clock += 5_000;
+        if (attempts === 1) throw policyMoved();
+        return "allow_call";
+      },
+    });
+
+    expect(decided).toBe("allow_call");
+    expect(attempts).toBe(2);
+  });
+
+  test("stops once slow decisions keep meeting a moved policy", async () => {
+    let clock = 0;
+    let attempts = 0;
+    await expect(
+      retryWhilePolicyMoved({
+        random: () => 0.5,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+        run: async () => {
+          attempts++;
+          clock += 5_000;
+          throw policyMoved();
+        },
+      }),
+    ).rejects.toThrow(POLICY_MOVED);
+    expect(attempts).toBe(2);
+  });
+
   test("starts no attempt past the deadline when a wait overruns it", async () => {
     // The clock reads 0 until the first wait, which overruns the two-second
     // deadline, as a timer can on a loaded event loop.

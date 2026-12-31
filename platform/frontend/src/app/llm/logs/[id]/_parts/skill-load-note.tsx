@@ -40,7 +40,21 @@ export function skillLoadedByToolCall(params: {
   if (typeof input !== "object" || input === null) return null;
   const { name } = input as { name?: unknown };
   if (typeof name !== "string") return null;
-  return skills.find((skill) => skill.skillName === name) ?? null;
+  // Two servers that serve one skill name make the model qualify it, as
+  // "server [scope:server id prefix] / name".
+  const qualified = /^(.+) \[(?:personal|team|org):([^ ]+)\] \/ (.+)$/.exec(
+    name,
+  );
+  const matches = qualified
+    ? skills.filter(
+        (skill) =>
+          skill.skillName === qualified[3]?.trim() &&
+          skill.mcpServerId.startsWith(qualified[2] ?? ""),
+      )
+    : skills.filter((skill) => skill.skillName === name);
+  const servers = new Set(matches.map((skill) => skill.mcpServerId));
+  // A name that still fits more than one server names no skill for sure.
+  return servers.size === 1 ? (matches[0] ?? null) : null;
 }
 
 /**

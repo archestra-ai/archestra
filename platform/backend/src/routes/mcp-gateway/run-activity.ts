@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildA2AToolActivity } from "@/agents/a2a/a2a-activity";
 import { a2aTaskRunService } from "@/agents/a2a/a2a-task-run-service";
 import type { TokenAuthContext } from "@/clients/mcp-client";
+import logger from "@/logging";
 import { A2ATaskModel, AgentRunModel, AgentWorkspaceModel } from "@/models";
 import {
   agentRunIdOfGatewayToken,
@@ -20,6 +21,9 @@ import { UuidIdSchema } from "@/types";
  *
  * What the client runs inside its container without the gateway (a shell
  * command, a file edit) is not seen here.
+ *
+ * Reporting never decides the call: when the task cannot be read or an event
+ * cannot be written, the tool still runs and its result is still returned.
  */
 export async function trackRunToolActivity<T>(params: {
   tokenAuth: TokenAuthContext | undefined;
@@ -28,31 +32,45 @@ export async function trackRunToolActivity<T>(params: {
   input: unknown;
   execute: () => Promise<T>;
 }): Promise<T> {
-  const task = await currentTaskOfCallingRun(params);
+  const task = await currentTaskOfCallingRun(params).catch((error) => {
+    logger.warn({ err: error }, "Could not resolve a gateway call's run task");
+    return null;
+  });
   if (!task) return params.execute();
 
   const toolCallId = randomUUID();
-  const report = (kind: "tool.started" | "tool.completed" | "tool.failed") =>
-    a2aTaskRunService.appendActivity({
-      taskId: task.id,
-      contextId: task.contextId,
-      activity: buildA2AToolActivity({
-        kind,
-        toolCallId,
-        toolName: params.toolName,
-        input: params.input,
-      }),
-    });
+  const report = async (
+    kind: "tool.started" | "tool.completed" | "tool.failed",
+  ) => {
+    try {
+      await a2aTaskRunService.appendActivity({
+        taskId: task.id,
+        contextId: task.contextId,
+        activity: buildA2AToolActivity({
+          kind,
+          toolCallId,
+          toolName: params.toolName,
+          input: params.input,
+        }),
+      });
+    } catch (error) {
+      logger.warn(
+        { err: error, taskId: task.id, kind },
+        "Could not report a gateway tool call as task activity",
+      );
+    }
+  };
 
   await report("tool.started");
+  let result: T;
   try {
-    const result = await params.execute();
-    await report("tool.completed");
-    return result;
+    result = await params.execute();
   } catch (error) {
     await report("tool.failed");
     throw error;
   }
+  await report(isErrorResult(result) ? "tool.failed" : "tool.completed");
+  return result;
 }
 
 // === Internal helpers ===
@@ -78,4 +96,13 @@ async function currentTaskOfCallingRun(params: {
     run.workloadName,
   );
   return A2ATaskModel.findById(workspace?.lastTaskId ?? run.taskId);
+}
+
+/** An MCP tool that failed returns a result marked as an error, not a throw. */
+function isErrorResult(result: unknown): boolean {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    (result as { isError?: unknown }).isError === true
+  );
 }

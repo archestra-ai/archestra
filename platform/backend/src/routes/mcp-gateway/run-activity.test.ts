@@ -71,12 +71,23 @@ describe("trackRunToolActivity", () => {
         },
       }),
     ).rejects.toThrow("upstream is down");
+    // An MCP tool that fails returns a result marked as an error.
+    const refused = await trackRunToolActivity({
+      tokenAuth: runToken,
+      agentId: agent.id,
+      toolName: "github__create_issue",
+      input: {},
+      execute: async () => ({ isError: true, content: [] }),
+    });
+    expect(refused).toEqual({ isError: true, content: [] });
 
     expect(result).toBe("ok");
     const activities = await activitiesOf(task.id);
     expect(activities.map((activity) => activity.kind)).toEqual([
       "tool.started",
       "tool.completed",
+      "tool.started",
+      "tool.failed",
       "tool.started",
       "tool.failed",
     ]);
@@ -105,6 +116,6 @@ describe("trackRunToolActivity", () => {
       input: {},
       execute: async () => "ok",
     });
-    expect(await activitiesOf(task.id)).toHaveLength(4);
+    expect(await activitiesOf(task.id)).toHaveLength(6);
   });
 });

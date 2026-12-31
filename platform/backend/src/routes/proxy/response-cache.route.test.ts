@@ -3,8 +3,7 @@ import {
   RESPONSE_CACHE_TTL_HEADER,
 } from "@archestra/shared";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, vi } from "vitest";
-import config from "@/config";
+import { vi } from "vitest";
 import db, { schema } from "@/database";
 import { createFastifyInstance } from "@/fastify-instance";
 import {
@@ -186,15 +185,6 @@ const cacheTest = test.extend<{
   },
 });
 
-let enabled: boolean;
-beforeEach(() => {
-  enabled = config.llmProxy.responseCacheEnabled;
-  config.llmProxy.responseCacheEnabled = true;
-});
-afterEach(() => {
-  config.llmProxy.responseCacheEnabled = enabled;
-});
-
 cacheTest(
   "answers an exact repeat from the cache without calling the provider",
   async ({ proxy }) => {
@@ -296,16 +286,6 @@ cacheTest("refuses a time-to-live it cannot honour", async ({ proxy }) => {
   expect(proxy.upstreamCalls()).toBe(0);
 });
 
-cacheTest("ignores the header while the feature is off", async ({ proxy }) => {
-  config.llmProxy.responseCacheEnabled = false;
-
-  await proxy.ask();
-  const second = await proxy.ask();
-
-  expect(second.cache).toBeUndefined();
-  expect(proxy.upstreamCalls()).toBe(2);
-});
-
 cacheTest(
   "gives back the bytes of a stream event as bytes",
   async ({ proxy }) => {
@@ -317,6 +297,7 @@ cacheTest(
         organizationId: proxy.organizationId,
         provider: "bedrock",
         interactionType: "bedrock:converse",
+        credential: "a-provider-key",
         upstream: { providerApiKeyId: "connection" },
         streaming: true,
         request: { modelId: "a-model" },

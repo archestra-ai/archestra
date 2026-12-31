@@ -13,7 +13,7 @@ You can cache in the application, but then every team builds it, and the proxy s
 
 The response cache keeps the provider's answer in Archestra. When a caller sends exactly the same request again, Archestra returns the stored answer and does not call the provider. The repeat costs nothing and comes back in milliseconds.
 
-The response cache is off by default. Set `ARCHESTRA_LLM_PROXY_RESPONSE_CACHE_ENABLED=true` on the platform to turn it on. Even then a request uses the cache only when it asks to.
+A request uses the cache only when it asks to.
 
 ## Asking for a Cached Answer
 

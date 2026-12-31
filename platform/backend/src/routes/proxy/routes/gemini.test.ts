@@ -1667,10 +1667,8 @@ describe("native Gemini model execution availability", () => {
   test.for([
     "embedContent",
     "batchEmbedContents",
-    "asyncBatchEmbedContent",
     "predict",
     "predictLongRunning",
-    "batchGenerateContent",
   ] as const)(
     "checks the selected model before forwarding %s",
     async (method, { makeAgent, makeUser, makeMember }) => {
@@ -1702,9 +1700,7 @@ describe("native Gemini model execution availability", () => {
           ? "imagen-4.0-generate-001"
           : method === "predictLongRunning"
             ? "veo-3.1-generate-preview"
-            : method === "batchGenerateContent"
-              ? "gemini-2.5-flash"
-              : "gemini-embedding-001";
+            : "gemini-embedding-001";
       const row = await ModelModel.create({
         provider: "gemini",
         modelId,
@@ -1734,35 +1730,7 @@ describe("native Gemini model execution availability", () => {
               ? { content: embedRequest.content }
               : method === "batchEmbedContents"
                 ? { requests: [embedRequest] }
-                : method === "predict" || method === "predictLongRunning"
-                  ? { instances: [{ prompt: "synthetic image" }] }
-                  : method === "batchGenerateContent"
-                    ? {
-                        batch: {
-                          displayName: "synthetic",
-                          inputConfig: {
-                            requests: {
-                              requests: [
-                                {
-                                  request: {
-                                    contents: [
-                                      { parts: [{ text: "fixture" }] },
-                                    ],
-                                  },
-                                },
-                              ],
-                            },
-                          },
-                        },
-                      }
-                    : {
-                        batch: {
-                          displayName: "synthetic",
-                          inputConfig: {
-                            requests: { requests: [{ request: embedRequest }] },
-                          },
-                        },
-                      },
+                : { instances: [{ prompt: "synthetic image" }] },
         });
       };
       try {

@@ -44,7 +44,6 @@ describe("Anthropic message batches", () => {
   let batches: Map<string, UpstreamBatch>;
   let createStatus: number;
   let resultLines: (batch: UpstreamBatch) => unknown[];
-  let batchEnabled: boolean;
 
   setupTestCacheManager();
 
@@ -128,8 +127,6 @@ describe("Anthropic message batches", () => {
     if (!address || typeof address === "string")
       throw new Error("Missing test upstream");
     config.llm.anthropic.baseUrl = `http://127.0.0.1:${address.port}`;
-    batchEnabled = config.llmProxy.batchEnabled;
-    config.llmProxy.batchEnabled = true;
     app = createFastifyInstance();
     await app.register(anthropicProxyRoutes);
     await app.ready();
@@ -146,7 +143,6 @@ describe("Anthropic message batches", () => {
   });
 
   afterEach(async () => {
-    config.llmProxy.batchEnabled = batchEnabled;
     await app.close();
     upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));

@@ -2,7 +2,6 @@ import { RouteId } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import config from "@/config";
 import logger from "@/logging";
 import { Bedrock, constructResponseSchema, UuidIdSchema } from "@/types";
 import { asRecord } from "@/utils/as-record";
@@ -619,9 +618,7 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
-  // Codegen registers them so the API reference lists them.
-  if (config.llmProxy.batchEnabled || config.codegenMode)
-    await fastify.register(bedrockBatchRoutes);
+  await fastify.register(bedrockBatchRoutes);
 };
 
 /**

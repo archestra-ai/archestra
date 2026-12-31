@@ -43,19 +43,16 @@ const jsonl = (lines: unknown[]) =>
 describe("Gemini, Vertex AI and Bedrock batches", () => {
   let app: ReturnType<typeof createFastifyInstance>;
   const original = {
-    batchEnabled: config.llmProxy.batchEnabled,
     vertexAi: { ...config.llm.gemini.vertexAi },
     geminiBaseUrl: config.llm.gemini.baseUrl,
     bedrock: { ...config.llm.bedrock },
   };
 
   beforeEach(() => {
-    config.llmProxy.batchEnabled = true;
     config.llmProxy.plugins = [];
   });
 
   afterEach(async () => {
-    config.llmProxy.batchEnabled = original.batchEnabled;
     Object.assign(config.llm.gemini.vertexAi, original.vertexAi);
     config.llm.gemini.baseUrl = original.geminiBaseUrl;
     Object.assign(config.llm.bedrock, original.bedrock);

@@ -3074,9 +3074,9 @@ async function handleObservedLLMProxy<
       interactionType: provider.interactionType,
       // Everything the provider client is built from: a connection edited to
       // another account, project or API version must not get the old answers.
+      credential: apiKey,
       upstream: {
         baseUrl: effectiveBaseUrl,
-        apiKey,
         providerApiKeyId: perKeyChatApiKeyId,
         // Session-affinity hints route a request; they do not change the
         // answer, and keying on them would keep sessions from sharing one.

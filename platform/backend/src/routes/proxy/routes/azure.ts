@@ -431,9 +431,7 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
-  // Codegen registers them so the API reference lists them.
-  if (config.llmProxy.batchEnabled || config.codegenMode)
-    await fastify.register(openAiBatchRoutes("azure"));
+  await fastify.register(openAiBatchRoutes("azure"));
 };
 
 export default azureProxyRoutes;

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, scryptSync } from "node:crypto";
 import {
   RESPONSE_CACHE_TTL_HEADER,
   type SupportedProvider,
@@ -54,8 +54,8 @@ export interface ResponseCache {
 
 /**
  * Plan the response cache for a request, or return undefined when the request
- * does not use it: the feature is off, the caller did not ask for it, or the
- * request is of a kind that is never cached.
+ * does not use it: the caller did not ask for it, or the request is of a kind
+ * that is never cached.
  *
  * Entries are shared by the callers of one provider connection in one
  * organization. The key covers everything that decides the answer: the
@@ -73,7 +73,9 @@ export function planResponseCache(params: {
   organizationId: string;
   provider: SupportedProvider;
   interactionType: string;
-  /** Everything the provider client is built from. Hashed, never stored. */
+  /** The secret the provider is called with, when there is one. Never stored. */
+  credential: string | undefined;
+  /** Everything else the provider client is built from. */
   upstream: unknown;
   streaming: boolean;
   /** The request as the provider would receive it. */
@@ -81,7 +83,6 @@ export function planResponseCache(params: {
   /** Told once whether the request was a hit, before the response starts. */
   onOutcome: (outcome: "hit" | "miss") => void;
 }): ResponseCache | undefined {
-  if (!config.llmProxy.responseCacheEnabled) return undefined;
   const asked = params.requestHeaders[RESPONSE_CACHE_TTL_HEADER];
   if (asked === undefined) return undefined;
   const ttlSeconds = Number(Array.isArray(asked) ? asked[0] : asked);
@@ -233,6 +234,7 @@ function entryKey(params: {
   organizationId: string;
   provider: SupportedProvider;
   interactionType: string;
+  credential: string | undefined;
   upstream: unknown;
   streaming: boolean;
   request: unknown;
@@ -246,6 +248,7 @@ function entryKey(params: {
         params.organizationId,
         params.provider,
         params.interactionType,
+        params.credential ? fingerprintCredential(params.credential) : "",
         params.upstream,
         params.streaming,
         params.request,
@@ -253,6 +256,18 @@ function entryKey(params: {
     )
     .digest("hex");
   return `${CacheKey.LlmResponse}-${digest}`;
+}
+
+const CREDENTIAL_SALT = "archestra-llm-response-cache";
+
+/**
+ * Stand-in for a provider secret in a cache key. The key names a row in the
+ * database, so the secret goes through a password hash, not a plain digest.
+ * The cost is kept low: a provider key is long and random, and this runs on
+ * every request that uses the cache.
+ */
+function fingerprintCredential(secret: string): string {
+  return scryptSync(secret, CREDENTIAL_SALT, 16, { N: 1024 }).toString("hex");
 }
 
 /** JSON with object keys in order, so the same request always reads the same. */

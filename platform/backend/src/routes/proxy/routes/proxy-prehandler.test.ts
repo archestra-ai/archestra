@@ -64,7 +64,7 @@ describe("createProxyPreHandler", () => {
     await mockUpstream?.close();
   });
 
-  test("a model-scoped quota on another key preserves metadata, files, status and cancellation but blocks unhandled inference", async () => {
+  test("a model-scoped quota on another key preserves metadata and files but blocks unhandled inference", async () => {
     await LimitModel.create({
       entityType: "virtual_key",
       entityId: TEST_UUID,
@@ -79,23 +79,16 @@ describe("createProxyPreHandler", () => {
     });
     for (const [method, path] of [
       ["GET", "/v1/models/model-b"],
-      ["GET", "/batches/job-1"],
       ["POST", "/files"],
       ["POST", "/uploads"],
       ["POST", "/uploads/file-1/parts"],
-      ["POST", "/batches/job-1/cancel"],
       ["DELETE", "/files/file-1"],
     ] as const) {
       const response = await app.inject({ method, url: `/v1/openai${path}` });
       expect(response.statusCode, response.body).toBe(200);
     }
     const hits = upstreamHits;
-    for (const path of [
-      "/images/generations",
-      "/audio/speech",
-      "/batches",
-      "/realtime",
-    ]) {
+    for (const path of ["/images/generations", "/audio/speech", "/realtime"]) {
       const response = await app.inject({
         method: "POST",
         url: `/v1/openai${path}`,

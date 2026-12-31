@@ -27,6 +27,11 @@ describe("K8sDeployment node pool", () => {
   let organizationId: string;
 
   beforeEach(async ({ makeOrganization }) => {
+    // An earlier test file in this worker may have read the platform pod
+    // already, and tests here run in a shuffled order: start from an empty
+    // cache, not from whatever that file left.
+    resetPlatformNodeSelectorCache();
+    resetPlatformTolerationsCache();
     organizationId = (await makeOrganization()).id;
     vi.stubEnv("POD_NAME", PLATFORM_POD);
     config.orchestrator.kubernetes.nodePools = [
@@ -40,7 +45,7 @@ describe("K8sDeployment node pool", () => {
   });
 
   // The platform pod's scheduling is cached for the process, which later
-  // test files in this worker share.
+  // test files in this worker share: leave it empty for them too.
   afterEach(() => {
     resetPlatformNodeSelectorCache();
     resetPlatformTolerationsCache();

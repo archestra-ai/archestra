@@ -2,7 +2,7 @@
 title: "Identity, Chat, and Tool Discovery"
 description: "Archestra MCP Server tools for identity, chat, and tool discovery"
 order: 1
-tocTitle: "Available tools"
+tocTitle: false
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

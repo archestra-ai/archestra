@@ -2,7 +2,7 @@
 title: "Guardrails"
 description: "Archestra MCP Server tools for guardrails"
 order: 6
-tocTitle: "Available tools"
+tocTitle: false
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

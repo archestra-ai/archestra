@@ -2,7 +2,7 @@
 title: "Knowledge and MCP"
 description: "Archestra MCP Server tools for knowledge and mcp"
 order: 5
-tocTitle: "Available tools"
+tocTitle: false
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

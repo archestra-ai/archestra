@@ -117,7 +117,9 @@ export class BedrockClient {
 
   /**
    * Streaming converse request
-   * Returns an async iterable of stream events with raw bytes for passthrough
+   * Returns an async iterable of stream events with raw bytes for passthrough.
+   * An exception Bedrock reports inside the stream (throttling, a model stream
+   * error, ...) is thrown from the iteration; see `eventStreamFailure`.
    */
   async converseStream(
     modelId: string,
@@ -423,40 +425,42 @@ export class BedrockClient {
                 break;
               }
 
+              let decoded: EventStreamMessage;
               try {
                 // Extract and decode the message
                 const messageBytes = buffer.subarray(0, totalLength);
-                const decoded = eventStreamCodec.decode(messageBytes);
+                decoded = eventStreamCodec.decode(messageBytes);
                 buffer = buffer.slice(totalLength);
+              } catch (e) {
+                logger.warn(
+                  { error: e },
+                  "[BedrockClient] failed to decode event stream message",
+                );
+                break;
+              }
 
-                // Parse event
-                const eventTypeValue = decoded.headers[":event-type"]?.value;
-                const messageTypeValue =
-                  decoded.headers[":message-type"]?.value;
+              const failure = eventStreamFailure(decoded, "converse");
+              if (failure) throw failure;
 
-                // Event type and message type are strings from the event stream
-                const eventType =
-                  typeof eventTypeValue === "string" ? eventTypeValue : null;
-                const messageType =
-                  typeof messageTypeValue === "string"
-                    ? messageTypeValue
-                    : null;
+              const eventType = stringHeader(decoded, ":event-type");
+              if (!isEventMessage(decoded) || !eventType) {
+                continue;
+              }
 
-                if (messageType === "event" && eventType) {
-                  const data = textDecoder.decode(decoded.body);
-                  const parsedData = JSON.parse(data);
+              try {
+                const data = textDecoder.decode(decoded.body);
+                const parsedData = JSON.parse(data);
 
-                  // Remove padding field if present
-                  delete parsedData.p;
+                // Remove padding field if present
+                delete parsedData.p;
 
-                  // Wrap in event type key and add raw bytes
-                  const event = {
-                    [eventType]: parsedData,
-                    __rawBytes: encodeEventStreamMessage(eventType, parsedData),
-                  } as BedrockStreamEventWithRaw;
+                // Wrap in event type key and add raw bytes
+                const event = {
+                  [eventType]: parsedData,
+                  __rawBytes: encodeEventStreamMessage(eventType, parsedData),
+                } as BedrockStreamEventWithRaw;
 
-                  yield event;
-                }
+                yield event;
               } catch (e) {
                 logger.warn(
                   { error: e },
@@ -477,7 +481,8 @@ export class BedrockClient {
    * Create an async iterable of Anthropic stream events from an InvokeModel
    * response-stream body. Each "chunk" event's body is
    * `{ bytes: "<base64 of an Anthropic stream event JSON>" }`; exception
-   * messages (throttling, validation, ...) are surfaced as thrown errors.
+   * messages (throttling, validation, ...) are surfaced as thrown errors
+   * (see `eventStreamFailure`).
    */
   private createInvokeEventStreamIterable(
     body: ReadableStream<Uint8Array>,
@@ -517,7 +522,7 @@ export class BedrockClient {
                 break;
               }
 
-              let decoded: ReturnType<typeof eventStreamCodec.decode>;
+              let decoded: EventStreamMessage;
               try {
                 const messageBytes = buffer.subarray(0, totalLength);
                 decoded = eventStreamCodec.decode(messageBytes);
@@ -530,36 +535,13 @@ export class BedrockClient {
                 break;
               }
 
-              const eventTypeValue = decoded.headers[":event-type"]?.value;
-              const messageTypeValue = decoded.headers[":message-type"]?.value;
-              const eventType =
-                typeof eventTypeValue === "string" ? eventTypeValue : null;
-              const messageType =
-                typeof messageTypeValue === "string" ? messageTypeValue : null;
+              const failure = eventStreamFailure(decoded, "invoke");
+              if (failure) throw failure;
 
-              if (messageType === "exception") {
-                const exceptionTypeValue =
-                  decoded.headers[":exception-type"]?.value;
-                const detail = extractBedrockErrorDetail(
-                  textDecoder.decode(decoded.body),
-                );
-                const exceptionType =
-                  typeof exceptionTypeValue === "string"
-                    ? exceptionTypeValue
-                    : "unknown";
-                const error = new Error(
-                  `Bedrock invoke stream error (${
-                    exceptionType
-                  })${detail ? `: ${detail}` : ""}`,
-                );
-                // This is a provider error event, not a socket failure, even
-                // when the provider's message mentions a connection reset.
-                throw Object.assign(error, {
-                  error: { type: exceptionType, message: error.message },
-                });
-              }
-
-              if (messageType !== "event" || eventType !== "chunk") {
+              if (
+                !isEventMessage(decoded) ||
+                stringHeader(decoded, ":event-type") !== "chunk"
+              ) {
                 continue;
               }
 
@@ -593,6 +575,73 @@ export class BedrockClient {
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
+
+/** A decoded AWS event stream message. */
+type EventStreamMessage = ReturnType<typeof eventStreamCodec.decode>;
+
+function stringHeader(
+  message: EventStreamMessage,
+  name: string,
+): string | undefined {
+  const value = message.headers[name]?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
+function isEventMessage(message: EventStreamMessage): boolean {
+  return stringHeader(message, ":message-type") === "event";
+}
+
+/**
+ * The HTTP status AWS documents for each exception a ConverseStream or
+ * InvokeModelWithResponseStream response can carry in its stream.
+ */
+const STREAM_EXCEPTION_STATUS: Record<string, number | undefined> = {
+  validationException: 400,
+  modelTimeoutException: 408,
+  throttlingException: 429,
+  internalServerException: 500,
+  // Documented as 424, with "Retry your request": the model's stream broke
+  // behind Bedrock. 502 says that to a client and to a model pool, which
+  // both retry a bad gateway and neither a 424.
+  modelStreamErrorException: 502,
+  serviceUnavailableException: 503,
+};
+
+/**
+ * The error for a failure Bedrock reports inside a stream it opened with HTTP
+ * 200, or undefined for any other message. A modeled failure is an `exception`
+ * message named by `:exception-type` (`throttlingException`,
+ * `modelStreamErrorException`, `validationException`, ...) with the exception
+ * as its JSON body; an unmodeled one is an `error` message that carries
+ * `:error-code` and `:error-message` headers and no body.
+ *
+ * The error reads like the same failure answered as an HTTP response: it has
+ * the exception's `statusCode` (500 for an unmodeled error, none for an
+ * exception this API does not document), so it is classified by that and
+ * never by the words of its message, and the failure as an `error` payload.
+ */
+function eventStreamFailure(
+  message: EventStreamMessage,
+  api: "converse" | "invoke",
+): Error | undefined {
+  const messageType = stringHeader(message, ":message-type");
+  if (messageType !== "exception" && messageType !== "error") return undefined;
+  const modeled = messageType === "exception";
+  const type =
+    stringHeader(message, modeled ? ":exception-type" : ":error-code") ??
+    "unknown";
+  const detail = modeled
+    ? extractBedrockErrorDetail(new TextDecoder().decode(message.body))
+    : stringHeader(message, ":error-message");
+  const statusCode = modeled ? STREAM_EXCEPTION_STATUS[type] : 500;
+  const error = new Error(
+    `Bedrock ${api} stream error (${type})${detail ? `: ${detail}` : ""}`,
+  );
+  return Object.assign(error, {
+    error: { type, message: error.message },
+    ...(statusCode === undefined ? {} : { statusCode }),
+  });
+}
 
 /**
  * Generate padding string to match Bedrock's format.

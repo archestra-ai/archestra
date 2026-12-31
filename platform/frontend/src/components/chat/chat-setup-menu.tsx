@@ -67,6 +67,7 @@ import {
   type ChatSetupAgent,
   REASONING_OPTIONS,
   useChatSetupOptions,
+  visibleReasoningOptions,
 } from "@/lib/chat/use-chat-setup-options";
 import type { AutoRouterOption } from "@/lib/hooks/use-organization-default-model";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -235,7 +236,14 @@ export function ChatSetupMenu(ctx: ChatSetupMenuProps) {
     !!ctx.onSubscriptionConnect;
   const showReset =
     showModels && ctx.modelSource === "user" && !!ctx.onResetModelOverride;
-  const showReasoning = showModels && data.supportsReasoning;
+  const reasoningOptions = visibleReasoningOptions({
+    hidden: data.hiddenReasoningEfforts,
+    current: ctx.thinkingEffort,
+  });
+  // With every depth hidden only Auto is left, and a control with one option
+  // is not a control.
+  const showReasoning =
+    showModels && data.supportsReasoning && reasoningOptions.length > 1;
 
   const allModels = useMemo(
     () => data.modelSections.flatMap((s) => s.models),
@@ -552,6 +560,7 @@ export function ChatSetupMenu(ctx: ChatSetupMenuProps) {
           {showReasoning && (
             <ReasoningChip
               groupRef={reasoningRef}
+              options={reasoningOptions}
               value={ctx.thinkingEffort}
               onChange={(effort) => ctx.onThinkingEffortChange?.(effort)}
               onExit={() => inputRef.current?.focus({ preventScroll: true })}
@@ -1303,11 +1312,14 @@ function Selected({ on }: { on: boolean }) {
  */
 function ReasoningChip({
   groupRef,
+  options,
   value,
   onChange,
   onExit,
 }: {
   groupRef: RefObject<HTMLDivElement | null>;
+  /** The depths to cycle through: those not hidden for the model. */
+  options: typeof REASONING_OPTIONS;
   value: ThinkingEffortSetting;
   onChange: (value: ThinkingEffortSetting) => void;
   /** ↑/↓ hand focus back to the search input (and so to the list). */
@@ -1315,18 +1327,21 @@ function ReasoningChip({
 }) {
   const index = Math.max(
     0,
-    REASONING_OPTIONS.findIndex((o) => o.value === value),
+    options.findIndex((o) => o.value === value),
   );
-  const current = REASONING_OPTIONS[index];
+  const current = options[index];
+  // The meter reads the depth itself, not its place among the offered ones:
+  // High fills all three bars even when Low is hidden.
+  const depth = REASONING_OPTIONS.indexOf(current);
   // Direction of the last change, so the new label slides in from the side
   // it "came from" (forward = up from below, backward = down from above).
   // 0 = nothing changed yet, so opening the menu does not animate.
   const [dir, setDir] = useState<0 | 1 | -1>(0);
 
   const go = (next: number, direction: 1 | -1) => {
-    const n = REASONING_OPTIONS.length;
+    const n = options.length;
     setDir(direction);
-    onChange(REASONING_OPTIONS[(next + n) % n].value);
+    onChange(options[(next + n) % n].value);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -1346,7 +1361,7 @@ function ReasoningChip({
       case "Home":
         return handled(() => go(0, -1));
       case "End":
-        return handled(() => go(REASONING_OPTIONS.length - 1, 1));
+        return handled(() => go(options.length - 1, 1));
       case "Enter":
       case " ":
         // Let the button's own click fire (it cycles), but keep cmdk from
@@ -1416,7 +1431,7 @@ function ReasoningChip({
               key={bar}
               className={cn(
                 "h-2 w-[3px] rounded-full transition-colors duration-150 motion-reduce:transition-none",
-                bar <= index ? "bg-foreground/70" : "bg-muted-foreground/30",
+                bar <= depth ? "bg-foreground/70" : "bg-muted-foreground/30",
               )}
             />
           ))}

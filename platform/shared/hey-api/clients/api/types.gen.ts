@@ -52475,6 +52475,9 @@ export type GetNewChatBootstrapResponses = {
                 outputLength: number | null;
                 supportedEndpoints?: Array<'/chat/completions' | '/responses'> | null;
                 supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                visibleReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+                defaultReasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                 recommendedForAgents: boolean | null;
                 pricePerMillionInput: string | null;
                 pricePerMillionOutput: string | null;
@@ -52727,6 +52730,9 @@ export type GetNewChatBootstrapResponses = {
                     outputLength: number | null;
                     supportedEndpoints?: Array<'/chat/completions' | '/responses'> | null;
                     supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                    visibleReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                    hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+                    defaultReasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                     recommendedForAgents: boolean | null;
                     pricePerMillionInput: string | null;
                     pricePerMillionOutput: string | null;
@@ -53117,6 +53123,9 @@ export type GetConversationBootstrapResponses = {
                     outputLength: number | null;
                     supportedEndpoints?: Array<'/chat/completions' | '/responses'> | null;
                     supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                    visibleReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                    hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+                    defaultReasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                     recommendedForAgents: boolean | null;
                     pricePerMillionInput: string | null;
                     pricePerMillionOutput: string | null;
@@ -53369,6 +53378,9 @@ export type GetConversationBootstrapResponses = {
                         outputLength: number | null;
                         supportedEndpoints?: Array<'/chat/completions' | '/responses'> | null;
                         supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                        visibleReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                        hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+                        defaultReasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                         recommendedForAgents: boolean | null;
                         pricePerMillionInput: string | null;
                         pricePerMillionOutput: string | null;
@@ -119553,6 +119565,9 @@ export type GetLlmModelsResponses = {
             outputLength: number | null;
             supportedEndpoints?: Array<'/chat/completions' | '/responses'> | null;
             supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+            visibleReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+            hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+            defaultReasoningEffort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
             recommendedForAgents: boolean | null;
             pricePerMillionInput: string | null;
             pricePerMillionOutput: string | null;
@@ -119794,6 +119809,7 @@ export type GetModelsWithApiKeysResponses = {
             [key: string]: unknown;
         } | Array<unknown> | null;
         supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+        hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
         promptPricePerToken: string | null;
         completionPricePerToken: string | null;
         cacheReadPricePerToken: string | null;
@@ -120284,6 +120300,7 @@ export type UpdateModelData = {
             num_predict?: number;
             reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
+        hiddenReasoningEfforts?: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
         teamIds?: unknown;
         labels?: Array<{
             key: string;
@@ -120389,6 +120406,7 @@ export type UpdateModelResponses = {
             [key: string]: unknown;
         } | Array<unknown> | null;
         supportedReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+        hiddenReasoningEfforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
         promptPricePerToken: string | null;
         completionPricePerToken: string | null;
         cacheReadPricePerToken: string | null;
@@ -129607,6 +129625,8 @@ export type ModelRouterListModelsWithDefaultAgentResponses = {
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;
                 supported_reasoning_efforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                visible_reasoning_efforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                default_reasoning_effort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                 supported_endpoints: Array<'/chat/completions' | '/responses' | '/embeddings'>;
             };
         }>;
@@ -129712,6 +129732,8 @@ export type ModelRouterListModelsWithAgentResponses = {
                 supports_vision: boolean | null;
                 supports_reasoning_effort: boolean | null;
                 supported_reasoning_efforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                visible_reasoning_efforts: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'> | null;
+                default_reasoning_effort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
                 supported_endpoints: Array<'/chat/completions' | '/responses' | '/embeddings'>;
             };
         }>;

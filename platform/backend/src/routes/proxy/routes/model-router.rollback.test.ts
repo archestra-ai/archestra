@@ -3651,6 +3651,8 @@ describe("model router proxy routes", () => {
       supports_vision: true,
       supports_reasoning_effort: true,
       supported_reasoning_efforts: ["low", "medium", "high"],
+      visible_reasoning_efforts: ["low", "medium", "high"],
+      default_reasoning_effort: null,
       supported_endpoints: ["/chat/completions", "/responses"],
     });
     expect(capabilitiesById["openai:gpt-5.3-codex"]).toMatchObject({

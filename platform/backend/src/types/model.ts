@@ -130,6 +130,7 @@ const fieldsToExtend = {
   inputModalities: z.array(ModelInputModalitySchema).nullable(),
   outputModalities: z.array(ModelOutputModalitySchema).nullable(),
   supportedReasoningEfforts: z.array(ReasoningEffortLevelSchema).nullable(),
+  hiddenReasoningEfforts: z.array(ReasoningEffortLevelSchema).nullable(),
   defaultParameters: ModelDefaultParametersSchema.nullable(),
   configuredParameters: ConfiguredParametersSchema.nullable(),
   syncedLongContextPricing: SyncedLongContextPricingSchema.nullable(),
@@ -157,6 +158,10 @@ export const CreateModelSchema = InsertModelSchema.omit({
 }).extend({
   embeddingDimensions: SupportedEmbeddingDimensionsSchema.nullable().optional(),
   supportedReasoningEfforts: z
+    .array(ReasoningEffortLevelSchema)
+    .nullable()
+    .optional(),
+  hiddenReasoningEfforts: z
     .array(ReasoningEffortLevelSchema)
     .nullable()
     .optional(),
@@ -243,6 +248,23 @@ export const ModelCapabilitiesSchema = SelectModelSchema.pick({
    */
   supportedReasoningEfforts: z.array(ReasoningEffortLevelSchema).nullable(),
   /**
+   * `supportedReasoningEfforts` without the levels an administrator hid: what
+   * a client should offer people. The same list when none is hidden; null
+   * when the supported levels are unknown.
+   */
+  visibleReasoningEfforts: z.array(ReasoningEffortLevelSchema).nullable(),
+  /**
+   * The levels an administrator hid for this model, whether or not
+   * `supportedReasoningEfforts` lists them. Empty when none is hidden.
+   */
+  hiddenReasoningEfforts: z.array(ReasoningEffortLevelSchema),
+  /**
+   * The level an administrator set as the model's default: the LLM proxy
+   * sends it when a request sets no reasoning effort. Null when none is set
+   * and the provider's own default applies.
+   */
+  defaultReasoningEffort: ReasoningEffortLevelSchema.nullable(),
+  /**
    * Endpoint-scoped agent-suitability verdict from the `api_key_models` link
    * (not a `models` column). Tri-state: `false` is evidence-backed, `true`
    * means the evidence says fine, null means no evidence. Only `false` is
@@ -316,6 +338,7 @@ export const PatchModelBodySchema = createUpdateSchema(
     inputModalities: true,
     outputModalities: true,
     configuredParameters: true,
+    hiddenReasoningEfforts: true,
   })
   .extend({
     customPricePerMillionInput: CustomModelPriceSchema,
@@ -358,6 +381,17 @@ export const PatchModelBodySchema = createUpdateSchema(
     // and the default reasoning effort, which any model that takes one accepts.
     // Replaces the stored object; null clears it.
     configuredParameters: ConfiguredParametersSchema.nullable().optional(),
+    // The reasoning effort levels kept out of pickers. Replaces the stored
+    // list; null or `[]` shows every level again. Each must be a level the
+    // model takes, and the default reasoning effort cannot be one of them.
+    hiddenReasoningEfforts: z
+      .array(ReasoningEffortLevelSchema)
+      .refine(
+        (levels) => new Set(levels).size === levels.length,
+        "Hidden reasoning effort levels must be unique",
+      )
+      .nullable()
+      .optional(),
     // Key/value labels. Omitted leaves existing labels untouched; `[]` clears
     // them. Deployment-wide like the row itself — see `labels` on the read
     // schema below.

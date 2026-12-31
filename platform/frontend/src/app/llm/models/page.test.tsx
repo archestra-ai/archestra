@@ -63,6 +63,7 @@ const model = {
   supportsReasoningEffort: false,
   supportedEndpoints: null,
   supportedReasoningEfforts: null,
+  hiddenReasoningEfforts: null,
   promptPricePerToken: null,
   completionPricePerToken: null,
   cacheReadPricePerToken: null,
@@ -518,6 +519,76 @@ describe("ModelsPage", () => {
           longContextPricePerMillionOutput: "22.5",
           longContextPricePerMillionCacheRead: "0.6",
           longContextPricePerMillionCacheWrite: "7.5",
+        }),
+      ]),
+    );
+  });
+
+  it("hides reasoning effort levels and moves the default off a hidden one", async () => {
+    keyCreated = true;
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    const updates: archestraApiTypes.UpdateModelData["body"][] = [];
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([
+          {
+            ...model,
+            defaultReasoningEffortLevels: ["low", "medium", "high"],
+            configuredParameters: { reasoning_effort: "high" },
+          },
+        ]),
+      ),
+      http.get(
+        `${API_ORIGIN}/api/resource-permissions/llmModel/${model.id}`,
+        () =>
+          HttpResponse.json({
+            resource: "llmModel",
+            scope: model.id,
+            name: model.modelId,
+            ownerId: null,
+            revision: 1,
+            grants: [],
+            inheritedGrants: [],
+            effectiveActions: ["read", "update", "manage-permissions"],
+            canShareOrganizationWide: true,
+            actorSubjects: [],
+          } satisfies archestraApiTypes.GetResourcePermissionsResponses["200"]),
+      ),
+      http.patch(
+        `${API_ORIGIN}/api/llm-models/${model.id}`,
+        async ({ request }) => {
+          const body =
+            (await request.json()) as archestraApiTypes.UpdateModelData["body"];
+          updates.push(body);
+          return HttpResponse.json({ ...model, ...body });
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: `Edit ${model.modelId}` },
+        { timeout: 5000 },
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Parameters" }));
+    expect(screen.getByRole("switch", { name: "Low" })).toBeChecked();
+
+    await user.click(screen.getByRole("switch", { name: "Low" }));
+    await user.click(screen.getByRole("switch", { name: "High" }));
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    // High was the default; hiding it returns the default to the model's own.
+    await waitFor(() =>
+      expect(updates).toEqual([
+        expect.objectContaining({
+          hiddenReasoningEfforts: ["low", "high"],
+          configuredParameters: null,
         }),
       ]),
     );

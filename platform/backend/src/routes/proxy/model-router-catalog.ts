@@ -28,7 +28,19 @@ export const RoutableModelCapabilitiesSchema = z.object({
   supports_tools: z.boolean().nullable(),
   supports_vision: z.boolean().nullable(),
   supports_reasoning_effort: z.boolean().nullable(),
+  /** The levels the model takes, whatever the organization shows. */
   supported_reasoning_efforts: z.array(ReasoningEffortLevelSchema).nullable(),
+  /**
+   * `supported_reasoning_efforts` without the levels an administrator hid:
+   * the levels a client should offer. Null when the supported ones are
+   * unknown.
+   */
+  visible_reasoning_efforts: z.array(ReasoningEffortLevelSchema).nullable(),
+  /**
+   * The level sent when a request sets none, if an administrator set one;
+   * otherwise null and the provider's own default applies.
+   */
+  default_reasoning_effort: ReasoningEffortLevelSchema.nullable(),
   supported_endpoints: z.array(
     z.enum(["/chat/completions", "/responses", "/embeddings"]),
   ),
@@ -56,6 +68,8 @@ export function describeRoutableModel(params: {
       : null,
     supports_reasoning_effort: capabilities.supportsReasoningEffort,
     supported_reasoning_efforts: capabilities.supportedReasoningEfforts,
+    visible_reasoning_efforts: capabilities.visibleReasoningEfforts,
+    default_reasoning_effort: capabilities.defaultReasoningEffort,
     supported_endpoints: routerEndpoints({
       model,
       routableId,

@@ -1,0 +1,1 @@
+ALTER TABLE "models" ADD COLUMN "hidden_reasoning_efforts" jsonb;

@@ -1688,6 +1688,118 @@ describe("chat model routes", () => {
         );
       });
 
+      describe("hidden levels", () => {
+        test("saves them in level order and leaves them out of the visible levels", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { hiddenReasoningEfforts: ["max", "low"] },
+          });
+
+          expect(response.statusCode).toBe(200);
+          expect(response.json().hiddenReasoningEfforts).toEqual([
+            "low",
+            "max",
+          ]);
+          const saved = await ModelModel.findById(model.id);
+          expect(ModelModel.toCapabilities(saved)).toMatchObject({
+            supportedReasoningEfforts: ["low", "medium", "high", "max"],
+            visibleReasoningEfforts: ["medium", "high"],
+            hiddenReasoningEfforts: ["low", "max"],
+            defaultReasoningEffort: null,
+          });
+        });
+
+        test("an empty list shows every level again", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+          await ModelModel.update(model.id, {
+            hiddenReasoningEfforts: ["low"],
+          });
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { hiddenReasoningEfforts: [] },
+          });
+
+          expect(response.statusCode).toBe(200);
+          expect(response.json().hiddenReasoningEfforts).toBeNull();
+        });
+
+        test("rejects a level the model does not take", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { hiddenReasoningEfforts: ["xhigh"] },
+          });
+
+          expect(response.statusCode).toBe(400);
+          expect(response.json().error.message).toContain(
+            "low, medium, high, max",
+          );
+          expect(
+            (await ModelModel.findById(model.id))?.hiddenReasoningEfforts,
+          ).toBeNull();
+        });
+
+        test("rejects hiding the level that is the default", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+          await ModelModel.update(model.id, {
+            configuredParameters: { reasoning_effort: "high" },
+          });
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { hiddenReasoningEfforts: ["high"] },
+          });
+
+          expect(response.statusCode).toBe(400);
+          expect(response.json().error.message).toContain("is hidden");
+        });
+
+        test("rejects a hidden level as the default", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+          await ModelModel.update(model.id, {
+            hiddenReasoningEfforts: ["max"],
+          });
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: { configuredParameters: { reasoning_effort: "max" } },
+          });
+
+          expect(response.statusCode).toBe(400);
+          expect(response.json().error.message).toContain("is hidden");
+        });
+
+        test("moves the default off a level hidden in the same request", async () => {
+          const model = await makeBedrockModel("anthropic.claude-sonnet-4-6");
+          await ModelModel.update(model.id, {
+            configuredParameters: { reasoning_effort: "high" },
+          });
+
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/llm-models/${model.id}`,
+            payload: {
+              hiddenReasoningEfforts: ["high"],
+              configuredParameters: { reasoning_effort: "medium" },
+            },
+          });
+
+          expect(response.statusCode).toBe(200);
+          expect(response.json().configuredParameters).toEqual({
+            reasoning_effort: "medium",
+          });
+        });
+      });
+
       describe("on an Azure deployment", () => {
         async function makeDeployment(
           backingModel: string | null,

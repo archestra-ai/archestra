@@ -5,6 +5,7 @@ import {
   type ModelInputModality,
   type ModelOutputModality,
   OUTPUT_MODALITY_OPTIONS,
+  type ReasoningEffortLevel,
   SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 import {
@@ -23,6 +24,7 @@ import { ResourceAccessSection } from "@/components/resource-access-section";
 import { SearchableMultiSelect } from "@/components/searchable-multi-select";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -34,6 +36,7 @@ import {
 } from "@/components/ui/form";
 import { GroupedNumberInput } from "@/components/ui/grouped-number-input";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -107,6 +110,7 @@ const SECTION_BY_FIELD: Record<string, ModelDialogSection> = {
   outputModalities: "modalities",
   embeddingDimensions: "embedding",
   configuredParameters: "parameters",
+  hiddenReasoningEfforts: "parameters",
 };
 
 /**
@@ -153,6 +157,8 @@ interface EditModelFormValues {
   inputModalities: string[];
   outputModalities: string[];
   configuredParameters: ConfiguredParametersFormValues;
+  /** Kept in the model's own level order, so toggling back is not a change. */
+  hiddenReasoningEfforts: ReasoningEffortLevel[];
 }
 
 export function EditModelDialog({
@@ -306,6 +312,30 @@ export function EditModelDialog({
     model.provider !== "ollama-native" &&
     model.defaultReasoningEffortLevels.length > 0;
 
+  const hiddenReasoningEfforts = form.watch("hiddenReasoningEfforts");
+  const defaultReasoningEffort = form.watch(
+    "configuredParameters.reasoning_effort",
+  );
+  const setReasoningEffortVisible = (
+    level: ReasoningEffortLevel,
+    visible: boolean,
+  ) => {
+    const hidden = form.getValues("hiddenReasoningEfforts");
+    form.setValue(
+      "hiddenReasoningEfforts",
+      model.defaultReasoningEffortLevels.filter((candidate) =>
+        candidate === level ? !visible : hidden.includes(candidate),
+      ),
+      { shouldDirty: true },
+    );
+    // A hidden level cannot stay the default: the update route rejects it.
+    if (!visible && defaultReasoningEffort === level) {
+      form.setValue("configuredParameters.reasoning_effort", "", {
+        shouldDirty: true,
+      });
+    }
+  };
+
   const handleSubmit = async (values: EditModelFormValues) => {
     // Taken now: the range can still change while the update is in flight.
     const startBackfill = backfillStart.current;
@@ -369,6 +399,10 @@ export function EditModelDialog({
               model.configuredParameters,
             ),
           }
+        : {}),
+      ...(takesReasoningEffort &&
+      form.formState.dirtyFields.hiddenReasoningEfforts
+        ? { hiddenReasoningEfforts: values.hiddenReasoningEfforts }
         : {}),
     });
     if (!result) return;
@@ -942,9 +976,50 @@ export function EditModelDialog({
 
       <DialogSection id="parameters" activeSection={activeSection}>
         {takesReasoningEffort && (
-          // Two columns, one field so far: a parameter added later sits
-          // beside it.
-          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <span className="text-sm font-medium">Reasoning effort</span>
+              <p className="text-sm text-muted-foreground">
+                The levels people can pick for this model. A hidden level is
+                left out of the chat composer and the model catalog.
+              </p>
+            </div>
+            <FormField
+              control={form.control}
+              name="hiddenReasoningEfforts"
+              render={({ field }) => (
+                <FormItem>
+                  <div className="divide-y rounded-lg border text-sm">
+                    {model.defaultReasoningEffortLevels.map((level) => {
+                      const switchId = `reasoning-effort-${level}`;
+                      return (
+                        <div
+                          key={level}
+                          className="flex h-10 items-center justify-between gap-4 px-3"
+                        >
+                          <div className="flex items-center gap-2">
+                            <Label htmlFor={switchId} className="font-normal">
+                              {REASONING_EFFORT_LABELS[level]}
+                            </Label>
+                            {defaultReasoningEffort === level && (
+                              <Badge variant="secondary">Default</Badge>
+                            )}
+                          </div>
+                          <Switch
+                            id={switchId}
+                            checked={!field.value.includes(level)}
+                            onCheckedChange={(visible) =>
+                              setReasoningEffortVisible(level, visible)
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
             <FormField
               control={form.control}
               name="configuredParameters.reasoning_effort"
@@ -964,11 +1039,15 @@ export function EditModelDialog({
                     </FormControl>
                     <SelectContent>
                       <SelectItem value="default">Model default</SelectItem>
-                      {model.defaultReasoningEffortLevels.map((level) => (
-                        <SelectItem key={level} value={level}>
-                          {REASONING_EFFORT_LABELS[level]}
-                        </SelectItem>
-                      ))}
+                      {model.defaultReasoningEffortLevels
+                        .filter(
+                          (level) => !hiddenReasoningEfforts.includes(level),
+                        )
+                        .map((level) => (
+                          <SelectItem key={level} value={level}>
+                            {REASONING_EFFORT_LABELS[level]}
+                          </SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
@@ -1267,6 +1346,9 @@ function getDefaults(model: ModelWithApiKeys): EditModelFormValues {
     inputModalities: model.inputModalities ?? [],
     outputModalities: model.outputModalities ?? [],
     configuredParameters: getConfiguredParameterDefaults(model),
+    hiddenReasoningEfforts: model.defaultReasoningEffortLevels.filter((level) =>
+      model.hiddenReasoningEfforts?.includes(level),
+    ),
   };
 }
 

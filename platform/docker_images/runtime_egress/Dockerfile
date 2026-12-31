@@ -6,12 +6,12 @@
 
 # The tests run in the build. The runtime stage copies the script from here, so
 # an image cannot be built from a script whose tests fail.
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:5195bede55f5a2d653081c2ee552749d572856c4edf45216cc10cafd3fbc3698 AS test
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a840e950dcabd0fa0e4b7d85f24f37416c57ee2014d1349e3d4e3f1de5ec5867 AS test
 WORKDIR /app
 COPY egress.mjs mint.mjs ssh-agent.mjs egress.test.mjs proxy.test.mjs ssh-agent.test.mjs ./
 RUN node --test egress.test.mjs proxy.test.mjs ssh-agent.test.mjs
 
-FROM dhi.io/node:24.24.0-alpine3.23@sha256:cb35792a9233793da0ba7e5b471b75ec352baaa2c1c8ff7d3a4b68f16192d123
+FROM dhi.io/node:24.24.0-alpine3.23@sha256:e30f1262d232ea1ff92a0547e0cd2405b4283914e79c95a1e679478f7456b087
 # Explicit world-readable mode: COPY keeps the build context's file mode, and
 # the sidecar runs as uid 65532.
 COPY --from=test --chmod=0444 /app/egress.mjs /app/mint.mjs /app/ssh-agent.mjs /app/

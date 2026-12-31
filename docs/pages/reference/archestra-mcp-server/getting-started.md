@@ -34,6 +34,7 @@ This tool takes no arguments.
 |------|-------------|--------------------------|
 | [`todo_write`](#todo_write) | Write todos to the current conversation. | None |
 | [`ask_user`](#ask_user) | Ask the user to pick from a short list of options. | None |
+| [`request_secret`](#request_secret) | Ask the person for a secret, such as an API key, token, or password, in a masked dialog in Archestra chat. | None |
 
 ### todo_write
 
@@ -79,6 +80,29 @@ Required RBAC permission: None
 | `selected` | `string[]` | Yes | The labels the user selected. Empty when declined or canceled. |
 | `text` | `string` | No | What the user typed instead of picking an option. |
 | `timedOut` | `boolean` | No | True when the question expired without an answer. |
+
+### request_secret
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `key` | `string` | Yes | The credential to store the secret under, e.g. stripe-api-key. Reuses the person's own secret credential with this key when there is one. |
+| `name` | `string` | Yes | What the secret is, as the dialog names it: Stripe API key. |
+| `reason` | `string` | Yes | One or two sentences the dialog shows: what the secret is for and where to find it. |
+| `allowed_hosts` | `string[]` | No | HTTPS hosts the secret may be sent to, such as api.stripe.com or *.example.com. Set them when you know the service: workloads then get a placeholder and the egress proxy adds the real value only for these hosts. Applies to a new credential only. |
+
+#### Output
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `action` | `"accept" \| "decline" \| "cancel"` | Yes | How the person closed the dialog. |
+| `key` | `string` | Yes | The credential the secret is stored under. |
+| `stored` | `boolean` | Yes | Whether the person's own value is now stored at `key`. |
+| `credentialCreated` | `boolean` | Yes | Whether this call created the credential at `key`. |
+| `timedOut` | `boolean` | No | True when the dialog got no answer in time. |
 
 ## Tool Discovery
 

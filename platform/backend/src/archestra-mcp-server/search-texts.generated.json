@@ -839,6 +839,10 @@
     "definitionHash": "7cfb0a033947c4020b299d6ade44d24a2149cc2330e949f12bca46d78dbe9dd7",
     "searchText": "request GitHub App credential setup, prompt user to create and connect GitHub App, native chat dialog, organization credentials, authenticate GitHub integration, configure runtime credentials, secure secret entry, settings credentials"
   },
+  "request_secret": {
+    "definitionHash": "ecf45152c2e83afd77ed68cd61d0652e17fc3f393979a9dc0be70591676dff3d",
+    "searchText": "request secret from user, masked password dialog, secure secret entry, api key token password input, store personal credential, credential key, allowed hosts egress, connect service authentication, chat dialog"
+  },
   "resolve_openappa_yell": {
     "definitionHash": "7a0dfae6ca429784e1acdeeb9d2fed50ead47a02a83d3fdd5ca6ce21ae18bff4",
     "searchText": "resolve OpenAPPA yell, mark alert issue resolved, close or dismiss yell, reopen resolved yell, acknowledge operator complaint, after policy fix published, update yell status by id"

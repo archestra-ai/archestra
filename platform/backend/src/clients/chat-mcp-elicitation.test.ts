@@ -653,6 +653,54 @@ describe("chat MCP elicitation", () => {
     ]);
   });
 
+  test("a secret request streams its credential and takes only an answer without content", async () => {
+    vi.useFakeTimers();
+    const stream = recordStream();
+    const bridge = createChatMcpElicitationBridge({
+      conversationId: CONVERSATION_ID,
+    });
+    bridge.setWriter(stream.writer);
+    const outcome = bridge.elicit({
+      toolName: "archestra__request_secret",
+      message: "Charges run against your Stripe account.",
+      kind: "secret_request",
+      secretKey: "stripe-api-key",
+      secretName: "Stripe API key",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    await flush();
+    const [question] = stream.questions();
+    expect(question).toMatchObject({
+      kind: "secret_request",
+      secretKey: "stripe-api-key",
+      secretName: "Stripe API key",
+    });
+
+    // A value sent as the answer is refused, and the question stays open.
+    await expect(
+      resolveChatMcpElicitation({
+        id: question.id,
+        response: {
+          conversationId: CONVERSATION_ID,
+          action: "accept",
+          content: { value: "sk_live_never_in_context" },
+        },
+      }),
+    ).rejects.toThrow("carries no content");
+    await expect(
+      resolveChatMcpElicitation({
+        id: question.id,
+        response: { conversationId: CONVERSATION_ID, action: "accept" },
+      }),
+    ).resolves.toBe(true);
+
+    await flush();
+    await expect(outcome).resolves.toEqual({
+      status: "answered",
+      result: { action: "accept", content: {} },
+    });
+  });
+
   test("only a built-in elicit() request carries a rendering kind", async () => {
     const getAndDeleteSpy = vi
       .spyOn(cacheManager, "getAndDelete")

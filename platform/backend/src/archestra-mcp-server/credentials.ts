@@ -3,6 +3,7 @@ import {
   BatteryCredentialRequestSchema,
   normalizeSubagentLoadBalancingConfig,
   TOOL_REQUEST_BATTERY_CREDENTIALS_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
 } from "@archestra/shared";
 import { z } from "zod";
@@ -18,14 +19,21 @@ import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
   CreateRuntimeCredentialBodySchema,
   createRuntimeCredentialForCaller,
+  declarePersonalSecretCredential,
   deleteRuntimeCredentialDefinition,
   getRuntimeCredential,
+  hasPersonalRuntimeCredentialConnection,
   listRuntimeCredentialDefinitions,
   updateRuntimeCredentialDefinition,
 } from "@/services/agent-runtime/runtime-credentials";
 import { CredentialAccess } from "@/services/credential-access";
 import { ResourcePermissions } from "@/services/resource-permissions";
-import { ApiError, UpdateRuntimeCredentialDefinitionSchema } from "@/types";
+import {
+  ApiError,
+  CredentialAllowedHostsSchema,
+  InsertRuntimeCredentialDefinitionSchema,
+  UpdateRuntimeCredentialDefinitionSchema,
+} from "@/types";
 import { archestraMcpBranding } from "./branding";
 import {
   agentCredentialSetupUrl,
@@ -123,6 +131,46 @@ const TransferCredentialOutputSchema = z.object({
     .describe(
       "What to do with `url`: hand it over in the reply text, never inside a question form. Only set while a value is still missing.",
     ),
+});
+
+const RequestSecretSchema = z.strictObject({
+  key: InsertRuntimeCredentialDefinitionSchema.shape.key.describe(
+    "The credential to store the secret under, e.g. stripe-api-key. Reuses the person's own secret credential with this key when there is one.",
+  ),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .describe("What the secret is, as the dialog names it: Stripe API key."),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .describe(
+      "One or two sentences the dialog shows: what the secret is for and where to find it.",
+    ),
+  allowed_hosts: CredentialAllowedHostsSchema.optional().describe(
+    "HTTPS hosts the secret may be sent to, such as api.stripe.com or *.example.com. Set them when you know the service: workloads then get a placeholder and the egress proxy adds the real value only for these hosts. Applies to a new credential only.",
+  ),
+});
+
+const RequestSecretOutputSchema = z.object({
+  action: z
+    .enum(["accept", "decline", "cancel"])
+    .describe("How the person closed the dialog."),
+  key: z.string().describe("The credential the secret is stored under."),
+  stored: z
+    .boolean()
+    .describe("Whether the person's own value is now stored at `key`."),
+  credentialCreated: z
+    .boolean()
+    .describe("Whether this call created the credential at `key`."),
+  timedOut: z
+    .boolean()
+    .optional()
+    .describe("True when the dialog got no answer in time."),
 });
 
 const registry = defineArchestraTools([
@@ -292,6 +340,83 @@ const registry = defineArchestraTools([
       return structuredSuccessResult(
         request,
         `Opened the credential card for ${request.batteries.map((battery) => battery.title).join(", ")}. Wait for the person's "Battery credentials: ..." reply.`,
+      );
+    },
+  }),
+  defineArchestraTool({
+    shortName: TOOL_REQUEST_SECRET_SHORT_NAME,
+    title: "Request Secret",
+    description: `Ask the person for a secret, such as an API key, token, or password, in a masked dialog in ${archestraMcpBranding.appName} chat. The value goes from the dialog to their own credential at \`key\` and never enters this conversation: you get back only whether it was stored. Use this whenever a task needs a secret, and never ask for one in plain text or with ask_user. Then refer to the credential by its key wherever a credential is accepted. Only the chat UI can show this dialog.`,
+    schema: RequestSecretSchema,
+    outputSchema: RequestSecretOutputSchema,
+    async handler({ args, context, toolName }) {
+      const dialogs = context.secretInput;
+      if (!dialogs)
+        return errorResult(
+          `request_secret shows its dialog only in ${archestraMcpBranding.appName}'s chat UI. Ask the person to add the secret in Settings → Credentials themselves, and never ask for it in the conversation.`,
+        );
+      const { userId, organizationId } = context;
+      if (!userId || !organizationId)
+        return errorResult(
+          "request_secret stores the secret as the calling person's own credential, so it needs a signed-in user.",
+        );
+
+      let declared: Awaited<ReturnType<typeof declarePersonalSecretCredential>>;
+      try {
+        declared = await declarePersonalSecretCredential({
+          organizationId,
+          userId,
+          key: args.key,
+          name: args.name,
+          description: args.reason,
+          allowedHosts: args.allowed_hosts,
+        });
+      } catch (error) {
+        return credentialError(error, "preparing the secret credential");
+      }
+
+      const outcome = await dialogs.elicit({
+        toolName,
+        message: args.reason,
+        header: declared.name,
+        toolCallId: context.currentToolCallId,
+        kind: "secret_request",
+        secretKey: declared.key,
+        secretName: declared.name,
+        requestedSchema: { type: "object", properties: {} },
+      });
+      if (outcome.status === "no_viewer")
+        return errorResult(
+          "No one can answer a dialog in this chat right now. Ask the person to add the secret in Settings → Credentials themselves, and never ask for it in the conversation.",
+        );
+
+      const action =
+        outcome.status === "answered" ? outcome.result.action : "cancel";
+      // The dialog stores the value itself, so the answer carries none: the
+      // stored value is read back from the credential, never from the answer.
+      const stored =
+        action === "accept" &&
+        (await hasPersonalRuntimeCredentialConnection({
+          organizationId,
+          userId,
+          key: declared.key,
+        }));
+      const timedOut = outcome.status === "unanswered";
+      return structuredSuccessResult(
+        {
+          action,
+          key: declared.key,
+          stored,
+          credentialCreated: declared.created,
+          ...(timedOut ? { timedOut: true } : {}),
+        },
+        stored
+          ? `The person stored ${declared.name} as their own credential "${declared.key}". Its value never entered this conversation, so do not ask for it or try to read it. Refer to the credential by its key "${declared.key}" wherever a credential is accepted.`
+          : `${
+              timedOut
+                ? "The person did not answer the secret dialog in time."
+                : "The person closed the secret dialog without storing a value."
+            } No secret was stored. Do not ask for it in the conversation or open the dialog again; wait for the person's next message.`,
       );
     },
   }),

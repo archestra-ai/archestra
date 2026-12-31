@@ -115,6 +115,12 @@ export interface ArchestraContext {
    */
   questionElicitation?: Pick<ChatMcpElicitationBridge, "elicit">;
   /**
+   * The chat UI's own question bridge, set only when the Archestra chat runs
+   * the tool in-process. It renders dialogs no MCP client has, such as the
+   * masked input of request_secret, so tools that need one refuse without it.
+   */
+  secretInput?: Pick<ChatMcpElicitationBridge, "elicit">;
+  /**
    * The client shows a form's message as one paragraph and cannot be handed
    * assistant text (Cursor). A guardrail review then asks with a short form
    * that offers Inspect, and returns the complete review as the asking

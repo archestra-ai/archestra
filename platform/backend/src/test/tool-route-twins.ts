@@ -320,6 +320,8 @@ export const TOOL_ONLY: Partial<Record<ArchestraToolShortName, string>> = {
     "Hands the person a link to the credential dialog.",
   request_battery_credentials:
     "Hands the person a link to the credential dialog.",
+  request_secret:
+    "Opens a masked dialog in the calling chat; the dialog stores the value through the personal credential route.",
   transfer_credential: "Moves a credential between a run and the store.",
   post_agent_run_message: "Posts into the run's chat thread; no route does.",
   post_agent_run_file: "Posts into the run's chat thread; no route does.",

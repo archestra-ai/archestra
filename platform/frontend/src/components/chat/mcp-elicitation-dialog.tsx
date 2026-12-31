@@ -15,6 +15,7 @@ import {
   validateValues,
 } from "./mcp-elicitation-fields";
 import { getReviewDecisionContent } from "./openappa-review-presentation";
+import { SecretRequestDialog } from "./secret-request-dialog";
 
 /**
  * Modal form for an elicitation that is not a plain multiple-choice question
@@ -53,6 +54,19 @@ export function McpElicitationDialog({
   if (request.kind === "openappa_review") {
     return (
       <RemedyReviewDialog
+        request={request}
+        isSubmitting={isSubmitting}
+        onRespond={onRespond}
+      />
+    );
+  }
+
+  // Only the platform marks a request as a secret request; its dialog stores
+  // the value itself and answers with no content.
+  if (request.kind === "secret_request") {
+    return (
+      <SecretRequestDialog
+        key={request.id}
         request={request}
         isSubmitting={isSubmitting}
         onRespond={onRespond}

@@ -329,6 +329,7 @@ export function buildMcpGatewayTool(params: {
                 abortSignal: ctx.abortSignal,
                 elicitation: ctx.elicitation,
                 questionElicitation: ctx.questionElicitation,
+                secretInput: ctx.elicitation,
                 upstreamElicitation: ctx.elicitation,
                 // EncryptedChat: never detach into a durable task — task rows
                 // persist tool results in plaintext. Forcing inline execution

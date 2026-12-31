@@ -10,6 +10,7 @@ import {
   hasArchestraTokenPrefix,
   isAgentTool,
   isAlwaysExposedArchestraToolShortName,
+  isChatImplicitArchestraToolShortName,
   isChatOnlyArchestraToolShortName,
   isImplicitOpenAppaReadToolShortName,
   isRunControlArchestraToolShortName,
@@ -587,6 +588,16 @@ export async function buildAgentMcpToolList(params: {
         )
       : [];
   const implicitAskUserTools = getImplicitAskUserTools(archestraTools);
+  // Every internal chat has its chat-implicit built-ins, which have no rows to
+  // assign; an external gateway never lists them.
+  const implicitChatTools =
+    agent.agentType === "agent"
+      ? archestraTools.filter((tool) =>
+          isChatImplicitArchestraToolShortName(
+            archestraMcpBranding.getToolShortName(tool.name),
+          ),
+        )
+      : [];
   const candidateTools = dedupeToolsByName(
     [
       ...mcpTools.filter(
@@ -598,6 +609,7 @@ export async function buildAgentMcpToolList(params: {
       ...implicitOpenAppaTools.map(asBuiltInTool),
       ...implicitPolicyTools.map(asBuiltInTool),
       ...implicitAskUserTools.map(asBuiltInTool),
+      ...implicitChatTools.map(asBuiltInTool),
       ...[...delegationTools, ...skillDelegationTools].map((tool) => ({
         name: tool.name,
         description: tool.description,
@@ -2980,6 +2992,7 @@ function filterExposedTools(params: {
               shortName === TOOL_START_AGENT_RUN_SHORT_NAME)) ||
           (isAlwaysExposedTool(tool.name) &&
             (internalChat || shortName === TOOL_ASK_USER_SHORT_NAME)) ||
+          (internalChat && isChatImplicitArchestraToolShortName(shortName)) ||
           (advertiseUiResourceTools &&
             !autoToolMode &&
             providesUiResource(tool))

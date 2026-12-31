@@ -38,9 +38,11 @@ export const ChatMcpElicitationRequestSchema = z.object({
   /**
    * Set by the platform for built-in requests with custom controls.
    * `openappa_review` prompts the user to review a blocked tool call.
+   * `secret_request` asks for a secret in a masked dialog that stores it as
+   * the user's own credential; its answer carries no content.
    * Third-party MCP server requests never include this kind.
    */
-  kind: z.literal("openappa_review").optional(),
+  kind: z.enum(["openappa_review", "secret_request"]).optional(),
   /** Reviewed call's tool name, when the platform loaded an offer review. */
   reviewedTool: z.string().optional(),
   /** Reviewed call's arguments as JSON text. */
@@ -49,6 +51,10 @@ export const ChatMcpElicitationRequestSchema = z.object({
   reviewedCoverage: z.array(z.string()).optional(),
   /** The review text, sent when what approving accepts is unknown. */
   reviewedText: z.string().optional(),
+  /** The credential a `secret_request` dialog stores the value under. */
+  secretKey: z.string().optional(),
+  /** That credential's display name. */
+  secretName: z.string().optional(),
 });
 
 export type ChatMcpElicitationRequest = z.infer<

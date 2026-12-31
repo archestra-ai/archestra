@@ -18,6 +18,7 @@ import {
   TOOL_LOAD_SKILL_FULL_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_FULL_NAME,
   TOOL_RENDER_APP_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
   TOOL_RUN_COMMAND_FULL_NAME,
   TOOL_RUN_TOOL_FULL_NAME,
   TOOL_SCAFFOLD_APP_SHORT_NAME,
@@ -3689,6 +3690,69 @@ describe("createAgentServer tools/list", () => {
     const chatNames = await listFor(chatAgent.id);
     expect(chatNames.has(renderAppName)).toBe(true);
     expect(chatNames.has(copyFileName)).toBe(true);
+  });
+
+  // request_secret opens a dialog only Archestra's chat UI has. Every internal
+  // chat lists it with no assignment (it is never seeded, so no picker shows
+  // it), and no external gateway lists it.
+  test("lists request_secret for every chat agent without an assignment, and never on an mcp_gateway agent", async ({
+    makeAgent,
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    const requestSecretName = archestraMcpBranding.getToolName(
+      TOOL_REQUEST_SECRET_SHORT_NAME,
+    );
+    const listFor = async (agentId: string) => {
+      const { server } = await createAgentServer({
+        agentId,
+        tokenAuth: {
+          tokenId: `${OAUTH_TOKEN_ID_PREFIX}${crypto.randomUUID()}`,
+          teamId: null,
+          isOrganizationToken: false,
+          organizationId: org.id,
+          isUserToken: true,
+          userId: user.id,
+        },
+      });
+      const listToolsHandler = (
+        server.server as unknown as {
+          _requestHandlers: Map<string, TestListToolsHandler>;
+        }
+      )._requestHandlers.get("tools/list");
+      if (!listToolsHandler) {
+        throw new Error("Expected tools/list handler to be registered");
+      }
+      const response = await listToolsHandler({
+        method: "tools/list",
+        params: {},
+      });
+      return new Set(response.tools.map((tool) => tool.name));
+    };
+
+    for (const toolExposureMode of ["full", "search_and_run_only"] as const) {
+      const chatAgent = await makeAgent({
+        toolExposureMode,
+        organizationId: org.id,
+        agentType: "agent",
+      });
+      expect((await listFor(chatAgent.id)).has(requestSecretName)).toBe(true);
+      const gatewayAgent = await makeAgent({
+        toolExposureMode,
+        organizationId: org.id,
+        agentType: "mcp_gateway",
+      });
+      expect((await listFor(gatewayAgent.id)).has(requestSecretName)).toBe(
+        false,
+      );
+    }
+
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    expect(await ToolModel.findByName(requestSecretName)).toBeFalsy();
   });
 
   // The list exclusion above is not enough on its own: sibling tool

@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.6.0-rc.14](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.13...platform-v1.6.0-rc.14) (2026-12-31)
+
+
+### Features
+
+* **model-pools:** flag pool members their key does not list ([#13163](https://github.com/archestra-ai/archestra/issues/13163)) ([48fa784](https://github.com/archestra-ai/archestra/commit/48fa784c2e879970a68527ba5db1a45dbb65f2ca))
+
+
+### Bug Fixes
+
+* **agent-runtime:** start a pooled run on a member the agent's key serves ([#13157](https://github.com/archestra-ai/archestra/issues/13157)) ([5b550b8](https://github.com/archestra-ai/archestra/commit/5b550b8805138e3db2232ef166940da60efee661))
+* **llm-proxy:** fail over a model pool when a member fails inside its stream ([#13161](https://github.com/archestra-ai/archestra/issues/13161)) ([248278a](https://github.com/archestra-ai/archestra/commit/248278ab85fecc31c4fd36c5014a683fdbeeea75))
+* **mcp:** name the owner and keep Install when removing another user's connection ([#13149](https://github.com/archestra-ai/archestra/issues/13149)) ([ca7820a](https://github.com/archestra-ai/archestra/commit/ca7820a10771713ffdff4a64a9305923675fcde7))
+* **members:** name the permissions the caller lacks to hand resources over, also in the bulk confirmations ([#13153](https://github.com/archestra-ai/archestra/issues/13153)) ([600fbfe](https://github.com/archestra-ai/archestra/commit/600fbfe6dba0eb0117b7c278092faf0d1fdc6cbc))
+
+
+### Miscellaneous Chores
+
+* **deps:** upgrade ws to 8.23.4 and js-yaml to 4.3.3 in the release images ([#13166](https://github.com/archestra-ai/archestra/issues/13166)) ([21658ff](https://github.com/archestra-ai/archestra/commit/21658ff8ff8d6b9f8db07cf4c4310d26c6f1ade9))
+
 ## [1.6.0-rc.13](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.12...platform-v1.6.0-rc.13) (2026-12-30)
 
 

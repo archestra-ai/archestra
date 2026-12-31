@@ -71,10 +71,11 @@ overrides:
   # token, vulnerable >=1.8.4 <1.11.0 — the floor must be >=1.11.0.
   shell-quote: '>=1.11.0'
   # CVE-2026-140009 (HIGH, uncontrolled resource consumption) fixed in 8.23.0.
-  ws@>=8: '>=8.23.0'
+  # The release images need 8.23.4.
+  ws@>=8: '>=8.23.4'
   # botframework-streaming pins ws 8.20.1, which the range selector above doesn't
   # catch; force that edge to the CVE-2026-48779 fix too.
-  botframework-streaming>ws: '>=8.23.0'
+  botframework-streaming>ws: '>=8.23.4'
   # CVE-2026-54466 (GHSA-xv26-6w52-cph6, message corruption via protocol
   # length-header abuse) fixed in 0.7.5, the package's latest release.
   # CVE-2026-140001 to CVE-2026-140005 (HIGH, uncontrolled resource
@@ -125,7 +126,8 @@ overrides:
   # Then GHSA-5p4m-2wfm-xmqj (HIGH, quadratic CPU in !!omap resolution) fixed
   # in 4.3.1.
   # CVE-2026-84375: resource consumption fixed in 4.3.2.
-  js-yaml: '>=4.3.2 <5'
+  # The release images need 4.3.3.
+  js-yaml: '>=4.3.3 <5'
   # GHSA-4mjr-xmp4-gh2g (DoS via isBuffer) and GHSA-x5fp-wj9c-mxmx (array
   # limit bypass) fixed in 6.16.0.
   qs: '>=6.16.0 <7'

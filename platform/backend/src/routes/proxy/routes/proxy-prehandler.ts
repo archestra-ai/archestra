@@ -34,6 +34,7 @@ import {
 } from "../passthrough-log";
 import { captureClientRuntimeEvidence } from "../utils/client-runtime-evidence";
 import { removeMarkersFromBody } from "../utils/gateway-tool-declarations";
+import { takeMultipartBody } from "../utils/media-multipart";
 
 const UUID_REGEX =
   /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/.*)?$/i;
@@ -413,6 +414,11 @@ export async function cleanForwardedBody(
     }
     return bytes;
   };
+  // The media routes' parser sets a multipart upload aside, leaving no body.
+  // An upload that reaches the catch-all (a batch input file, say) goes on to
+  // the provider as it came.
+  const upload = request.body === undefined && takeMultipartBody(request);
+  if (upload) request.body = Readable.from([upload], { objectMode: false });
   const body = request.body;
   if (!(body instanceof Readable)) {
     await validateBody?.(

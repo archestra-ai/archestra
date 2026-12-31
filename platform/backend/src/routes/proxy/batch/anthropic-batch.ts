@@ -74,8 +74,12 @@ export const anthropicBatchAdapter: BatchSettlementAdapter = {
       }),
     );
     if (!response.body) return;
+    // Bill a one-model batch as the caller named the model, which limits and
+    // prices are keyed by; the provider answers with the dated name.
+    const models = Object.keys(batch.requestsByModel);
+    const requestedModel = models.length === 1 ? models[0] : undefined;
     for await (const line of jsonLines(response.body)) {
-      const item = resultItem(line);
+      const item = resultItem(line, requestedModel);
       if (item) yield item;
     }
   },
@@ -307,12 +311,15 @@ const ResultLineSchema = z.object({
   ]),
 });
 
-function resultItem(line: unknown): BatchResultItem | null {
+function resultItem(
+  line: unknown,
+  requestedModel: string | undefined,
+): BatchResultItem | null {
   const { custom_id, result } = ResultLineSchema.parse(line);
   if (result.type === "succeeded")
     return {
       customId: custom_id,
-      model: result.message.model,
+      model: requestedModel ?? result.message.model,
       outcome: "succeeded",
       usage: normalizeAnthropicUsage(
         result.message.usage,

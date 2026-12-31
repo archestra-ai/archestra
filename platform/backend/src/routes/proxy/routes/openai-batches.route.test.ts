@@ -191,21 +191,20 @@ describe.each([
     };
   }
 
-  /** Upload a batch input the way the provider's files are reached through the proxy. */
+  /**
+   * Upload a batch input through the proxy. Azure files get a handle of the
+   * proxy's own; OpenAI files go through the pass-through and keep the
+   * provider's id.
+   */
   async function upload(client: OpenAI, lines: string[]): Promise<string> {
-    if (provider === "azure") {
-      const file = await client.files.create({
-        file: await toFile(Buffer.from(lines.join("\n")), "input.jsonl"),
-        purpose: "batch",
-      });
-      expect(file.id).toMatch(/^file-archestra-/);
-      return file.id;
-    }
-    // OpenAI files keep the provider's ids; the stand-in holds the file as the
-    // provider would after an upload through the pass-through.
-    const id = `file-in-${files.size + 1}`;
-    files.set(id, Buffer.from(lines.join("\n")));
-    return id;
+    const file = await client.files.create({
+      file: await toFile(Buffer.from(lines.join("\n")), "input.jsonl"),
+      purpose: "batch",
+    });
+    if (provider === "azure") expect(file.id).toMatch(/^file-archestra-/);
+    // The provider received the upload byte for byte.
+    else expect(files.get(file.id)?.toString()).toBe(lines.join("\n"));
+    return file.id;
   }
 
   const lines = (count: number, model = "batch-model") =>
@@ -379,7 +378,10 @@ describe.each([
     await settleBatch(rowId, Date.now() + 60_000);
     await settleBatch(rowId, Date.now() + 60_000);
 
-    const rows = await InteractionModel.getAllInteractionsForProfile(agent.id);
+    // An OpenAI input upload goes through the pass-through, logged on its own.
+    const rows = (
+      await InteractionModel.getAllInteractionsForProfile(agent.id)
+    ).filter((row) => row.type === `${provider}:batch`);
     expect(rows).toHaveLength(2);
     const succeeded = rows.find((row) => !row.failed);
     expect(succeeded).toMatchObject({

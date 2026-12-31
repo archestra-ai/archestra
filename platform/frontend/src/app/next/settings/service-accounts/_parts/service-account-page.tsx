@@ -510,7 +510,7 @@ export function ServiceAccountPage({
                     <Card className="space-y-4">
                       <Field
                         label="Person"
-                        hint="Agents run with their connections once they approve it."
+                        hint="Agents run with their connections and subscriptions once they approve it."
                       >
                         <RemoteUserSelect
                           ariaLabel="Person"

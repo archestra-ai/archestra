@@ -16681,7 +16681,7 @@ export const scimReplaceUser = <ThrowOnError extends boolean = false>(options: O
 });
 
 /**
- * List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, who can sign in as each account, and whether you approved it.
+ * List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, the subscription of yours each agent's runs would use, who can sign in as each account, and whether you approved it.
  *
  * Authentication:
  *

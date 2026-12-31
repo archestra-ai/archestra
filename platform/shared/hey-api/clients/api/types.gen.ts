@@ -70467,6 +70467,13 @@ export type VertexCreateBatchJobData = {
             };
             [key: string]: unknown;
         };
+        outputConfig?: {
+            gcsDestination?: {
+                outputUriPrefix: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
         [key: string]: unknown;
     };
     path: {
@@ -71440,6 +71447,13 @@ export type VertexCreateBatchJobWithAgentData = {
         inputConfig: {
             gcsSource?: {
                 uris: string | Array<string>;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        outputConfig?: {
+            gcsDestination?: {
+                outputUriPrefix: string;
                 [key: string]: unknown;
             };
             [key: string]: unknown;
@@ -176962,6 +176976,7 @@ export type GetMyServiceAccountDelegationsResponses = {
             id: string;
             name: string;
             version: number;
+            subscription: string | null;
         }>;
         federatedCredentials: Array<{
             name: string;

@@ -318,6 +318,47 @@ export async function validateVirtualApiKey(params: {
         };
       }
     }
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // The run key of a service account that acts on behalf of a person
+    // carries that person's Claude subscription, for the agent the
+    // delegation covers. The request stays the account's own.
+    if (
+      expectedProvider === "anthropic" &&
+      resolved.virtualKey.createdByServiceAccountId &&
+      params.agentId
+    ) {
+      const targetAgent = params.agent ?? (await resolveAgent(params.agentId));
+      if (!params.agentAccessDecided)
+        await assertMayUseAgent({
+          agent: targetAgent,
+          userId: serviceAccountUserId(
+            resolved.virtualKey.createdByServiceAccountId,
+          ),
+        });
+      const claudeCodeToken =
+        await claudeCodeAccountManager.resolveDelegatedProxyToken({
+          virtualKeyId: resolved.virtualKey.id,
+          organizationId: resolved.virtualKey.organizationId,
+          serviceAccountId: resolved.virtualKey.createdByServiceAccountId,
+          agentId: targetAgent.id,
+          onBehalfOfUserId: () =>
+            perUserCredentialHolderId({
+              virtualKey: resolved.virtualKey,
+              agentId: targetAgent.id,
+            }),
+        });
+      if (claudeCodeToken) {
+        return {
+          apiKey: `Bearer:${claudeCodeToken}`,
+          baseUrl: ANTHROPIC_SUBSCRIPTION_UPSTREAM,
+          ...(await virtualKeyIdentity(resolved.virtualKey)),
+          passthroughVirtualKeyId: resolved.virtualKey.id,
+        };
+      }
+    }
+    // SPDX-SnippetEnd
     throw new ApiError(
       400,
       "Passthrough virtual keys carry no provider credential — send them in the X-Archestra-Virtual-Key header, not Authorization.",
@@ -1738,6 +1779,51 @@ async function authenticatePassthroughProxyRequest(params: {
       const { virtualKey } = await validateVirtualApiKeyToken(bearerToken);
       authenticatedBearer = true;
       const agent = await resolveAgent(agentId);
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // The run key of a service account that acts on behalf of a person:
+      // it carries that person's Claude subscription for the covered agent.
+      if (
+        virtualKey.keyType === "passthrough" &&
+        virtualKey.createdByServiceAccountId &&
+        agentId &&
+        provider === "anthropic" &&
+        virtualKey.organizationId === agent.organizationId
+      ) {
+        await resolveOauthServiceAccount({
+          serviceAccountId: virtualKey.createdByServiceAccountId,
+          organizationId: virtualKey.organizationId,
+        });
+        await assertMayUseAgent({
+          agent,
+          userId: serviceAccountUserId(virtualKey.createdByServiceAccountId),
+        });
+        const claudeCodeToken =
+          await claudeCodeAccountManager.resolveDelegatedProxyToken({
+            virtualKeyId: virtualKey.id,
+            organizationId: agent.organizationId,
+            serviceAccountId: virtualKey.createdByServiceAccountId,
+            agentId: agent.id,
+            onBehalfOfUserId: () =>
+              perUserCredentialHolderId({ virtualKey, agentId: agent.id }),
+          });
+        if (claudeCodeToken) {
+          providerApiKey = `Bearer:${claudeCodeToken}`;
+          passthroughUpstreamOverrides.set(
+            request,
+            ANTHROPIC_SUBSCRIPTION_UPSTREAM,
+          );
+          return {
+            agent,
+            authMethod: "passthrough_virtual_key",
+            passthroughVirtualKeyId: virtualKey.id,
+            serviceAccountId: virtualKey.createdByServiceAccountId,
+            billingTeamId: virtualKey.billingTeamId ?? undefined,
+          };
+        }
+      }
+      // SPDX-SnippetEnd
       if (virtualKey.keyType === "passthrough") {
         const resolved = await validatePassthroughVirtualKey({
           tokenValue: bearerToken,

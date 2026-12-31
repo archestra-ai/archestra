@@ -106,14 +106,17 @@ export function DelegationsSection() {
                 return (
                   <Tr key={serviceAccount.id}>
                     <Td>
-                      <div className="flex min-w-0 items-center gap-2">
-                        <Link
-                          href={`/settings/service-accounts/${serviceAccount.id}`}
-                          className="min-w-0 font-medium text-strong underline-offset-4 hover:underline"
-                        >
-                          <Truncate>{serviceAccount.name}</Truncate>
-                        </Link>
-                        <StatusChip delegation={delegation} />
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Link
+                            href={`/settings/service-accounts/${serviceAccount.id}`}
+                            className="min-w-0 font-medium text-strong underline-offset-4 hover:underline"
+                          >
+                            <Truncate>{serviceAccount.name}</Truncate>
+                          </Link>
+                          <StatusChip delegation={delegation} />
+                        </div>
+                        <Subscriptions delegation={delegation} />
                       </div>
                     </Td>
                     <Td className={COLUMN.agents}>
@@ -210,6 +213,28 @@ export function DelegationsSection() {
         </TableCard>
       </Section>
     </div>
+  );
+}
+
+/**
+ * The subscriptions of yours the account's runs draw on, by name: their usage
+ * counts against your own plan's limits. Nothing for an account whose agents
+ * all run on company keys.
+ */
+function Subscriptions({ delegation }: { delegation: MyDelegation }) {
+  const names = [
+    ...new Set(
+      delegation.agents.flatMap((agent) =>
+        agent.subscription ? [agent.subscription] : [],
+      ),
+    ),
+  ];
+  if (names.length === 0) return null;
+  return (
+    <span className="text-xs text-muted-foreground">
+      Uses your {names.join(", ")}{" "}
+      {names.length === 1 ? "subscription" : "subscriptions"}
+    </span>
   );
 }
 

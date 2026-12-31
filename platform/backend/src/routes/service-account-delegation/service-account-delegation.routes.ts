@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { RouteId } from "@archestra/shared";
+import {
+  RouteId,
+  runtimeSupportsClaudeSubscription,
+  SUBSCRIPTION_CREDENTIALS,
+  subscriptionKindForRuntimeCommand,
+} from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import logger from "@/logging";
+import { AgentModel } from "@/models";
+import { agentOwnAuthentication } from "@/services/agent-runtime/model-compatibility";
+import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
   approveDelegation,
   listMyDelegations,
@@ -32,13 +41,20 @@ const serviceAccountDelegationRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.GetMyServiceAccountDelegations,
         description:
-          "List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, who can sign in as each account, and whether you approved it.",
+          "List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, the subscription of yours each agent's runs would use, who can sign in as each account, and whether you approved it.",
         tags: TAGS,
         response: constructResponseSchema(MyDelegationResponseSchema.array()),
       },
     },
-    async (request, reply) =>
-      reply.send(await listMyDelegations(callerOf(request))),
+    async (request, reply) => {
+      const caller = callerOf(request);
+      return reply.send(
+        await listMyDelegations(caller, {
+          subscriptionOf: (agentId) =>
+            delegatedSubscription(agentId, caller.organizationId),
+        }),
+      );
+    },
   );
 
   fastify.post(
@@ -85,6 +101,38 @@ const serviceAccountDelegationRoutes: FastifyPluginAsyncZod = async (
       ),
   );
 };
+
+/**
+ * The person's own subscription a service account's run of the agent uses, by
+ * name: what the agent's own settings run on, since the account has no choice
+ * of its own. Null for an agent on a company key, or one with no Agent Runtime.
+ */
+async function delegatedSubscription(
+  agentId: string,
+  organizationId: string,
+): Promise<string | null> {
+  const agent = await AgentModel.findById(agentId);
+  const runtime = agent ? resolveAgentRuntime(agent) : null;
+  if (!agent || !runtime || agent.organizationId !== organizationId)
+    return null;
+  try {
+    const authentication = await agentOwnAuthentication({
+      agent,
+      runtime,
+      organizationId,
+      userId: "system",
+    });
+    if (authentication !== "subscription") return null;
+  } catch (error) {
+    // An agent whose settings no longer resolve names no subscription here;
+    // its run says why when it starts.
+    logger.debug({ agentId, error }, "[delegation] No account for the agent");
+    return null;
+  }
+  if (runtimeSupportsClaudeSubscription(runtime)) return "Claude";
+  const kind = subscriptionKindForRuntimeCommand(runtime.command?.[0]);
+  return kind ? SUBSCRIPTION_CREDENTIALS[kind].label : null;
+}
 
 function callerOf(request: { user: { id: string }; organizationId: string }) {
   return { userId: request.user.id, organizationId: request.organizationId };

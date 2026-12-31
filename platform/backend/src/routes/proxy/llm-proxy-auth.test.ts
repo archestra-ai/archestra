@@ -9,8 +9,11 @@ import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import {
+  A2AContextModel,
+  A2ATaskModel,
   AgentLabelModel,
   AgentModel,
+  AgentRunModel,
   LlmProviderApiKeyModelLinkModel,
   MemberModel,
   ModelModel,
@@ -18,6 +21,8 @@ import {
   UserModel,
   VirtualApiKeyModel,
 } from "@/models";
+import ClaudeCodeAccountModel from "@/models/claude-code-account";
+import { secretManager } from "@/secrets-manager";
 import {
   approveDelegation,
   revokeDelegation,
@@ -559,6 +564,120 @@ describe("validateVirtualApiKey", () => {
 
     await revokeDelegation({ caller, serviceAccountId: account.id });
     await expect(validate(agent.id)).rejects.toMatchObject(refused);
+  });
+  // SPDX-SnippetEnd
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  test("Claude subscription: a service account's run key carries a person's subscription only while their approved delegation covers the agent", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    const org = await makeOrganization();
+    const person = await makeUser();
+    await makeMember(person.id, org.id);
+    const admin = await makeUser();
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const agent = await makeAgent({ organizationId: org.id, access: "org" });
+    const otherAgent = await makeAgent({
+      organizationId: org.id,
+      access: "org",
+    });
+    const account = await makeServiceAccount(org.id);
+    const personToken = `sk-ant-oat01-${"person".repeat(8)}`;
+    await connectClaudeAccount({
+      organizationId: org.id,
+      userId: person.id,
+      token: personToken,
+    });
+    // As an Agent Runtime run of the service account creates it.
+    const { value, virtualKey } = await VirtualApiKeyModel.create({
+      organizationId: org.id,
+      name: "agent-run-delegated-claude",
+      keyType: "passthrough",
+      scope: "personal",
+      authorId: serviceAccountUserId(account.id),
+    });
+    expect(virtualKey).toMatchObject({
+      authorId: null,
+      createdByServiceAccountId: account.id,
+    });
+    const actor = { actorKind: "serviceAccount" as const, actorId: account.id };
+    const context = await A2AContextModel.create(actor);
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: agent.id,
+      state: "TASK_STATE_WORKING",
+    });
+    await AgentRunModel.create({
+      organizationId: org.id,
+      agentId: agent.id,
+      ...actor,
+      taskId: task.id,
+      workloadName: `delegated-claude-${task.id}`,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      virtualApiKeyId: virtualKey.id,
+    });
+    const validate = (agentId: string | undefined) =>
+      validateVirtualApiKey({
+        tokenValue: value,
+        expectedProvider: "anthropic",
+        expectedOrganizationId: org.id,
+        agentId,
+        agentAccessDecided: true,
+      });
+    const noCredential = {
+      statusCode: 400,
+      message: expect.stringContaining("carry no provider credential"),
+    };
+    const notDelegated = {
+      statusCode: 403,
+      message: expect.stringContaining("no longer acts on behalf of"),
+    };
+
+    await setOnBehalfOf({
+      caller: { userId: admin.id, organizationId: org.id },
+      serviceAccountId: account.id,
+      input: { userId: person.id, agentIds: [agent.id] },
+    });
+    // Proposed, not yet approved by the person.
+    await expect(validate(agent.id)).rejects.toMatchObject(notDelegated);
+
+    const caller = { userId: person.id, organizationId: org.id };
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    // The person's token goes upstream; the request stays the account's.
+    await expect(validate(agent.id)).resolves.toMatchObject({
+      apiKey: `Bearer:${personToken}`,
+      serviceAccountId: account.id,
+      virtualKeyAuthorId: null,
+      passthroughVirtualKeyId: virtualKey.id,
+    });
+    // The key is that of a run of one agent: another agent, or a call that
+    // names none, gets nothing.
+    await expect(validate(otherAgent.id)).rejects.toMatchObject(noCredential);
+    await expect(validate(undefined)).rejects.toMatchObject(noCredential);
+    // Another provider's endpoint never gets the Claude token.
+    await expect(
+      validateVirtualApiKey({
+        tokenValue: value,
+        expectedProvider: "openai",
+        expectedOrganizationId: org.id,
+        agentId: agent.id,
+        agentAccessDecided: true,
+      }),
+    ).rejects.toMatchObject(noCredential);
+
+    await revokeDelegation({ caller, serviceAccountId: account.id });
+    await expect(validate(agent.id)).rejects.toMatchObject(notDelegated);
   });
   // SPDX-SnippetEnd
 
@@ -2133,3 +2252,27 @@ describe("assertConsistentUserCredentials", () => {
     }
   });
 });
+
+/** A connected Claude subscription, stored as the sign-in flow stores it. */
+async function connectClaudeAccount(params: {
+  organizationId: string;
+  userId: string;
+  token: string;
+}) {
+  const owner = {
+    organizationId: params.organizationId,
+    userId: params.userId,
+  };
+  const flowId = crypto.randomUUID();
+  await ClaudeCodeAccountModel.startFlow({ owner, flow: { flowId } });
+  const secret = await secretManager().createSecret(
+    { value: params.token },
+    "claude-code-account",
+  );
+  await ClaudeCodeAccountModel.complete({
+    owner,
+    flowId,
+    secretId: secret.id,
+    metadata: { models: [], expiresAt: null },
+  });
+}

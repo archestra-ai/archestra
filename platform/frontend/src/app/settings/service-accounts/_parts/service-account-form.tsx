@@ -187,7 +187,7 @@ function OnBehalfOfSection({
   return (
     <SettingsSection
       title="Act on behalf of"
-      description="Run agents with a person's own connections, once they approve."
+      description="Run agents with a person's own connections and subscriptions, once they approve."
     >
       <OnBehalfOfFields
         userLabel="Person"
@@ -234,7 +234,7 @@ export function OnBehalfOfFields({
           className="w-full"
         />
         <FieldDescription>
-          Uses their connections once they approve it.
+          Uses their connections and subscriptions once they approve it.
         </FieldDescription>
       </div>
       {userId ? (

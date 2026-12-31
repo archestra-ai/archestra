@@ -152,6 +152,18 @@ async function ensureProviderApiKeySupportsSelectedModel(params: {
   }
 }
 
+/**
+ * Why a run on a personal Claude subscription was refused: it has no person
+ * whose subscription to use.
+ */
+export function claudeSubscriptionNeedsPersonMessage(
+  actorKind: A2AActor["kind"],
+): string {
+  return actorKind === "serviceAccount"
+    ? "A personal Claude subscription requires a person. Set this service account to act on behalf of one for this agent, and have them approve it under Account → Acting on your behalf."
+    : "A personal Claude subscription requires a run acting as a signed-in user.";
+}
+
 type RuntimeModelReadinessInput = {
   runtime: ResolvedAgentRuntime;
   agent: Pick<Agent, "llmApiKeyId" | "modelId" | "modelPoolId">;
@@ -203,15 +215,18 @@ export async function preflightAgentRuntimeModelReadiness(
       provider: llm.selectedProvider,
       runtimeCommand: runtime.command?.[0],
     });
-    if (!userId) {
-      throw new ApiError(
-        409,
-        "A personal Claude subscription requires a run acting as a signed-in user.",
-      );
+    // The person who runs, or the person a service account acts on behalf of
+    // for this agent: the run uses their Claude subscription.
+    const claudeAccountUserId = await resolveRunAccountUserId({
+      actor,
+      agentId: runtime.agentId,
+    });
+    if (!claudeAccountUserId) {
+      throw new ApiError(409, claudeSubscriptionNeedsPersonMessage(actor.kind));
     }
     const claudeAccount = await claudeCodeAccountManager.status({
       runtime: withResolvedClaudeAccount(runtime, inputs.runtime),
-      userId,
+      userId: claudeAccountUserId,
       inspectFlow: false,
     });
     if (claudeAccount.state !== "connected") {
@@ -220,7 +235,9 @@ export async function preflightAgentRuntimeModelReadiness(
           key: "CLAUDE_CODE_ACCOUNT",
           label: "Claude Code account",
           description:
-            "Connect your personal Claude account in Account connections.",
+            actor.kind === "serviceAccount"
+              ? "The person this service account acts on behalf of has to connect their Claude account in Account connections."
+              : "Connect your personal Claude account in Account connections.",
         },
       ]);
     }

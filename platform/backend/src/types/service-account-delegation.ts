@@ -127,7 +127,16 @@ export const MyDelegationResponseSchema = OnBehalfOfResponseSchema.extend({
     description: z.string().nullable(),
   }),
   agents: z.array(
-    z.object({ id: z.string(), name: z.string(), version: z.number() }),
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      version: z.number(),
+      /**
+       * The person's own subscription the account's runs of this agent use,
+       * by name, such as "Claude"; null when they run on a company key.
+       */
+      subscription: z.string().nullable(),
+    }),
   ),
   /** Who can sign in as the account, and so act for the person. */
   federatedCredentials: z.array(

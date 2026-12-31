@@ -71,7 +71,11 @@ import type { AgentRunLaunchSpec } from "./backends";
 import { resolveAgentRuntimeCredentials } from "./credentials";
 import { taskWithAgentRunInputs } from "./input-files";
 import { preflightAgentRuntimeModelCompatibility } from "./model-compatibility";
-import { bindRunProviderKey, resolveRunModelPool } from "./preflight";
+import {
+  bindRunProviderKey,
+  claudeSubscriptionNeedsPersonMessage,
+  resolveRunModelPool,
+} from "./preflight";
 import { agentRunUrl } from "./run-handle";
 import {
   AGENT_RUNTIME_CPU_LIMIT_ENV,
@@ -332,23 +336,30 @@ export async function buildAgentRunLaunchSpec(params: {
       `Remove the CLAUDE_CODE_OAUTH_TOKEN credential from this runtime. ${archestraMcpBranding.appName} sets it itself on runs that use a personal Claude subscription.`,
     );
   }
-  if (usesClaudeCodeSubscription && !actorUserId) {
-    throw new ApiError(
-      409,
-      "A personal Claude subscription requires a run acting as a signed-in user.",
-    );
-  }
-  if (usesClaudeCodeSubscription && actorUserId) {
+  if (usesClaudeCodeSubscription) {
+    // The person who runs, or the person a service account acts on behalf of
+    // for this agent: the run uses their Claude subscription.
+    const claudeAccountUserId = await resolveRunAccountUserId({
+      actor: params.actor,
+      agentId: params.agentId,
+    });
+    if (!claudeAccountUserId) {
+      throw new ApiError(
+        409,
+        claudeSubscriptionNeedsPersonMessage(params.actor.kind),
+      );
+    }
     await claudeCodeAccountManager.requireConnection({
       runtime: withResolvedClaudeAccount(params.runtime, inputs.runtime),
-      userId: actorUserId,
+      userId: claudeAccountUserId,
       runtimeScope: params.runtimeScope,
     });
   }
   // Claude Code subscription runs receive a one-off per-run passthrough virtual
   // key in CLAUDE_CODE_OAUTH_TOKEN (and X-Archestra-Virtual-Key); the proxy
-  // swaps it for the user's connected Claude subscription token server-side so
-  // the raw OAuth token never enters the runtime pod.
+  // swaps it for the connected Claude subscription token of the user, or of
+  // the person the service account acts on behalf of, server-side so the raw
+  // OAuth token never enters the runtime pod.
   if (usesClaudeCodeSubscription) {
     await assertRunHonoursAccountLock({
       lock: accountLock,
@@ -621,13 +632,17 @@ export async function buildAgentRunLaunchSpec(params: {
       : {}),
     ...(isClaudeCodeRuntime || usesClaudeCodeSubscription
       ? {
-          // Claude Code accepts only one custom-header variable. Subscription
-          // requests need the passthrough key as well as run correlation.
+          // Claude Code accepts only one custom-header variable. A person's
+          // subscription requests carry the passthrough key as well as run
+          // correlation.
           [CLAUDE_CODE_CUSTOM_HEADERS_ENV_KEY]: claudeCodeCustomHeaders({
             taskId: params.taskId,
-            passthroughKey: usesClaudeCodeSubscription
-              ? virtualKeyValue
-              : undefined,
+            // A service account's key names no person, so its run sends
+            // the key as its bearer token only.
+            passthroughKey:
+              usesClaudeCodeSubscription && actorUserId
+                ? virtualKeyValue
+                : undefined,
           }),
         }
       : {}),

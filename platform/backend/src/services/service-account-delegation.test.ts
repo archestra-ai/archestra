@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
+import { A2AContextModel, A2ATaskModel, AgentRunModel } from "@/models";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
@@ -446,6 +447,66 @@ describe("service account delegation", () => {
         interactive: true,
       }),
     ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  test("the token of the account's own Agent Runtime run does not pause it", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+    makeWorkloadIdentityProvider,
+  }) => {
+    const fixtures = {
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+      makeServiceAccount,
+      makeWorkloadIdentityProvider,
+    };
+    const { org, agent, account, caller, resolve, person } =
+      await setup(fixtures);
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+
+    // As a run of the account mints it, for the run's own calls.
+    const runToken = await ServiceAccountModel.createToken({
+      serviceAccountId: account.id,
+      organizationId: org.id,
+      name: "agent-run-token",
+      expiresIn: 3600,
+    });
+    const actor = { actorKind: "serviceAccount" as const, actorId: account.id };
+    const context = await A2AContextModel.create(actor);
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: agent.id,
+      state: "TASK_STATE_WORKING",
+    });
+    await AgentRunModel.create({
+      organizationId: org.id,
+      agentId: agent.id,
+      ...actor,
+      taskId: task.id,
+      workloadName: `delegated-${task.id}`,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      gatewayTokenId: runToken.id,
+    });
+
+    expect(await resolve()).toBe(person.id);
+    // A second run can start, and the person can approve again, meanwhile.
+    await expect(
+      approveDelegation({
+        caller,
+        serviceAccountId: account.id,
+        interactive: true,
+      }),
+    ).resolves.toMatchObject({ status: "active" });
   });
 
   test("revoking stops it at the next call", async ({

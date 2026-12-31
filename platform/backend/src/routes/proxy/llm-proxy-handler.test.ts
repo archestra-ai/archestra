@@ -32,6 +32,9 @@ import {
 } from "@/clients/internal-call";
 import db, { schema } from "@/database";
 import {
+  A2AContextModel,
+  A2ATaskModel,
+  AgentRunModel,
   ConnectionSetupModel,
   InteractionModel,
   LlmProviderApiKeyModel,
@@ -39,11 +42,18 @@ import {
   OrganizationModel,
   VirtualApiKeyModel,
 } from "@/models";
+import ClaudeCodeAccountModel from "@/models/claude-code-account";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { secretManager } from "@/secrets-manager";
 import {
   exchangeArchestraCliToken,
   issueArchestraCliGrantForSetups,
 } from "@/services/archestra-cli-grant";
+import {
+  approveDelegation,
+  revokeDelegation,
+  setOnBehalfOf,
+} from "@/services/service-account-delegation";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   type AnthropicStubOptions,
@@ -2072,6 +2082,120 @@ describe("LLM Proxy Handler — recordBlockedToolSpans", () => {
         outputTokens: 10,
       });
     });
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    test("a service account's run sends the Claude subscription of the person it acts on behalf of, and its usage stays the account's", async ({
+      makeUser,
+      makeMember,
+      makeServiceAccount,
+    }) => {
+      const organizationId = testAgent.organizationId;
+      const person = await makeUser();
+      await makeMember(person.id, organizationId);
+      const account = await makeServiceAccount(organizationId);
+      const personToken = `sk-ant-oat01-${"person".repeat(8)}`;
+      const flowId = crypto.randomUUID();
+      const owner = { organizationId, userId: person.id };
+      await ClaudeCodeAccountModel.startFlow({ owner, flow: { flowId } });
+      await ClaudeCodeAccountModel.complete({
+        owner,
+        flowId,
+        secretId: (
+          await secretManager().createSecret(
+            { value: personToken },
+            "claude-code-account",
+          )
+        ).id,
+        metadata: { models: [], expiresAt: null },
+      });
+      // As an Agent Runtime run of the service account creates it.
+      const { value: runKey, virtualKey } = await VirtualApiKeyModel.create({
+        organizationId,
+        name: "agent-run-delegated-claude",
+        keyType: "passthrough",
+        scope: "personal",
+        authorId: serviceAccountUserId(account.id),
+      });
+      const actor = {
+        actorKind: "serviceAccount" as const,
+        actorId: account.id,
+      };
+      const context = await A2AContextModel.create(actor);
+      const task = await A2ATaskModel.create({
+        contextId: context.id,
+        agentId: testAgent.id,
+        state: "TASK_STATE_WORKING",
+      });
+      await AgentRunModel.create({
+        organizationId,
+        agentId: testAgent.id,
+        ...actor,
+        taskId: task.id,
+        workloadName: `delegated-claude-${task.id}`,
+        backend: "kubernetes",
+        runtimeScope: "test",
+        virtualApiKeyId: virtualKey.id,
+      });
+      const caller = { userId: person.id, organizationId };
+      await setOnBehalfOf({
+        caller,
+        serviceAccountId: account.id,
+        input: { userId: person.id, agentIds: [testAgent.id] },
+      });
+      await approveDelegation({
+        caller,
+        serviceAccountId: account.id,
+        interactive: true,
+      });
+      const createClient = vi.mocked(anthropicAdapterFactory.createClient);
+      createClient.mockClear();
+      // Claude Code sends the run key as its bearer token, and nothing else.
+      const send = () =>
+        app.inject({
+          method: "POST",
+          url: `/v1/anthropic/${testAgent.id}/v1/messages`,
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${runKey}`,
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "oauth-2025-04-20",
+            "x-archestra-run-id": task.id,
+          },
+          payload: {
+            model: "claude-3-5-sonnet-20241022",
+            max_tokens: 64,
+            messages: [{ role: "user", content: "Hello" }],
+            stream: true,
+          },
+        });
+
+      const response = await send();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(createClient.mock.calls.at(-1)?.[0]).toBe(`Bearer:${personToken}`);
+      const interactions = await InteractionModel.getAllInteractionsForProfile(
+        testAgent.id,
+      );
+      expect(interactions).toHaveLength(1);
+      expect(interactions[0]).toMatchObject({
+        userId: null,
+        serviceAccountId: account.id,
+        passthroughVirtualKeyId: virtualKey.id,
+        billingMode: "subscription",
+      });
+
+      // Revoked: the run's next request is refused.
+      await revokeDelegation({ caller, serviceAccountId: account.id });
+      // (This bare test server has no error handler to shape the 403.)
+      const refused = await send();
+      expect(refused.statusCode).not.toBe(200);
+      expect(refused.body).toContain("no longer acts on behalf of a person");
+      expect(
+        await InteractionModel.getAllInteractionsForProfile(testAgent.id),
+      ).toHaveLength(1);
+    });
+    // SPDX-SnippetEnd
 
     test("accepts a CLI exchange token as identity beside a Claude subscription credential", async ({
       makeUser,

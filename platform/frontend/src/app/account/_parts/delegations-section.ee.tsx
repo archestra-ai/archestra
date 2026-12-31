@@ -67,15 +67,18 @@ export function DelegationsSection() {
       header: "Service account",
       size: 130,
       cell: ({ row }) => (
-        <LinkedItemList
-          items={[
-            {
-              id: row.original.serviceAccount.id,
-              label: row.original.serviceAccount.name,
-              href: `/settings/service-accounts/${row.original.serviceAccount.id}`,
-            },
-          ]}
-        />
+        <div className="flex flex-col gap-0.5">
+          <LinkedItemList
+            items={[
+              {
+                id: row.original.serviceAccount.id,
+                label: row.original.serviceAccount.name,
+                href: `/settings/service-accounts/${row.original.serviceAccount.id}`,
+              },
+            ]}
+          />
+          <Subscriptions delegation={row.original} />
+        </div>
       ),
     },
     {
@@ -155,7 +158,7 @@ export function DelegationsSection() {
       id={DELEGATIONS_SECTION_ID}
       className="scroll-mt-6"
       title="Acting on your behalf"
-      description="Service accounts that run agents with your connections."
+      description="Service accounts that run agents with your connections and subscriptions."
       // Beside the title on a phone, where the table drops below the label
       // and the count would otherwise sit between the description and it.
       titleExtra={
@@ -182,6 +185,28 @@ export function DelegationsSection() {
         flexibleColumnIds={["agents", "signs-in-as", "schedules"]}
       />
     </SettingsSection>
+  );
+}
+
+/**
+ * The subscriptions of yours the account's runs draw on, by name: their usage
+ * counts against your own plan's limits. Nothing for an account whose agents
+ * all run on company keys.
+ */
+function Subscriptions({ delegation }: { delegation: MyDelegation }) {
+  const names = [
+    ...new Set(
+      delegation.agents.flatMap((agent) =>
+        agent.subscription ? [agent.subscription] : [],
+      ),
+    ),
+  ];
+  if (names.length === 0) return null;
+  return (
+    <span className="text-xs text-muted-foreground">
+      Uses your {names.join(", ")}{" "}
+      {names.length === 1 ? "subscription" : "subscriptions"}
+    </span>
   );
 }
 

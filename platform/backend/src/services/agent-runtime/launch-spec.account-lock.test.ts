@@ -693,10 +693,93 @@ describe("an agent's account lock at run time", () => {
         expect(error, label).toMatchObject({
           statusCode: 409,
           message:
-            "A personal Claude subscription requires a run acting as a signed-in user.",
+            actor.kind === "serviceAccount"
+              ? expect.stringContaining("act on behalf of")
+              : "A personal Claude subscription requires a run acting as a signed-in user.",
         });
       }
     });
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    test("a service account runs on the Claude subscription of the person whose approved delegation covers the agent", async ({
+      makeAgent,
+      makeServiceAccount,
+    }) => {
+      const { agent } = await agentWith({
+        makeAgent,
+        provider: "anthropic",
+        modelId: "claude-sonnet-4-5",
+      });
+      const runtime: ResolvedAgentRuntime = {
+        ...claudeCodeRuntime(agent, "subscription"),
+        accountLock: "subscription",
+      };
+      const account = await makeServiceAccount(organizationId);
+      const actor: A2AActor = {
+        kind: "serviceAccount",
+        id: account.id,
+        organizationId,
+      };
+      const caller = { userId: author.id, organizationId };
+      await setOnBehalfOf({
+        caller,
+        serviceAccountId: account.id,
+        input: { userId: author.id, agentIds: [agent.id] },
+      });
+
+      // Proposed but not approved: the account has no person's subscription.
+      const refused = {
+        statusCode: 409,
+        message: expect.stringContaining("act on behalf of"),
+      };
+      await expect(launch({ agent, runtime, actor })).rejects.toMatchObject(
+        refused,
+      );
+      await expect(
+        preflightAgentRuntimeModelReadiness({ agent, runtime, actor }),
+      ).rejects.toMatchObject(refused);
+
+      await approveDelegation({
+        caller,
+        serviceAccountId: account.id,
+        interactive: true,
+      });
+      await expect(
+        preflightAgentRuntimeModelReadiness({ agent, runtime, actor }),
+      ).resolves.toBeUndefined();
+      const requireConnection = vi.mocked(
+        claudeCodeAccountManager.requireConnection,
+      );
+      requireConnection.mockClear();
+      const run = await launch({ agent, runtime, actor });
+      // The connection checked is the person's, not the account's.
+      expect(requireConnection).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: author.id }),
+      );
+      // The run key stays the account's: spend and audit name it, and the
+      // proxy re-checks the delegation on every call.
+      expect(
+        await VirtualApiKeyModel.findById(run.virtualApiKeyId as string),
+      ).toMatchObject({
+        keyType: "passthrough",
+        authorId: null,
+        createdByServiceAccountId: account.id,
+      });
+      // The pod holds the run key, never the person's token, and sends it as
+      // its bearer token only: the key names no person to send it for.
+      expect(run.spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^arch/);
+      expect(run.spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).not.toContain(
+        "X-Archestra-Virtual-Key",
+      );
+
+      await revokeDelegation({ caller, serviceAccountId: account.id });
+      await expect(launch({ agent, runtime, actor })).rejects.toMatchObject(
+        refused,
+      );
+    });
+    // SPDX-SnippetEnd
   });
 
   describe("on the maintained Copilot runtime", () => {

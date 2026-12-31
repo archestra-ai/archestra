@@ -197,6 +197,8 @@ export default defineConfig({
           name: "unit",
           include: testFiles.unit,
           isolate: false,
+          // Workers are shared: put back the timers a previous file left faked.
+          setupFiles: ["./src/test/worker-globals.ts"],
           // An accidental runtime config/database import must fail even on CI,
           // where a database URL is available to the database-backed projects.
           env: { ARCHESTRA_DATABASE_URL: "", DATABASE_URL: "" },

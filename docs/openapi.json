@@ -262658,6 +262658,25 @@
                       }
                     },
                     "additionalProperties": {}
+                  },
+                  "outputConfig": {
+                    "type": "object",
+                    "properties": {
+                      "gcsDestination": {
+                        "type": "object",
+                        "properties": {
+                          "outputUriPrefix": {
+                            "type": "string",
+                            "pattern": "^gs:\\/\\/[^/]+"
+                          }
+                        },
+                        "required": [
+                          "outputUriPrefix"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "additionalProperties": {}
                   }
                 },
                 "required": [
@@ -265750,6 +265769,25 @@
                         },
                         "required": [
                           "uris"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "additionalProperties": {}
+                  },
+                  "outputConfig": {
+                    "type": "object",
+                    "properties": {
+                      "gcsDestination": {
+                        "type": "object",
+                        "properties": {
+                          "outputUriPrefix": {
+                            "type": "string",
+                            "pattern": "^gs:\\/\\/[^/]+"
+                          }
+                        },
+                        "required": [
+                          "outputUriPrefix"
                         ],
                         "additionalProperties": {}
                       }

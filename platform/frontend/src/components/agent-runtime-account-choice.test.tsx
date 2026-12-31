@@ -253,7 +253,9 @@ let declarations: Parameters<
 let preflight: Record<string, unknown>;
 
 /** The real setup dialog, opened for the viewer's account. */
-function show() {
+function show(
+  props: Partial<Parameters<typeof AgentRuntimeCredentialsDialog>[0]> = {},
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <AgentRuntimeCredentialsDialog
@@ -262,6 +264,7 @@ function show() {
         canEditAgent={false}
         forAccount
         onClose={() => {}}
+        {...props}
       />
     </QueryClientProvider>,
   );
@@ -649,7 +652,14 @@ describe("a person's account for an agent", () => {
         "This agent is locked, so your own choice is not used.";
       show();
 
-      expect(await screen.findByText("Account locked")).toBeInTheDocument();
+      expect(
+        await screen.findByText("No account to choose"),
+      ).toBeInTheDocument();
+      // Nothing is left to choose, so the dialog does not ask for a choice.
+      expect(
+        screen.getByText("Nothing here needs your input."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Choose the account/)).not.toBeInTheDocument();
       expect(screen.getByText(line)).toBeInTheDocument();
       expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
       expect(
@@ -660,6 +670,28 @@ describe("a person's account for an agent", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it("says a credential the link named is already set up when the link is followed again", async () => {
+    declarations = [
+      {
+        key: "GITHUB_TOKEN",
+        label: "GitHub token",
+        scope: "per_user",
+        required: true,
+      },
+    ];
+    preflight = { ...preflight, configured: ["GITHUB_TOKEN"] };
+    account.lock = "key";
+    show({ requestedKeys: ["GITHUB_TOKEN"] });
+
+    expect(
+      await screen.findByText("GitHub token is already set up."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("GitHub token")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Nothing here needs your input."),
+    ).toBeInTheDocument();
+  });
 
   it("follows a lock that arrives while the choice is open", async () => {
     show();

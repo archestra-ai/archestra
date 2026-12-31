@@ -226,10 +226,17 @@ export function AgentRuntimeCredentialsDialog({
   const account = useAgentRuntimeAccount(agentId, !!accountRuntime);
   const accountChoiceShown =
     !!accountRuntime && !!account.data && !account.data.lock;
+  // Under a lock the account section only says what the agent uses.
+  const accountLocked = !!accountRuntime && !!account.data?.lock;
   const needsClaudeCodeAccount =
     missingKeys.has("CLAUDE_CODE_ACCOUNT") && !accountChoiceShown;
   const complete =
     !loading && !loadFailed && missing.length === 0 && !needsClaudeCodeAccount;
+  // A link followed again after its credentials were supplied: say they are
+  // in place, or the dialog reads as if it were about something else.
+  const alreadySet = declarations.filter(
+    ({ key }) => requestedKeys.includes(key) && configuredKeys.has(key),
+  );
 
   // The account section reports a selection that differs from what is in
   // effect; the dialog's one Save stores it with the credentials.
@@ -409,8 +416,12 @@ export function AgentRuntimeCredentialsDialog({
             : "This Agent needs it to run."
           : accountRuntime
             ? complete || credentialsHidden
-              ? "Choose the account your runs of this agent use. It applies only to you."
-              : "Choose the account your runs use and add any missing credentials. Both belong to you."
+              ? accountLocked
+                ? "Nothing here needs your input."
+                : "Choose the account your runs of this agent use. It applies only to you."
+              : accountLocked
+                ? "Add the missing credentials for this agent. They belong to you."
+                : "Choose the account your runs use and add any missing credentials. Both belong to you."
             : "Add the missing credentials for this Agent. Personal credentials belong to your account."
       }
       size="medium"
@@ -476,6 +487,18 @@ export function AgentRuntimeCredentialsDialog({
         </>
       }
     >
+      {alreadySet.length > 0 && (
+        <output className="mb-5 flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+          <CircleCheck
+            className="size-4 shrink-0 text-green-600 dark:text-green-400"
+            aria-hidden="true"
+          />
+          <span>
+            {LIST_FORMAT.format(alreadySet.map(({ label }) => label))}{" "}
+            {alreadySet.length > 1 ? "are" : "is"} already set up.
+          </span>
+        </output>
+      )}
       {accountRuntime && (
         <section
           aria-label="Account"
@@ -623,6 +646,8 @@ export function AgentRuntimeCredentialsDialog({
 }
 
 // ===
+
+const LIST_FORMAT = new Intl.ListFormat("en", { type: "conjunction" });
 
 function CredentialGroup({
   heading,

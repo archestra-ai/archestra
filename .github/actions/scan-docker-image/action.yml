@@ -152,8 +152,9 @@ runs:
               scout_args+=(--exit-code)
             fi
 
-            # A Scout backend outage is different from a CVE finding.
-            # Retry only that service error; every scan must ultimately pass.
+            # A Scout backend outage, or a registry that does not serve a just-pushed
+            # image yet, is different from a CVE finding. Retry only those service
+            # errors; every scan must ultimately pass.
             for attempt in 1 2 3; do
               if DOCKER_CONFIG="$docker_config" \
                 "${RUNNER_TEMP}/docker-scout-1.24.0/docker-scout" "${scout_args[@]}" >"$log" 2>&1; then
@@ -161,10 +162,10 @@ runs:
               else
                 status=$?
               fi
-              if [ "$attempt" -eq 3 ] || ! grep -q 'code:DOWNSTREAM_SERVICE_ERROR' "$log"; then
+              if [ "$attempt" -eq 3 ] || ! grep -qE 'code:DOWNSTREAM_SERVICE_ERROR|(BLOB|MANIFEST)_UNKNOWN' "$log"; then
                 return "$status"
               fi
-              echo "Docker Scout backend error for $image (attempt $attempt); retrying." >&2
+              echo "Docker Scout or registry service error for $image (attempt $attempt); retrying." >&2
               sleep $((attempt * 10))
             done
           }

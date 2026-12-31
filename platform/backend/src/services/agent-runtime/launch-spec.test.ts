@@ -1574,6 +1574,8 @@ describe("buildAgentRunLaunchSpec", () => {
       expect(spec.secretEnv.AWS_BEARER_TOKEN_BEDROCK).toMatch(/^arch_/);
       expect(spec.secretEnv).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
       expect(spec.secretEnv).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+      // Only a run on the Anthropic API is asked for the one-hour cache.
+      expect(spec.env).not.toHaveProperty("ENABLE_PROMPT_CACHING_1H");
       expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toContain(
         `X-Archestra-Run-Id: ${taskId}`,
       );
@@ -1770,6 +1772,39 @@ describe("buildAgentRunLaunchSpec", () => {
     expect(spec.env.ARCHESTRA_AGENT_RUNTIME_CLAUDE_AUTH).toBeUndefined();
     expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
     expect(claudeCodeAccountManager.requireConnection).not.toHaveBeenCalled();
+    expect(spec.env.ENABLE_PROMPT_CACHING_1H).toBe("1");
+  });
+
+  test("leaves the prompt cache lifetime of a provider-billed Claude Code run to the Agent's own environment", async ({
+    makeOrganization,
+    makeAdmin,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const setup = await makeConfiguredAgent({
+      provider: "anthropic",
+      makeOrganization,
+      makeAdmin,
+      makeMember,
+      makeSecret,
+      makeLlmProviderApiKey,
+      makeAgent,
+    });
+    const configuredRuntime = runtime(setup.agent, "anthropic");
+    configuredRuntime.command = ["archestra-claude-code"];
+    configuredRuntime.environment = [
+      { key: "ENABLE_PROMPT_CACHING_1H", value: "0" },
+      { key: "FORCE_PROMPT_CACHING_5M", value: "1" },
+    ];
+
+    const { spec } = await buildAgentRunLaunchSpec(
+      launchParams({ setup, runtime: configuredRuntime, actor: "user" }),
+    );
+
+    expect(spec.env.ENABLE_PROMPT_CACHING_1H).toBe("0");
+    expect(spec.env.FORCE_PROMPT_CACHING_5M).toBe("1");
   });
 
   for (const { scenario, modelId, linked, authRejected, expectedStatus } of [
@@ -2057,6 +2092,8 @@ describe("buildAgentRunLaunchSpec", () => {
       );
       expect(spec.secretEnv.ANTHROPIC_API_KEY).toBeUndefined();
       expect(spec.secretEnv.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+      // Claude Code picks the one-hour lifetime by itself on a subscription.
+      expect(spec.env).not.toHaveProperty("ENABLE_PROMPT_CACHING_1H");
     });
 
     test("ignores a declared subscription token and refuses it where nothing replaces it", async ({
@@ -2258,6 +2295,7 @@ describe("buildAgentRunLaunchSpec", () => {
       expect(spec.env.ARCHESTRA_AGENT_RUNTIME_MODEL).toBe("selected-model");
       expect(spec.secretEnv.ANTHROPIC_API_KEY).toMatch(/^arch_/);
       expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+      expect(spec.env.ENABLE_PROMPT_CACHING_1H).toBe("1");
     });
 
     test("stays on the provider path when the image declares no Claude Code settings", async ({
@@ -2288,6 +2326,7 @@ describe("buildAgentRunLaunchSpec", () => {
       expect(spec.secretEnv.ANTHROPIC_API_KEY).toMatch(/^arch_/);
       expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
       expect(spec.secretEnv.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+      expect(spec.env).not.toHaveProperty("ENABLE_PROMPT_CACHING_1H");
     });
   });
 

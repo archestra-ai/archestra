@@ -30,10 +30,32 @@ GH_ATTEMPTS = 4
 # GitHub's API and artifact storage return brief 5xx/429s; anything else (404,
 # 403, a bad id) is a real answer and must fail on the first attempt.
 GH_TRANSIENT = re.compile(r"HTTP (5\d\d|429)\b|connection reset|timed? ?out|unexpected EOF", re.IGNORECASE)
+REGISTRY_ATTEMPTS = 5
+# GHCR can accept a manifest and still answer "not found" for it for a while.
+# Only a reference this run has just written is read this way, so that answer
+# means "not readable yet"; every other failure is real and fails at once.
+REGISTRY_UNSETTLED = re.compile(r"not found|MANIFEST_UNKNOWN|BLOB_UNKNOWN|NAME_UNKNOWN", re.IGNORECASE)
 
 
-def command(*args):
-    return subprocess.check_output(args, text=True).strip()
+def command(*args, **options):
+    return subprocess.check_output(args, text=True, **options).strip()
+
+
+def inspect(reference, *output):
+    """The manifest of a reference this run has just pushed (raw by default), waiting out
+    the registry's read-after-write lag. The bytes are still checked by the
+    caller, so waiting can only delay a verdict, never change it."""
+    for attempt in range(1, REGISTRY_ATTEMPTS + 1):
+        try:
+            return command("docker", "buildx", "imagetools", "inspect", reference, *(output or ("--raw",)),
+                           stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            sys.stderr.write(error.stderr or "")
+            if attempt == REGISTRY_ATTEMPTS or not REGISTRY_UNSETTLED.search(error.stderr or ""):
+                raise
+            delay = 5 * 2 ** (attempt - 1)
+            print(f"Retrying the read of {reference} in {delay}s: the registry does not serve it yet", file=sys.stderr)
+            time.sleep(delay)
 
 
 def gh(args, output=None):
@@ -300,7 +322,7 @@ def push(record, image, arch):
     def verify(reference, depth=0):
         if depth > 8:
             raise ValueError("Nested registry index exceeds limit")
-        value = json.loads(command("docker", "buildx", "imagetools", "inspect", reference, "--raw"))
+        value = json.loads(inspect(reference))
         if "manifests" in value:
             for child in value["manifests"]:
                 if not DIGEST.fullmatch(child["digest"]):
@@ -353,9 +375,12 @@ def main():
     mode = sys.argv[1]
     selected = Path(os.environ["SELECTION_FILE"])
     if mode == "push-index":
+        destination, tag = os.environ["IMAGE_DESTINATION"], os.environ["VERSION"]
         result = push_index(json.loads(selected.read_text()), os.environ["IMAGE_NAME"],
-                            os.environ["IMAGE_DESTINATION"], os.environ["VERSION"], os.environ["GH_TOKEN"],
-                            os.environ["GITHUB_ACTOR"])
+                            destination, tag, os.environ["GH_TOKEN"], os.environ["GITHUB_ACTOR"])
+        # The steps after this one read the tag back; hand over only once it serves the pushed index.
+        if json.loads(inspect(f"{destination}:{tag}", "--format", "{{json .Manifest}}"))["digest"] != result:
+            raise ValueError(f"{destination}:{tag} does not serve the release index {result}")
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"digest={result}\n")
         return

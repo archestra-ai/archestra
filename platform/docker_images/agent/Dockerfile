@@ -292,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.8 \
- && hermes_commit=a6a705983d77be85fa50121eb5f7768f4f6c321d \
+    hermes_version=1.1.0 \
+ && hermes_commit=064c0c9df2d1df27a813b5978bcd11fd757dcb2d \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -459,8 +459,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.10.2)" kimi-code.tgz \
- && echo "396b494f974c3cd4a640217135086728f1313ae38343ea2759bd68f1655b10b2bcacd0a1fd1848a2dcabdc48854d5734eb9b1eba55009690a85eac6f890e8fa4  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.11.0)" kimi-code.tgz \
+ && echo "88dd805482a748685718d3173382b100aeb94c703b74ea18c5e5fa973a1738675994d2ea5f3b5090423e7f2b39e33fcf3234b644312ad983afde3947062d8daa  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \

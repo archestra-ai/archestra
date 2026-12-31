@@ -23,8 +23,8 @@ importers:
   .:
     dependencies:
       openclaw:
-        specifier: 2026.12.18
-        version: 2026.12.18(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
+        specifier: 2026.12.19
+        version: 2026.12.19(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)
 
 packages:
 
@@ -365,8 +365,8 @@ packages:
     resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
     engines: {node: '>=14.0.0'}
 
-  '@openclaw/ai@2026.12.18':
-    resolution: {integrity: sha512-+3AVnvzaQ/uVI0fNYJGVxoijiPS5TDvyfq5nDn0I3dVSPRPzAioUqJb1X3UdWZsVzojQClEHiqxzyWVlDCMcJw==}
+  '@openclaw/ai@2026.12.19':
+    resolution: {integrity: sha512-ynkRfnQJbw5H2g0YpRv0Y0X5Iynf3NRQMyM7SlTs6CdvbJXNmwMJqo504sIeSJGoUGs3HDRYtqatkMFoQzJYGQ==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
@@ -383,72 +383,78 @@ packages:
       '@opentelemetry/sdk-trace-base':
         optional: true
 
-  '@openclaw/fs-safe-darwin-arm64@0.28.2':
-    resolution: {integrity: sha512-cixGTQu9nZkX1AdnII4MZzoywINyH7/BG9Pix0AJoE22U7lak3VVEeGKrJ7G9/8Os3SYSvtzk6eipVqNcX087Q==}
+  '@openclaw/fs-safe-android-arm64@0.29.1':
+    resolution: {integrity: sha512-RudDB36NwOR6a1SMiXndRBB7ytrKgShhRHwvTPY4ciTQuF/knoqva9U7Qkx43y0/jVyxJk0JYQyH/kIByZr+Kw==}
+    engines: {node: '>=22'}
+    cpu: [arm64]
+    os: [android]
+
+  '@openclaw/fs-safe-darwin-arm64@0.29.1':
+    resolution: {integrity: sha512-edPKuNmB2NUZLNrjo9gSkTaRV7YRoITuFxyBjIyNxrdFG+RIcMmYL5gbMgzxo9pm+glQqjy2adNh8UATtXdlIg==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [darwin]
 
-  '@openclaw/fs-safe-darwin-x64@0.28.2':
-    resolution: {integrity: sha512-+eGmrPB0xysts7HrPDi62Fu6gi69uNLNhJLYOXl/iJQxE2U9ubZWixSaY5bjlXjVSTGQii3qUU7+iDaKPIARVw==}
+  '@openclaw/fs-safe-darwin-x64@0.29.1':
+    resolution: {integrity: sha512-etFIpuq+QkshgbqNxUEztyZQfH8y36BAXVuFY+eEvMerpiEguBaTGpHZudryiOIwPluQMgFYfcC2xYs44z4dIQ==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [darwin]
 
-  '@openclaw/fs-safe-freebsd-arm64@0.28.2':
-    resolution: {integrity: sha512-Vts3VaLyIUhq4YQ7VjeezDCzGeUfRbMU7l5o6uyztTsRbO4upRTF7QJQWguEJBr9eNK+azvaKtPEz3vYO20lJw==}
+  '@openclaw/fs-safe-freebsd-arm64@0.29.1':
+    resolution: {integrity: sha512-v1YrceeNEQzZawz4q6G+mMElQOUUQFUFyAmA90Ee2Zhkz0IrNb2LShl3tfBfLY9cvyhRYqbN/izrgbhq6mg8HA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [freebsd]
 
-  '@openclaw/fs-safe-freebsd-x64@0.28.2':
-    resolution: {integrity: sha512-Yqe+wPsb/SmWkV+ALg2hC8gcInkHOZKWuSnI4wjXmP6dzT0qoBIspbZMiw9lCw9NO1JKCk94P2ULd3VoErSltA==}
+  '@openclaw/fs-safe-freebsd-x64@0.29.1':
+    resolution: {integrity: sha512-+PEx/h1KjV/ST6cBX6JcvhKHG3vyY2lG4Xh+loniInhcAX+hRsikCTu6m2BMg9cOOz8w9TaytR08cxY2srcloQ==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [freebsd]
 
-  '@openclaw/fs-safe-linux-arm64-gnu@0.28.2':
-    resolution: {integrity: sha512-KFWJSV3uaDGzQEBAr0vIxlEn+V86CqgUkh0TQZV56m8WvIFJqWDqx8gY1RBnkr2aJCU+oIxRPn21ueq5Yr2NdA==}
+  '@openclaw/fs-safe-linux-arm64-gnu@0.29.1':
+    resolution: {integrity: sha512-lK9jdh6tuDOCBGImf3ndRwkFPK83p6pdpPy6owwbF6b3dfW+lTzdNuwNoPIdkSzuuqATamDU40vUge9GCxBejA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@openclaw/fs-safe-linux-arm64-musl@0.28.2':
-    resolution: {integrity: sha512-hF7PNHgmAfrcLAeeVp9OJrQ/llkc4FJl/JtmcepETEye8Hf31uVtAjI/NiYs1HnqEdPhrrI7DZYyremC9rFs7w==}
+  '@openclaw/fs-safe-linux-arm64-musl@0.29.1':
+    resolution: {integrity: sha512-SElZBhKqpISlzVc0QzKvLRE3AxHFsCg/7+hJRgr0mlX31mpWCm75J+i5QFtfdtDTE3um/MZIrmL5SL+QbNjLHA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@openclaw/fs-safe-linux-x64-gnu@0.28.2':
-    resolution: {integrity: sha512-Pm2++pjV82WeRtE32gbkwW2kJeyB3a60nkv4XziP5aOy0Hqfwvx+w+2AwsRjLAeSNb9ryRr+q5rc776AerJiEA==}
+  '@openclaw/fs-safe-linux-x64-gnu@0.29.1':
+    resolution: {integrity: sha512-/ng891Hod7nG/gfIKOJuz0HXEs+N8QYajzs+o32IIRggoFhUMZRp0zmdRdsQal1GL+i1Gdmc0FV3Y/K1db1djA==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@openclaw/fs-safe-linux-x64-musl@0.28.2':
-    resolution: {integrity: sha512-1n/i5QVvSG3jTH25BFWDO3hpKIbky9tlK4LFbKa3V41ylMYN9CsJm1ZYOejMDjnxzBxHNjeuLls0JsqEcD+IAA==}
+  '@openclaw/fs-safe-linux-x64-musl@0.29.1':
+    resolution: {integrity: sha512-Eh+IMTqMxoyHdHEFgyPnxRDhOxPfnvtk4g/gm6hYc2gwGbTFNhm8b71nwe/V8VLfn9IE+vlFUZv+yf6HPeW7Eg==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@openclaw/fs-safe-win32-arm64-msvc@0.28.2':
-    resolution: {integrity: sha512-4CVsOI3/IuC+KTLD5hCvcvXxO/41CELyJAH4UE6NtPXpJnrED1yPLLd2UTBt93aU7oBi379y3KsbBtH5dSRKJA==}
+  '@openclaw/fs-safe-win32-arm64-msvc@0.29.1':
+    resolution: {integrity: sha512-G32vDy960sr0sffzWuna7YxNTQAfK5ApFQjGwEscGYa956uf+bHR3kPL9oDalMeXtcmL9kCZfGv0J35Zq6zesw==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [win32]
 
-  '@openclaw/fs-safe-win32-x64-msvc@0.28.2':
-    resolution: {integrity: sha512-h8H9VVfgPptVBXS/xyyINtab8aDbT0eSQND5s8zJImve37IQsjVKhEnsK1Z69/UetsbtLjzUKLZghhQBW4ZP2Q==}
+  '@openclaw/fs-safe-win32-x64-msvc@0.29.1':
+    resolution: {integrity: sha512-gfzl5ZDFYcq4FDxSkRofhS7uvlNxmgOPlAMVn3SAVPJDL2qvL+cbdQ4UbcTWlfVyQRU7dfSBzJ9j+S2TPr0CiQ==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [win32]
 
-  '@openclaw/fs-safe@0.28.2':
-    resolution: {integrity: sha512-E427wECKcxzy57PdDCaK4jAextCkmgq5RL8SF4osJZuSRSad/re2ES+t4toyWDpt652FsrGL/cGLmMOOmkPreg==}
+  '@openclaw/fs-safe@0.29.1':
+    resolution: {integrity: sha512-8G15sd9X3CPRCpyv5KTXgGewKGAaaFd13XKcGsvBBZau+uxeJQUHNVO5QYgX1zJF7IiewDvvPw6YGr5gq5N9+A==}
     engines: {node: '>=22'}
 
   '@openclaw/proc-safe-darwin-arm64@0.7.0':
@@ -1498,8 +1504,8 @@ packages:
       zod:
         optional: true
 
-  openclaw@2026.12.18:
-    resolution: {integrity: sha512-owbcqPP3Elnyk5Uj/aMMAKTKTv/LTa/18nzYGK5/JkrGpfICEGf4s/nQ2rUNOLBR1TnZj4I3izrLtJ63A4gOeA==}
+  openclaw@2026.12.19:
+    resolution: {integrity: sha512-YzSnxv4wzOxoQ9VNMrM0BFWfgo++LQ/cmsj/sSm7DfqR7SzuqdAQdGfH5lF7qz4E0EebW77GNbD9UBWsApko7g==}
     engines: {node: '>=24.16.0 <25 || >=26.1.0'}
     hasBin: true
     bundledDependencies:
@@ -2196,7 +2202,7 @@ snapshots:
 
   '@mozilla/readability@0.6.0': {}
 
-  '@openclaw/ai@2026.12.18(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)':
+  '@openclaw/ai@2026.12.19(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)':
     dependencies:
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
       '@google/genai': 2.32.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -2221,48 +2227,52 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@openclaw/fs-safe-darwin-arm64@0.28.2':
+  '@openclaw/fs-safe-android-arm64@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-darwin-x64@0.28.2':
+  '@openclaw/fs-safe-darwin-arm64@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-freebsd-arm64@0.28.2':
+  '@openclaw/fs-safe-darwin-x64@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-freebsd-x64@0.28.2':
+  '@openclaw/fs-safe-freebsd-arm64@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-linux-arm64-gnu@0.28.2':
+  '@openclaw/fs-safe-freebsd-x64@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-linux-arm64-musl@0.28.2':
+  '@openclaw/fs-safe-linux-arm64-gnu@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-linux-x64-gnu@0.28.2':
+  '@openclaw/fs-safe-linux-arm64-musl@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-linux-x64-musl@0.28.2':
+  '@openclaw/fs-safe-linux-x64-gnu@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-win32-arm64-msvc@0.28.2':
+  '@openclaw/fs-safe-linux-x64-musl@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe-win32-x64-msvc@0.28.2':
+  '@openclaw/fs-safe-win32-arm64-msvc@0.29.1':
     optional: true
 
-  '@openclaw/fs-safe@0.28.2':
+  '@openclaw/fs-safe-win32-x64-msvc@0.29.1':
+    optional: true
+
+  '@openclaw/fs-safe@0.29.1':
     optionalDependencies:
-      '@openclaw/fs-safe-darwin-arm64': 0.28.2
-      '@openclaw/fs-safe-darwin-x64': 0.28.2
-      '@openclaw/fs-safe-freebsd-arm64': 0.28.2
-      '@openclaw/fs-safe-freebsd-x64': 0.28.2
-      '@openclaw/fs-safe-linux-arm64-gnu': 0.28.2
-      '@openclaw/fs-safe-linux-arm64-musl': 0.28.2
-      '@openclaw/fs-safe-linux-x64-gnu': 0.28.2
-      '@openclaw/fs-safe-linux-x64-musl': 0.28.2
-      '@openclaw/fs-safe-win32-arm64-msvc': 0.28.2
-      '@openclaw/fs-safe-win32-x64-msvc': 0.28.2
+      '@openclaw/fs-safe-android-arm64': 0.29.1
+      '@openclaw/fs-safe-darwin-arm64': 0.29.1
+      '@openclaw/fs-safe-darwin-x64': 0.29.1
+      '@openclaw/fs-safe-freebsd-arm64': 0.29.1
+      '@openclaw/fs-safe-freebsd-x64': 0.29.1
+      '@openclaw/fs-safe-linux-arm64-gnu': 0.29.1
+      '@openclaw/fs-safe-linux-arm64-musl': 0.29.1
+      '@openclaw/fs-safe-linux-x64-gnu': 0.29.1
+      '@openclaw/fs-safe-linux-x64-musl': 0.29.1
+      '@openclaw/fs-safe-win32-arm64-msvc': 0.29.1
+      '@openclaw/fs-safe-win32-x64-msvc': 0.29.1
       jszip: 3.10.2
 
   '@openclaw/proc-safe-darwin-arm64@0.7.0':
@@ -3141,7 +3151,7 @@ snapshots:
       ws: 8.23.4
       zod: 4.6.7
 
-  openclaw@2026.12.18(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
+  openclaw@2026.12.19(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1):
     dependencies:
       '@agentclientprotocol/sdk': 2.1.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
@@ -3160,8 +3170,8 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0
       '@mozilla/readability': 0.6.0
-      '@openclaw/ai': 2026.12.18(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)
-      '@openclaw/fs-safe': 0.28.2
+      '@openclaw/ai': 2026.12.19(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)
+      '@openclaw/fs-safe': 0.29.1
       '@openclaw/proc-safe': 0.7.0
       '@openclaw/proxyline': 0.4.3(undici@8.14.1)
       '@opentelemetry/semantic-conventions': 1.44.0
@@ -3246,16 +3256,17 @@ snapshots:
       '@lydell/node-pty-linux-x64': 1.2.0-beta.18
       '@lydell/node-pty-win32-arm64': 1.2.0-beta.18
       '@lydell/node-pty-win32-x64': 1.2.0-beta.18
-      '@openclaw/fs-safe-darwin-arm64': 0.28.2
-      '@openclaw/fs-safe-darwin-x64': 0.28.2
-      '@openclaw/fs-safe-freebsd-arm64': 0.28.2
-      '@openclaw/fs-safe-freebsd-x64': 0.28.2
-      '@openclaw/fs-safe-linux-arm64-gnu': 0.28.2
-      '@openclaw/fs-safe-linux-arm64-musl': 0.28.2
-      '@openclaw/fs-safe-linux-x64-gnu': 0.28.2
-      '@openclaw/fs-safe-linux-x64-musl': 0.28.2
-      '@openclaw/fs-safe-win32-arm64-msvc': 0.28.2
-      '@openclaw/fs-safe-win32-x64-msvc': 0.28.2
+      '@openclaw/fs-safe-android-arm64': 0.29.1
+      '@openclaw/fs-safe-darwin-arm64': 0.29.1
+      '@openclaw/fs-safe-darwin-x64': 0.29.1
+      '@openclaw/fs-safe-freebsd-arm64': 0.29.1
+      '@openclaw/fs-safe-freebsd-x64': 0.29.1
+      '@openclaw/fs-safe-linux-arm64-gnu': 0.29.1
+      '@openclaw/fs-safe-linux-arm64-musl': 0.29.1
+      '@openclaw/fs-safe-linux-x64-gnu': 0.29.1
+      '@openclaw/fs-safe-linux-x64-musl': 0.29.1
+      '@openclaw/fs-safe-win32-arm64-msvc': 0.29.1
+      '@openclaw/fs-safe-win32-x64-msvc': 0.29.1
       '@openclaw/proc-safe-darwin-arm64': 0.7.0
       '@openclaw/proc-safe-darwin-x64': 0.7.0
       '@openclaw/proc-safe-freebsd-arm64': 0.7.0

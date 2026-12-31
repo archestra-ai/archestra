@@ -27,6 +27,7 @@ import {
   validateMCPGatewayToken,
 } from "@/routes/mcp-gateway/utils";
 import * as runtimeBackends from "@/services/agent-runtime/backends";
+import type { AgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/types";
 import * as runtimeExecution from "@/services/agent-runtime/pod-run";
 import { beforeEach, expect, test } from "@/test";
 import type { Agent } from "@/types";
@@ -425,7 +426,7 @@ for (const bound of [false, true]) {
       ).not.toHaveBeenCalled();
     });
 
-    test("refuses both agent delegation and the explicit run tool before dropping OAuth identity", async ({
+    test("refuses agent delegation and the explicit run tool to an application the agent was not given", async ({
       makeInternalAgent,
     }) => {
       const parent = await makeInternalAgent({
@@ -454,14 +455,7 @@ for (const bound of [false, true]) {
       );
       expect(delegated).toMatchObject({
         isError: true,
-        content: [
-          {
-            type: "text",
-            text: expect.stringContaining(
-              "OAuth applications cannot use Agent Runtime",
-            ),
-          },
-        ],
+        content: [{ type: "text", text: expect.stringContaining(refusal) }],
       });
       const explicit = await startDelegatedTask({
         agentId: agent.id,
@@ -470,15 +464,10 @@ for (const bound of [false, true]) {
       });
       expect(explicit).toMatchObject({
         isError: true,
-        content: [
-          {
-            type: "text",
-            text: expect.stringContaining(
-              "OAuth applications cannot use Agent Runtime",
-            ),
-          },
-        ],
+        content: [{ type: "text", text: expect.stringContaining(refusal) }],
       });
+      // The run tools stay closed to an application, and so does a start with
+      // the application's own gateway token, which has no A2A turn behind it.
       for (const auth of [
         context.tokenAuth,
         { ...tokenAuth, oauthExecution: undefined },
@@ -504,7 +493,9 @@ for (const bound of [false, true]) {
             {
               type: "text",
               text: expect.stringContaining(
-                "OAuth applications cannot use Agent Runtime",
+                auth.oauthExecution
+                  ? refusal
+                  : "OAuth applications cannot use Agent Runtime",
               ),
             },
           ],
@@ -517,5 +508,199 @@ for (const bound of [false, true]) {
       expect(await A2AContextModel.getTotalCount()).toBe(contextsBefore);
       expect(await A2AMessageModel.getTotalCount()).toBe(messagesBefore);
     });
+
+    if (bound) {
+      /** A turn of `parent`, started by the application, that may delegate. */
+      const delegatingTurn = async (parent: Agent) => {
+        const tool = await ToolModel.findOrCreateDelegationTool(agent.id);
+        await AgentToolModel.create(parent.id, tool.id);
+        const tokenAuth = await authorizeA2AOAuthExecution({
+          agentId: agent.id,
+          organizationId: agent.organizationId,
+          execution,
+        });
+        const serviceAccountId = execution.serviceAccountId as string;
+        const conversation = await A2AContextModel.create({
+          actorKind: "serviceAccount",
+          actorId: serviceAccountId,
+        });
+        const turn = await A2ATaskModel.create({
+          contextId: conversation.id,
+          agentId: parent.id,
+          state: "TASK_STATE_WORKING",
+        });
+        return {
+          turn,
+          context: {
+            agent: { id: parent.id, name: parent.name },
+            agentId: parent.id,
+            organizationId: agent.organizationId,
+            userId: serviceAccountUserId(serviceAccountId),
+            runId: turn.id,
+            tokenAuth: { ...tokenAuth, oauthExecution: execution },
+          },
+        };
+      };
+      const runtimeAnswers = () => {
+        vi.mocked(
+          runtimeBackends.prepareAgentRuntimeBackendDriver,
+        ).mockResolvedValue({} as AgentRuntimeBackendDriver);
+        vi.mocked(runtimeExecution.runTaskInAgentRuntime).mockResolvedValue({
+          messageId: crypto.randomUUID(),
+          text: "Delegated runtime completed",
+          finishReason: "stop",
+          responseUiMessage: {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            parts: [{ type: "text", text: "Delegated runtime completed" }],
+          },
+        });
+      };
+
+      test("an agent the application invoked starts a background run on an agent the application was given", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        runtimeAnswers();
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        const { turn, context } = await delegatingTurn(parent);
+
+        const delegated = await executeArchestraTool(
+          `${AGENT_TOOL_PREFIX}${slugify(agent.name)}`,
+          { message: "Run the task." },
+          context,
+        );
+
+        expect(delegated.isError, JSON.stringify(delegated.content)).not.toBe(
+          true,
+        );
+        const launched = delegated.structuredContent as {
+          run: { run_id: string };
+          next_step: string;
+        };
+        // The agent has no run tools to follow the run with, and is told so.
+        expect(launched.next_step).toContain(
+          "its result will not come back to this conversation",
+        );
+        await vi.waitFor(() =>
+          expect(runtimeExecution.runTaskInAgentRuntime).toHaveBeenCalledOnce(),
+        );
+        const [started] = vi.mocked(runtimeExecution.runTaskInAgentRuntime).mock
+          .calls[0];
+        // The run acts as the service account and carries the application, so
+        // the reconciler holds it to the agents the application was given.
+        expect(started.actor).toEqual({
+          id: execution.serviceAccountId,
+          kind: "serviceAccount",
+          organizationId: agent.organizationId,
+          oauthExecution: execution,
+          oauthClientId: execution.clientId,
+        });
+        // No turn comes back for the delegating agent: it would run as the
+        // service account alone, past the application's limits.
+        expect(started.completionTarget).toBeUndefined();
+        // The caller finds the run under the turn that started it.
+        expect(await A2ATaskModel.findById(launched.run.run_id)).toMatchObject({
+          agentId: agent.id,
+          parentTaskId: turn.id,
+        });
+      });
+
+      test("a delegation is refused again once the agent is taken back from the application", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+        });
+        await ResourcePermissionPolicyModel.replace({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+          revision: policy?.revision ?? 0,
+          grants: [],
+        });
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        const { context } = await delegatingTurn(parent);
+
+        const delegated = await executeArchestraTool(
+          `${AGENT_TOOL_PREFIX}${slugify(agent.name)}`,
+          { message: "Run the task." },
+          context,
+        );
+
+        expect(delegated).toMatchObject({
+          isError: true,
+          content: [{ type: "text", text: expect.stringContaining(refusal) }],
+        });
+        expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
+      });
+
+      test("a load-balanced pool stays closed to an application, which names the agent it starts", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        runtimeAnswers();
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        const { context } = await delegatingTurn(parent);
+
+        // No agent named: the pool would choose.
+        const pooled = await startDelegatedTask({
+          message: "Run the task.",
+          context,
+        });
+
+        expect(pooled).toMatchObject({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: expect.stringContaining("load-balanced pool"),
+            },
+          ],
+        });
+        expect(runtimeExecution.runTaskInAgentRuntime).not.toHaveBeenCalled();
+      });
+
+      test("an application's delegation reaches the agent it names when the caller balances its delegations", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        runtimeAnswers();
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+          subagentLoadBalancing: {
+            enabled: true,
+            algorithm: "round_robin",
+          },
+        });
+        const { context } = await delegatingTurn(parent);
+
+        const delegated = await executeArchestraTool(
+          `${AGENT_TOOL_PREFIX}${slugify(agent.name)}`,
+          { message: "Run the task." },
+          context,
+        );
+
+        expect(delegated.isError, JSON.stringify(delegated.content)).not.toBe(
+          true,
+        );
+        await vi.waitFor(() =>
+          expect(runtimeExecution.runTaskInAgentRuntime).toHaveBeenCalledOnce(),
+        );
+        const [started] = vi.mocked(runtimeExecution.runTaskInAgentRuntime).mock
+          .calls[0];
+        expect(started.agentId).toBe(agent.id);
+        expect(started.actor.oauthClientId).toBe(execution.clientId);
+      });
+    }
   });
 }

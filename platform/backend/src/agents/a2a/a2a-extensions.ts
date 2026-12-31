@@ -41,7 +41,7 @@ const SUPPORTED_EXTENSIONS: ReadonlyArray<{
   {
     uri: A2A_USAGE_EXTENSION_URI,
     description:
-      "Adds token, cost, model request and tool-call totals to the task's metadata, for the task and the runs it delegated to, with each agent's share.",
+      "Adds token, cost, model request and tool-call totals to the task's metadata, for the task and the runs it delegated to, with each agent's share. Cache reads and writes are counted apart from uncached input.",
   },
 ];
 

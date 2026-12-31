@@ -68,6 +68,10 @@ import {
 } from "@/services/agent-runtime/delegating-task";
 import { ephemeralCredentialGrantManager } from "@/services/agent-runtime/ephemeral-credential-grants";
 import {
+  describeOAuthApplicationRuntimeRefusal,
+  oauthApplicationRuntimeRefusal,
+} from "@/services/agent-runtime/oauth-application-access";
+import {
   pendingExports,
   pendingFileNotice,
 } from "@/services/agent-runtime/pending-exports";
@@ -453,9 +457,7 @@ export async function startDelegatedTask(params: {
       ) {
         const { result, outcome } = failedLaunch(
           "not_allowed",
-          errorResult(
-            "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-          ),
+          errorResult(OAUTH_APPLICATION_POOL_REFUSAL),
         );
         if (outcome) await recordRuntimeLaunch(params.context, outcome);
         return result;
@@ -540,10 +542,14 @@ export async function startDelegatedTask(params: {
   // is enabled and explicitAgentId belongs to the caller's pool (or is itself a
   // load-balanced router agent), route programmatically through the load balancer
   // across all assigned candidates.
+  // An OAuth application is given agents one by one and never a pool, so the
+  // agent it names runs the work even when the caller balances across it.
   if (
     explicitAgentId &&
     !targetRouterPoolSelected &&
-    (!lbConfig?.enabled || !assignedSet.has(explicitAgentId))
+    (!lbConfig?.enabled ||
+      !assignedSet.has(explicitAgentId) ||
+      Boolean(params.context.tokenAuth?.oauthExecution))
   ) {
     let ephemeralCredentials: Record<string, string> | undefined;
     if (params.credentialGrantIds && params.credentialGrantIds.length > 0) {
@@ -605,9 +611,7 @@ export async function startDelegatedTask(params: {
   ) {
     const { result, outcome } = failedLaunch(
       "not_allowed",
-      errorResult(
-        "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-      ),
+      errorResult(OAUTH_APPLICATION_POOL_REFUSAL),
     );
     if (outcome) await recordRuntimeLaunch(params.context, outcome);
     return result;
@@ -866,22 +870,11 @@ async function launchDelegatedTask(params: {
       errorResult("Agent Runtime runs are not available in encrypted chats."),
     );
   }
-  if (
-    context.tokenAuth?.oauthExecution ||
-    (context.tokenAuth?.oauthClientId && !context.tokenAuth.isUserToken)
-  ) {
-    return failedLaunch(
-      "not_allowed",
-      errorResult(
-        "OAuth applications cannot use Agent Runtime; use an in-process agent instead.",
-      ),
-    );
-  }
   let restoreConsumedGrants: (() => Promise<void>) | undefined;
   try {
     let actor: A2AActor;
     try {
-      actor = requireActor(context);
+      actor = delegatedLaunchActor(context);
     } catch (error) {
       if (error instanceof ApiError) {
         return failedLaunch("not_allowed", errorResult(error.message));
@@ -920,6 +913,25 @@ async function launchDelegatedTask(params: {
         subagentAccess.reason,
         errorResult(subagentAccess.message),
       );
+    }
+    // An OAuth application reaches an Agent Runtime agent through a delegation
+    // on the terms it reaches one directly: its service account can use the
+    // agent, checked above, and the agent's permissions name the application.
+    // The run records the application, so the reconciler asks again while it
+    // works.
+    if (actor.oauthExecution) {
+      const refusal = await oauthApplicationRuntimeRefusal({
+        organizationId: actor.organizationId,
+        agentId: agent.id,
+        clientId: actor.oauthExecution.clientId,
+        serviceAccountId: actor.oauthExecution.serviceAccountId,
+      });
+      if (refusal) {
+        return failedLaunch(
+          "not_allowed",
+          errorResult(describeOAuthApplicationRuntimeRefusal(refusal)),
+        );
+      }
     }
 
     const runtime = resolveAgentRuntime(agent);
@@ -1091,8 +1103,16 @@ async function launchDelegatedTask(params: {
       actor,
       delegatingAgentId: context.agent.id,
     });
+    // A result that comes back starts a turn for the delegating agent as the
+    // owner of its conversation. For an application that owner is its service
+    // account, which reaches agents the application does not: such a turn
+    // would run without the application's limits. So the application's run
+    // reports nowhere, and the caller reads it as the task it is.
     const completionTarget =
-      chatOpsCompletionTarget ?? delegatedRunA2ACompletionTarget(delegating);
+      chatOpsCompletionTarget ??
+      (actor.oauthExecution
+        ? undefined
+        : delegatedRunA2ACompletionTarget(delegating));
     // The caller's LLM session, when the gateway or chat knows it exactly:
     // recorded on the run so the session trace can show the handoff.
     const originLlmSessionId = context.tokenAuth?.llmSessionId;
@@ -1180,10 +1200,12 @@ async function launchDelegatedTask(params: {
         run,
         run_url: agentRunUrl(taskRow.id),
         limits: runLimitsOutput(limits),
-        next_step: submittedRunNextStep({
-          reportsToThread,
-          reportsToConversation: completionTarget?.type === "a2a",
-        }),
+        next_step: actor.oauthExecution
+          ? OAUTH_APPLICATION_RUN_NEXT_STEP
+          : submittedRunNextStep({
+              reportsToThread,
+              reportsToConversation: completionTarget?.type === "a2a",
+            }),
       }),
       outcome: {
         kind: "launched",
@@ -3139,6 +3161,51 @@ export function requireActor(context: ArchestraContext): A2AActor {
     organizationId: context.organizationId,
   };
 }
+
+/**
+ * Who a delegated run acts as. A person or a service account, as
+ * `requireActor` names them, and one more caller: an agent that an OAuth
+ * application invoked over A2A. Its run acts as the service account the
+ * application is bound to and carries the application, so the launch and the
+ * reconciler both hold it to the agents it was given.
+ *
+ * An application's own gateway token, with no A2A turn behind it, and one
+ * bound to no service account stay refused.
+ */
+function delegatedLaunchActor(context: ArchestraContext): A2AActor {
+  const execution = context.tokenAuth?.oauthExecution;
+  if (!execution) return requireActor(context);
+  if (!execution.serviceAccountId) {
+    throw new ApiError(
+      403,
+      describeOAuthApplicationRuntimeRefusal("not_bound"),
+    );
+  }
+  if (!context.organizationId) {
+    throw new Error("A delegated run needs the organization of its caller.");
+  }
+  return {
+    kind: "serviceAccount",
+    id: execution.serviceAccountId,
+    organizationId: context.organizationId,
+    oauthExecution: execution,
+    oauthClientId: execution.clientId,
+  };
+}
+
+/**
+ * A pool picks the agent that runs the work, and an application is given its
+ * Agent Runtime agents one by one, so it starts a run on one agent it names.
+ */
+const OAUTH_APPLICATION_POOL_REFUSAL =
+  "OAuth applications cannot start a run through a load-balanced pool. Delegate to one Agent Runtime agent that was given to the application.";
+
+/**
+ * What an agent hears after it starts a run for an OAuth application. It has
+ * no run tools to follow the run with, and the result starts no turn here.
+ */
+const OAUTH_APPLICATION_RUN_NEXT_STEP =
+  "The run is working in the background. You cannot follow or steer it from here, and its result will not come back to this conversation. Tell the caller it started and give them run_id: they read the run as an A2A task of the agent doing the work.";
 
 /** @public — synthetic `service-account:<id>` or human user ID for RBAC/grant checks. */
 export function actorPrincipalUserId(actor: A2AActor): string {

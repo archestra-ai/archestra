@@ -80,11 +80,14 @@ Select an image or audio deployment in Chat to receive a generated file, or call
 | Speech (`tts*`, `gpt-*-tts`) | `/audio/speech` | Proxy only |
 | Transcription (`whisper`, `gpt-*-transcribe`) | `/audio/transcriptions` | Proxy only |
 | Embeddings (`text-embedding-*`) | `/embeddings` | Vector output only; excluded from conversational model selection |
+| Batches (Global Batch or Data Zone Batch deployments) | `/batches`, with the input uploaded to `/files` with `purpose: batch` | Proxy only. See [Batches](/docs/llm-proxy/batches) |
 | Rerank (`Cohere-rerank-*`) | `/providers/cohere/v2/rerank`, the path and body of Cohere's v2 rerank API | Proxy only |
 | Document parse (`Cohere-parse-*`) | `/providers/cohere/v2/parse`, the path and body of Cohere's v2 parse API (a page image) | Proxy only |
 | Microsoft Decision (`Microsoft-Decision-*`) | `/providers/microsoft/v1/systemone`, the path of Microsoft's Decision API | Proxy only |
 
 Use your deployment alias in `model`, such as `production-images`. Archestra identifies media support from Azure's deployment metadata for the selected provider key. Refresh provider models after changing a deployment or its connection settings; Chat requires current metadata to select a media API.
+
+Requests to `/responses`, `/chat/completions`, and `/embeddings` can use the [response cache](/docs/llm-proxy/response-cache). The other paths in the table are never cached.
 
 If Azure does not expose deployment metadata, explicit proxy endpoints let Azure validate the request. Changing a model's display modalities does not establish its supported APIs.
 

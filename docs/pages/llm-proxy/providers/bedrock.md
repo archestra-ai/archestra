@@ -104,6 +104,11 @@ What to know:
 - Bedrock has no JSON mode. Archestra accepts `type: "json_object"` and sends the request without a constraint, so ask for JSON in the prompt.
 - Bedrock returns a 400 error for a schema it cannot use. The AWS page lists the supported JSON Schema features.
 
+## Batches and the Response Cache
+
+- **Batches:** `/v1/bedrock/model-invocation-job` and `/v1/bedrock/model-invocation-jobs` serve Bedrock batch inference jobs. The connection must sign in with AWS access keys or IAM, and needs read access to the job's S3 input and output. See [Batches](/docs/llm-proxy/batches).
+- **Response cache:** Converse and ConverseStream requests, and the OpenAI-compatible `/v1/bedrock/openai/chat/completions`, can use the [response cache](/docs/llm-proxy/response-cache). InvokeModel requests are never cached.
+
 ## Prompt Caching
 
 The native Converse and ConverseStream endpoints forward caller-supplied `cachePoint` blocks in system messages, message content, and tool definitions. Cache reads and writes reported by Bedrock are recorded.

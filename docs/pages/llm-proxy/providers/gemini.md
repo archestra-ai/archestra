@@ -41,9 +41,11 @@ In Vertex AI mode the proxy serves these Gemini API methods on Vertex AI, in the
 - `predict` and `predictLongRunning`, for example Veo video generation. Polling the returned operation (`GET /v1beta/{operation}`) is served too, and a finished Veo operation carries its videos in the Gemini API's `generateVideoResponse`.
 - The OpenAI-compatible `/embeddings` route
 
-Batch jobs run as Vertex AI batch prediction jobs once [batch endpoints](/docs/llm-proxy/batches) are turned on.
+Batch jobs run as Vertex AI batch prediction jobs, on `/v1/gemini/v1/projects/{project}/locations/{location}/batchPredictionJobs`. With a Gemini API key, batches use `/v1beta/models/{model}:batchGenerateContent` and `/v1beta/batches` instead. See [Batches](/docs/llm-proxy/batches).
 
-Other Gemini API methods, such as `cachedContents`, file uploads or batch jobs, return `400`, unless the caller sends its own Gemini API key, which is forwarded to the Gemini API.
+`generateContent` and `streamGenerateContent` requests can use the [response cache](/docs/llm-proxy/response-cache), in both modes.
+
+Other Gemini API methods, such as `cachedContents` or file uploads, return `400`, unless the caller sends its own Gemini API key, which is forwarded to the Gemini API.
 
 Vertex AI mode also gives Knowledge access to Vertex's multimodal embedding model (`multimodalembedding@001`) — see [Image Embedding](/docs/knowledge/settings#image-embedding).
 

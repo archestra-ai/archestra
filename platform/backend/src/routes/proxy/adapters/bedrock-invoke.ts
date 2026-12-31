@@ -38,7 +38,7 @@ import type {
   UsageView,
 } from "@/types";
 import { anthropicAdapterFactory } from "./anthropic";
-import { bedrockAdapterFactory } from "./bedrock";
+import { bedrockAdapterFactory, encodeEventStreamException } from "./bedrock";
 
 // =============================================================================
 // TYPE ALIASES
@@ -65,6 +65,16 @@ type BedrockInvokeRequest = AnthropicRequest & {
 // send it themselves but the upstream call fails without one.
 const BEDROCK_ANTHROPIC_VERSION = "bedrock-2023-05-31";
 
+/** The exceptions an InvokeModelWithResponseStream response stream can carry. */
+const INVOKE_STREAM_EXCEPTIONS = new Set([
+  "internalServerException",
+  "modelStreamErrorException",
+  "modelTimeoutException",
+  "serviceUnavailableException",
+  "throttlingException",
+  "validationException",
+]);
+
 // =============================================================================
 // ADAPTER FACTORY
 // =============================================================================
@@ -83,6 +93,10 @@ export const bedrockInvokeAdapterFactory: LLMProvider<
   // records `llm_request_duration_seconds` on its behalf.
   recordRequestDurationInHandler: true,
   spanName: "chat",
+  // The stream is binary AWS event stream messages, so a failure inside it is
+  // one too: an SSE `error` frame there is bytes no AWS client can decode.
+  formatStreamErrorFrame: (event) =>
+    encodeEventStreamException(event, INVOKE_STREAM_EXCEPTIONS),
 
   createRequestAdapter(
     request: BedrockInvokeRequest,

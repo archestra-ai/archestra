@@ -1,3 +1,5 @@
+import { EventStreamCodec } from "@smithy/eventstream-codec";
+import { fromUtf8, toUtf8 } from "@smithy/util-utf8";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BedrockClient } from "./bedrock-client";
 
@@ -125,6 +127,245 @@ describe("BedrockClient non-OK error messages", () => {
       const err = await catchError(makeClient().converseStream("model", {}));
 
       expect(err.message).toBe("Bedrock API error (429): ThrottlingException");
+    });
+  });
+});
+
+describe("BedrockClient failures inside a stream", () => {
+  const codec = new EventStreamCodec(toUtf8, fromUtf8);
+  const message = (headers: Record<string, string>, body: unknown = {}) =>
+    codec.encode({
+      headers: Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+          name,
+          { type: "string" as const, value },
+        ]),
+      ),
+      body: fromUtf8(JSON.stringify(body)),
+    });
+  const event = (type: string, body: unknown) =>
+    message(
+      {
+        ":event-type": type,
+        ":content-type": "application/json",
+        ":message-type": "event",
+      },
+      body,
+    );
+  /** A modeled exception: named by its header, the exception as the body. */
+  const exception = (type: string, body: unknown) =>
+    message(
+      {
+        ":exception-type": type,
+        ":content-type": "application/json",
+        ":message-type": "exception",
+      },
+      body,
+    );
+  const chunk = (anthropicEvent: unknown) =>
+    event("chunk", {
+      bytes: Buffer.from(JSON.stringify(anthropicEvent)).toString("base64"),
+    });
+  /** The stream body, cut at `splitAt` so a message spans two reads. */
+  const streaming = (frames: Uint8Array[], splitAt?: number) => {
+    const bytes = Buffer.concat(frames);
+    const parts =
+      splitAt === undefined
+        ? [bytes]
+        : [bytes.subarray(0, splitAt), bytes.subarray(splitAt)];
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of parts) controller.enqueue(new Uint8Array(part));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+  };
+  /** Reads a stream to its end or its failure. */
+  const read = async (stream: AsyncIterable<unknown>) => {
+    const events: unknown[] = [];
+    try {
+      for await (const item of stream) events.push(item);
+    } catch (error) {
+      return {
+        events,
+        error: error as Error & { error?: unknown; statusCode?: number },
+      };
+    }
+    return { events, error: undefined };
+  };
+  const messageStart = event("messageStart", { role: "assistant" });
+  const textDelta = event("contentBlockDelta", {
+    contentBlockIndex: 0,
+    delta: { text: "partial" },
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+
+  it.each([
+    ["throttlingException", 429],
+    ["modelStreamErrorException", 502],
+    ["internalServerException", 500],
+    ["serviceUnavailableException", 503],
+    ["validationException", 400],
+  ])(
+    "converseStream raises %s after the events before it, as a %i",
+    async (type, statusCode) => {
+      fetchMock.mockResolvedValue(
+        streaming([
+          messageStart,
+          textDelta,
+          exception(type, { message: "Synthetic failure" }),
+          // Bedrock ends the stream at an exception; nothing after it is read.
+          event("messageStop", { stopReason: "end_turn" }),
+        ]),
+      );
+
+      const { events, error } = await read(
+        await makeClient().converseStream("model", {}),
+      );
+
+      expect(events).toMatchObject([
+        { messageStart: { role: "assistant" } },
+        { contentBlockDelta: { delta: { text: "partial" } } },
+      ]);
+      expect(error?.message).toBe(
+        `Bedrock converse stream error (${type}): Synthetic failure`,
+      );
+      // The status AWS documents for the exception (502 for a broken model
+      // stream), and the exception as the provider's error payload.
+      expect(error?.statusCode).toBe(statusCode);
+      expect(error?.error).toEqual({ type, message: error?.message });
+    },
+  );
+
+  it("converseStream gives an exception it does not know no status", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([exception("somethingNewException", { message: "New" })]),
+    );
+
+    const { error } = await read(
+      await makeClient().converseStream("model", {}),
+    );
+
+    expect(error?.message).toBe(
+      "Bedrock converse stream error (somethingNewException): New",
+    );
+    expect(error).not.toHaveProperty("statusCode");
+  });
+
+  it("converseStream raises an exception whose message spans two reads", async () => {
+    fetchMock.mockResolvedValue(
+      streaming(
+        [messageStart, exception("throttlingException", { message: "Slow" })],
+        messageStart.length + 20,
+      ),
+    );
+
+    const { events, error } = await read(
+      await makeClient().converseStream("model", {}),
+    );
+
+    expect(events).toHaveLength(1);
+    expect(error?.error).toMatchObject({ type: "throttlingException" });
+  });
+
+  it("converseStream names an exception that has no message by its type alone", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([exception("internalServerException", {})]),
+    );
+
+    const { error } = await read(
+      await makeClient().converseStream("model", {}),
+    );
+
+    expect(error?.message).toBe(
+      "Bedrock converse stream error (internalServerException)",
+    );
+  });
+
+  it("converseStream raises an unmodeled error from its headers", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([
+        messageStart,
+        message({
+          ":message-type": "error",
+          ":error-code": "InternalError",
+          ":error-message": "An internal server error occurred.",
+        }),
+      ]),
+    );
+
+    const { events, error } = await read(
+      await makeClient().converseStream("model", {}),
+    );
+
+    expect(events).toHaveLength(1);
+    expect(error?.message).toBe(
+      "Bedrock converse stream error (InternalError): An internal server error occurred.",
+    );
+    expect(error?.statusCode).toBe(500);
+    expect(error?.error).toMatchObject({ type: "InternalError" });
+  });
+
+  it("converseStream reads a healthy stream to its end, padding removed", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([
+        messageStart,
+        event("contentBlockDelta", {
+          contentBlockIndex: 0,
+          delta: { text: "whole" },
+          p: "abcdef",
+        }),
+        event("contentBlockStop", { contentBlockIndex: 0 }),
+        event("messageStop", { stopReason: "end_turn" }),
+        event("metadata", { usage: { inputTokens: 1, outputTokens: 1 } }),
+      ]),
+    );
+
+    const { events, error } = await read(
+      await makeClient().converseStream("model", {}),
+    );
+
+    expect(error).toBeUndefined();
+    expect(events.map((item) => Object.keys(item as object)[0])).toEqual([
+      "messageStart",
+      "contentBlockDelta",
+      "contentBlockStop",
+      "messageStop",
+      "metadata",
+    ]);
+    expect(events[1]).toMatchObject({
+      contentBlockDelta: { contentBlockIndex: 0, delta: { text: "whole" } },
+    });
+    expect(events[1]).not.toHaveProperty("contentBlockDelta.p");
+  });
+
+  it("invokeStream raises an exception after the events before it", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([
+        chunk({ type: "ping" }),
+        exception("modelTimeoutException", { message: "Too slow" }),
+      ]),
+    );
+
+    const { events, error } = await read(
+      await makeClient().invokeStream("model", {}),
+    );
+
+    expect(events).toEqual([{ type: "ping" }]);
+    expect(error?.message).toBe(
+      "Bedrock invoke stream error (modelTimeoutException): Too slow",
+    );
+    expect(error?.statusCode).toBe(408);
+    expect(error?.error).toEqual({
+      type: "modelTimeoutException",
+      message: error?.message,
     });
   });
 });

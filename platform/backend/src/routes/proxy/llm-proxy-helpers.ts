@@ -1124,7 +1124,7 @@ export function handleError(
     error: unknown,
   ) => ArchestraInternalErrorCode | undefined,
   /** Provider-specific mid-stream error framing; defaults to SSE. */
-  formatStreamErrorFrame?: (event: unknown) => string,
+  formatStreamErrorFrame?: (event: unknown) => string | Uint8Array,
   /**
    * True when the route translates the upstream provider's wire format into
    * the client's (e.g. an OpenAI-format client served by an Anthropic

@@ -162,6 +162,50 @@ function encodeEventStreamMessage(
   });
 }
 
+/** The exceptions a ConverseStream response stream can carry. */
+const CONVERSE_STREAM_EXCEPTIONS = new Set([
+  "internalServerException",
+  "modelStreamErrorException",
+  "serviceUnavailableException",
+  "throttlingException",
+  "validationException",
+]);
+
+/**
+ * A failure after the stream opened, as the exception message Bedrock ends a
+ * response stream with: an AWS SDK raises it as the typed exception. One of
+ * the stream's own exceptions keeps its type; any other failure (a dropped
+ * connection, another provider's error behind a model pool) is an
+ * `internalServerException`. The stream is ConverseStream's unless
+ * `exceptions` names another's.
+ */
+export function encodeEventStreamException(
+  event: unknown,
+  exceptions: ReadonlySet<string> = CONVERSE_STREAM_EXCEPTIONS,
+): Uint8Array {
+  const error = (event as { error?: { type?: unknown; message?: unknown } })
+    ?.error;
+  const type =
+    typeof error?.type === "string" && exceptions.has(error.type)
+      ? error.type
+      : "internalServerException";
+  return eventStreamCodec.encode({
+    headers: {
+      ":exception-type": { type: "string", value: type },
+      ":content-type": { type: "string", value: "application/json" },
+      ":message-type": { type: "string", value: "exception" },
+    },
+    body: fromUtf8(
+      JSON.stringify({
+        message:
+          typeof error?.message === "string"
+            ? error.message
+            : "Internal server error",
+      }),
+    ),
+  });
+}
+
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
@@ -1980,6 +2024,9 @@ export const bedrockAdapterFactory: LLMProvider<
   // request-duration metric the way fetch/Gemini transports do, so the LLM
   // proxy handler records `llm_request_duration_seconds` on its behalf.
   recordRequestDurationInHandler: true,
+  // The stream is binary AWS event stream messages, so a failure inside it is
+  // one too: an SSE `error` frame there is bytes no AWS client can decode.
+  formatStreamErrorFrame: (event) => encodeEventStreamException(event),
 
   createRequestAdapter(
     request: BedrockRequest,

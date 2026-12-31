@@ -296,6 +296,8 @@ export function makeBedrockOpenaiAdapterFactory(
   return {
     ...bedrockAdapterFactory,
     translatesWireFormat: true,
+    // The client reads OpenAI SSE here, not Converse's binary event stream.
+    formatStreamErrorFrame: undefined,
     createResponseAdapter(response) {
       return new BedrockOpenaiResponseAdapter(response, ctx);
     },

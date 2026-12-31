@@ -3910,6 +3910,33 @@ describe("a policy saved mid-conversation", () => {
     expect(servedPolicy(1).content).toContain('"after"');
   });
 
+  test("a call decided slowly is retried when a policy is saved meanwhile", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await save({ userId: user.id, tool: "before", revision: 0 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      native.dispatchHook
+        .mockImplementationOnce(async () => {
+          // An annotator answers after four seconds; another replica published
+          // the saved policy before that.
+          await save({ userId: user.id, tool: "after", revision: 1 });
+          vi.setSystemTime(Date.now() + 4_000);
+          throw policyMoved();
+        })
+        .mockResolvedValueOnce(JSON.stringify({ decision: "allow_call" }));
+
+      expect(
+        await evaluateToolCalls(session, [read], { canonicalize: (n) => n }),
+      ).toEqual([{ kind: "allow" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(servedPolicy(0).content).toContain('"before"');
+    expect(servedPolicy(1).content).toContain('"after"');
+  });
+
   test("a policy that keeps moving is a retryable 503, never feedback for the model", async () => {
     native.dispatchHook.mockRejectedValue(policyMoved());
 

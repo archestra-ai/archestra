@@ -15,10 +15,11 @@ import {
   batchContext,
   batchHandle,
   ownedBatch,
+  unlessGone,
 } from "./batch-core";
 
 /** Batches created through the Gemini API (AI Studio). */
-export const GEMINI_API = "gemini-api-batches";
+const GEMINI_API = "gemini-api-batches";
 /**
  * A state no batch leaves. Google's reference names states `BATCH_STATE_*`
  * and its guide `JOB_STATE_*`; either spelling is read.
@@ -59,7 +60,7 @@ export const GeminiBatchSchema = z.looseObject({
 export type GeminiBatch = z.infer<typeof GeminiBatchSchema>;
 
 /** The requests of an inline batch, as the Gemini API takes them. */
-export type GeminiInlinedRequest = z.infer<typeof InlinedRequestSchema>;
+type GeminiInlinedRequest = z.infer<typeof InlinedRequestSchema>;
 
 /**
  * The inline requests of a create body. A batch whose input is an uploaded
@@ -67,7 +68,7 @@ export type GeminiInlinedRequest = z.infer<typeof InlinedRequestSchema>;
  *
  * @throws ApiError 400 for a batch with no inline requests
  */
-export function inlinedRequests(body: unknown): GeminiInlinedRequest[] {
+function inlinedRequests(body: unknown): GeminiInlinedRequest[] {
   const { batch } = GeminiBatchCreateSchema.parse(body);
   const input = (batch.inputConfig ?? batch.input_config ?? {}) as Record<
     string,
@@ -90,7 +91,7 @@ export function inlinedRequests(body: unknown): GeminiInlinedRequest[] {
 }
 
 /** The key a result is matched to its request by: the caller's, else its position. */
-export function requestKey(
+function requestKey(
   item: { metadata?: { key?: string } },
   index: number,
 ): string {
@@ -124,7 +125,14 @@ export const geminiBatchAdapter: BatchSettlementAdapter = {
       ).json(),
     );
     const model = Object.keys(batch.requestsByModel)[0] ?? "";
-    yield* geminiResultItems(inlinedResponses(body), model);
+    const entries = inlinedResponses(body);
+    // A batch that succeeded processed its requests; billing none of them
+    // would be silent, so settlement fails and is retried instead.
+    if (!entries.length && /_STATE_SUCCEEDED$/.test(body.metadata?.state ?? ""))
+      throw new Error(
+        `Gemini batch ${batch.upstreamBatchId} succeeded but carries no results`,
+      );
+    yield* geminiResultItems(entries, model);
   },
   async cancel({ upstream, upstreamBatchId }) {
     await assertUpstreamOk(
@@ -168,7 +176,7 @@ const InlinedResponseSchema = z.looseObject({
 });
 
 /** One {@link BatchResultItem} per result entry of a Gemini batch. */
-export function* geminiResultItems(
+function* geminiResultItems(
   entries: unknown[],
   model: string,
 ): Generator<BatchResultItem> {
@@ -219,10 +227,14 @@ export async function createGeminiBatch(
 ) {
   const context = await batchContext({ request, reply, provider: "gemini" });
   const model = modelParam(request);
-  const items = inlinedRequests(request.body).map((item, index) => ({
-    customId: requestKey(item, index),
+  assertModel(
+    (request.body as { batch?: { model?: unknown } }).batch?.model,
     model,
-  }));
+  );
+  const items = inlinedRequests(request.body).map((item, index) => {
+    assertModel(item.request.model, model);
+    return { customId: requestKey(item, index), model };
+  });
   const { row, object } = await admitAndCreateBatch({
     context,
     adapter: geminiBatchAdapter,
@@ -236,7 +248,6 @@ export async function createGeminiBatch(
               path: `/v1beta/models/${encodeURIComponent(model)}:batchGenerateContent`,
               method: "POST",
               body: request.body,
-              signal: context.signal,
             }),
           )
         ).json(),
@@ -271,17 +282,21 @@ export async function listGeminiBatches(
     api: GEMINI_API,
   });
   const page = rows.slice(0, query.pageSize);
-  const operations = await Promise.all(
-    page.map(async (row) =>
-      publicBatch(
-        await upstreamBatch(context, {
-          ...row,
-          upstreamBatchId: row.upstreamBatchId as string,
-        }),
-        row,
+  const operations = (
+    await Promise.all(
+      page.map((row) =>
+        unlessGone(async () =>
+          publicBatch(
+            await upstreamBatch(context, {
+              ...row,
+              upstreamBatchId: row.upstreamBatchId as string,
+            }),
+            row,
+          ),
+        ),
       ),
-    ),
-  );
+    )
+  ).filter((operation) => operation !== null);
   return {
     operations,
     ...(rows.length > query.pageSize && { nextPageToken: page.at(-1)?.id }),
@@ -330,6 +345,21 @@ function batchIdParam(request: FastifyRequest): unknown {
   return (request.params as { batchId?: unknown }).batchId;
 }
 
+/**
+ * The model in the path is the one checked and billed, so a model named in
+ * the body must be the same one.
+ *
+ * @throws ApiError 400 when the body names another model
+ */
+function assertModel(named: unknown, model: string): void {
+  if (named === undefined || named === null) return;
+  if (named !== model && named !== `models/${model}`)
+    throw new ApiError(
+      400,
+      `The batch is created for ${model}; its body may not name another model.`,
+    );
+}
+
 function modelParam(request: FastifyRequest): string {
   const { model } = request.params as { model?: string };
   if (!model || !/^[\w.@-]+$/.test(model))
@@ -355,7 +385,7 @@ async function upstreamBatch(
 }
 
 /** The batch as the client sees it: named by the proxy's handle. */
-export function publicBatch(
+function publicBatch(
   batch: GeminiBatch,
   row: Pick<ProxyProviderBatch, "id">,
 ): GeminiBatch {

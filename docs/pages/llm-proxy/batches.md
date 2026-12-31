@@ -48,7 +48,7 @@ Vertex AI and Bedrock read a batch's requests from your bucket and write the res
 - **Vertex AI:** `storage.objects.get` and `storage.objects.list` on the input and output locations.
 - **Bedrock:** `s3:GetObject` and `s3:ListBucket` on the input and output locations.
 
-Without that access, creating the batch fails with a `400` that names the file Archestra could not read.
+Archestra checks both when the batch is created. Without that access, creating it fails with a `400` that names the location Archestra could not read. Results must go to Cloud Storage or S3: a Vertex AI job that writes to BigQuery is refused.
 
 ## Example
 
@@ -112,4 +112,11 @@ Batch ids that Archestra returns start with `batch-archestra-`. Use them as you 
 
 ## When a Batch Cannot Be Recorded
 
-Archestra keeps checking a batch until the provider says it ended. If the provider key was deleted in the meantime, or now points at a different account, Archestra can no longer read the results. It stops checking that batch and its usage is not recorded. Keep the provider key in place until the batches created with it have ended.
+Archestra keeps checking a batch until the provider says it ended, then reads its results. It gives up on a batch, and records no usage for it, when:
+
+- the provider key was deleted, or now points at a different account;
+- the results were deleted, moved, or made unreadable before Archestra read them;
+- the provider has not finished the batch, or its results could not be read, for nine days;
+- the provider never confirmed the batch was created, for example because the connection dropped mid-request. Requests charged for that batch are not refunded, because the provider may be running it.
+
+Keep the provider key and the result files in place until a batch's usage shows up in the logs.

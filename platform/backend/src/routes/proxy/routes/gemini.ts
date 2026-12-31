@@ -372,8 +372,11 @@ function createGeminiProxyPreHandler(apiPrefix: string) {
     const urlPath = request.url.split("?")[0];
     if (
       config.llmProxy.batchEnabled &&
-      (/\/batches(?:[/:]|$)/.test(urlPath) ||
-        /:(?:batchGenerateContent|asyncBatchEmbedContent)$/.test(urlPath))
+      // Google decodes the path it is sent, so match what it would see.
+      (/\/batches(?:[/:]|$)/.test(safeDecode(urlPath)) ||
+        /:(?:batchGenerateContent|asyncBatchEmbedContent)\/?$/.test(
+          safeDecode(urlPath),
+        ))
     ) {
       // Batch routes check and meter a batch; forwarding the call here would
       // run it unchecked. Only a misspelled path or an unsupported batch

@@ -18,6 +18,7 @@ import {
   type BatchSettlementAdapter,
   type BatchUpstream,
   batchContext,
+  unlessGone,
 } from "./batch-core";
 import { jsonLines } from "./json-lines";
 
@@ -67,6 +68,7 @@ export const bedrockBatchAdapter: BatchSettlementAdapter = {
   provider: "bedrock",
   api: API,
   interactionType: "bedrock:batch",
+  providerNamed: true,
   async status({ upstream, batch }) {
     const response = await controlPlane(upstream, jobPath(batch));
     if (response.status === 404) return "gone";
@@ -125,7 +127,7 @@ const OutputRecordSchema = z.looseObject({
 });
 
 /** One {@link BatchResultItem} per record of a Bedrock output file. */
-export async function* bedrockResultItems(
+async function* bedrockResultItems(
   lines: AsyncIterable<unknown>,
   model: string,
 ): AsyncGenerator<BatchResultItem> {
@@ -193,6 +195,9 @@ export async function createBedrockBatch(
   const context = await batchContext({ request, reply, provider: "bedrock" });
   const body = BedrockBatchCreateSchema.parse(request.body);
   const s3 = await s3Client(context.upstream);
+  // Fails now, with the reason, if the results could not be read later.
+  const output = parseS3Uri(body.outputDataConfig.s3OutputDataConfig.s3Uri);
+  await s3.list(output.bucket, output.key, 1).next();
   const items = await inputItems({
     s3,
     uri: body.inputDataConfig.s3InputDataConfig.s3Uri,
@@ -209,7 +214,6 @@ export async function createBedrockBatch(
             await controlPlane(context.upstream, "/model-invocation-job", {
               method: "POST",
               body: JSON.stringify(request.body),
-              signal: context.signal,
             }),
           )
         ).json(),
@@ -256,17 +260,21 @@ export async function listBedrockBatches(
     api: API,
   });
   const page = rows.slice(0, query.maxResults);
-  const invocationJobSummaries = await Promise.all(
-    page.map(async (row) =>
-      (
-        await assertUpstreamOk(
-          await controlPlane(context.upstream, jobPath(row), {
-            signal: context.signal,
-          }),
-        )
-      ).json(),
-    ),
-  );
+  const invocationJobSummaries = (
+    await Promise.all(
+      page.map((row) =>
+        unlessGone(async () =>
+          (
+            await assertUpstreamOk(
+              await controlPlane(context.upstream, jobPath(row), {
+                signal: context.signal,
+              }),
+            )
+          ).json(),
+        ),
+      ),
+    )
+  ).filter((job) => job !== null);
   return {
     invocationJobSummaries,
     ...(rows.length > query.maxResults && { nextToken: page.at(-1)?.id }),
@@ -403,7 +411,7 @@ async function controlPlane(
  * `bedrock-runtime.<region>` becomes `bedrock.<region>`. An endpoint that is
  * not Bedrock's own (a VPC endpoint) falls back to the public one.
  */
-export function controlPlaneBaseUrl(runtimeBaseUrl: string): string {
+function controlPlaneBaseUrl(runtimeBaseUrl: string): string {
   const url = new URL(runtimeBaseUrl);
   if (/^bedrock-runtime(-fips)?\./.test(url.hostname)) {
     url.hostname = url.hostname.replace(/^bedrock-runtime/, "bedrock");
@@ -433,10 +441,15 @@ async function s3Client(upstream: BatchUpstream) {
     );
   };
   return {
-    async *list(bucket: string, prefix: string): AsyncGenerator<string> {
+    async *list(
+      bucket: string,
+      prefix: string,
+      maxKeys?: number,
+    ): AsyncGenerator<string> {
       let token: string | undefined;
       do {
         const query = new URLSearchParams({ "list-type": "2", prefix });
+        if (maxKeys) query.set("max-keys", String(maxKeys));
         if (token) query.set("continuation-token", token);
         const xml = await (
           await get(`${objectUrl(bucket, "")}?${query}`)

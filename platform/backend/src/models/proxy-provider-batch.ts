@@ -171,13 +171,13 @@ class ProxyProviderBatchModel {
   static async scheduleNextPoll(params: {
     id: string;
     delaySeconds: number;
-    metadata?: Record<string, unknown>;
   }): Promise<void> {
     await db
       .update(schema.proxyProviderBatchesTable)
       .set({
         nextPollAt: sql`now() + make_interval(secs => ${params.delaySeconds})`,
-        ...(params.metadata ? { metadata: params.metadata } : {}),
+        // A step that reached the provider ends any run of failed ones.
+        settlementAttempts: 0,
       })
       .where(
         and(

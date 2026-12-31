@@ -33,7 +33,9 @@ const batch = (
   state: "submitted",
   requestCount: 1,
   requestsByModel: { "batch-model": 1 },
-  attribution: { billingEntities: [], labels: {} } as never,
+  attribution: {
+    billing: { organizationId: "", environmentId: null, entities: [] },
+  },
   metadata: {},
   ...overrides,
 });

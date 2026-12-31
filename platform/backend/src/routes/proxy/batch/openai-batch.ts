@@ -33,6 +33,7 @@ import {
   batchRowId,
   ownedBatch,
   UpstreamBatchError,
+  unlessGone,
 } from "./batch-core";
 import { jsonLines } from "./json-lines";
 
@@ -163,13 +164,10 @@ export function openAiBatchHandlers(provider: OpenAiBatchProvider) {
         create: async () => {
           const created = OpenAiBatchSchema.parse(
             await upstreamCall(() =>
-              client(provider, ctx.upstream).batches.create(
-                {
-                  ...body,
-                  input_file_id: inputFileId,
-                } as OpenAI.BatchCreateParams,
-                { signal: ctx.signal },
-              ),
+              client(provider, ctx.upstream).batches.create({
+                ...body,
+                input_file_id: inputFileId,
+              } as OpenAI.BatchCreateParams),
             ),
           );
           return {
@@ -203,18 +201,22 @@ export function openAiBatchHandlers(provider: OpenAiBatchProvider) {
           after: query.after ? batchRowId(query.after) : undefined,
         })
       ).filter((row) => row.api === API);
-      const data = await Promise.all(
-        rows
-          .slice(0, query.limit)
-          .map(async (row) =>
-            publicBatch(
-              provider,
-              ctx,
-              row,
-              await retrieve(provider, ctx.upstream, row, ctx.signal),
+      const data = (
+        await Promise.all(
+          rows
+            .slice(0, query.limit)
+            .map((row) =>
+              unlessGone(async () =>
+                publicBatch(
+                  provider,
+                  ctx,
+                  row,
+                  await retrieve(provider, ctx.upstream, row, ctx.signal),
+                ),
+              ),
             ),
-          ),
-      );
+        )
+      ).filter((item) => item !== null);
       return {
         object: "list" as const,
         data,

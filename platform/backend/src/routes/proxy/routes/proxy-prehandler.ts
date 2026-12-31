@@ -662,10 +662,17 @@ const GOVERNED_BATCH_PROVIDERS: ReadonlySet<SupportedProvider> = new Set([
 ]);
 
 /** A provider batch job API: batch resources, or a method that starts a batch. */
-function isBatchApiPath(path: string): boolean {
+function isBatchApiPath(rawPath: string): boolean {
+  // The provider decodes the path it is sent, so match what it would see.
+  let path = rawPath;
+  try {
+    path = decodeURIComponent(rawPath);
+  } catch {
+    // An undecodable path is matched as written.
+  }
   return (
     /\/batches(?:[/:]|$)/.test(path) ||
-    /:(?:batchGenerateContent|asyncBatchEmbedContent)$/.test(path)
+    /:(?:batchGenerateContent|asyncBatchEmbedContent)\/?$/.test(path)
   );
 }
 

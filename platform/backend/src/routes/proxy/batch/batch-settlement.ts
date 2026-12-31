@@ -14,10 +14,11 @@ import {
   providerResourceEndpoint,
 } from "../llm-proxy-resource-auth";
 import { anthropicBatchAdapter } from "./anthropic-batch";
-import type {
-  BatchResultItem,
-  BatchSettlementAdapter,
-  BatchUpstream,
+import {
+  type BatchResultItem,
+  type BatchSettlementAdapter,
+  type BatchUpstream,
+  batchHandle,
 } from "./batch-core";
 import { bedrockBatchAdapter } from "./bedrock-batch";
 import { geminiBatchAdapter } from "./gemini-batch";
@@ -33,8 +34,8 @@ const ADAPTERS: BatchSettlementAdapter[] = [
   bedrockBatchAdapter,
 ];
 
-/** Failed settlement steps before a batch is given up on. */
-const MAX_SETTLEMENT_ATTEMPTS = 12;
+/** The longest wait between two settlement steps that failed. */
+const MAX_RETRY_DELAY_SECONDS = 60 * 60;
 /** Providers finish or expire a batch well inside this; past it, stop polling. */
 const MAX_BATCH_AGE_MS = 9 * 24 * 60 * 60 * 1000;
 const RESULT_CHUNK = 200;
@@ -71,17 +72,23 @@ export async function settleBatch(
     await settleSubmitted(batch, deadline);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    // A provider outage must not cost the batch its billing: failed steps
+    // are retried, ever less often, for as long as the batch could still be
+    // read, and only then is it given up on.
     const attempts = await ProxyProviderBatchModel.recordSettlementError({
       id: batch.id,
       reason: reason.slice(0, 1000),
-      delaySeconds: 300,
+      delaySeconds: Math.min(
+        MAX_RETRY_DELAY_SECONDS,
+        300 * 2 ** Math.min(batch.settlementAttempts, 10),
+      ),
     });
     logger.error(
       { err: error, batchId: batch.id, provider: batch.provider, attempts },
       "Batch settlement step failed",
     );
-    if (attempts >= MAX_SETTLEMENT_ATTEMPTS)
-      await fail(batch, `settlement failed ${attempts} times: ${reason}`);
+    if (Date.now() - batch.createdAt.getTime() > MAX_BATCH_AGE_MS)
+      await fail(batch, `settlement kept failing: ${reason}`);
   }
 }
 
@@ -119,6 +126,7 @@ async function settleSubmitted(
     return;
   }
   const tokensByModel: Record<string, number> = {};
+  let processed = 0;
   let chunk: BatchResultItem[] = [];
   const flush = async () => {
     await recordItems({ batch, adapter, items: chunk });
@@ -129,6 +137,7 @@ async function settleSubmitted(
       tokensByModel[item.model] =
         (tokensByModel[item.model] ?? 0) + quotaTokens(item.usage);
     chunk.push(item);
+    processed++;
     if (chunk.length < RESULT_CHUNK) continue;
     await flush();
     if (Date.now() > deadline) {
@@ -144,6 +153,7 @@ async function settleSubmitted(
   await LlmThroughputModel.chargeBatchTokens({
     entities: batch.attribution.billing.entities,
     tokensByModel,
+    unadmittedRequestsByModel: unadmittedRequests(batch, processed),
     claim: (tx) =>
       ProxyProviderBatchModel.finish({
         id: batch.id,
@@ -156,6 +166,20 @@ async function settleSubmitted(
     { batchId: batch.id, provider: batch.provider },
     "Batch usage settled",
   );
+}
+
+/**
+ * Requests the provider processed beyond those counted at creation. Only an
+ * input the provider reads from the caller's own storage can grow after the
+ * count, and such a batch runs one model.
+ */
+function unadmittedRequests(
+  batch: ProxyProviderBatch,
+  processed: number,
+): Record<string, number> {
+  const models = Object.keys(batch.requestsByModel);
+  const extra = processed - batch.requestCount;
+  return extra > 0 && models.length === 1 ? { [models[0]]: extra } : {};
 }
 
 /** Write the log row of each item not recorded yet, charging succeeded ones. */
@@ -196,7 +220,10 @@ async function recordItems(params: {
       model: item.outcome === "succeeded" ? item.model : null,
       baselineModel: item.outcome === "succeeded" ? item.model : null,
       request: {
-        batch_id: `batch-archestra-${batch.id}`,
+        batch_id:
+          adapter.providerNamed && batch.upstreamBatchId
+            ? batch.upstreamBatchId
+            : batchHandle(batch),
         custom_id: item.customId,
       },
       response:

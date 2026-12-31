@@ -17,6 +17,7 @@ import {
   batchHandle,
   batchRowId,
   ownedBatch,
+  unlessGone,
 } from "./batch-core";
 import { jsonLines } from "./json-lines";
 
@@ -112,7 +113,6 @@ export async function createAnthropicBatch(
               method: "POST",
               body: request.body,
               request,
-              signal: context.signal,
             }),
           )
         ).json(),
@@ -151,19 +151,23 @@ export async function listAnthropicBatches(
     .filter((row) => row.api === API && row.upstreamBatchId)
     .slice(0, query.limit);
   if (query.before_id) page.reverse();
-  const data = await Promise.all(
-    page.map(async (row) =>
-      publicBatch(
-        await upstreamBatch(
-          context,
-          { ...row, upstreamBatchId: row.upstreamBatchId as string },
-          request,
+  const data = (
+    await Promise.all(
+      page.map((row) =>
+        unlessGone(async () =>
+          publicBatch(
+            await upstreamBatch(
+              context,
+              { ...row, upstreamBatchId: row.upstreamBatchId as string },
+              request,
+            ),
+            row,
+            request,
+          ),
         ),
-        row,
-        request,
       ),
-    ),
-  );
+    )
+  ).filter((item) => item !== null);
   return {
     data,
     has_more: rows.length > query.limit,

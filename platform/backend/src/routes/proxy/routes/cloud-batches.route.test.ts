@@ -201,6 +201,26 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
     expect(fromFile.statusCode).toBe(400);
     expect(fromFile.json().error.message).toContain("inline");
 
+    // The model in the path is the one checked and billed.
+    const otherModel = await owner(
+      "POST",
+      url,
+      body({
+        requests: {
+          requests: [{ request: { model: "models/pricier", contents: [] } }],
+        },
+      }),
+    );
+    expect(otherModel.statusCode).toBe(400);
+    // An encoded spelling of a batch path is not forwarded either.
+    for (const path of [
+      "/v1/gemini/v1beta/models/batch-model%3AbatchGenerateContent",
+      "/v1/gemini/v1beta/batches%2Fnative-1",
+    ])
+      // Refused by a batch route or by the catch-all, never sent on.
+      expect([400, 404]).toContain((await owner("POST", path, {})).statusCode);
+    expect(sentKeys).toEqual([]);
+
     const created = await owner(
       "POST",
       url,
@@ -300,6 +320,9 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
       ),
       http.get(`${VERTEX}/v1/${jobName}`, () => HttpResponse.json(job())),
       http.get(`${STORAGE}/out-bucket/o`, ({ request }) => {
+        // Read once at create, to prove the results will be readable.
+        if (new URL(request.url).searchParams.get("prefix") === "results")
+          return HttpResponse.json({});
         expect(new URL(request.url).searchParams.get("prefix")).toBe(
           "results/run-1/",
         );
@@ -393,7 +416,8 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
       model: "batch-model",
       inputTokens: 300,
       outputTokens: 40,
-      request: { custom_id: "predictions.jsonl:0" },
+      // Named as the caller knows the job: by Vertex AI's own name.
+      request: { batch_id: jobName, custom_id: "predictions.jsonl:0" },
     });
     expect(rows.find((item) => item.failed)).toMatchObject({
       response: { error: "Bad Request: nope" },
@@ -453,6 +477,9 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
           : HttpResponse.json({ message: "not found" }, { status: 404 }),
       ),
       http.get(`${s3("out-bucket")}/`, ({ request }) => {
+        // Read once at create, to prove the results will be readable.
+        if (new URL(request.url).searchParams.get("prefix") === "results/")
+          return listing([]);
         expect(new URL(request.url).searchParams.get("prefix")).toBe(
           "results/abc123def456/",
         );
@@ -480,6 +507,9 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
                 recordId: "r2",
                 error: { errorCode: 400, errorMessage: "bad" },
               },
+              // Records added to the input folder after it was counted.
+              { recordId: "late-1", modelOutput: {} },
+              { recordId: "late-2", modelOutput: {} },
             ]),
           ),
       ),
@@ -510,6 +540,7 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
     expect(created.statusCode).toBe(200);
     expect(created.json()).toEqual({ jobArn });
     expect(signatures).toHaveLength(2);
+
     for (const signature of signatures)
       expect(signature).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIATEST/);
     expect(await requestsUsed(requests)).toBe(3);
@@ -534,14 +565,16 @@ describe("Gemini, Vertex AI and Bedrock batches", () => {
     const row = await onlyBatchRow();
     await settleBatch(row.id, Date.now() + 60_000);
     const rows = await InteractionModel.getAllInteractionsForProfile(agent.id);
-    expect(rows).toHaveLength(2);
-    expect(rows.find((item) => !item.failed)).toMatchObject({
+    expect(rows).toHaveLength(4);
+    // The request limit is charged for what ran, not only for what was counted.
+    expect(await requestsUsed(requests)).toBe(4);
+    expect(rows.find((item) => item.inputTokens === 200)).toMatchObject({
       type: "bedrock:batch",
       model: "batch-model",
       inputTokens: 200,
       outputTokens: 30,
       cacheReadTokens: 50,
-      request: { custom_id: "r1" },
+      request: { batch_id: jobArn, custom_id: "r1" },
     });
     expect(rows.find((item) => item.failed)).toMatchObject({
       request: { custom_id: "r2" },

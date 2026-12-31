@@ -74,6 +74,11 @@ export interface BatchSettlementAdapter {
   api: string;
   interactionType: SupportedProviderDiscriminator;
   /**
+   * Set when callers know a batch by the provider's own name rather than by
+   * a handle of the proxy, so its log rows carry that name.
+   */
+  providerNamed?: boolean;
+  /**
    * The batch's current state at the provider. `gone` means the account the
    * stored key now points at has no such batch.
    */
@@ -114,12 +119,6 @@ export async function batchContext(params: {
     agentId: (request.params as { agentId?: string }).agentId,
     signal,
   });
-  if (
-    !credential.apiKey &&
-    !credential.azureIdentity &&
-    !credential.keylessIdentity
-  )
-    throw new ApiError(401, "Batch requests require a provider API key.");
   return {
     credential,
     upstream: {
@@ -197,6 +196,20 @@ export async function relayUpstreamErrors<T>(
       .code(error.status)
       .type(error.contentType)
       .send(error.body) as never;
+  }
+}
+
+/**
+ * A listed batch as the provider holds it, or null once the provider has
+ * dropped it, so one expired batch does not fail the caller's whole list.
+ */
+export async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof UpstreamBatchError && error.status === 404)
+      return null;
+    throw error;
   }
 }
 
@@ -302,7 +315,17 @@ export async function admitAndCreateBatch<T>(params: {
   try {
     created = await params.create();
   } catch (error) {
-    await undo();
+    // Only a refusal the provider stated outright means no batch exists.
+    // After a timeout, a dropped connection or a provider failure the batch
+    // may be running, so the charge stays and the row is closed as never
+    // confirmed rather than refunded.
+    const status =
+      error instanceof UpstreamBatchError
+        ? error.status
+        : error instanceof ApiError
+          ? error.statusCode
+          : 500;
+    if (status >= 400 && status < 500) await undo();
     throw error;
   }
   try {

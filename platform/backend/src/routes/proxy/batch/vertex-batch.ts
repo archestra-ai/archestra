@@ -16,6 +16,7 @@ import {
   type BatchSettlementAdapter,
   type BatchUpstream,
   batchContext,
+  unlessGone,
 } from "./batch-core";
 import { geminiUsage } from "./gemini-batch";
 import { jsonLines } from "./json-lines";
@@ -52,6 +53,13 @@ export const VertexBatchCreateSchema = z.looseObject({
       .looseObject({ uris: z.union([GcsUri, z.array(GcsUri).min(1)]) })
       .optional(),
   }),
+  outputConfig: z
+    .looseObject({
+      gcsDestination: z
+        .looseObject({ outputUriPrefix: z.string().regex(/^gs:\/\/[^/]+/) })
+        .optional(),
+    })
+    .optional(),
 });
 
 export const VertexBatchListQuerySchema = z.object({
@@ -74,6 +82,7 @@ export const vertexBatchAdapter: BatchSettlementAdapter = {
   provider: "gemini",
   api: API,
   interactionType: "gemini:batch",
+  providerNamed: true,
   async status({ upstream, batch }) {
     const response = await vertexFetch(upstream, jobUrl(batch));
     if (response.status === 404) return "gone";
@@ -89,18 +98,29 @@ export const vertexBatchAdapter: BatchSettlementAdapter = {
       ).json(),
     );
     const directory = job.outputInfo?.gcsOutputDirectory;
+    const processed =
+      job.state === "JOB_STATE_SUCCEEDED" ||
+      job.state === "JOB_STATE_PARTIALLY_SUCCEEDED";
     // A job that failed before it ran wrote nothing and processed nothing.
-    if (!directory) return;
+    if (!directory && !processed) return;
+    if (!directory)
+      throw new Error(`Vertex AI job ${job.name} names no output directory`);
     const model = Object.keys(batch.requestsByModel)[0] ?? "";
     const { bucket, object: prefix } = parseGcsUri(`${directory}/`);
+    let files = 0;
     for await (const object of listObjects(upstream, bucket, prefix)) {
       if (!object.endsWith(".jsonl")) continue;
+      files++;
       yield* vertexResultItems({
         lines: jsonLines(await readObject(upstream, bucket, object)),
         file: object.slice(prefix.length),
         model,
       });
     }
+    // A job that processed requests always writes them; billing nothing for
+    // one would be silent, so settlement fails and is retried instead.
+    if (!files && processed)
+      throw new Error(`Vertex AI job ${job.name} has no output files`);
   },
   async cancel({ upstream, upstreamBatchId }) {
     await assertUpstreamOk(
@@ -122,7 +142,7 @@ const OutputLineSchema = z.looseObject({
  * One {@link BatchResultItem} per line of a Vertex AI output file. Vertex AI
  * gives a record no id, so its file and line number name it.
  */
-export async function* vertexResultItems(params: {
+async function* vertexResultItems(params: {
   lines: AsyncIterable<unknown>;
   file: string;
   model: string;
@@ -174,6 +194,20 @@ export async function createVertexBatch(
       400,
       "Batch jobs through the proxy read their requests from Cloud Storage (inputConfig.gcsSource). The proxy reads that file to count and check the requests, which it cannot do for a BigQuery table.",
     );
+  const output = body.outputConfig?.gcsDestination?.outputUriPrefix;
+  if (!output)
+    throw new ApiError(
+      400,
+      "Batch jobs through the proxy write their results to Cloud Storage (outputConfig.gcsDestination). The proxy reads them there to record the job's usage, which it cannot do for a BigQuery table.",
+    );
+  // Fails now, with the reason, if the results could not be read later.
+  const destination = output.match(/^gs:\/\/([^/]+)\/?(.*)$/);
+  await listObjects(
+    context.upstream,
+    destination?.[1] ?? "",
+    destination?.[2] ?? "",
+    1,
+  ).next();
   const items = await inputItems({
     upstream: context.upstream,
     uris: [uris].flat(),
@@ -193,7 +227,6 @@ export async function createVertexBatch(
               {
                 method: "POST",
                 body: JSON.stringify(request.body),
-                signal: context.signal,
               },
             ),
           )
@@ -238,9 +271,11 @@ export async function listVertexBatches(
   });
   const page = rows.slice(0, query.pageSize);
   return {
-    batchPredictionJobs: await Promise.all(
-      page.map((row) => upstreamJob(context, row)),
-    ),
+    batchPredictionJobs: (
+      await Promise.all(
+        page.map((row) => unlessGone(() => upstreamJob(context, row))),
+      )
+    ).filter((job) => job !== null),
     ...(rows.length > query.pageSize && { nextPageToken: page.at(-1)?.id }),
   };
 }
@@ -371,10 +406,12 @@ async function* listObjects(
   upstream: BatchUpstream,
   bucket: string,
   prefix: string,
+  maxResults?: number,
 ): AsyncGenerator<string> {
   let pageToken: string | undefined;
   do {
     const query = new URLSearchParams({
+      ...(maxResults && { maxResults: String(maxResults) }),
       prefix,
       fields: "items(name),nextPageToken",
     });

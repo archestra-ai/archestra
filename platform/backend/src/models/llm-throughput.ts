@@ -412,20 +412,27 @@ class LlmThroughputModel {
 
   /**
    * Charge the tokens a finished batch reported to period token quotas, in the
-   * period active now. `claim` runs first in the same transaction and decides
+   * period active now. Requests the provider processed beyond those admitted
+   * at creation (an input in the caller's own storage can grow after it was
+   * counted) are charged to request quotas the same way. `claim` runs first in the same transaction and decides
    * whether this call is the one that settles the batch, so a repeated
    * settlement charges nothing.
    */
   static async chargeBatchTokens(params: {
     entities: Array<{ entityType: LimitEntityType; entityId: string }>;
     tokensByModel: Record<string, number>;
+    unadmittedRequestsByModel?: Record<string, number>;
     claim: (tx: Transaction) => Promise<boolean>;
   }): Promise<boolean> {
-    for (const tokens of Object.values(params.tokensByModel))
-      if (!Number.isSafeInteger(tokens) || tokens < 0)
-        throw new Error("Invalid actual token usage");
+    const requestsByModel = params.unadmittedRequestsByModel ?? {};
+    for (const count of [
+      ...Object.values(params.tokensByModel),
+      ...Object.values(requestsByModel),
+    ])
+      if (!Number.isSafeInteger(count) || count < 0)
+        throw new Error("Invalid actual batch usage");
     const rules = (await LlmThroughputModel.findRules(params.entities)).filter(
-      (rule) => isBatchRule(rule) && isToken(rule),
+      isBatchRule,
     );
     return CacheEntryModel.withLocks(
       rules.map((rule) => `llm-throughput:${rule.id}`),
@@ -434,12 +441,12 @@ class LlmThroughputModel {
         const ids = new Set(rules.map((rule) => rule.id));
         const current = (
           await LlmThroughputModel.findRules(params.entities, tx)
-        ).filter(
-          (rule) => ids.has(rule.id) && isBatchRule(rule) && isToken(rule),
-        );
+        ).filter((rule) => ids.has(rule.id) && isBatchRule(rule));
         const now = await entries.now();
         for (const rule of current) {
-          const tokens = Object.entries(params.tokensByModel)
+          const tokens = Object.entries(
+            isToken(rule) ? params.tokensByModel : requestsByModel,
+          )
             .filter(([model]) => matchesModel(rule, model))
             .reduce((sum, [, count]) => sum + count, 0);
           if (!tokens) continue;

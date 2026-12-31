@@ -357,6 +357,34 @@ describe("Anthropic message batches", () => {
     expect(await ProxyProviderBatchModel.findDue(10)).toEqual([]);
   });
 
+  test("keeps the request charge when the provider fails without saying the batch was refused", async ({
+    makeAgent,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const agent = await makeAgent();
+    const key = await virtualKey(agent.organizationId, {
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const limit = await LimitModel.create({
+      entityType: "organization",
+      entityId: agent.organizationId,
+      limitType: "requests",
+      cleanupInterval: "calendar_day",
+      limitValue: 5,
+    });
+    // The provider may have started the batch before it failed.
+    createStatus = 503;
+
+    const response = await create(agent.id, key, requests(3));
+
+    expect(response.statusCode).toBe(503);
+    expect(
+      (await LlmThroughputModel.usage([limit])).get(limit.id)?.currentUsage,
+    ).toBe(3);
+  });
+
   test("refuses a batch holding a hidden model, whichever item names it", async ({
     makeAgent,
     makeSecret,

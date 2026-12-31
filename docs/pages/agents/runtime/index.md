@@ -86,6 +86,7 @@ What to know:
 
 - Each person connects their own Claude, ChatGPT, SuperGrok, or GitHub Copilot subscription on the agent's page before their first run. Subscription usage, Kimi Code included, shows in the logs, but it does not count toward cost limits.
 - Claude subscription runs use Opus unless you select another **Model**. **Claude account default** follows Claude Code's choice for your account.
+- Claude Code runs on an Anthropic API key keep their prompt cache for one hour, not five minutes. A run that waits on a build or a check then picks up where it left off without paying to cache the whole conversation again. To go back to five minutes for one agent, add `FORCE_PROMPT_CACHING_5M=1` under **Environment** on its **Agent Runtime** tab.
 - Tools run with the permissions of the person who started the run.
 
 ### Choose the Account a Run Uses

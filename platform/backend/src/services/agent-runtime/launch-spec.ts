@@ -7,6 +7,7 @@ import {
   type ResourcePermissionGrant,
   RUN_ID_HEADER,
   resolveClaudeContextVariant,
+  runtimeSupportsClaudeSubscription,
   type SupportedProvider,
   TOOL_LIST_SKILLS_SHORT_NAME,
   TOOL_LOAD_SKILL_SHORT_NAME,
@@ -326,6 +327,8 @@ export async function buildAgentRunLaunchSpec(params: {
   const isClaudeCodeRuntime = isClaudeCodeRuntimeCommand(
     params.runtime.command?.[0],
   );
+  // The maintained Claude Code runtime, or a custom image that declares it.
+  const runsClaudeCode = runtimeSupportsClaudeSubscription(params.runtime);
   if (credentials.env.CLAUDE_CODE_OAUTH_TOKEN) {
     throw new ApiError(
       409,
@@ -443,6 +446,17 @@ export async function buildAgentRunLaunchSpec(params: {
       resources,
       agentEnvKeys: (params.runtime.environment ?? []).map(({ key }) => key),
     }),
+    // A run waits on builds and checks for longer than the five minutes a
+    // prompt cache entry lives by default, and each wake after that writes
+    // the whole conversation to the cache again. Claude Code asks for the
+    // one-hour lifetime by itself on a subscription; a run billed to a
+    // provider key has to be told. Set before the Agent's own environment,
+    // which may turn it off with FORCE_PROMPT_CACHING_5M=1.
+    ...(runsClaudeCode &&
+    !usesClaudeCodeSubscription &&
+    !claudeCodeCloudProvider
+      ? { [CLAUDE_CODE_PROMPT_CACHE_1H_ENV_KEY]: "1" }
+      : {}),
     // The Agent Runtime run's own environment goes first: the addresses below must win.
     // An entry overriding ANTHROPIC_BASE_URL would be exactly the bypass the
     // platform-URL guard above exists to prevent.
@@ -716,6 +730,12 @@ function runBanner(appName: string): string {
     ? archestraMarkWithText({ appName }).join("\n")
     : `${appName}\nSecure access to your AI tools`;
 }
+
+/**
+ * Claude Code's switch for the one-hour prompt cache lifetime on a run billed
+ * to a provider key. https://code.claude.com/docs/en/env-vars
+ */
+const CLAUDE_CODE_PROMPT_CACHE_1H_ENV_KEY = "ENABLE_PROMPT_CACHING_1H";
 
 const RESERVED_RUNTIME_ENV_KEYS = new Set([
   AGENT_RUNTIME_TIER_ENV,

@@ -89,7 +89,7 @@ Reconnect through the connection page and restart the client to install the ques
 
 ### ChatGPT
 
-Guardrails follow the desktop app's Work and Codex tabs. Both run on your computer and read the Codex settings there. On **Connect**, select **ChatGPT** and run its terminal setup command to route model requests through the LLM Proxy. See [Use Guardrails in the Desktop App](/docs/integrations/ai-clients/chatgpt#use-guardrails-in-the-desktop-app).
+Guardrails follow the desktop app's Work and Codex tabs. Both run on your computer and read the Codex settings there. On **Connect**, select **ChatGPT** and run its terminal setup command to route model requests through the LLM Proxy. See [Connect the Desktop App](/docs/integrations/ai-clients/chatgpt#connect-the-desktop-app).
 
 - **Not covered:** chats and dots run on OpenAI's servers, so their tool calls never reach the proxy.
 - **Approvals:** a review shows as a form from the MCP gateway in the task, as in Codex CLI.

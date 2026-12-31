@@ -35,7 +35,11 @@ const codec = new EventStreamCodec(toUtf8, fromUtf8);
  * ConverseStream. An Anthropic Messages client reaches Claude on Bedrock
  * through InvokeModelWithResponseStream, whose frames wrap Anthropic's events.
  */
-type Api = "converse" | "messages";
+/**
+ * How the client asks: Converse, Anthropic Messages, or InvokeModel with a
+ * response stream. The last two reach Bedrock as the same InvokeModel stream.
+ */
+type Api = "converse" | "messages" | "invoke";
 /** One AWS event stream message, encoded. */
 type Frame = Uint8Array;
 
@@ -144,7 +148,9 @@ const poolTest = test.extend<{
         url:
           api === "converse"
             ? `/v1/bedrock/${agent.id}/model/${model}/converse-stream`
-            : `/v1/anthropic/${agent.id}/v1/messages`,
+            : api === "invoke"
+              ? `/v1/bedrock/${agent.id}/model/${model}/invoke-with-response-stream`
+              : `/v1/anthropic/${agent.id}/v1/messages`,
         headers: {
           authorization: `Bearer ${token}`,
           "anthropic-version": "2023-06-01",
@@ -156,8 +162,9 @@ const poolTest = test.extend<{
                 inferenceConfig: { maxTokens: 64 },
               }
             : {
-                model,
-                stream: true,
+                ...(api === "invoke"
+                  ? { anthropic_version: "bedrock-2023-05-31" }
+                  : { model, stream: true }),
                 max_tokens: 64,
                 messages: [{ role: "user", content: "hello" }],
               },
@@ -208,8 +215,8 @@ poolTest.for(memberFailures)(
     expect(response.headers["x-archestra-provider-key"]).toBe(second.keyId);
     // One stream, the answering member's: a single opening, no trace of the
     // failed attempt, and the answer.
-    expect(converseStream(response)).toEqual(
-      converseStream(healthy.converse("from member 2")),
+    expect(eventStream(response)).toEqual(
+      eventStream(healthy.converse("from member 2")),
     );
     expect(await pool.attempts()).toEqual([
       { key: first.keyId, outcome: "failed_over", reason },
@@ -239,8 +246,8 @@ poolTest(
     // The client already has the first member's output; it gets that
     // member's failure, not a second answer.
     expect(response.statusCode, response.body).toBe(200);
-    expect(converseStream(response)).toEqual([
-      ...converseStream([...opening.converse, ...partial.converse]),
+    expect(eventStream(response)).toEqual([
+      ...eventStream([...opening.converse, ...partial.converse]),
       {
         exception: "throttlingException",
         body: { message: expect.stringContaining(FAILURE_MESSAGE) },
@@ -253,8 +260,8 @@ poolTest(
 
     const next = await pool.ask();
     expect(next.statusCode, next.body).toBe(200);
-    expect(converseStream(next)).toEqual(
-      converseStream(healthy.converse("from member 2")),
+    expect(eventStream(next)).toEqual(
+      eventStream(healthy.converse("from member 2")),
     );
     expect([first.hits, second.hits]).toEqual([1, 1]);
   },
@@ -278,7 +285,7 @@ poolTest.for(["before", "after"] as const)(
       expect(response.statusCode, response.body).toBe(400);
       expect(response.body).toContain(FAILURE_MESSAGE);
     } else {
-      expect(converseStream(response).at(-1)).toMatchObject({
+      expect(eventStream(response).at(-1)).toMatchObject({
         exception: "validationException",
       });
     }
@@ -301,8 +308,8 @@ poolTest(
 
     expect(response.statusCode, response.body).toBe(200);
     expect(response.headers["x-archestra-attempts"]).toBe("1");
-    expect(converseStream(response)).toEqual(
-      converseStream(healthy.converse("from member 1")),
+    expect(eventStream(response)).toEqual(
+      eventStream(healthy.converse("from member 1")),
     );
     expect([first.hits, second.hits]).toEqual([1, 0]);
     expect(await pool.attempts()).toEqual([
@@ -325,8 +332,8 @@ poolTest(
     const response = await pool.ask(MEMBER_MODEL);
 
     expect(response.statusCode, response.body).toBe(200);
-    expect(converseStream(response)).toEqual([
-      ...converseStream([...opening.converse, ...partial.converse]),
+    expect(eventStream(response)).toEqual([
+      ...eventStream([...opening.converse, ...partial.converse]),
       {
         exception: "modelStreamErrorException",
         body: { message: expect.stringContaining(FAILURE_MESSAGE) },
@@ -401,6 +408,32 @@ poolTest(
   },
 );
 
+poolTest(
+  "invoke with a response stream: an exception inside the stream reaches the client as that exception",
+  async ({ pool }) => {
+    const [first, second] = await pool.deploy("invoke");
+    first.frames = [
+      ...opening.invoke,
+      ...partial.invoke,
+      exceptionFrame("throttlingException"),
+    ];
+
+    const response = await pool.ask(MEMBER_MODEL);
+
+    // Every byte is an event stream message: the chunks, then the exception.
+    expect(response.statusCode, response.body).toBe(200);
+    const messages = eventStream(response);
+    expect(messages.slice(0, -1).map((message) => message.event)).toEqual(
+      [...opening.invoke, ...partial.invoke].map(() => "chunk"),
+    );
+    expect(messages.at(-1)).toEqual({
+      exception: "throttlingException",
+      body: { message: expect.stringContaining(FAILURE_MESSAGE) },
+    });
+    expect([first.hits, second.hits]).toEqual([1, 0]);
+  },
+);
+
 // === Internal helpers ===
 
 /**
@@ -454,7 +487,7 @@ const textDelta = (text: string) => ({
 });
 
 /** What a stream sends before any of the model's output. */
-const opening: Record<Api, Frame[]> = {
+const opening: Record<Api, Frame[]> = withInvoke({
   converse: [eventFrame("messageStart", { role: "assistant" })],
   messages: [
     chunkFrame({
@@ -471,10 +504,10 @@ const opening: Record<Api, Frame[]> = {
       },
     }),
   ],
-};
+});
 
 /** The first of the model's output, with no end to it. */
-const partial: Record<Api, Frame[]> = {
+const partial: Record<Api, Frame[]> = withInvoke({
   converse: [textDelta("partial from member 1").converse],
   messages: [
     chunkFrame({
@@ -484,9 +517,9 @@ const partial: Record<Api, Frame[]> = {
     }),
     textDelta("partial from member 1").messages,
   ],
-};
+});
 
-const healthy: Record<Api, (text: string) => Frame[]> = {
+const healthy: Record<Api, (text: string) => Frame[]> = withInvoke({
   converse: (text) => [
     ...opening.converse,
     textDelta(text).converse,
@@ -513,13 +546,13 @@ const healthy: Record<Api, (text: string) => Frame[]> = {
     }),
     chunkFrame({ type: "message_stop" }),
   ],
-};
+});
 
 /**
- * The messages of a Converse stream, a response's or a member's: each event
+ * The messages of an event stream, a response's or a member's: each event
  * or exception by name, with its body. Transport padding is left out.
  */
-function converseStream(
+function eventStream(
   source: LightMyRequestResponse | Frame[],
 ): Array<Record<string, unknown>> {
   const bytes = Array.isArray(source)
@@ -538,4 +571,9 @@ function converseStream(
     start += size;
   }
   return messages;
+}
+
+/** An InvokeModel response stream is the stream a Messages client is fed from. */
+function withInvoke<T>(by: { converse: T; messages: T }): Record<Api, T> {
+  return { ...by, invoke: by.messages };
 }

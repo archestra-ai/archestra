@@ -471,5 +471,54 @@ class GhRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), HANDOFF.GH_ATTEMPTS)
 
 
+class RegistryReadTests(unittest.TestCase):
+    REFERENCE = "ghcr.io/archestra-ai/ci/platform@sha256:" + "1" * 64
+
+    def failure(self, text):
+        return subprocess.CalledProcessError(1, ["docker"], stderr=text)
+
+    def test_a_just_pushed_reference_the_registry_does_not_serve_yet_is_read_again(self):
+        unsettled = [self.failure(f"ERROR: {self.REFERENCE}: not found"),
+                     self.failure("unexpected status: MANIFEST_UNKNOWN: manifest unknown"), "{}"]
+        with patch.object(HANDOFF, "command", side_effect=unsettled) as command, \
+                patch.object(HANDOFF.time, "sleep") as sleep:
+            self.assertEqual(HANDOFF.inspect(self.REFERENCE), "{}")
+        self.assertEqual(command.call_args.args[-2:], (self.REFERENCE, "--raw"))
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 10])
+
+    def test_other_registry_errors_fail_at_once_and_a_reference_that_never_appears_gives_up(self):
+        with patch.object(HANDOFF, "command", side_effect=self.failure("denied: permission_denied")) as command, \
+                patch.object(HANDOFF.time, "sleep") as sleep, self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.inspect(self.REFERENCE)
+        self.assertEqual((command.call_count, sleep.call_count), (1, 0))
+        with patch.object(HANDOFF, "command", side_effect=self.failure("not found")) as command, \
+                patch.object(HANDOFF.time, "sleep"), self.assertRaises(subprocess.CalledProcessError):
+            HANDOFF.inspect(self.REFERENCE)
+        self.assertEqual(command.call_count, HANDOFF.REGISTRY_ATTEMPTS)
+
+    def test_the_index_push_hands_over_only_once_the_tag_serves_the_pushed_index(self):
+        digest = "sha256:" + "2" * 64
+        with tempfile.TemporaryDirectory() as temp:
+            selection, output = Path(temp) / "selection.json", Path(temp) / "output"
+            selection.write_text("{}")
+            env = {"SELECTION_FILE": str(selection), "IMAGE_NAME": "platform", "VERSION": "1.5.13", "GH_TOKEN": "t",
+                   "IMAGE_DESTINATION": "ghcr.io/archestra-ai/ci/platform", "GITHUB_ACTOR": "a",
+                   "GITHUB_OUTPUT": str(output)}
+            served = [self.failure("ERROR: ghcr.io/archestra-ai/ci/platform:1.5.13: not found"),
+                      json.dumps({"digest": digest})]
+            with patch.dict(os.environ, env), patch.object(HANDOFF.sys, "argv", ["release-handoff.py", "push-index"]), \
+                    patch.object(HANDOFF, "push_index", return_value=digest), patch.object(HANDOFF.time, "sleep"), \
+                    patch.object(HANDOFF, "command", side_effect=served) as command:
+                HANDOFF.main()
+            self.assertEqual(command.call_args.args[4], "ghcr.io/archestra-ai/ci/platform:1.5.13")
+            self.assertEqual(output.read_text(), f"digest={digest}\n")
+            with patch.dict(os.environ, env), patch.object(HANDOFF.sys, "argv", ["release-handoff.py", "push-index"]), \
+                    patch.object(HANDOFF, "push_index", return_value=digest), \
+                    patch.object(HANDOFF, "command", return_value=json.dumps({"digest": "sha256:" + "3" * 64})), \
+                    self.assertRaisesRegex(ValueError, "does not serve"):
+                HANDOFF.main()
+            self.assertEqual(output.read_text(), f"digest={digest}\n")
+
+
 if __name__ == "__main__":
     unittest.main()

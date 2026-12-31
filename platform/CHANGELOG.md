@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.57](https://github.com/archestra-ai/archestra/compare/platform-v1.4.56...platform-v1.4.57) (2026-12-31)
+
+
+### Bug Fixes
+
+* **guardrails:** retry a slow decision when the policy changes under it (backport release/1.4) ([#13170](https://github.com/archestra-ai/archestra/issues/13170)) ([8f9e196](https://github.com/archestra-ai/archestra/commit/8f9e19620117c342126c1753b3dce30893259dbf))
+
+
+### Miscellaneous Chores
+
+* **deps:** upgrade ws to 8.23.4 and js-yaml to 4.3.3 in the release images (backport release/1.4) ([#13168](https://github.com/archestra-ai/archestra/issues/13168)) ([58a1ce2](https://github.com/archestra-ai/archestra/commit/58a1ce210ca1d8686914d1e3ad818f52cab044fe))
+
 ## [1.4.56](https://github.com/archestra-ai/archestra/compare/platform-v1.4.55...platform-v1.4.56) (2026-12-30)
 
 

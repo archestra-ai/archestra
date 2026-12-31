@@ -658,6 +658,11 @@ class SlackProvider implements ChatOpsProvider {
     // "answer all messages" binding setting): a message the gate would normally
     // ignore is processed instead, unless that thread was muted. A bot pinned
     // to an agent does so only in channels assigned to that agent.
+    //
+    // A channel's participation mode changes what happens without a mention
+    // (see ChatOpsParticipationModeSchema): mentions only, new conversations
+    // only, or commands only. All of it is decided here, before any file is
+    // downloaded or the agent is reached.
     if (!isDM) {
       // A redelivered mention must not reactivate a thread muted since the
       // original delivery. Reply deduplication happens after this gate.
@@ -676,6 +681,7 @@ class SlackProvider implements ChatOpsProvider {
         botMentioned: hasBotMention,
         text: cleanedText,
         botDisplayName: this.botDisplayName,
+        isThreadReply,
         ...(this.pinnedAgentId
           ? { pinnedAgentId: this.pinnedAgentId }
           : { agentsWithOwnBot: this.agentsWithOwnBot }),

@@ -1839,6 +1839,20 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.BulkUpdateChatOpsBindings]: {
     organizationSettings: ["update"],
   },
+  // A command decides what an agent's bot does in a channel, so it is managed
+  // with the channels themselves.
+  [RouteId.ListChatOpsCommands]: {
+    organizationSettings: ["read"],
+  },
+  [RouteId.CreateChatOpsCommand]: {
+    organizationSettings: ["update"],
+  },
+  [RouteId.UpdateChatOpsCommand]: {
+    organizationSettings: ["update"],
+  },
+  [RouteId.DeleteChatOpsCommand]: {
+    organizationSettings: ["update"],
+  },
   [RouteId.ApplyChatOpsBindingPlan]: {
     agent: ["read"],
     organizationSettings: ["update"],

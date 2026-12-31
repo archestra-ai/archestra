@@ -38,6 +38,7 @@ import {
   AgentRunModel,
   AgentWorkspaceModel,
   ChatOpsChannelBindingModel,
+  ChatOpsCommandModel,
   ChatOpsConfigModel,
   ChatOpsProcessedMessageModel,
   ChatOpsThreadContextModel,
@@ -69,6 +70,7 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { getHiddenMessagingChannels } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { activateSkillForUser } from "@/services/skill-user-activation";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { taskQueueService } from "@/task-queue";
 import type {
@@ -116,6 +118,13 @@ import {
   getThreadMuteMarker,
   invalidateChannelAnswerAll,
 } from "./channel-activation";
+import {
+  buildChatOpsCommandBlock,
+  CHATOPS_HELP_COMMAND,
+  describeCommandRefusal,
+  formatChatOpsCommandHelp,
+  parseChatOpsCommand,
+} from "./chatops-commands";
 import { canAskChatOpsQuestions } from "./chatops-question";
 import { compactChatOpsResponse } from "./chatops-response";
 import {
@@ -1552,6 +1561,23 @@ export class ChatOpsManager {
       });
     }
 
+    // "@agent review <PR URL>": a command runs the skill it is mapped to, and a
+    // channel set to commands only answers nothing else. Decided here, after
+    // the sender is known (a command reaches only the skills they can use) and
+    // before any model is called.
+    const command = await this.resolveChannelCommand({
+      provider,
+      message,
+      binding,
+      agent: agentToUse,
+      organizationId: agent.organizationId,
+      userId: authResult.userId,
+      text: cleanedMessageText,
+      sendReply,
+    });
+    if (command.kind === "handled") return command.result;
+    const commandBlock = command.kind === "skill" ? command.block : "";
+
     productAnalytics.capture("chatops_message_handled", {
       userId: personUserId(authResult.userId),
       properties: {
@@ -1580,6 +1606,7 @@ export class ChatOpsManager {
             ? message.text
             : cleanedMessageText,
           serverSideSessions,
+          commandBlock,
           sendReply,
           userId: authResult.userId,
         });
@@ -1760,9 +1787,11 @@ export class ChatOpsManager {
     // makes them per-channel: the same agent bound to another channel never
     // sees them, and an edit applies from the next message with nothing to
     // invalidate.
-    const channelInstructions = buildChannelInstructionsBlock(
+    // A command's skill rides with them for the same reason: it governs this
+    // turn, and on a server-side session it is not stored with it.
+    const channelInstructions = `${buildChannelInstructionsBlock(
       binding.channelInstructions,
-    );
+    )}${commandBlock}`;
 
     // Server-side sessions persist every turn in the thread's A2A context, so
     // the stored turn stays clean — sender attribution only (needed in groups
@@ -2101,6 +2130,8 @@ export class ChatOpsManager {
     provider: ChatOpsProvider;
     cleanedMessageText: string;
     serverSideSessions: boolean;
+    /** The skill of the command this message runs, or "" (see resolveChannelCommand). */
+    commandBlock: string;
     sendReply: boolean;
     userId: string;
   }): Promise<ChatOpsProcessingResult> {
@@ -2191,7 +2222,7 @@ export class ChatOpsManager {
           ]
         : []),
       `Thread reference: ${snapshotName}`,
-      buildChannelInstructionsBlock(binding.channelInstructions),
+      `${buildChannelInstructionsBlock(binding.channelInstructions)}${params.commandBlock}`,
       `${message.senderName}: ${params.cleanedMessageText}${skippedAttachments}`,
     ]
       .filter(Boolean)
@@ -4508,6 +4539,110 @@ export class ChatOpsManager {
       });
     }
     return { success: true, agentResponse: CHATOPS_SESSION_RESET_REPLY };
+  }
+
+  /**
+   * Decide what a message means as a command in its channel.
+   *
+   * - `none`: an ordinary message; the agent answers it as usual.
+   * - `skill`: it runs a command, and `block` carries the command's skill to
+   *   the model ahead of the message.
+   * - `handled`: answered here without calling a model: `help`, a command whose
+   *   skill the sender cannot use, or anything but a command in a channel set
+   *   to commands only.
+   *
+   * The commands are the agent's defaults plus the channel's own, so the same
+   * mention means the same thing for every bot the platform runs: nothing here
+   * is specific to Slack or MS Teams beyond how the help text is marked up.
+   */
+  private async resolveChannelCommand(params: {
+    provider: ChatOpsProvider;
+    message: IncomingChatMessage;
+    binding: ChatOpsChannelBinding;
+    agent: { id: string; name: string };
+    organizationId: string;
+    userId: string;
+    text: string;
+    sendReply: boolean;
+  }): Promise<
+    | { kind: "none" }
+    | { kind: "skill"; block: string }
+    | { kind: "handled"; result: ChatOpsProcessingResult }
+  > {
+    const { provider, message, binding } = params;
+    // Commands are a Slack and MS Teams feature; a direct message has no
+    // channel mode, so there it only ever adds commands, never refuses a message.
+    if (provider.providerId !== "slack" && provider.providerId !== "ms-teams") {
+      return { kind: "none" };
+    }
+    const commandsOnly =
+      !binding.isDm &&
+      !binding.answerAllMessages &&
+      binding.participationMode === "commands_only";
+    const invocation = parseChatOpsCommand(params.text);
+    if (!invocation && !commandsOnly) return { kind: "none" };
+
+    const commands = await ChatOpsCommandModel.listForChannel({
+      agentId: params.agent.id,
+      channelBindingId: binding.id,
+    });
+    // No commands here: `help` and everything else stay the agent's to answer.
+    if (commands.length === 0 && !commandsOnly) return { kind: "none" };
+
+    const reply = async (text: string) => {
+      if (params.sendReply) {
+        await provider.sendReply({
+          originalMessage: message,
+          text,
+          conversationReference: message.metadata?.conversationReference,
+        });
+      }
+      return {
+        kind: "handled" as const,
+        result: { success: true, agentResponse: text },
+      };
+    };
+    const help = (lead?: string) =>
+      formatChatOpsCommandHelp({
+        commands,
+        botName:
+          typeof message.metadata?.botName === "string"
+            ? message.metadata.botName
+            : null,
+        slack: provider.providerId === "slack",
+        lead,
+      });
+
+    if (invocation?.name === CHATOPS_HELP_COMMAND && !invocation.args) {
+      return reply(help());
+    }
+    const matched = invocation
+      ? commands.find((candidate) => candidate.name === invocation.name)
+      : undefined;
+    if (!matched) {
+      return commandsOnly
+        ? reply(help("I only answer commands in this channel."))
+        : { kind: "none" };
+    }
+
+    const activation = await activateSkillForUser({
+      skillId: matched.skillId,
+      organizationId: params.organizationId,
+      userId: params.userId,
+      agentId: params.agent.id,
+      conversationId: undefined,
+      activationType: "chatops_command",
+    });
+    if (activation.status !== "activated") {
+      return reply(describeCommandRefusal(matched.name, activation.status));
+    }
+    return {
+      kind: "skill",
+      block: buildChatOpsCommandBlock({
+        command: matched.name,
+        activationBlock: activation.block,
+      }),
+    };
   }
 
   private async replyWithAgentList(params: {

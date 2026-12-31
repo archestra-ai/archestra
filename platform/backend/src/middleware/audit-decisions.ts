@@ -9,6 +9,7 @@ import AutoRouterModel from "@/models/auto-router";
 import BlobProviderModel from "@/models/blob-provider";
 import BrowserStorageStateModel from "@/models/browser-storage-state";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
+import ChatOpsCommandModel from "@/models/chatops-command";
 import CostExportModel from "@/models/cost-export";
 import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
@@ -267,6 +268,7 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ChatOpsChannelBindingModel,
   },
+  chatopsCommandsTable: { audited: true, model: ChatOpsCommandModel },
   pluginsTable: { audited: true, model: PluginModel },
   environmentsTable: { audited: true, model: EnvironmentModel },
   environmentDefaultUserLimitsTable: {

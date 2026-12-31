@@ -76,6 +76,9 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "chatOpsBinding.updated": "Messaging channel binding updated",
   "chatOpsBinding.deleted": "Messaging channel binding deleted",
   "chatOpsBinding.refreshed": "Messaging channel list refreshed",
+  "chatOpsCommand.created": "Messaging channel command created",
+  "chatOpsCommand.updated": "Messaging channel command updated",
+  "chatOpsCommand.deleted": "Messaging channel command deleted",
   // Messaging channel settings
   "chatOpsConfig.updated": "Messaging channel settings updated",
   // Plugin
@@ -403,6 +406,7 @@ const RESOURCE_LABEL_OVERRIDES: Record<string, string> = {
   auth: "Sign-in",
   browserStorageState: "Browser saved login",
   chatOpsBinding: "Messaging channel binding",
+  chatOpsCommand: "Messaging channel command",
   chatOpsConfig: "Messaging channel settings",
   clientConnection: "Client connection request",
   // The Grok CLI changing xAI's coding-data retention through the LLM Proxy.

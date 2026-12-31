@@ -24,6 +24,7 @@ import logger from "@/logging";
  */
 type SkillActivationType =
   | "slash_command"
+  | "chatops_command"
   | "chat_attachment"
   | "load_skill"
   | "delegation";
@@ -39,7 +40,7 @@ export function initializeSkillMetrics(): void {
 
   skillActivationsTotal = new client.Counter({
     name: "skill_activations_total",
-    help: "Total skill activations, by activation path (slash_command, chat_attachment, load_skill, delegation)",
+    help: "Total skill activations, by activation path (slash_command, chatops_command, chat_attachment, load_skill, delegation)",
     labelNames: ["activation_type"],
   });
 

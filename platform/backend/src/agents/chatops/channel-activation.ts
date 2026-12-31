@@ -31,6 +31,7 @@ import AgentRunModel from "@/models/agent-run";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
 import OrganizationModel from "@/models/organization";
 import type { ChatOpsProviderType } from "@/types/chatops";
+import type { ChatOpsParticipationMode } from "@/types/chatops-channel-binding";
 import { chatOpsRunRegistry } from "./chatops-run-registry";
 import { CHATOPS_CHANNEL_AUTO_REPLY } from "./constants";
 import { errorMessage } from "./utils";
@@ -270,6 +271,31 @@ export async function isChannelAnswerAllEnabled(params: {
    */
   agentsWithOwnBot?: ReadonlySet<string>;
 }): Promise<boolean> {
+  return (await getChannelReplyBehavior(params)).answerAll;
+}
+
+/**
+ * How a channel's bot decides to answer, read from the channel binding and
+ * briefly cached like the "answer all messages" flag it travels with.
+ *
+ * `answerAll` and `answersUnprompted` are about THIS bot: a channel answers
+ * without a mention through one bot only, the one whose agent the channel is
+ * assigned to (see isChannelAnswerAllEnabled). `mode` is the channel's, and
+ * every bot in it follows the restrictive part: none of them keeps a thread
+ * going in a channel set to mentions only.
+ */
+async function getChannelReplyBehavior(params: {
+  provider: ChatOpsProviderType;
+  channelId: string;
+  workspaceId: string | null;
+  agentId?: string;
+  agentsWithOwnBot?: ReadonlySet<string>;
+}): Promise<{
+  answerAll: boolean;
+  mode: ChatOpsParticipationMode;
+  /** Whether this bot is the one that answers the channel without a mention. */
+  answersUnprompted: boolean;
+}> {
   const key = answerAllKey(params);
   let state = await cacheManager.get<AnswerAllState>(key);
   if (state === undefined) {
@@ -277,15 +303,24 @@ export async function isChannelAnswerAllEnabled(params: {
     state = {
       enabled: binding?.answerAllMessages === true,
       agentId: binding?.agentId ?? null,
+      // A direct message always answers, whatever its binding says.
+      mode: binding?.isDm ? "thread" : (binding?.participationMode ?? "thread"),
     };
     await cacheManager.set(key, state, ANSWER_ALL_CACHE_TTL_MS);
   }
-  if (!state.enabled) return false;
-  if (params.agentId !== undefined) return state.agentId === params.agentId;
-  return !(state.agentId && params.agentsWithOwnBot?.has(state.agentId));
+  const answersUnprompted =
+    params.agentId !== undefined
+      ? state.agentId === params.agentId
+      : !(state.agentId && params.agentsWithOwnBot?.has(state.agentId));
+  return {
+    answerAll: state.enabled && answersUnprompted,
+    // An entry cached before the mode existed has none.
+    mode: state.enabled ? "thread" : (state.mode ?? "thread"),
+    answersUnprompted,
+  };
 }
 
-/** Drop the cached "answer all messages" flag so a toggle takes effect promptly. */
+/** Drop the cached reply behavior so a change takes effect promptly. */
 export async function invalidateChannelAnswerAll(params: {
   provider: ChatOpsProviderType;
   channelId: string;
@@ -303,10 +338,8 @@ export async function invalidateChannelAnswerAll(params: {
  * lets the UI point at a channel whose setting may be silently inert.
  *
  * The signal is one-directional: its absence is NOT evidence consent is missing,
- * only that nothing has arrived yet. A quiet channel looks identical, and so
- * does a busy one whose messages all land in threads the bot was already
- * @mentioned in — those resolve without consulting the setting, so they never
- * reach this. Callers must never disable the setting on that basis.
+ * only that nothing has arrived yet: a quiet channel looks identical. Callers
+ * must never disable the setting on that basis.
  */
 export async function recordUnmentionedChannelTraffic(params: {
   provider: ChatOpsProviderType;
@@ -535,8 +568,11 @@ type ChannelGateAction = "mute" | "activate" | "process" | "ignore";
  * bot replies to every message in the channel, not only mentions. It only
  * changes the un-mentioned + inactive case (normally "ignore"): the message is
  * processed unless the thread has been muted (`isMuted`), and a mute command is
- * still honored. Mention/active behavior is unchanged, so a mentions-only
- * channel (answerAll false, the default) keeps its exact prior semantics.
+ * still honored. Mention/active behavior is unchanged, so a channel with
+ * answerAll off (the default) keeps its exact prior semantics.
+ *
+ * `mode` is the channel's participation mode, for a channel that does not
+ * answer everything (see ChatOpsParticipationModeSchema).
  *
  * @public — kept separate from applyChannelGate (its only production caller) so
  * the branching stays pure and testable; its truth table lives in
@@ -548,8 +584,36 @@ export function resolveChannelGateAction(params: {
   isActive: boolean;
   answerAll?: boolean;
   isMuted?: boolean;
+  /**
+   * The channel's participation mode; "thread" (the default) is the behavior
+   * described above. The other modes change only what happens WITHOUT a
+   * mention: none of them keeps answering a thread because it was mentioned
+   * there once, and `new_conversations` answers a message that starts a
+   * thread. Ignored while `answerAll` is on.
+   */
+  mode?: ChatOpsParticipationMode;
+  /** Whether the message is a reply inside a thread, not a new top-level one. */
+  isThreadReply?: boolean;
+  /** Whether this bot is the one that answers the channel without a mention. */
+  answersUnprompted?: boolean;
 }): ChannelGateAction {
   if (params.botMentioned) return params.wantsMute ? "mute" : "activate";
+  const mode = params.answerAll ? "thread" : (params.mode ?? "thread");
+  if (mode !== "thread") {
+    // A mention is the only thing these modes keep a thread open for, so the
+    // sticky activation is not consulted: a thread activated before the channel
+    // changed mode goes quiet with it.
+    // A mute is still honored, so it can stop an answer that is on its way.
+    if (params.wantsMute) return "mute";
+    if (
+      mode === "new_conversations" &&
+      !params.isThreadReply &&
+      params.answersUnprompted
+    ) {
+      return "process";
+    }
+    return "ignore";
+  }
   if (params.isActive) return params.wantsMute ? "mute" : "process";
   if (params.answerAll) {
     if (params.wantsMute) return "mute";
@@ -569,11 +633,11 @@ export function resolveChannelGateAction(params: {
  * is provider-specific: how to post the "muted" confirmation, and how to reach
  * the workspace id the "answer all messages" setting is stored under.
  *
- * Reads are ordered so a mentions-only channel — the default — does no work
- * beyond the single activation lookup: the app name is resolved only for a
- * message that might be an addressed mute command, the activation only when the
- * bot wasn't mentioned, the answer-all setting only when it could change the
- * outcome, and the thread's mute marker only when answer-all is in play.
+ * Reads are ordered so a mention — the common way in — does the least work:
+ * the app name is resolved only for a message that might be an addressed mute
+ * command, the activation and the channel's reply behavior only when the bot
+ * wasn't mentioned, and the thread's mute marker only when answer-all is in
+ * play.
  *
  * `text` must already have the bot mention stripped, so a bare "@bot mute"
  * matches the mute commands.
@@ -611,6 +675,12 @@ export async function applyChannelGate(params: {
   pinnedAgentId?: string;
   /** See isChannelAnswerAllEnabled; for a bot not pinned to an agent. */
   agentsWithOwnBot?: ReadonlySet<string>;
+  /**
+   * Whether the message is a reply inside a thread. A channel set to answer new
+   * conversations answers a top-level message without a mention and a reply
+   * only with one. Defaults to a reply, the quiet reading.
+   */
+  isThreadReply?: boolean;
   postMutedNotice: () => Promise<void>;
   resolveAnswerAllWorkspaceId: () => Promise<string | null>;
 }): Promise<{ proceed: boolean; addressed: boolean }> {
@@ -629,24 +699,28 @@ export async function applyChannelGate(params: {
     ? false
     : await isChannelThreadActive(activation);
   // Reading the setting needs the DB and, for Teams, a Bot Framework call. Treat
-  // a failure as mentions-only rather than letting it throw: quiet is the safe
-  // default, and it must never abort a mute before muteChannelThread has
-  // cancelled the in-flight runs — a lost confirmation notice beats a late reply
-  // arriving after someone asked for quiet.
+  // a failure as the default behavior rather than letting it throw: it must
+  // never abort a mute before muteChannelThread has cancelled the in-flight
+  // runs — a lost confirmation notice beats a late reply arriving after someone
+  // asked for quiet.
+  // Read whenever the bot was not mentioned: an active thread still has to
+  // check that the channel keeps threads going at all.
   let answerAll = false;
-  if ((!botMentioned && !isActive) || wantsMute) {
+  let mode: ChatOpsParticipationMode = "thread";
+  let answersUnprompted = false;
+  if (!botMentioned || wantsMute) {
     try {
-      answerAll = await isChannelAnswerAllEnabled({
+      ({ answerAll, mode, answersUnprompted } = await getChannelReplyBehavior({
         provider,
         channelId,
         workspaceId: await params.resolveAnswerAllWorkspaceId(),
         agentId: params.pinnedAgentId,
         agentsWithOwnBot: params.agentsWithOwnBot,
-      });
+      }));
     } catch (error) {
       logger.warn(
         { error: errorMessage(error), provider, channelId },
-        "[ChatOps] Could not read the answer-all setting; treating the channel as mentions-only",
+        "[ChatOps] Could not read the channel's reply behavior; using the default",
       );
     }
   }
@@ -662,6 +736,9 @@ export async function applyChannelGate(params: {
       isActive,
       answerAll,
       isMuted,
+      mode,
+      isThreadReply: params.isThreadReply ?? true,
+      answersUnprompted,
     })
   ) {
     case "mute":
@@ -679,7 +756,8 @@ export async function applyChannelGate(params: {
       await clearChannelThreadMuted(activation);
       return { proceed: true, addressed: true };
     case "process":
-      return { proceed: true, addressed: isActive };
+      // Not addressed when only the channel's setting let the message through.
+      return { proceed: true, addressed: isActive && mode === "thread" };
     case "ignore":
       return { proceed: false, addressed: false };
   }
@@ -750,7 +828,11 @@ function scopeSuffix(scope: string | undefined): string {
   return scope ? `::${scope}` : "";
 }
 
-type AnswerAllState = { enabled: boolean; agentId: string | null };
+type AnswerAllState = {
+  enabled: boolean;
+  agentId: string | null;
+  mode?: ChatOpsParticipationMode;
+};
 
 function answerAllKey(params: {
   provider: ChatOpsProviderType;

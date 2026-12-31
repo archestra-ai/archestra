@@ -25,6 +25,7 @@ import {
 } from "@/lib/chatops/chatops.query";
 import {
   ChannelDetailsDialog,
+  replyBehaviorSummary,
   channelDisplayName,
 } from "./channel-details-dialog";
 import { ChannelSection } from "./channel-layout";
@@ -228,11 +229,7 @@ function DefaultProviderChannels({
                         <span>{agent?.name ?? "No agent"}</span>
                       )}
                     </TableCell>
-                    <TableCell>
-                      {binding.answerAllMessages
-                        ? "All messages"
-                        : "When @mentioned"}
-                    </TableCell>
+                    <TableCell>{replyBehaviorSummary(binding)}</TableCell>
                     <TableCell>
                       {binding.channelInstructions ? "Yes" : "—"}
                     </TableCell>
@@ -264,11 +261,17 @@ function DefaultProviderChannels({
         onOpenChange={(open) => {
           if (!open) setDetailsId(null);
         }}
-        onSave={async ({ channelInstructions, answerAllMessages }) => {
+        onSave={async ({
+          channelInstructions,
+          answerAllMessages,
+          participationMode,
+        }) => {
           if (!details) return;
           const saved = await update.mutateAsync({
             id: details.id,
-            body: { channelInstructions, answerAllMessages },
+            body: answerAllMessages
+              ? { channelInstructions, answerAllMessages }
+              : { channelInstructions, answerAllMessages, participationMode },
           });
           if (saved) setDetailsId(null);
         }}

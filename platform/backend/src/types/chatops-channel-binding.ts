@@ -8,10 +8,33 @@ import { z } from "zod";
 import { schema } from "@/database/schema";
 import { ChatOpsProviderTypeSchema } from "./chatops";
 
+/**
+ * When a bot answers in a channel that does not answer every message (that is
+ * the separate `answerAllMessages` switch, which wins while it is on):
+ *
+ * - `thread`: a mention starts a thread, and the bot then answers every message
+ *   in it. The default.
+ * - `mentions_only`: every answer needs its own mention, inside threads too.
+ * - `new_conversations`: each new top-level message is answered without a
+ *   mention; inside the thread the bot waits for a mention.
+ * - `commands_only`: the bot answers a mention only when it carries one of the
+ *   channel's commands.
+ */
+export const ChatOpsParticipationModeSchema = z.enum([
+  "thread",
+  "mentions_only",
+  "new_conversations",
+  "commands_only",
+]);
+export type ChatOpsParticipationMode = z.infer<
+  typeof ChatOpsParticipationModeSchema
+>;
+
 export const SelectChatOpsChannelBindingSchema = createSelectSchema(
   schema.chatopsChannelBindingsTable,
   {
     provider: ChatOpsProviderTypeSchema,
+    participationMode: ChatOpsParticipationModeSchema,
   },
 );
 
@@ -19,6 +42,7 @@ export const InsertChatOpsChannelBindingSchema = createInsertSchema(
   schema.chatopsChannelBindingsTable,
   {
     provider: ChatOpsProviderTypeSchema,
+    participationMode: ChatOpsParticipationModeSchema.optional(),
   },
 ).omit({
   id: true,
@@ -46,10 +70,12 @@ export const UpdateChatOpsChannelBindingSchema = createUpdateSchema(
   schema.chatopsChannelBindingsTable,
   {
     channelInstructions: ChannelInstructionsSchema,
+    participationMode: ChatOpsParticipationModeSchema.optional(),
   },
 ).pick({
   agentId: true,
   answerAllMessages: true,
+  participationMode: true,
   channelInstructions: true,
 });
 

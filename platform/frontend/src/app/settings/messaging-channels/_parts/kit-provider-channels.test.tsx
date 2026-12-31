@@ -164,6 +164,20 @@ describe("ProviderChannels in the kit", () => {
     expect(screen.getByRole("cell", { name: "When @mentioned" })).toBeVisible();
   });
 
+  it("names the mode of a channel that answers differently", () => {
+    setup([
+      binding("mentions", { participationMode: "mentions_only" }),
+      binding("support", { participationMode: "new_conversations" }),
+      binding("ops", { participationMode: "commands_only" }),
+    ]);
+
+    expect(screen.getByRole("cell", { name: "Mentions only" })).toBeVisible();
+    expect(
+      screen.getByRole("cell", { name: "New conversations" }),
+    ).toBeVisible();
+    expect(screen.getByRole("cell", { name: "Commands only" })).toBeVisible();
+  });
+
   it("keeps personal chats out until the filter shows them", async () => {
     const user = userEvent.setup();
     setup([

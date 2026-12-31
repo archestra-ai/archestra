@@ -49,6 +49,17 @@ Mention the bot to ask an agent in a shared conversation.
 - In a direct message, it answers every message.
 - To answer every message in a channel or group chat, turn on **Answer all messages** in its **Settings**. The installer must approve the app's permissions.
 
+To change this for one channel, open its **Settings** and pick an option under **When it answers**.
+
+| Option | What the Bot Does |
+| --- | --- |
+| **A mention, then the whole thread** | The default, as described above. |
+| **Mentions only** | Answers a message only when it mentions the bot, inside threads too. |
+| **New conversations** | Answers each new post in the channel. Inside the thread, it waits for a mention. The installer must approve the app's permissions, as for **Answer all messages**. |
+| **Commands only** | Answers a mention only when it carries one of the channel's [commands](#commands-that-run-a-skill). |
+
+A group chat has no threads, so it always asks for a mention on each request. There, only **Commands only** changes anything.
+
 To quiet a thread, send `mute`, or react to a bot reply with 🔇 or 🤫. The bot stops, and cancels any reply in progress. Mention it again to wake it.
 
 <span id="switching-agents-inline"></span>
@@ -84,6 +95,30 @@ The bot also reads a channel's description from Teams, to know what the channel 
 | `@Archestra /help` | Lists the commands |
 | `@Archestra /sign-out` | Removes your Microsoft sign-in for [reading files](#let-people-sign-in-to-read-files) |
 | `reset` | Starts a new conversation. Direct messages and group chats only. |
+
+<span id="skill-commands"></span>
+
+## Commands That Run a Skill
+
+A team often asks the same agent for the same few things, and each one needs its own steps. Give each a command, a word after the mention:
+
+```
+@Archestra review https://github.com/acme/api/pull/42
+@Archestra investigate checkout-api production
+```
+
+Each command runs one [skill](/docs/agents/skills). Whatever follows the command goes to the skill as its input, and the agent sees the rest of the thread as usual. Commands work inside threads.
+
+To add one, open a channel's **Settings** and choose **Add command**. Pick its name, the skill it runs, and where it works:
+
+- **Every channel the agent answers in.** The agent's own commands.
+- **This channel only.** A command of the same name replaces the agent's one in this channel.
+
+`@Archestra help` lists the commands of the channel you are in.
+
+- A command reaches a skill only for people who can already use that skill. Anyone else is told they lack access, and no model is called.
+- A first word that is not a command is an ordinary message.
+- In a channel set to **Commands only**, anything else gets the list of commands back.
 
 <span id="autoprovisioning-ms-teams-users"></span><span id="attachments"></span>
 

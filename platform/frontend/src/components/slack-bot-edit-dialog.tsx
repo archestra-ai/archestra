@@ -2,7 +2,10 @@
 
 import { ArrowUpRight, Hash, Lock, Search } from "lucide-react";
 import { useState } from "react";
-import { ChannelDetailsDialog } from "@/app/settings/messaging-channels/_parts/channel-details-dialog";
+import {
+  ChannelDetailsDialog,
+  replyBehaviorSummary,
+} from "@/app/settings/messaging-channels/_parts/channel-details-dialog";
 import { AgentSelector } from "@/components/agent-selector";
 import { FormDialog } from "@/components/form-dialog";
 import { Button } from "@/components/ui/button";
@@ -194,6 +197,9 @@ function BotChannels({
   const detailsRepliesToAll = repliesToAllAgent(detailsFor?.binding);
   const slackBotSettings = detailsFor
     ? {
+        agent: agentId
+          ? { id: agentId, name: agentNameFor(agentId) }
+          : undefined,
         handle,
         description: detailsFor.description,
         repliesToAll: detailsRepliesToAll === agentId,
@@ -285,7 +291,11 @@ function BotChannels({
                         ? "Replies to all messages"
                         : repliesToAll
                           ? `Replies when @mentioned · ${agentNameFor(repliesToAll)} replies to all`
-                          : "Replies when @mentioned"
+                          : binding &&
+                              (binding.participationMode ?? "thread") !==
+                                "thread"
+                            ? replyBehaviorSummary(binding)
+                            : "Replies when @mentioned"
                     }
                     hasInstructions={!!binding?.channelInstructions}
                     action={
@@ -403,10 +413,21 @@ function BotChannels({
         onOpenChange={(open) => {
           if (!open) setDetailsFor(null);
         }}
-        onSave={async ({ channelInstructions, answerAllMessages }) => {
+        onSave={async ({
+          channelInstructions,
+          answerAllMessages,
+          participationMode,
+        }) => {
           if (!detailsFor) return;
           const { binding } = detailsFor;
           const ours = binding.agentId === agentId;
+          // The mode is the channel's, whichever bot the dialog was opened
+          // from. Sent only when it changed: choosing one turns "reply to all"
+          // off, which must not happen to another agent's channel by accident.
+          const mode =
+            participationMode !== binding.participationMode
+              ? { participationMode }
+              : {};
           const saved = await updateBinding.mutateAsync({
             id: binding.id,
             // Replying to all belongs to the channel's agent, so turning it on
@@ -415,10 +436,10 @@ function BotChannels({
             body: answerAllMessages
               ? { channelInstructions, answerAllMessages: true, agentId }
               : ours
-                ? { channelInstructions, answerAllMessages: false }
+                ? { channelInstructions, answerAllMessages: false, ...mode }
                 : binding.agentId
-                  ? { channelInstructions }
-                  : { channelInstructions, agentId },
+                  ? { channelInstructions, ...mode }
+                  : { channelInstructions, agentId, ...mode },
           });
           if (saved) setDetailsFor(null);
         }}

@@ -156,7 +156,7 @@ const AREAS: (AuditEventArea & { entries: EntrySpec[] })[] = [
       "environment",
       "credential",
       "blobProvider",
-      ["chatOpsBinding", "chatOpsConfig"],
+      ["chatOpsBinding", "chatOpsCommand", "chatOpsConfig"],
     ],
   },
 ];
@@ -283,6 +283,7 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
   blobProvider: HardDrive,
   browserStorageState: Cookie,
   chatOpsBinding: MessageSquare,
+  chatOpsCommand: MessageSquare,
   chatOpsConfig: MessageSquare,
   clientConnection: Plug,
   clientPrivacy: EyeOff,

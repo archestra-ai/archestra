@@ -21,15 +21,77 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PermissionButton } from "@/components/ui/permission-button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
   UnsavedChangesDialog,
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { cn } from "@/lib/utils/tailwind";
+import { ChannelCommands } from "./channel-commands";
 
 type Binding =
   archestraApiTypes.ListChatOpsBindingsResponses["200"]["data"][number];
+
+export type ParticipationMode = Binding["participationMode"];
+
+/**
+ * When a bot answers in a channel that does not answer every message. The
+ * wording is the same for Slack and MS Teams, where a post and its replies are
+ * a thread too.
+ */
+const PARTICIPATION_MODES: Array<{
+  value: ParticipationMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "thread",
+    label: "A mention, then the whole thread",
+    description:
+      "One mention starts a thread. After that it answers every message in that thread.",
+  },
+  {
+    value: "mentions_only",
+    label: "Mentions only",
+    description: "Every answer needs its own mention, inside threads too.",
+  },
+  {
+    value: "new_conversations",
+    label: "New conversations",
+    description:
+      "Answers each new message posted to the channel. Inside its thread, it waits for a mention.",
+  },
+  {
+    value: "commands_only",
+    label: "Commands only",
+    description:
+      "Answers a mention only when it carries one of the commands below.",
+  },
+];
+
+/**
+ * How a channel replies, in the few words a list has room for. The default
+ * mode keeps the wording lists used before there were modes.
+ */
+export function replyBehaviorSummary(binding: {
+  answerAllMessages?: boolean;
+  participationMode?: ParticipationMode;
+}): string {
+  if (binding.answerAllMessages) return "All messages";
+  const mode = binding.participationMode ?? "thread";
+  if (mode === "thread") return "When @mentioned";
+  return (
+    PARTICIPATION_MODES.find((option) => option.value === mode)?.label ??
+    "When @mentioned"
+  );
+}
 
 /**
  * What to call a binding on screen.
@@ -75,6 +137,8 @@ export function ChannelDetailsDialog({
    * Slack description.
    */
   slackBot?: {
+    /** The agent the bot answers as; its commands are the ones listed. */
+    agent?: { id: string; name: string };
     handle: string;
     description: string | null;
     repliesToAll: boolean;
@@ -85,10 +149,13 @@ export function ChannelDetailsDialog({
   onSave: (values: {
     channelInstructions: string | null;
     answerAllMessages: boolean;
+    participationMode: ParticipationMode;
   }) => void;
 }) {
   const [instructions, setInstructions] = useState("");
   const [answerAllMessages, setAnswerAllMessages] = useState(false);
+  const [participationMode, setParticipationMode] =
+    useState<ParticipationMode>("thread");
   const initializedBindingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -102,6 +169,7 @@ export function ChannelDetailsDialog({
     setAnswerAllMessages(
       slackBot ? slackBot.repliesToAll : !!binding.answerAllMessages,
     );
+    setParticipationMode(binding.participationMode);
   }, [binding, open, slackBot]);
 
   const provider = binding?.provider as
@@ -115,8 +183,10 @@ export function ChannelDetailsDialog({
     !!binding &&
     ((instructions.trim() || null) !== (binding.channelInstructions ?? null) ||
       (canEditReplyBehavior &&
-        answerAllMessages !==
-          (slackBot ? slackBot.repliesToAll : !!binding.answerAllMessages)));
+        (answerAllMessages !==
+          (slackBot ? slackBot.repliesToAll : !!binding.answerAllMessages) ||
+          (!answerAllMessages &&
+            participationMode !== binding.participationMode))));
   const overLimit = instructions.length > CHANNEL_INSTRUCTIONS_MAX_LENGTH;
   const closeGuard = useUnsavedChangesGuard({
     isDirty: !readOnly && changed,
@@ -127,6 +197,13 @@ export function ChannelDetailsDialog({
   // A direct message is not a channel, and saying so in the one dialog that
   // configures it saves the reader working out which of the two they have.
   const noun = binding.isDm ? "direct message" : "channel";
+  const commandsAgent = slackBot?.agent ?? assignedAgent;
+  const modeDescription =
+    PARTICIPATION_MODES.find((mode) => mode.value === participationMode)
+      ?.description ?? "";
+  const modeHelp = slackBot
+    ? `${modeDescription} Every bot in this channel follows it.`
+    : modeDescription;
 
   return (
     <>
@@ -198,7 +275,7 @@ export function ChannelDetailsDialog({
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {slackBot
                         ? "No @mention needed. Only one bot per channel can do this."
-                        : "When off, this agent answers only mentions."}
+                        : "No mention needed. When off, it answers as chosen below."}
                     </p>
                   </div>
                   <Switch
@@ -216,7 +293,43 @@ export function ChannelDetailsDialog({
                     switches it to @{slackBot.handle}.
                   </p>
                 )}
+                {!answerAllMessages && (
+                  <div className="space-y-1.5 pt-2">
+                    <p className="text-sm font-medium">When it answers</p>
+                    <Select
+                      value={participationMode}
+                      disabled={readOnly || isSaving}
+                      onValueChange={(value) =>
+                        setParticipationMode(value as ParticipationMode)
+                      }
+                    >
+                      <SelectTrigger
+                        aria-label="When it answers"
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PARTICIPATION_MODES.map((mode) => (
+                          <SelectItem key={mode.value} value={mode.value}>
+                            {mode.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">{modeHelp}</p>
+                  </div>
+                )}
               </div>
+            )}
+
+            {commandsAgent && provider !== "telegram" && (
+              <ChannelCommands
+                agent={commandsAgent}
+                bindingId={binding.id}
+                botHandle={slackBot?.handle}
+                readOnly={readOnly}
+              />
             )}
 
             <div className="space-y-2">
@@ -266,6 +379,7 @@ export function ChannelDetailsDialog({
                   onSave({
                     channelInstructions: instructions.trim() || null,
                     answerAllMessages,
+                    participationMode,
                   })
                 }
               >

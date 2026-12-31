@@ -37,6 +37,24 @@ class ProxyProviderFileModel {
     return row ?? null;
   }
 
+  /** The caller's handle for a provider file, when the file was registered. */
+  static async findOwnedByUpstreamId(
+    upstreamFileId: string,
+    scope: ProxyFileScope,
+  ): Promise<ProxyProviderFile | null> {
+    const [row] = await db
+      .select()
+      .from(schema.proxyProviderFilesTable)
+      .where(
+        and(
+          eq(schema.proxyProviderFilesTable.upstreamFileId, upstreamFileId),
+          owned(scope),
+          active(),
+        ),
+      );
+    return row ?? null;
+  }
+
   static async listOwned(
     scope: ProxyFileScope,
     options: { limit: number; after?: string; order: "asc" | "desc" },

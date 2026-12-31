@@ -31828,6 +31828,990 @@ export type AnthropicListModelsWithAgentResponses = {
 
 export type AnthropicListModelsWithAgentResponse = AnthropicListModelsWithAgentResponses[keyof AnthropicListModelsWithAgentResponses];
 
+export type AnthropicListMessageBatchesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        after_id?: string;
+        before_id?: string;
+    };
+    url: '/v1/anthropic/v1/messages/batches';
+};
+
+export type AnthropicListMessageBatchesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicListMessageBatchesError = AnthropicListMessageBatchesErrors[keyof AnthropicListMessageBatchesErrors];
+
+export type AnthropicListMessageBatchesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            id: string;
+            type: 'message_batch';
+            processing_status: 'in_progress' | 'canceling' | 'ended';
+            results_url: string | null;
+            [key: string]: unknown;
+        }>;
+        has_more: boolean;
+        first_id: string | null;
+        last_id: string | null;
+    };
+};
+
+export type AnthropicListMessageBatchesResponse = AnthropicListMessageBatchesResponses[keyof AnthropicListMessageBatchesResponses];
+
+export type AnthropicCreateMessageBatchData = {
+    body: {
+        requests: Array<{
+            custom_id: string;
+            params: {
+                model: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/anthropic/v1/messages/batches';
+};
+
+export type AnthropicCreateMessageBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicCreateMessageBatchError = AnthropicCreateMessageBatchErrors[keyof AnthropicCreateMessageBatchErrors];
+
+export type AnthropicCreateMessageBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicCreateMessageBatchResponse = AnthropicCreateMessageBatchResponses[keyof AnthropicCreateMessageBatchResponses];
+
+export type AnthropicDeleteMessageBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/v1/messages/batches/{batchId}';
+};
+
+export type AnthropicDeleteMessageBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicDeleteMessageBatchError = AnthropicDeleteMessageBatchErrors[keyof AnthropicDeleteMessageBatchErrors];
+
+export type AnthropicDeleteMessageBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch_deleted';
+    };
+};
+
+export type AnthropicDeleteMessageBatchResponse = AnthropicDeleteMessageBatchResponses[keyof AnthropicDeleteMessageBatchResponses];
+
+export type AnthropicRetrieveMessageBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/v1/messages/batches/{batchId}';
+};
+
+export type AnthropicRetrieveMessageBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicRetrieveMessageBatchError = AnthropicRetrieveMessageBatchErrors[keyof AnthropicRetrieveMessageBatchErrors];
+
+export type AnthropicRetrieveMessageBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicRetrieveMessageBatchResponse = AnthropicRetrieveMessageBatchResponses[keyof AnthropicRetrieveMessageBatchResponses];
+
+export type AnthropicMessageBatchResultsData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/v1/messages/batches/{batchId}/results';
+};
+
+export type AnthropicMessageBatchResultsResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
+export type AnthropicCancelMessageBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/v1/messages/batches/{batchId}/cancel';
+};
+
+export type AnthropicCancelMessageBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicCancelMessageBatchError = AnthropicCancelMessageBatchErrors[keyof AnthropicCancelMessageBatchErrors];
+
+export type AnthropicCancelMessageBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicCancelMessageBatchResponse = AnthropicCancelMessageBatchResponses[keyof AnthropicCancelMessageBatchResponses];
+
+export type AnthropicListMessageBatchesWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+    };
+    query?: {
+        limit?: number;
+        after_id?: string;
+        before_id?: string;
+    };
+    url: '/v1/anthropic/{agentId}/v1/messages/batches';
+};
+
+export type AnthropicListMessageBatchesWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicListMessageBatchesWithAgentError = AnthropicListMessageBatchesWithAgentErrors[keyof AnthropicListMessageBatchesWithAgentErrors];
+
+export type AnthropicListMessageBatchesWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        data: Array<{
+            id: string;
+            type: 'message_batch';
+            processing_status: 'in_progress' | 'canceling' | 'ended';
+            results_url: string | null;
+            [key: string]: unknown;
+        }>;
+        has_more: boolean;
+        first_id: string | null;
+        last_id: string | null;
+    };
+};
+
+export type AnthropicListMessageBatchesWithAgentResponse = AnthropicListMessageBatchesWithAgentResponses[keyof AnthropicListMessageBatchesWithAgentResponses];
+
+export type AnthropicCreateMessageBatchWithAgentData = {
+    body: {
+        requests: Array<{
+            custom_id: string;
+            params: {
+                model: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        [key: string]: unknown;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/{agentId}/v1/messages/batches';
+};
+
+export type AnthropicCreateMessageBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicCreateMessageBatchWithAgentError = AnthropicCreateMessageBatchWithAgentErrors[keyof AnthropicCreateMessageBatchWithAgentErrors];
+
+export type AnthropicCreateMessageBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicCreateMessageBatchWithAgentResponse = AnthropicCreateMessageBatchWithAgentResponses[keyof AnthropicCreateMessageBatchWithAgentResponses];
+
+export type AnthropicDeleteMessageBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/{agentId}/v1/messages/batches/{batchId}';
+};
+
+export type AnthropicDeleteMessageBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicDeleteMessageBatchWithAgentError = AnthropicDeleteMessageBatchWithAgentErrors[keyof AnthropicDeleteMessageBatchWithAgentErrors];
+
+export type AnthropicDeleteMessageBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch_deleted';
+    };
+};
+
+export type AnthropicDeleteMessageBatchWithAgentResponse = AnthropicDeleteMessageBatchWithAgentResponses[keyof AnthropicDeleteMessageBatchWithAgentResponses];
+
+export type AnthropicRetrieveMessageBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/{agentId}/v1/messages/batches/{batchId}';
+};
+
+export type AnthropicRetrieveMessageBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicRetrieveMessageBatchWithAgentError = AnthropicRetrieveMessageBatchWithAgentErrors[keyof AnthropicRetrieveMessageBatchWithAgentErrors];
+
+export type AnthropicRetrieveMessageBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicRetrieveMessageBatchWithAgentResponse = AnthropicRetrieveMessageBatchWithAgentResponses[keyof AnthropicRetrieveMessageBatchWithAgentResponses];
+
+export type AnthropicMessageBatchResultsWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/{agentId}/v1/messages/batches/{batchId}/results';
+};
+
+export type AnthropicMessageBatchResultsWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
+export type AnthropicCancelMessageBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/anthropic/{agentId}/v1/messages/batches/{batchId}/cancel';
+};
+
+export type AnthropicCancelMessageBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AnthropicCancelMessageBatchWithAgentError = AnthropicCancelMessageBatchWithAgentErrors[keyof AnthropicCancelMessageBatchWithAgentErrors];
+
+export type AnthropicCancelMessageBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        type: 'message_batch';
+        processing_status: 'in_progress' | 'canceling' | 'ended';
+        results_url: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AnthropicCancelMessageBatchWithAgentResponse = AnthropicCancelMessageBatchWithAgentResponses[keyof AnthropicCancelMessageBatchWithAgentResponses];
+
 export type GetApiKeysData = {
     body?: never;
     path?: never;
@@ -39656,7 +40640,7 @@ export type AzureListFilesData = {
         limit?: number;
         after?: string;
         order?: 'asc' | 'desc';
-        purpose?: 'user_data';
+        purpose?: 'user_data' | 'batch' | 'batch_output';
     };
     url: '/v1/azure/files';
 };
@@ -39741,7 +40725,7 @@ export type AzureListFilesResponses = {
             bytes: number;
             created_at: number;
             filename: string;
-            purpose: 'user_data';
+            purpose: 'user_data' | 'batch' | 'batch_output';
             expires_at?: number;
             status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
         }>;
@@ -39756,7 +40740,7 @@ export type AzureListFilesResponse = AzureListFilesResponses[keyof AzureListFile
 export type AzureCreateFileData = {
     body: {
         file: Blob | File;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch';
         'expires_after[anchor]'?: 'created_at';
         'expires_after[seconds]'?: number;
     };
@@ -39843,7 +40827,7 @@ export type AzureCreateFileResponses = {
         bytes: number;
         created_at: number;
         filename: string;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch' | 'batch_output';
         expires_at?: number;
         status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
     };
@@ -40028,7 +41012,7 @@ export type AzureRetrieveFileResponses = {
         bytes: number;
         created_at: number;
         filename: string;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch' | 'batch_output';
         expires_at?: number;
         status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
     };
@@ -40064,7 +41048,7 @@ export type AzureListFilesWithAgentData = {
         limit?: number;
         after?: string;
         order?: 'asc' | 'desc';
-        purpose?: 'user_data';
+        purpose?: 'user_data' | 'batch' | 'batch_output';
     };
     url: '/v1/azure/{agentId}/files';
 };
@@ -40149,7 +41133,7 @@ export type AzureListFilesWithAgentResponses = {
             bytes: number;
             created_at: number;
             filename: string;
-            purpose: 'user_data';
+            purpose: 'user_data' | 'batch' | 'batch_output';
             expires_at?: number;
             status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
         }>;
@@ -40164,7 +41148,7 @@ export type AzureListFilesWithAgentResponse = AzureListFilesWithAgentResponses[k
 export type AzureCreateFileWithAgentData = {
     body: {
         file: Blob | File;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch';
         'expires_after[anchor]'?: 'created_at';
         'expires_after[seconds]'?: number;
     };
@@ -40253,7 +41237,7 @@ export type AzureCreateFileWithAgentResponses = {
         bytes: number;
         created_at: number;
         filename: string;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch' | 'batch_output';
         expires_at?: number;
         status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
     };
@@ -40440,7 +41424,7 @@ export type AzureRetrieveFileWithAgentResponses = {
         bytes: number;
         created_at: number;
         filename: string;
-        purpose: 'user_data';
+        purpose: 'user_data' | 'batch' | 'batch_output';
         expires_at?: number;
         status?: 'uploaded' | 'processed' | 'error' | 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
     };
@@ -44112,6 +45096,786 @@ export type AzureChatCompletionsWithAgentResponses = {
 };
 
 export type AzureChatCompletionsWithAgentResponse = AzureChatCompletionsWithAgentResponses[keyof AzureChatCompletionsWithAgentResponses];
+
+export type AzureListBatchesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        'api-version'?: string;
+        limit?: number;
+        after?: string;
+    };
+    url: '/v1/azure/batches';
+};
+
+export type AzureListBatchesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureListBatchesError = AzureListBatchesErrors[keyof AzureListBatchesErrors];
+
+export type AzureListBatchesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            id: string;
+            object: 'batch';
+            status: string;
+            input_file_id?: string | null;
+            output_file_id?: string | null;
+            error_file_id?: string | null;
+            [key: string]: unknown;
+        }>;
+        first_id: string | null;
+        last_id: string | null;
+        has_more: boolean;
+    };
+};
+
+export type AzureListBatchesResponse = AzureListBatchesResponses[keyof AzureListBatchesResponses];
+
+export type AzureCreateBatchData = {
+    body: {
+        input_file_id: string;
+        endpoint: string;
+        completion_window: string;
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/azure/batches';
+};
+
+export type AzureCreateBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureCreateBatchError = AzureCreateBatchErrors[keyof AzureCreateBatchErrors];
+
+export type AzureCreateBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureCreateBatchResponse = AzureCreateBatchResponses[keyof AzureCreateBatchResponses];
+
+export type AzureRetrieveBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/azure/batches/{batchId}';
+};
+
+export type AzureRetrieveBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureRetrieveBatchError = AzureRetrieveBatchErrors[keyof AzureRetrieveBatchErrors];
+
+export type AzureRetrieveBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureRetrieveBatchResponse = AzureRetrieveBatchResponses[keyof AzureRetrieveBatchResponses];
+
+export type AzureCancelBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/azure/batches/{batchId}/cancel';
+};
+
+export type AzureCancelBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureCancelBatchError = AzureCancelBatchErrors[keyof AzureCancelBatchErrors];
+
+export type AzureCancelBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureCancelBatchResponse = AzureCancelBatchResponses[keyof AzureCancelBatchResponses];
+
+export type AzureListBatchesWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+    };
+    query?: {
+        'api-version'?: string;
+        limit?: number;
+        after?: string;
+    };
+    url: '/v1/azure/{agentId}/batches';
+};
+
+export type AzureListBatchesWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureListBatchesWithAgentError = AzureListBatchesWithAgentErrors[keyof AzureListBatchesWithAgentErrors];
+
+export type AzureListBatchesWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            id: string;
+            object: 'batch';
+            status: string;
+            input_file_id?: string | null;
+            output_file_id?: string | null;
+            error_file_id?: string | null;
+            [key: string]: unknown;
+        }>;
+        first_id: string | null;
+        last_id: string | null;
+        has_more: boolean;
+    };
+};
+
+export type AzureListBatchesWithAgentResponse = AzureListBatchesWithAgentResponses[keyof AzureListBatchesWithAgentResponses];
+
+export type AzureCreateBatchWithAgentData = {
+    body: {
+        input_file_id: string;
+        endpoint: string;
+        completion_window: string;
+        [key: string]: unknown;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/batches';
+};
+
+export type AzureCreateBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureCreateBatchWithAgentError = AzureCreateBatchWithAgentErrors[keyof AzureCreateBatchWithAgentErrors];
+
+export type AzureCreateBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureCreateBatchWithAgentResponse = AzureCreateBatchWithAgentResponses[keyof AzureCreateBatchWithAgentResponses];
+
+export type AzureRetrieveBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/batches/{batchId}';
+};
+
+export type AzureRetrieveBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureRetrieveBatchWithAgentError = AzureRetrieveBatchWithAgentErrors[keyof AzureRetrieveBatchWithAgentErrors];
+
+export type AzureRetrieveBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureRetrieveBatchWithAgentResponse = AzureRetrieveBatchWithAgentResponses[keyof AzureRetrieveBatchWithAgentResponses];
+
+export type AzureCancelBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/batches/{batchId}/cancel';
+};
+
+export type AzureCancelBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureCancelBatchWithAgentError = AzureCancelBatchWithAgentErrors[keyof AzureCancelBatchWithAgentErrors];
+
+export type AzureCancelBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type AzureCancelBatchWithAgentResponse = AzureCancelBatchWithAgentResponses[keyof AzureCancelBatchWithAgentResponses];
 
 export type BedrockOpenaiChatCompletionsWithDefaultAgentData = {
     body: XaiChatCompletionRequestInput;
@@ -48555,6 +50319,756 @@ export type BedrockInvokeStreamWithAgentAndModelResponses = {
      */
     200: unknown;
 };
+
+export type BedrockCreateBatchJobData = {
+    body: {
+        jobName: string;
+        modelId: string;
+        roleArn: string;
+        inputDataConfig: {
+            s3InputDataConfig: {
+                s3Uri: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        outputDataConfig: {
+            s3OutputDataConfig: {
+                s3Uri: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/bedrock/model-invocation-job';
+};
+
+export type BedrockCreateBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockCreateBatchJobError = BedrockCreateBatchJobErrors[keyof BedrockCreateBatchJobErrors];
+
+export type BedrockCreateBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        jobArn: string;
+        status?: string;
+        [key: string]: unknown;
+    };
+};
+
+export type BedrockCreateBatchJobResponse = BedrockCreateBatchJobResponses[keyof BedrockCreateBatchJobResponses];
+
+export type BedrockListBatchJobsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/bedrock/model-invocation-jobs';
+};
+
+export type BedrockListBatchJobsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockListBatchJobsError = BedrockListBatchJobsErrors[keyof BedrockListBatchJobsErrors];
+
+export type BedrockListBatchJobsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        invocationJobSummaries: Array<unknown>;
+        nextToken?: string;
+    };
+};
+
+export type BedrockListBatchJobsResponse = BedrockListBatchJobsResponses[keyof BedrockListBatchJobsResponses];
+
+export type BedrockRetrieveBatchJobData = {
+    body?: never;
+    path: {
+        jobIdentifier: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/model-invocation-job/{jobIdentifier}';
+};
+
+export type BedrockRetrieveBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockRetrieveBatchJobError = BedrockRetrieveBatchJobErrors[keyof BedrockRetrieveBatchJobErrors];
+
+export type BedrockRetrieveBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        jobArn: string;
+        status?: string;
+        [key: string]: unknown;
+    };
+};
+
+export type BedrockRetrieveBatchJobResponse = BedrockRetrieveBatchJobResponses[keyof BedrockRetrieveBatchJobResponses];
+
+export type BedrockStopBatchJobData = {
+    body?: never;
+    path: {
+        jobIdentifier: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/model-invocation-job/{jobIdentifier}/stop';
+};
+
+export type BedrockStopBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockStopBatchJobError = BedrockStopBatchJobErrors[keyof BedrockStopBatchJobErrors];
+
+export type BedrockStopBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type BedrockStopBatchJobResponse = BedrockStopBatchJobResponses[keyof BedrockStopBatchJobResponses];
+
+export type BedrockCreateBatchJobWithAgentData = {
+    body: {
+        jobName: string;
+        modelId: string;
+        roleArn: string;
+        inputDataConfig: {
+            s3InputDataConfig: {
+                s3Uri: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        outputDataConfig: {
+            s3OutputDataConfig: {
+                s3Uri: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/model-invocation-job';
+};
+
+export type BedrockCreateBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockCreateBatchJobWithAgentError = BedrockCreateBatchJobWithAgentErrors[keyof BedrockCreateBatchJobWithAgentErrors];
+
+export type BedrockCreateBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        jobArn: string;
+        status?: string;
+        [key: string]: unknown;
+    };
+};
+
+export type BedrockCreateBatchJobWithAgentResponse = BedrockCreateBatchJobWithAgentResponses[keyof BedrockCreateBatchJobWithAgentResponses];
+
+export type BedrockListBatchJobsWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/model-invocation-jobs';
+};
+
+export type BedrockListBatchJobsWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockListBatchJobsWithAgentError = BedrockListBatchJobsWithAgentErrors[keyof BedrockListBatchJobsWithAgentErrors];
+
+export type BedrockListBatchJobsWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        invocationJobSummaries: Array<unknown>;
+        nextToken?: string;
+    };
+};
+
+export type BedrockListBatchJobsWithAgentResponse = BedrockListBatchJobsWithAgentResponses[keyof BedrockListBatchJobsWithAgentResponses];
+
+export type BedrockRetrieveBatchJobWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        jobIdentifier: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/model-invocation-job/{jobIdentifier}';
+};
+
+export type BedrockRetrieveBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockRetrieveBatchJobWithAgentError = BedrockRetrieveBatchJobWithAgentErrors[keyof BedrockRetrieveBatchJobWithAgentErrors];
+
+export type BedrockRetrieveBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        jobArn: string;
+        status?: string;
+        [key: string]: unknown;
+    };
+};
+
+export type BedrockRetrieveBatchJobWithAgentResponse = BedrockRetrieveBatchJobWithAgentResponses[keyof BedrockRetrieveBatchJobWithAgentResponses];
+
+export type BedrockStopBatchJobWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        jobIdentifier: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/model-invocation-job/{jobIdentifier}/stop';
+};
+
+export type BedrockStopBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockStopBatchJobWithAgentError = BedrockStopBatchJobWithAgentErrors[keyof BedrockStopBatchJobWithAgentErrors];
+
+export type BedrockStopBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type BedrockStopBatchJobWithAgentResponse = BedrockStopBatchJobWithAgentResponses[keyof BedrockStopBatchJobWithAgentResponses];
 
 export type ListBlobProvidersData = {
     body?: never;
@@ -67344,6 +69858,1957 @@ export type PostV1GeminiByAgentIdV1BetaModelsByModelStreamGenerateContentErrors 
 };
 
 export type PostV1GeminiByAgentIdV1BetaModelsByModelStreamGenerateContentError = PostV1GeminiByAgentIdV1BetaModelsByModelStreamGenerateContentErrors[keyof PostV1GeminiByAgentIdV1BetaModelsByModelStreamGenerateContentErrors];
+
+export type GeminiCreateBatchData = {
+    body: {
+        batch: {
+            inputConfig?: {
+                [key: string]: unknown;
+            };
+            input_config?: {
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path: {
+        model: string;
+    };
+    query?: never;
+    url: '/v1/gemini/v1beta/models/{model}:batchGenerateContent';
+};
+
+export type GeminiCreateBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiCreateBatchError = GeminiCreateBatchErrors[keyof GeminiCreateBatchErrors];
+
+export type GeminiCreateBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        metadata?: {
+            state?: string;
+            [key: string]: unknown;
+        };
+        done?: boolean;
+        response?: {
+            [key: string]: unknown;
+        };
+        error?: unknown;
+        [key: string]: unknown;
+    };
+};
+
+export type GeminiCreateBatchResponse = GeminiCreateBatchResponses[keyof GeminiCreateBatchResponses];
+
+export type GeminiListBatchesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+        key?: string;
+    };
+    url: '/v1/gemini/v1beta/batches';
+};
+
+export type GeminiListBatchesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiListBatchesError = GeminiListBatchesErrors[keyof GeminiListBatchesErrors];
+
+export type GeminiListBatchesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        operations: Array<{
+            name: string;
+            metadata?: {
+                state?: string;
+                [key: string]: unknown;
+            };
+            done?: boolean;
+            response?: {
+                [key: string]: unknown;
+            };
+            error?: unknown;
+            [key: string]: unknown;
+        }>;
+        nextPageToken?: string;
+    };
+};
+
+export type GeminiListBatchesResponse = GeminiListBatchesResponses[keyof GeminiListBatchesResponses];
+
+export type GeminiDeleteBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/v1beta/batches/{batchId}';
+};
+
+export type GeminiDeleteBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiDeleteBatchError = GeminiDeleteBatchErrors[keyof GeminiDeleteBatchErrors];
+
+export type GeminiDeleteBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type GeminiDeleteBatchResponse = GeminiDeleteBatchResponses[keyof GeminiDeleteBatchResponses];
+
+export type GeminiRetrieveBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/v1beta/batches/{batchId}';
+};
+
+export type GeminiRetrieveBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiRetrieveBatchError = GeminiRetrieveBatchErrors[keyof GeminiRetrieveBatchErrors];
+
+export type GeminiRetrieveBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        metadata?: {
+            state?: string;
+            [key: string]: unknown;
+        };
+        done?: boolean;
+        response?: {
+            [key: string]: unknown;
+        };
+        error?: unknown;
+        [key: string]: unknown;
+    };
+};
+
+export type GeminiRetrieveBatchResponse = GeminiRetrieveBatchResponses[keyof GeminiRetrieveBatchResponses];
+
+export type GeminiCancelBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/v1beta/batches/{batchId}:{cancel}';
+};
+
+export type GeminiCancelBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiCancelBatchError = GeminiCancelBatchErrors[keyof GeminiCancelBatchErrors];
+
+export type GeminiCancelBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type GeminiCancelBatchResponse = GeminiCancelBatchResponses[keyof GeminiCancelBatchResponses];
+
+export type VertexListBatchJobsData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs';
+};
+
+export type VertexListBatchJobsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexListBatchJobsError = VertexListBatchJobsErrors[keyof VertexListBatchJobsErrors];
+
+export type VertexListBatchJobsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        batchPredictionJobs: Array<{
+            name: string;
+            state?: string;
+            outputInfo?: {
+                gcsOutputDirectory?: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        nextPageToken?: string;
+    };
+};
+
+export type VertexListBatchJobsResponse = VertexListBatchJobsResponses[keyof VertexListBatchJobsResponses];
+
+export type VertexCreateBatchJobData = {
+    body: {
+        model: string;
+        inputConfig: {
+            gcsSource?: {
+                uris: string | Array<string>;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs';
+};
+
+export type VertexCreateBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexCreateBatchJobError = VertexCreateBatchJobErrors[keyof VertexCreateBatchJobErrors];
+
+export type VertexCreateBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        state?: string;
+        outputInfo?: {
+            gcsOutputDirectory?: string;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type VertexCreateBatchJobResponse = VertexCreateBatchJobResponses[keyof VertexCreateBatchJobResponses];
+
+export type VertexDeleteBatchJobData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}';
+};
+
+export type VertexDeleteBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexDeleteBatchJobError = VertexDeleteBatchJobErrors[keyof VertexDeleteBatchJobErrors];
+
+export type VertexDeleteBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type VertexDeleteBatchJobResponse = VertexDeleteBatchJobResponses[keyof VertexDeleteBatchJobResponses];
+
+export type VertexRetrieveBatchJobData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}';
+};
+
+export type VertexRetrieveBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexRetrieveBatchJobError = VertexRetrieveBatchJobErrors[keyof VertexRetrieveBatchJobErrors];
+
+export type VertexRetrieveBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        state?: string;
+        outputInfo?: {
+            gcsOutputDirectory?: string;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type VertexRetrieveBatchJobResponse = VertexRetrieveBatchJobResponses[keyof VertexRetrieveBatchJobResponses];
+
+export type VertexCancelBatchJobData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}:{cancel}';
+};
+
+export type VertexCancelBatchJobErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexCancelBatchJobError = VertexCancelBatchJobErrors[keyof VertexCancelBatchJobErrors];
+
+export type VertexCancelBatchJobResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type VertexCancelBatchJobResponse = VertexCancelBatchJobResponses[keyof VertexCancelBatchJobResponses];
+
+export type GeminiCreateBatchWithAgentData = {
+    body: {
+        batch: {
+            inputConfig?: {
+                [key: string]: unknown;
+            };
+            input_config?: {
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path: {
+        agentId: string;
+        model: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/v1beta/models/{model}:batchGenerateContent';
+};
+
+export type GeminiCreateBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiCreateBatchWithAgentError = GeminiCreateBatchWithAgentErrors[keyof GeminiCreateBatchWithAgentErrors];
+
+export type GeminiCreateBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        metadata?: {
+            state?: string;
+            [key: string]: unknown;
+        };
+        done?: boolean;
+        response?: {
+            [key: string]: unknown;
+        };
+        error?: unknown;
+        [key: string]: unknown;
+    };
+};
+
+export type GeminiCreateBatchWithAgentResponse = GeminiCreateBatchWithAgentResponses[keyof GeminiCreateBatchWithAgentResponses];
+
+export type GeminiListBatchesWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+    };
+    query?: {
+        pageSize?: number;
+        pageToken?: string;
+        key?: string;
+    };
+    url: '/v1/gemini/{agentId}/v1beta/batches';
+};
+
+export type GeminiListBatchesWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiListBatchesWithAgentError = GeminiListBatchesWithAgentErrors[keyof GeminiListBatchesWithAgentErrors];
+
+export type GeminiListBatchesWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        operations: Array<{
+            name: string;
+            metadata?: {
+                state?: string;
+                [key: string]: unknown;
+            };
+            done?: boolean;
+            response?: {
+                [key: string]: unknown;
+            };
+            error?: unknown;
+            [key: string]: unknown;
+        }>;
+        nextPageToken?: string;
+    };
+};
+
+export type GeminiListBatchesWithAgentResponse = GeminiListBatchesWithAgentResponses[keyof GeminiListBatchesWithAgentResponses];
+
+export type GeminiDeleteBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/v1beta/batches/{batchId}';
+};
+
+export type GeminiDeleteBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiDeleteBatchWithAgentError = GeminiDeleteBatchWithAgentErrors[keyof GeminiDeleteBatchWithAgentErrors];
+
+export type GeminiDeleteBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type GeminiDeleteBatchWithAgentResponse = GeminiDeleteBatchWithAgentResponses[keyof GeminiDeleteBatchWithAgentResponses];
+
+export type GeminiRetrieveBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/v1beta/batches/{batchId}';
+};
+
+export type GeminiRetrieveBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiRetrieveBatchWithAgentError = GeminiRetrieveBatchWithAgentErrors[keyof GeminiRetrieveBatchWithAgentErrors];
+
+export type GeminiRetrieveBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        metadata?: {
+            state?: string;
+            [key: string]: unknown;
+        };
+        done?: boolean;
+        response?: {
+            [key: string]: unknown;
+        };
+        error?: unknown;
+        [key: string]: unknown;
+    };
+};
+
+export type GeminiRetrieveBatchWithAgentResponse = GeminiRetrieveBatchWithAgentResponses[keyof GeminiRetrieveBatchWithAgentResponses];
+
+export type GeminiCancelBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/v1beta/batches/{batchId}:{cancel}';
+};
+
+export type GeminiCancelBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GeminiCancelBatchWithAgentError = GeminiCancelBatchWithAgentErrors[keyof GeminiCancelBatchWithAgentErrors];
+
+export type GeminiCancelBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type GeminiCancelBatchWithAgentResponse = GeminiCancelBatchWithAgentResponses[keyof GeminiCancelBatchWithAgentResponses];
+
+export type VertexListBatchJobsWithAgentData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs';
+};
+
+export type VertexListBatchJobsWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexListBatchJobsWithAgentError = VertexListBatchJobsWithAgentErrors[keyof VertexListBatchJobsWithAgentErrors];
+
+export type VertexListBatchJobsWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        batchPredictionJobs: Array<{
+            name: string;
+            state?: string;
+            outputInfo?: {
+                gcsOutputDirectory?: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        nextPageToken?: string;
+    };
+};
+
+export type VertexListBatchJobsWithAgentResponse = VertexListBatchJobsWithAgentResponses[keyof VertexListBatchJobsWithAgentResponses];
+
+export type VertexCreateBatchJobWithAgentData = {
+    body: {
+        model: string;
+        inputConfig: {
+            gcsSource?: {
+                uris: string | Array<string>;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs';
+};
+
+export type VertexCreateBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexCreateBatchJobWithAgentError = VertexCreateBatchJobWithAgentErrors[keyof VertexCreateBatchJobWithAgentErrors];
+
+export type VertexCreateBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        state?: string;
+        outputInfo?: {
+            gcsOutputDirectory?: string;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type VertexCreateBatchJobWithAgentResponse = VertexCreateBatchJobWithAgentResponses[keyof VertexCreateBatchJobWithAgentResponses];
+
+export type VertexDeleteBatchJobWithAgentData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        agentId: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}';
+};
+
+export type VertexDeleteBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexDeleteBatchJobWithAgentError = VertexDeleteBatchJobWithAgentErrors[keyof VertexDeleteBatchJobWithAgentErrors];
+
+export type VertexDeleteBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type VertexDeleteBatchJobWithAgentResponse = VertexDeleteBatchJobWithAgentResponses[keyof VertexDeleteBatchJobWithAgentResponses];
+
+export type VertexRetrieveBatchJobWithAgentData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        agentId: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}';
+};
+
+export type VertexRetrieveBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexRetrieveBatchJobWithAgentError = VertexRetrieveBatchJobWithAgentErrors[keyof VertexRetrieveBatchJobWithAgentErrors];
+
+export type VertexRetrieveBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        name: string;
+        state?: string;
+        outputInfo?: {
+            gcsOutputDirectory?: string;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type VertexRetrieveBatchJobWithAgentResponse = VertexRetrieveBatchJobWithAgentResponses[keyof VertexRetrieveBatchJobWithAgentResponses];
+
+export type VertexCancelBatchJobWithAgentData = {
+    body?: never;
+    path: {
+        apiVersion: 'v1' | 'v1beta1';
+        project: string;
+        location: string;
+        agentId: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/v1/gemini/{agentId}/{apiVersion}/projects/{project}/locations/{location}/batchPredictionJobs/{jobId}:{cancel}';
+};
+
+export type VertexCancelBatchJobWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type VertexCancelBatchJobWithAgentError = VertexCancelBatchJobWithAgentErrors[keyof VertexCancelBatchJobWithAgentErrors];
+
+export type VertexCancelBatchJobWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        [key: string]: never;
+    };
+};
+
+export type VertexCancelBatchJobWithAgentResponse = VertexCancelBatchJobWithAgentResponses[keyof VertexCancelBatchJobWithAgentResponses];
 
 export type ListGitCredentialsData = {
     body?: never;
@@ -86324,6 +90789,136 @@ export type GetLlmProxyLogsResponses = {
             passthroughVirtualKey?: InteractionVirtualKey | null;
             requestType?: 'main' | 'subagent';
             externalAgentIdLabel?: string | null;
+        } | {
+            id: string;
+            profileId: string | null;
+            externalAgentId: string | null;
+            runId: string | null;
+            userId: string | null;
+            serviceAccountId: string | null;
+            virtualKeyId: string | null;
+            passthroughVirtualKeyId: string | null;
+            environmentId: string | null;
+            connectorId: string | null;
+            appId: string | null;
+            providerApiKeyId: string | null;
+            modelPoolId: string | null;
+            attempt: number | null;
+            attemptOutcome: string | null;
+            failureReason: string | null;
+            failed: boolean | null;
+            sessionId: string | null;
+            sessionSource: string | null;
+            source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'webhook-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+            reasoningEffort: string | null;
+            authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+            billingMode: 'metered' | 'subscription';
+            authenticatedAppId: string | null;
+            authenticatedAppName: string | null;
+            billingTeamId: string | null;
+            attributionLabels: {
+                [key: string]: string;
+            } | null;
+            request: {
+                batch_id: string;
+                custom_id: string;
+            } | {
+                [key: string]: unknown;
+            };
+            processedRequest?: {
+                batch_id: string;
+                custom_id: string;
+            } | {
+                [key: string]: unknown;
+            } | null;
+            response: {
+                status: 'succeeded';
+            } | {
+                error: string;
+            } | LogArchived | LogContentNotStored | {
+                __encryptedChatSealed: string;
+            } | {
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+            };
+            toolCallBlock?: {
+                reason: string;
+                blockedToolCallCount: number;
+            } | null;
+            type: 'openai:batch' | 'anthropic:batch' | 'gemini:batch' | 'azure:batch' | 'bedrock:batch';
+            model: string | null;
+            baselineModel: string | null;
+            durationMs: number | null;
+            /**
+             * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            inputTokens: number | null;
+            /**
+             * True when the input token count was estimated locally rather than reported by the provider.
+             */
+            inputTokensEstimated: boolean;
+            /**
+             * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            outputTokens: number | null;
+            /**
+             * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheReadTokens: number | null;
+            /**
+             * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWriteTokens: number | null;
+            /**
+             * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWrite1hTokens: number | null;
+            baselineCost: string | null;
+            cost: string | null;
+            cacheCost: string | null;
+            cacheSavings: string | null;
+            createdAt: string;
+            chatErrors?: Array<{
+                id: string;
+                conversationId: string;
+                error: {
+                    code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                    message: string;
+                    isRetryable: boolean;
+                    sessionId?: string;
+                    traceId?: string;
+                    spanId?: string;
+                    usageLimitExceeded?: boolean;
+                    usageLimitEntityType?: string;
+                    authAction?: {
+                        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        providerLabel: string;
+                    };
+                    subagent?: {
+                        name: string;
+                        model?: string;
+                    };
+                    originalError?: {
+                        provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        status?: number;
+                        message?: string;
+                        type?: string;
+                        raw?: unknown;
+                    };
+                };
+                createdAt: string;
+            }>;
+            connectorName?: string | null;
+            copilotCredentialSource?: {
+                kind: 'organization';
+                organization: string | null;
+                organizationName?: string | null;
+            } | {
+                kind: 'personal';
+            } | null;
+            virtualKey?: InteractionVirtualKey | null;
+            passthroughVirtualKey?: InteractionVirtualKey | null;
+            requestType?: 'main' | 'subagent';
+            externalAgentIdLabel?: string | null;
         }>;
         pagination: {
             currentPage: number;
@@ -86477,7 +91072,7 @@ export type GetLlmProxyLogSummariesResponses = {
                 [key: string]: string;
             } | null;
             failed: boolean;
-            type: 'openai:chatCompletions' | 'openai:responses' | 'openai:embeddings' | 'gemini:generateContent' | 'gemini:embeddings' | 'anthropic:messages' | 'bedrock:converse' | 'bedrock:invoke' | 'bedrock:embeddings' | 'cohere:chat' | 'cohere:embeddings' | 'cerebras:chatCompletions' | 'mistral:chatCompletions' | 'perplexity:chatCompletions' | 'perplexity:responses' | 'groq:chatCompletions' | 'xai:chatCompletions' | 'xai:responses' | 'openrouter:chatCompletions' | 'vllm:chatCompletions' | 'ollama:chatCompletions' | 'ollama-native:chat' | 'zhipuai:chatCompletions' | 'deepseek:chatCompletions' | 'minimax:chatCompletions' | 'kimi:chatCompletions' | 'kimi-code:chatCompletions' | 'azure:chatCompletions' | 'azure:responses' | 'azure:images' | 'azure:decisions' | 'azure:rerank' | 'azure:parse' | 'azure:audio' | 'openai:audio' | 'openai:images' | 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough' | 'openai:realtime' | 'azure:realtime' | 'github-copilot:chatCompletions' | 'github-copilot:responses' | 'github-copilot:messages' | 'microsoft-365-copilot:chatCompletions' | 'archestra:chatCompletions' | 'voyage:embeddings' | 'jev:decisions';
+            type: 'openai:chatCompletions' | 'openai:responses' | 'openai:embeddings' | 'gemini:generateContent' | 'gemini:embeddings' | 'anthropic:messages' | 'bedrock:converse' | 'bedrock:invoke' | 'bedrock:embeddings' | 'cohere:chat' | 'cohere:embeddings' | 'cerebras:chatCompletions' | 'mistral:chatCompletions' | 'perplexity:chatCompletions' | 'perplexity:responses' | 'groq:chatCompletions' | 'xai:chatCompletions' | 'xai:responses' | 'openrouter:chatCompletions' | 'vllm:chatCompletions' | 'ollama:chatCompletions' | 'ollama-native:chat' | 'zhipuai:chatCompletions' | 'deepseek:chatCompletions' | 'minimax:chatCompletions' | 'kimi:chatCompletions' | 'kimi-code:chatCompletions' | 'azure:chatCompletions' | 'azure:responses' | 'azure:images' | 'azure:decisions' | 'azure:rerank' | 'azure:parse' | 'azure:audio' | 'openai:audio' | 'openai:images' | 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough' | 'openai:batch' | 'anthropic:batch' | 'gemini:batch' | 'azure:batch' | 'bedrock:batch' | 'openai:realtime' | 'azure:realtime' | 'github-copilot:chatCompletions' | 'github-copilot:responses' | 'github-copilot:messages' | 'microsoft-365-copilot:chatCompletions' | 'archestra:chatCompletions' | 'voyage:embeddings' | 'jev:decisions';
             externalAgentIdLabel: string | null;
             requestType: 'main' | 'subagent';
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'webhook-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
@@ -99325,6 +103920,136 @@ export type GetLlmProxyLogResponses = {
             blockedToolCallCount: number;
         } | null;
         type: 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough';
+        model: string | null;
+        baselineModel: string | null;
+        durationMs: number | null;
+        /**
+         * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        inputTokens: number | null;
+        /**
+         * True when the input token count was estimated locally rather than reported by the provider.
+         */
+        inputTokensEstimated: boolean;
+        /**
+         * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        outputTokens: number | null;
+        /**
+         * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheReadTokens: number | null;
+        /**
+         * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWriteTokens: number | null;
+        /**
+         * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWrite1hTokens: number | null;
+        baselineCost: string | null;
+        cost: string | null;
+        cacheCost: string | null;
+        cacheSavings: string | null;
+        createdAt: string;
+        chatErrors?: Array<{
+            id: string;
+            conversationId: string;
+            error: {
+                code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                message: string;
+                isRetryable: boolean;
+                sessionId?: string;
+                traceId?: string;
+                spanId?: string;
+                usageLimitExceeded?: boolean;
+                usageLimitEntityType?: string;
+                authAction?: {
+                    provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    providerLabel: string;
+                };
+                subagent?: {
+                    name: string;
+                    model?: string;
+                };
+                originalError?: {
+                    provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    status?: number;
+                    message?: string;
+                    type?: string;
+                    raw?: unknown;
+                };
+            };
+            createdAt: string;
+        }>;
+        connectorName?: string | null;
+        copilotCredentialSource?: {
+            kind: 'organization';
+            organization: string | null;
+            organizationName?: string | null;
+        } | {
+            kind: 'personal';
+        } | null;
+        virtualKey?: InteractionVirtualKey | null;
+        passthroughVirtualKey?: InteractionVirtualKey | null;
+        requestType?: 'main' | 'subagent';
+        externalAgentIdLabel?: string | null;
+    } | {
+        id: string;
+        profileId: string | null;
+        externalAgentId: string | null;
+        runId: string | null;
+        userId: string | null;
+        serviceAccountId: string | null;
+        virtualKeyId: string | null;
+        passthroughVirtualKeyId: string | null;
+        environmentId: string | null;
+        connectorId: string | null;
+        appId: string | null;
+        providerApiKeyId: string | null;
+        modelPoolId: string | null;
+        attempt: number | null;
+        attemptOutcome: string | null;
+        failureReason: string | null;
+        failed: boolean | null;
+        sessionId: string | null;
+        sessionSource: string | null;
+        source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'webhook-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+        reasoningEffort: string | null;
+        authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+        billingMode: 'metered' | 'subscription';
+        authenticatedAppId: string | null;
+        authenticatedAppName: string | null;
+        billingTeamId: string | null;
+        attributionLabels: {
+            [key: string]: string;
+        } | null;
+        request: {
+            batch_id: string;
+            custom_id: string;
+        } | {
+            [key: string]: unknown;
+        };
+        processedRequest?: {
+            batch_id: string;
+            custom_id: string;
+        } | {
+            [key: string]: unknown;
+        } | null;
+        response: {
+            status: 'succeeded';
+        } | {
+            error: string;
+        } | LogArchived | LogContentNotStored | {
+            __encryptedChatSealed: string;
+        } | {
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+        };
+        toolCallBlock?: {
+            reason: string;
+            blockedToolCallCount: number;
+        } | null;
+        type: 'openai:batch' | 'anthropic:batch' | 'gemini:batch' | 'azure:batch' | 'bedrock:batch';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;
@@ -131281,6 +136006,786 @@ export type OpenAiListModelsWithAgentResponses = {
 };
 
 export type OpenAiListModelsWithAgentResponse = OpenAiListModelsWithAgentResponses[keyof OpenAiListModelsWithAgentResponses];
+
+export type OpenAiListBatchesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        'api-version'?: string;
+        limit?: number;
+        after?: string;
+    };
+    url: '/v1/openai/batches';
+};
+
+export type OpenAiListBatchesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiListBatchesError = OpenAiListBatchesErrors[keyof OpenAiListBatchesErrors];
+
+export type OpenAiListBatchesResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            id: string;
+            object: 'batch';
+            status: string;
+            input_file_id?: string | null;
+            output_file_id?: string | null;
+            error_file_id?: string | null;
+            [key: string]: unknown;
+        }>;
+        first_id: string | null;
+        last_id: string | null;
+        has_more: boolean;
+    };
+};
+
+export type OpenAiListBatchesResponse = OpenAiListBatchesResponses[keyof OpenAiListBatchesResponses];
+
+export type OpenAiCreateBatchData = {
+    body: {
+        input_file_id: string;
+        endpoint: string;
+        completion_window: string;
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/openai/batches';
+};
+
+export type OpenAiCreateBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiCreateBatchError = OpenAiCreateBatchErrors[keyof OpenAiCreateBatchErrors];
+
+export type OpenAiCreateBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiCreateBatchResponse = OpenAiCreateBatchResponses[keyof OpenAiCreateBatchResponses];
+
+export type OpenAiRetrieveBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/openai/batches/{batchId}';
+};
+
+export type OpenAiRetrieveBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiRetrieveBatchError = OpenAiRetrieveBatchErrors[keyof OpenAiRetrieveBatchErrors];
+
+export type OpenAiRetrieveBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiRetrieveBatchResponse = OpenAiRetrieveBatchResponses[keyof OpenAiRetrieveBatchResponses];
+
+export type OpenAiCancelBatchData = {
+    body?: never;
+    path: {
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/openai/batches/{batchId}/cancel';
+};
+
+export type OpenAiCancelBatchErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiCancelBatchError = OpenAiCancelBatchErrors[keyof OpenAiCancelBatchErrors];
+
+export type OpenAiCancelBatchResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiCancelBatchResponse = OpenAiCancelBatchResponses[keyof OpenAiCancelBatchResponses];
+
+export type OpenAiListBatchesWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+    };
+    query?: {
+        'api-version'?: string;
+        limit?: number;
+        after?: string;
+    };
+    url: '/v1/openai/{agentId}/batches';
+};
+
+export type OpenAiListBatchesWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiListBatchesWithAgentError = OpenAiListBatchesWithAgentErrors[keyof OpenAiListBatchesWithAgentErrors];
+
+export type OpenAiListBatchesWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            id: string;
+            object: 'batch';
+            status: string;
+            input_file_id?: string | null;
+            output_file_id?: string | null;
+            error_file_id?: string | null;
+            [key: string]: unknown;
+        }>;
+        first_id: string | null;
+        last_id: string | null;
+        has_more: boolean;
+    };
+};
+
+export type OpenAiListBatchesWithAgentResponse = OpenAiListBatchesWithAgentResponses[keyof OpenAiListBatchesWithAgentResponses];
+
+export type OpenAiCreateBatchWithAgentData = {
+    body: {
+        input_file_id: string;
+        endpoint: string;
+        completion_window: string;
+        [key: string]: unknown;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/openai/{agentId}/batches';
+};
+
+export type OpenAiCreateBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiCreateBatchWithAgentError = OpenAiCreateBatchWithAgentErrors[keyof OpenAiCreateBatchWithAgentErrors];
+
+export type OpenAiCreateBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiCreateBatchWithAgentResponse = OpenAiCreateBatchWithAgentResponses[keyof OpenAiCreateBatchWithAgentResponses];
+
+export type OpenAiRetrieveBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/openai/{agentId}/batches/{batchId}';
+};
+
+export type OpenAiRetrieveBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiRetrieveBatchWithAgentError = OpenAiRetrieveBatchWithAgentErrors[keyof OpenAiRetrieveBatchWithAgentErrors];
+
+export type OpenAiRetrieveBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiRetrieveBatchWithAgentResponse = OpenAiRetrieveBatchWithAgentResponses[keyof OpenAiRetrieveBatchWithAgentResponses];
+
+export type OpenAiCancelBatchWithAgentData = {
+    body?: never;
+    path: {
+        agentId: string;
+        batchId: string;
+    };
+    query?: never;
+    url: '/v1/openai/{agentId}/batches/{batchId}/cancel';
+};
+
+export type OpenAiCancelBatchWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type OpenAiCancelBatchWithAgentError = OpenAiCancelBatchWithAgentErrors[keyof OpenAiCancelBatchWithAgentErrors];
+
+export type OpenAiCancelBatchWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        object: 'batch';
+        status: string;
+        input_file_id?: string | null;
+        output_file_id?: string | null;
+        error_file_id?: string | null;
+        [key: string]: unknown;
+    };
+};
+
+export type OpenAiCancelBatchWithAgentResponse = OpenAiCancelBatchWithAgentResponses[keyof OpenAiCancelBatchWithAgentResponses];
 
 export type OpenaiCodexDeviceAuthStartData = {
     body?: never;

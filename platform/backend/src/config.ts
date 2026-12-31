@@ -4381,6 +4381,11 @@ const config = {
   production: isProduction,
   environment,
   llmProxy: {
+    // Governed provider batch APIs on the LLM proxy: explicit routes that
+    // check, meter and scope batches, in place of the catch-all's unmetered
+    // forwarding. Off unless set to "true", so installs that
+    // forward batches today keep doing so until they opt in.
+    batchEnabled: process.env.ARCHESTRA_LLM_PROXY_BATCH_ENABLED === "true",
     plugins: llmProxyPlugins,
     maxVirtualKeysPerApiKey: parsePositiveInt(
       process.env.ARCHESTRA_LLM_PROXY_MAX_VIRTUAL_KEYS,

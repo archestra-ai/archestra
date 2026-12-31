@@ -26,6 +26,7 @@ import {
   type QuotedPrices,
   scalePrice,
   sumMoney,
+  type TokenPrices,
 } from "@/utils/billable-usage";
 
 /**
@@ -416,11 +417,17 @@ export async function priceBillingUsage(params: {
    * scoped to the router model still count the request.
    */
   routedFrom?: string;
+  /**
+   * The usage came from a provider batch, which every supported provider
+   * bills at {@link BATCH_PRICE_FRACTION} of its synchronous rates.
+   */
+  batch?: boolean;
 }): Promise<PricedBillingUsage> {
   const { provider, usage, model, mode } = params;
   const pricing = await quoteUsagePricing(params);
   const memo = usage.billingQuote;
-  if (memo?.pricing === pricing && memo.priced?.mode === mode)
+  // A batch price is never the memoized synchronous one for the same usage.
+  if (!params.batch && memo?.pricing === pricing && memo.priced?.mode === mode)
     return memo.priced;
   const breakdown = billingBreakdown(usage, model, provider);
   const issues = [...breakdown.issues];
@@ -428,7 +435,9 @@ export async function priceBillingUsage(params: {
   for (const component of breakdown.components) {
     const quoted = pricing.components.get(component.id);
     if (!quoted) throw new Error("Billing component missing from its quote");
-    const prices = { ...quoted.prices };
+    const prices = params.batch
+      ? batchPrices(quoted.prices)
+      : { ...quoted.prices };
     const authoritative =
       usage.providerReportedCost !== undefined &&
       components.length === 0 &&
@@ -444,7 +453,13 @@ export async function priceBillingUsage(params: {
       usage: component,
       prices,
       provider,
-      fallback: quoted.catalog,
+      fallback:
+        params.batch && quoted.catalog
+          ? {
+              input: batchRate(quoted.catalog.input),
+              output: batchRate(quoted.catalog.output),
+            }
+          : quoted.catalog,
     });
     if (!authoritative && estimate.model) issues.push("estimated_model_price");
     if (!authoritative && estimate.cache) issues.push("estimated_cache_price");
@@ -511,6 +526,33 @@ export async function priceBillingUsage(params: {
     cost: sumMoney(components.map((item) => item.cost)),
   };
   // Request-scoped memoization keeps later metrics and settlement on this quote.
-  usage.billingQuote = { pricing, priced };
+  if (!params.batch) usage.billingQuote = { pricing, priced };
   return priced;
+}
+
+/**
+ * OpenAI, Anthropic, Azure OpenAI, Gemini, Vertex AI and Bedrock each bill
+ * batch usage at half their synchronous token rates, cache rates included.
+ */
+const BATCH_PRICE_FRACTION = { numerator: 1n, denominator: 2n } as const;
+
+function batchRate(rate: string | null): string | null {
+  return rate === null
+    ? null
+    : scalePrice(
+        rate,
+        BATCH_PRICE_FRACTION.numerator,
+        BATCH_PRICE_FRACTION.denominator,
+      );
+}
+
+function batchPrices(prices: TokenPrices): TokenPrices {
+  return {
+    ...prices,
+    input: batchRate(prices.input),
+    output: batchRate(prices.output),
+    cacheRead: batchRate(prices.cacheRead),
+    cacheWrite: batchRate(prices.cacheWrite),
+    cacheWrite1h: batchRate(prices.cacheWrite1h),
+  };
 }

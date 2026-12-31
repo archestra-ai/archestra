@@ -51,6 +51,7 @@ import {
 import { handleLLMProxy } from "../llm-proxy-handler";
 import { passthroughReplyOptions } from "../passthrough-log";
 import { registerAudioRoutes } from "./audio";
+import { openAiBatchRoutes } from "./openai-batches";
 import {
   extractBearerToken,
   OpenAiModelsHeadersSchema,
@@ -536,6 +537,10 @@ const openAiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request) => handleListModels(request, request.params.agentId),
   );
+
+  // Codegen registers them so the API reference lists them.
+  if (config.llmProxy.batchEnabled || config.codegenMode)
+    await fastify.register(openAiBatchRoutes("openai"));
 };
 
 export default openAiProxyRoutes;

@@ -5,6 +5,7 @@ import AudioInteraction from "./llmProviders/audio";
 import AzureChatCompletionInteraction from "./llmProviders/azure";
 import AzureImagesInteraction from "./llmProviders/azure-images";
 import AzureResponsesInteraction from "./llmProviders/azure-responses";
+import BatchItemInteraction from "./llmProviders/batch-item";
 import BedrockConverseInteraction from "./llmProviders/bedrock";
 import CerebrasChatCompletionInteraction from "./llmProviders/cerebras";
 import CohereChatInteraction from "./llmProviders/cohere";
@@ -95,6 +96,11 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openai:passthrough": (i) => new PassthroughInteraction(i),
   "anthropic:passthrough": (i) => new PassthroughInteraction(i),
   "gemini:passthrough": (i) => new PassthroughInteraction(i),
+  "openai:batch": (i) => new BatchItemInteraction(i),
+  "anthropic:batch": (i) => new BatchItemInteraction(i),
+  "gemini:batch": (i) => new BatchItemInteraction(i),
+  "azure:batch": (i) => new BatchItemInteraction(i),
+  "bedrock:batch": (i) => new BatchItemInteraction(i),
   "openai:realtime": (i) => new RealtimeInteraction(i),
   "azure:audio": (i) => new AudioInteraction(i),
   "openai:audio": (i) => new AudioInteraction(i),

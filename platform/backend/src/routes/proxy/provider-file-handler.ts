@@ -3,6 +3,7 @@ import type OpenAI from "openai";
 import { toFile } from "openai";
 import { z } from "zod";
 import { isAzureOpenAiV1BaseUrl } from "@/clients/azure-url";
+import config from "@/config";
 import logger from "@/logging";
 import { LimitValidationService } from "@/models/limit";
 import ProxyProviderFileModel, {
@@ -37,7 +38,7 @@ export const ProxyFileListQuerySchema = z
     limit: z.coerce.number().int().min(1).max(100).default(20),
     after: ProxyFileIdSchema.optional(),
     order: z.enum(["asc", "desc"]).default("desc"),
-    purpose: z.literal("user_data").optional(),
+    purpose: z.enum(["user_data", "batch", "batch_output"]).optional(),
   })
   .strict();
 
@@ -69,7 +70,7 @@ export async function createAzureProviderFile(
   });
   const values = z
     .object({
-      purpose: z.literal("user_data"),
+      purpose: z.enum(["user_data", "batch"]),
       "expires_after[anchor]": z.literal("created_at").optional(),
       "expires_after[seconds]": z.coerce
         .number()
@@ -83,8 +84,10 @@ export async function createAzureProviderFile(
   if (!values.success || files.length !== 1 || !files[0].data.length)
     throw new ApiError(
       400,
-      "Upload one nonempty file with purpose=user_data. Unsupported file purposes and fields are rejected.",
+      "Upload one nonempty file with purpose=user_data or purpose=batch. Unsupported file purposes and fields are rejected.",
     );
+  if (values.data.purpose === "batch" && !config.llmProxy.batchEnabled)
+    throw new ApiError(400, "Batch files are not enabled on this proxy.");
   const anchor = values.data["expires_after[anchor]"];
   const seconds = values.data["expires_after[seconds]"];
   if (Boolean(anchor) !== Boolean(seconds))
@@ -97,7 +100,7 @@ export async function createAzureProviderFile(
     context.client.files.create(
       {
         file: upload,
-        purpose: "user_data",
+        purpose: values.data.purpose,
         ...(anchor && seconds && { expires_after: { anchor, seconds } }),
       },
       { signal: context.signal },
@@ -120,7 +123,7 @@ export async function createAzureProviderFile(
       filename: file.filename,
       mimeType: file.mimetype,
       sizeBytes: file.data.length,
-      purpose: "user_data",
+      purpose: values.data.purpose,
       metadata,
       expiresAt: metadata.expires_at
         ? new Date(metadata.expires_at * 1000)
@@ -256,6 +259,16 @@ export async function deleteAzureProviderFile(
     object: "file" as const,
     deleted: true as const,
   };
+}
+
+/** The id a client sees for a registered provider file. */
+export function proxyFileHandle(row: Pick<ProxyProviderFile, "id">): string {
+  return ID_PREFIX + row.id;
+}
+
+/** The ledger id inside a handle that {@link ProxyFileIdSchema} accepted. */
+export function proxyFileRowId(handle: string): string {
+  return handle.slice(ID_PREFIX.length);
 }
 
 /** Scoped handles cannot be forwarded as native provider inference references. */

@@ -18,6 +18,14 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // Cost statistics read raw rows for hours not rolled yet, so a late tick
   // costs speed, never correctness.
   { taskType: "llm_usage_rollup", intervalSeconds: 60, payload: {} },
+  // Polls provider batches created through the LLM proxy and, once one has
+  // finished, records and charges its usage. A late tick only delays the
+  // charge: every batch stays due until it is settled.
+  {
+    taskType: "check_due_llm_batch_settlements",
+    intervalSeconds: 60,
+    payload: {},
+  },
   // Writes completed hourly/daily cost periods of each enabled cost export to
   // its blob provider. A missed tick only delays a file: each export keeps a
   // watermark and catches up on the next run.

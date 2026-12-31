@@ -47,6 +47,14 @@ type ThroughputAdmission =
       };
     };
 
+/** What a batch's admission added to one period request quota. */
+export type BatchQuotaCharge = {
+  limitId: string;
+  amount: number;
+  epoch?: string;
+  periodEnd?: number;
+};
+
 /** Shared leaky buckets, capacity one minute's allowance; no request queue. */
 class LlmThroughputModel {
   static async admit(params: {
@@ -277,6 +285,181 @@ class LlmThroughputModel {
     );
   }
 
+  /**
+   * Admit a provider batch against period request and token quotas, charging
+   * every item's request up front. A batch outlives a receipt and holds many
+   * requests, so it is charged directly and the caller keeps the charge.
+   *
+   * Per-minute rules are not consulted: the provider paces batch work over
+   * hours, which a one-minute window cannot describe.
+   *
+   * `afterCharge` runs in the charging transaction, so the caller's own record
+   * of the batch commits with the charge or not at all.
+   */
+  static async chargeBatchAdmission<T>(params: {
+    entities: Array<{ entityType: LimitEntityType; entityId: string }>;
+    requestsByModel: Record<string, number>;
+    afterCharge: (tx: Transaction) => Promise<T>;
+  }): Promise<
+    | { denied: Extract<ThroughputAdmission, { denied: unknown }>["denied"] }
+    | { charges: BatchQuotaCharge[]; result: T }
+  > {
+    const rules = (await LlmThroughputModel.findRules(params.entities)).filter(
+      isBatchRule,
+    );
+    return CacheEntryModel.withLocks(
+      rules.map((rule) => `llm-throughput:${rule.id}`),
+      async (entries, tx) => {
+        const ids = new Set(rules.map((rule) => rule.id));
+        const current = (
+          await LlmThroughputModel.findRules(params.entities, tx)
+        ).filter((rule) => ids.has(rule.id) && isBatchRule(rule));
+        const now = await entries.now();
+        const charges: BatchQuotaCharge[] = [];
+        for (const rule of current) {
+          const requests = Object.entries(params.requestsByModel)
+            .filter(([model]) => matchesModel(rule, model))
+            .reduce((sum, [, count]) => sum + count, 0);
+          if (!requests) continue;
+          const counter = readBucket({
+            raw: await entries.get(counterKey(rule)),
+            now,
+            capacity: rule.limitValue,
+            ...period(rule),
+          });
+          // Tokens are charged as reported, never forecast: a token quota
+          // refuses new work only once it is already spent.
+          const amount = isToken(rule) ? 0 : requests;
+          const shortage = counter.count + amount - rule.limitValue;
+          const exceeded = isToken(rule) ? shortage >= 0 : shortage > 0;
+          observeLimitCheck(rule, exceeded, false, counter.count);
+          if (exceeded && rule.behavior !== "soft")
+            return {
+              denied: {
+                entityType: rule.entityType,
+                limitType: rule.limitType,
+                oversized: amount > rule.limitValue,
+                limitValue: rule.limitValue,
+                usage: counter.count,
+                retryAfter: counter.periodEnd
+                  ? Math.max(1, Math.ceil((counter.periodEnd - now) / 1000))
+                  : null,
+              },
+            };
+          if (!amount) continue;
+          counter.count += amount;
+          if (counter.count > Number.MAX_SAFE_INTEGER)
+            throw new Error("Shared quota counter overflow");
+          charges.push({
+            limitId: rule.id,
+            amount,
+            epoch: counter.epoch,
+            periodEnd: counter.periodEnd,
+          });
+          await entries.set(counterKey(rule), encodeBucket(counter));
+        }
+        return { charges, result: await params.afterCharge(tx) };
+      },
+    );
+  }
+
+  /**
+   * Give back a batch's request charge when the provider never accepted the
+   * batch. A charge whose quota period has since ended is already gone.
+   */
+  static async refundBatchAdmission(params: {
+    charges: BatchQuotaCharge[];
+    afterRefund: (tx: Transaction) => Promise<void>;
+  }): Promise<void> {
+    await CacheEntryModel.withLocks(
+      params.charges.map((charge) => `llm-throughput:${charge.limitId}`),
+      async (entries, tx) => {
+        const now = await entries.now();
+        const rules = params.charges.length
+          ? await tx
+              .select()
+              .from(schema.limitsTable)
+              .where(
+                inArray(
+                  schema.limitsTable.id,
+                  params.charges.map((charge) => charge.limitId),
+                ),
+              )
+          : [];
+        for (const charge of params.charges) {
+          const rule = rules.find((item) => item.id === charge.limitId);
+          if (!rule || !isBatchRule(rule)) continue;
+          const counter = readBucket({
+            raw: await entries.get(counterKey(rule)),
+            now,
+            capacity: rule.limitValue,
+            ...period(rule),
+          });
+          if (
+            counter.epoch !== charge.epoch ||
+            counter.periodEnd !== charge.periodEnd
+          )
+            continue;
+          const refund = Math.min(counter.count, charge.amount);
+          counter.count -= refund;
+          counter.released += refund;
+          await entries.set(counterKey(rule), encodeBucket(counter));
+        }
+        await params.afterRefund(tx);
+      },
+    );
+  }
+
+  /**
+   * Charge the tokens a finished batch reported to period token quotas, in the
+   * period active now. `claim` runs first in the same transaction and decides
+   * whether this call is the one that settles the batch, so a repeated
+   * settlement charges nothing.
+   */
+  static async chargeBatchTokens(params: {
+    entities: Array<{ entityType: LimitEntityType; entityId: string }>;
+    tokensByModel: Record<string, number>;
+    claim: (tx: Transaction) => Promise<boolean>;
+  }): Promise<boolean> {
+    for (const tokens of Object.values(params.tokensByModel))
+      if (!Number.isSafeInteger(tokens) || tokens < 0)
+        throw new Error("Invalid actual token usage");
+    const rules = (await LlmThroughputModel.findRules(params.entities)).filter(
+      (rule) => isBatchRule(rule) && isToken(rule),
+    );
+    return CacheEntryModel.withLocks(
+      rules.map((rule) => `llm-throughput:${rule.id}`),
+      async (entries, tx) => {
+        if (!(await params.claim(tx))) return false;
+        const ids = new Set(rules.map((rule) => rule.id));
+        const current = (
+          await LlmThroughputModel.findRules(params.entities, tx)
+        ).filter(
+          (rule) => ids.has(rule.id) && isBatchRule(rule) && isToken(rule),
+        );
+        const now = await entries.now();
+        for (const rule of current) {
+          const tokens = Object.entries(params.tokensByModel)
+            .filter(([model]) => matchesModel(rule, model))
+            .reduce((sum, [, count]) => sum + count, 0);
+          if (!tokens) continue;
+          const counter = readBucket({
+            raw: await entries.get(counterKey(rule)),
+            now,
+            capacity: rule.limitValue,
+            ...period(rule),
+          });
+          // Usage above the cap is kept as debt, as for synchronous calls.
+          if (tokens > Number.MAX_SAFE_INTEGER - counter.count)
+            throw new Error("Shared quota counter overflow");
+          counter.count += tokens;
+          await entries.set(counterKey(rule), encodeBucket(counter));
+        }
+        return true;
+      },
+    );
+  }
+
   /** Called under the same scoped lock as admission, inside the edit transaction. */
   static async reconfigure(params: {
     entries: CacheEntryModel;
@@ -436,6 +619,15 @@ function encodeBucket(value: ThroughputBucket) {
 }
 function isToken(rule: Limit) {
   return rule.limitType === "tokens" || rule.limitType === "tokens_per_minute";
+}
+/** Period request and token quotas: the throughput rules a batch is held to. */
+function isBatchRule(rule: Limit) {
+  return (
+    (rule.limitType === "requests" || rule.limitType === "tokens") &&
+    // A rule with no interval is a one-minute bucket.
+    !!rule.cleanupInterval &&
+    rule.cleanupInterval !== "minute"
+  );
 }
 function isSharedRule(rule: Limit) {
   return (

@@ -46,6 +46,10 @@ import {
   PassthroughResponseSchema,
 } from "./passthrough";
 import {
+  BatchItemRequestSchema,
+  BatchItemResponseSchema,
+} from "./proxy-provider-batch";
+import {
   RealtimeInteractionRequestSchema,
   RealtimeInteractionResponseSchema,
 } from "./realtime";
@@ -233,6 +237,7 @@ export const InteractionRequestSchema = z.union([
   Azure.API.ParseRequestSchema,
   PassthroughRequestSchema,
   RealtimeInteractionRequestSchema,
+  BatchItemRequestSchema,
 ]);
 
 /**
@@ -294,6 +299,7 @@ export const InteractionResponseSchema = z.union([
   InteractionErrorResponseSchema,
   PassthroughResponseSchema,
   RealtimeInteractionResponseSchema,
+  BatchItemResponseSchema,
 ]);
 
 /**
@@ -1008,6 +1014,22 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
       .nullable()
       .optional(),
     response: withErrorResponse(PassthroughResponseSchema),
+    requestType: RequestTypeSchema.optional(),
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum([
+      "openai:batch",
+      "anthropic:batch",
+      "gemini:batch",
+      "azure:batch",
+      "bedrock:batch",
+    ]),
+    request: withReadFallback(BatchItemRequestSchema),
+    processedRequest: withReadFallback(BatchItemRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(BatchItemResponseSchema),
     requestType: RequestTypeSchema.optional(),
     externalAgentIdLabel: z.string().nullable().optional(),
   }),

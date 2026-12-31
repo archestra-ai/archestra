@@ -43,6 +43,7 @@ import { rejectUnsupportedProxyFileReferences } from "../provider-file-handler";
 import { registerMediaMultipartParser } from "../utils/media-multipart";
 import { registerAudioRoutes } from "./audio";
 import azureFilesRoutes from "./azure-files";
+import { openAiBatchRoutes } from "./openai-batches";
 import { createProxyPreHandler } from "./proxy-prehandler";
 
 const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -429,6 +430,10 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return handleLLMProxy(request.body, request, reply, azureAdapterFactory);
     },
   );
+
+  // Codegen registers them so the API reference lists them.
+  if (config.llmProxy.batchEnabled || config.codegenMode)
+    await fastify.register(openAiBatchRoutes("azure"));
 };
 
 export default azureProxyRoutes;

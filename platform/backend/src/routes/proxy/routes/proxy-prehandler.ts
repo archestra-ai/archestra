@@ -11,6 +11,7 @@ import {
   type HookHandlerDoneFunction,
 } from "fastify";
 import { mayHoldAttestationToken } from "@/archestra-mcp-server/tool-attestation";
+import config from "@/config";
 import logger from "@/logging";
 import { LimitValidationService } from "@/models/limit";
 import LlmThroughputModel from "@/models/llm-throughput";
@@ -105,6 +106,23 @@ export function createProxyPreHandler(params: {
   ) => {
     captureClientRuntimeEvidence(request);
     const urlPath = request.url.split("?")[0];
+    if (
+      config.llmProxy.batchEnabled &&
+      provider.success &&
+      GOVERNED_BATCH_PROVIDERS.has(provider.data) &&
+      isBatchApiPath(urlPath)
+    ) {
+      // Batch routes check and meter a batch; forwarding the call here would
+      // run it unchecked. Only a misspelled path or an unsupported batch
+      // method reaches this point.
+      reply.code(404).send({
+        error: {
+          message: `${providerName} batch requests are served only on this proxy's batch endpoints; ${request.method} ${urlPath} is not one of them. Use the provider's SDK with the base URL "${apiPrefix}" or "${apiPrefix}/<llm-proxy-id>".`,
+          type: "invalid_request_error",
+        },
+      });
+      return;
+    }
     const endpointSuffixes =
       typeof endpointSuffix === "string" ? [endpointSuffix] : endpointSuffix;
 
@@ -633,6 +651,22 @@ export async function assertPassthroughWithinLimits(params: {
     teamMemberUserId: identity.userId ?? null,
   });
   if (violation) throw new ApiError(402, violation[1]);
+}
+
+/** Providers whose batch APIs have their own checked and metered routes. */
+const GOVERNED_BATCH_PROVIDERS: ReadonlySet<SupportedProvider> = new Set([
+  "anthropic",
+  "openai",
+  "azure",
+  "gemini",
+]);
+
+/** A provider batch job API: batch resources, or a method that starts a batch. */
+function isBatchApiPath(path: string): boolean {
+  return (
+    /\/batches(?:[/:]|$)/.test(path) ||
+    /:(?:batchGenerateContent|asyncBatchEmbedContent)$/.test(path)
+  );
 }
 
 function isNonInferenceOperation(request: FastifyRequest): boolean {

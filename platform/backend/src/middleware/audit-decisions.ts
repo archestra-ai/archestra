@@ -996,6 +996,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "user's own PFS files; download_file/save_file outputs, no admin signal",
   },
+  proxyProviderBatchesTable: {
+    audited: false,
+    reason:
+      "principal-owned provider batch ledger written by the LLM proxy; no admin CRUD",
+  },
   proxyProviderFilesTable: {
     audited: false,
     reason: "principal-owned SDK provider file metadata ledger; no admin CRUD",

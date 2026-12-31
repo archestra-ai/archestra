@@ -3,6 +3,7 @@ import {
   ApiError,
   isAgentTool,
   isBrowserMcpTool,
+  isChatImplicitArchestraToolShortName,
   isSkillTool,
   LOOPBACK_HOST,
   MCP_APPS_CLIENT_EXTENSION_CAPABILITIES,
@@ -1107,7 +1108,10 @@ export async function getChatMcpTools({
       "Returning cached MCP tools for chat",
     );
     // Apply filtering if enabledToolIds provided and non-empty
-    return await filterToolsByEnabledIds(cached.tools, enabledToolIds);
+    return await filterToolsByEnabledIds(
+      withoutChatImplicitTools(cached.tools, elicitation !== undefined),
+      enabledToolIds,
+    );
   }
 
   // Log cache miss - in multi-pod deployments without sticky sessions,
@@ -1364,7 +1368,10 @@ export async function getChatMcpTools({
     }
 
     // Apply filtering if enabledToolIds provided and non-empty
-    return await filterToolsByEnabledIds(aiTools, enabledToolIds);
+    return await filterToolsByEnabledIds(
+      withoutChatImplicitTools(aiTools, elicitation !== undefined),
+      enabledToolIds,
+    );
   } catch (error) {
     logger.error(
       { agentId, userId, error },
@@ -1520,6 +1527,26 @@ export async function fetchToolUiResource({
  * @param enabledToolIds - Optional array of tool IDs to filter by
  * @returns Filtered tools record
  */
+/**
+ * Chat-implicit built-ins (such as request_secret) open a dialog in the chat
+ * UI. A run with no chat stream to show it on (ChatOps, A2A, schedules, the
+ * tools preview) does not list them.
+ */
+function withoutChatImplicitTools(
+  tools: Record<string, Tool>,
+  hasChatDialogs: boolean,
+): Record<string, Tool> {
+  if (hasChatDialogs) return tools;
+  return Object.fromEntries(
+    Object.entries(tools).filter(
+      ([name]) =>
+        !isChatImplicitArchestraToolShortName(
+          archestraMcpBranding.getToolShortName(name),
+        ),
+    ),
+  );
+}
+
 async function filterToolsByEnabledIds(
   tools: Record<string, Tool>,
   enabledToolIds?: string[],

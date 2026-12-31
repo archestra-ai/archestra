@@ -43,9 +43,11 @@ export const ChatMcpElicitationResponseSchema = z.object({
 /**
  * Built-in elicitation kind rendered with custom chat controls.
  * `openappa_review` prompts users to review tool calls held by guardrails.
+ * `secret_request` asks for a secret in a masked dialog: chat stores the value
+ * as the user's own credential, and the answer itself carries no content.
  * Third-party MCP server requests never include a kind.
  */
-type ChatMcpElicitationKind = "openappa_review";
+type ChatMcpElicitationKind = "openappa_review" | "secret_request";
 
 type ChatMcpElicitationStreamData = {
   id: string;
@@ -66,6 +68,10 @@ type ChatMcpElicitationStreamData = {
   reviewedCoverage?: string[];
   /** The review text, when its scope is unknown and the card must show it. */
   reviewedText?: string;
+  /** The credential a `secret_request` dialog stores the value under. */
+  secretKey?: string;
+  /** That credential's display name. */
+  secretName?: string;
 };
 
 /** Why the backend stopped waiting for a question's answer. */
@@ -113,6 +119,8 @@ export type ChatMcpElicitationBridge = {
     reviewedArguments?: string;
     reviewedCoverage?: string[];
     reviewedText?: string;
+    secretKey?: string;
+    secretName?: string;
   }) => Promise<ArchestraElicitationOutcome>;
 };
 
@@ -122,9 +130,14 @@ type ChatMcpElicitationResponse = z.infer<
 
 /**
  * Marks a question as waiting for an answer in one conversation, until
- * `expiresAt` (epoch ms), when the cache drops the marker.
+ * `expiresAt` (epoch ms), when the cache drops the marker. `kind` lets the
+ * answer route hold a built-in question to its own answer shape.
  */
-type PendingChatMcpElicitation = { conversationId: string; expiresAt: number };
+type PendingChatMcpElicitation = {
+  conversationId: string;
+  expiresAt: number;
+  kind?: ChatMcpElicitationKind;
+};
 
 export function createChatMcpElicitationBridge({
   conversationId,
@@ -155,6 +168,8 @@ export function createChatMcpElicitationBridge({
     reviewedArguments?: string;
     reviewedCoverage?: string[];
     reviewedText?: string;
+    secretKey?: string;
+    secretName?: string;
     signal: AbortSignal | undefined;
   }): Promise<ElicitResult> {
     const streamWriter = writer;
@@ -172,6 +187,7 @@ export function createChatMcpElicitationBridge({
       {
         conversationId,
         expiresAt: Date.now() + pendingTtlMs,
+        ...(req.kind ? { kind: req.kind } : {}),
       } satisfies PendingChatMcpElicitation,
       pendingTtlMs,
     );
@@ -197,6 +213,8 @@ export function createChatMcpElicitationBridge({
           reviewedArguments: req.reviewedArguments,
           reviewedCoverage: req.reviewedCoverage,
           reviewedText: req.reviewedText,
+          secretKey: req.secretKey,
+          secretName: req.secretName,
         } satisfies ChatMcpElicitationStreamData,
       });
 
@@ -286,6 +304,8 @@ export function createChatMcpElicitationBridge({
       reviewedArguments,
       reviewedCoverage,
       reviewedText,
+      secretKey,
+      secretName,
     }) {
       if (!writer) {
         return { status: "no_viewer" };
@@ -303,6 +323,8 @@ export function createChatMcpElicitationBridge({
           reviewedArguments,
           reviewedCoverage,
           reviewedText,
+          secretKey,
+          secretName,
           signal: abortSignal,
         });
         return { status: "answered", result };
@@ -338,6 +360,18 @@ export async function resolveChatMcpElicitation({
   );
   if (pending?.conversationId !== response.conversationId) {
     return false;
+  }
+  // A secret request's value goes from its dialog straight to the user's
+  // credential. Its answer only says the dialog finished, so an answer with
+  // content is refused rather than held where the asking tool could read it.
+  if (
+    pending.kind === "secret_request" &&
+    Object.keys(response.content ?? {}).length > 0
+  ) {
+    throw new ApiError(
+      400,
+      "A secret request's answer carries no content: the dialog stores the value as your credential.",
+    );
   }
   // Consume-once: of two answers that both passed the check above, only the
   // one whose delete returns the marker is stored.

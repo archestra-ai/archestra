@@ -63,6 +63,7 @@ Find tool inputs, output fields, and access requirements by topic.
 
 - <span id="todo_write"></span>[`todo_write`](/docs/reference/archestra-mcp-server/getting-started#todo_write)
 - <span id="ask_user"></span>[`ask_user`](/docs/reference/archestra-mcp-server/getting-started#ask_user)
+- <span id="request_secret"></span>[`request_secret`](/docs/reference/archestra-mcp-server/getting-started#request_secret)
 
 <span id="tool-discovery"></span>
 

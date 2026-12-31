@@ -22,6 +22,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_POST_AGENT_RUN_MESSAGE_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_SAVE_FILE_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
@@ -784,8 +785,11 @@ function brandSchemaDescriptions<T>(node: T): T {
 // that the caller can observe and control the returned run. Access to the run
 // itself remains actor-scoped inside each handler. list_agent_runs is exempt
 // only for the caller's own runs: by default it lists everyone's.
+// request_secret is chat-implicit: it has no row to assign, and its handler
+// refuses outside the chat UI.
 const ASSIGNMENT_EXEMPT_SHORT_NAMES = new Set<ArchestraToolShortName>([
   TOOL_ASK_USER_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_GET_AGENT_RUN_SHORT_NAME,

@@ -110,6 +110,9 @@ export const TOOL_PERMISSIONS: Record<
     action: "create",
   },
   request_battery_credentials: { resource: "credential", action: "create" },
+  // Stores the caller's own value of a personal credential, which is
+  // self-service like create_runtime_credential for a personal one.
+  request_secret: null,
 
   // Agents — as on the REST routes, no fixed permission: the handlers check
   // the agent type's create, read or update permission, or a grant on the

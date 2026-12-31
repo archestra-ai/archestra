@@ -7,7 +7,7 @@ import {
   clientFilterToAgentIds,
   DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
   getArchestraToolGroupId,
-  isAppRuntimeOnlyArchestraToolShortName,
+  isUnseededArchestraToolShortName,
   MCP_SERVER_TOOL_NAME_SEPARATOR,
   PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
   parseFullToolName,
@@ -1245,9 +1245,10 @@ class ToolModel {
         },
       });
 
-    // App-runtime-only built-ins never become tool rows: no row means no agent
-    // assignment, no search_tools hit, no gateway listing. They dispatch
-    // in-process through the app MCP proxy alone.
+    // App-runtime-only and chat-implicit built-ins never become tool rows: no
+    // row means no agent assignment, no search_tools hit, no picker entry, no
+    // gateway listing. App-runtime-only ones dispatch in-process through the
+    // app MCP proxy alone; internal chat lists the chat-implicit ones itself.
     // Through a port: the built-in tool registry sits above the models and
     // loads on first use.
     const { getArchestraMcpTools } = await port("archestraToolCatalog");
@@ -1255,7 +1256,7 @@ class ToolModel {
       // Branding-aware parse: seeding runs on rebranded names, so the shared
       // strict `archestra__` parser could miss a white-labeled prefix here.
       const shortName = archestraMcpBranding.getToolShortName(t.name);
-      return !(shortName && isAppRuntimeOnlyArchestraToolShortName(shortName));
+      return !(shortName && isUnseededArchestraToolShortName(shortName));
     });
     const archestraToolNames = new Set(archestraTools.map((t) => t.name));
 

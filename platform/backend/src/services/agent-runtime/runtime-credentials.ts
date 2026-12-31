@@ -566,3 +566,77 @@ export async function getRuntimeCredential(params: {
     }),
   };
 }
+
+// === Secrets a person enters in chat ===
+
+/**
+ * The personal secret credential a chat secret request stores its value
+ * under: the caller's existing one at `key`, or a new one just for them,
+ * created as `create_runtime_credential` would for a personal credential.
+ * A key that names another kind of credential, or one that takes an
+ * organization value (set only in Settings), is refused.
+ */
+export async function declarePersonalSecretCredential(params: {
+  organizationId: string;
+  userId: string;
+  key: string;
+  name: string;
+  description: string;
+  allowedHosts?: string[];
+}): Promise<{ key: string; name: string; created: boolean }> {
+  const { organizationId, userId, key } = params;
+  const existing = await findRuntimeCredentialDefinition({
+    organizationId,
+    key,
+  });
+  if (existing) {
+    if (existing.kind !== "secret")
+      throw new ApiError(
+        400,
+        `The credential “${key}” is not a secret credential. Choose another key.`,
+      );
+    if (!existing.allowPersonal)
+      throw new ApiError(
+        400,
+        `The credential “${key}” takes an organization value, which is set in Settings → Credentials. Choose another key.`,
+      );
+    await CredentialAccess.requirePersonalConnect({
+      organizationId,
+      userId,
+      key,
+    });
+    return { key: existing.key, name: existing.name, created: false };
+  }
+  const created = await createRuntimeCredentialForCaller({
+    organizationId,
+    userId,
+    body: CreateRuntimeCredentialBodySchema.parse({
+      key,
+      name: params.name,
+      kind: "secret",
+      description: params.description,
+      allowPersonal: true,
+      allowOrganization: false,
+      ...(params.allowedHosts?.length
+        ? { allowedHosts: params.allowedHosts }
+        : {}),
+    }),
+  });
+  return { key: created.key, name: created.name, created: true };
+}
+
+/** Whether the caller has their own value stored for the credential at `key`. */
+export async function hasPersonalRuntimeCredentialConnection(params: {
+  organizationId: string;
+  userId: string;
+  key: string;
+}): Promise<boolean> {
+  const configured = await RuntimeCredentialConnectionModel.listConfigured({
+    organizationId: params.organizationId,
+    userId: params.userId,
+  });
+  return configured.some(
+    ({ credentialId, scope }) =>
+      scope === "personal" && credentialId === params.key,
+  );
+}

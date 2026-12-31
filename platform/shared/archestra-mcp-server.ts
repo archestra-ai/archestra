@@ -233,6 +233,11 @@ export const TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_AGENT_SHORT_NAME =
 export const TOOL_TODO_WRITE_SHORT_NAME = "todo_write";
 export const TOOL_ASK_USER_SHORT_NAME = "ask_user";
 /**
+ * Asks the person in chat for a secret through a masked dialog. The value goes
+ * straight from the dialog to their own credential and never reaches the model.
+ */
+export const TOOL_REQUEST_SECRET_SHORT_NAME = "request_secret";
+/**
  * The property `ask_user` adds to its requested schema for a typed answer.
  * Chat renders only this property as an "Other" alternative to the options.
  */
@@ -562,6 +567,7 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_UNASSIGN_KNOWLEDGE_CONNECTOR_FROM_AGENT_SHORT_NAME,
   TOOL_TODO_WRITE_SHORT_NAME,
   TOOL_ASK_USER_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
   TOOL_CREATE_PROJECT_FROM_CONVERSATION_SHORT_NAME,
   TOOL_LIST_PROJECTS_SHORT_NAME,
   TOOL_GET_PROJECT_SHORT_NAME,
@@ -906,6 +912,7 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
 
   todo_write: "chat",
   ask_user: "chat",
+  request_secret: "chat",
 
   create_project_from_conversation: "projects",
   list_projects: "projects",
@@ -1388,6 +1395,37 @@ export function isAppRuntimeOnlyArchestraToolShortName(
 }
 
 /**
+ * Built-ins every internal chat has, whatever its agent assigns. They act on
+ * the chat UI itself, so there is nothing to choose: they are never seeded as
+ * tool rows (no assignment, no search_tools hit, not in the tool pickers), the
+ * internal chat lists them on its own, and they run without an assignment.
+ * They are chat-only as well, so no external gateway lists or runs them.
+ */
+export const CHAT_IMPLICIT_ARCHESTRA_TOOL_SHORT_NAMES = [
+  TOOL_REQUEST_SECRET_SHORT_NAME,
+] as const satisfies readonly ArchestraToolShortName[];
+
+const CHAT_IMPLICIT_ARCHESTRA_TOOL_SHORT_NAME_SET: ReadonlySet<string> =
+  new Set(CHAT_IMPLICIT_ARCHESTRA_TOOL_SHORT_NAMES);
+
+export function isChatImplicitArchestraToolShortName(
+  shortName: string | null,
+): boolean {
+  return (
+    shortName !== null &&
+    CHAT_IMPLICIT_ARCHESTRA_TOOL_SHORT_NAME_SET.has(shortName)
+  );
+}
+
+/** Built-ins that never become tool rows: app-runtime-only and chat-implicit. */
+export function isUnseededArchestraToolShortName(shortName: string): boolean {
+  return (
+    isAppRuntimeOnlyArchestraToolShortName(shortName) ||
+    isChatImplicitArchestraToolShortName(shortName)
+  );
+}
+
+/**
  * The file tools an MCP App's runtime may call: the persistent-files group
  * (minus `copy_file`) plus the two sandbox file-transfer tools. `run_command` is
  * deliberately excluded — an app is a UI surface, not an execution environment.
@@ -1574,6 +1612,7 @@ export function isAlwaysExposedArchestraToolShortName(
 const CHAT_ONLY_ARCHESTRA_TOOL_SHORT_NAMES: ReadonlySet<string> = new Set([
   TOOL_RENDER_APP_SHORT_NAME,
   TOOL_COPY_FILE_SHORT_NAME,
+  TOOL_REQUEST_SECRET_SHORT_NAME,
 ]);
 
 export function isChatOnlyArchestraToolShortName(

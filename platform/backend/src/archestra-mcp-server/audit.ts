@@ -899,6 +899,19 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     fetchById: (key, orgId) =>
       RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
   },
+  // Audited only when the call created the credential; storing the person's
+  // own value is unaudited on the REST route too.
+  request_secret: {
+    resourceType: "credential",
+    action: "credential.created",
+    recordWhen: (result) =>
+      !result.isError &&
+      (result.structuredContent as Record<string, unknown> | undefined)
+        ?.credentialCreated === true,
+    idFromResult: (s) => str(s?.key),
+    fetchById: (key, orgId) =>
+      RuntimeCredentialDefinitionModel.findByKeyForAudit(key, orgId),
+  },
   update_runtime_credential: {
     resourceType: "credential",
     action: "credential.updated",

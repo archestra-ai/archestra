@@ -101,7 +101,7 @@ Required RBAC permission: None
 | `action` | `"accept" \| "decline" \| "cancel"` | Yes | How the person closed the dialog. |
 | `key` | `string` | Yes | The credential the secret is stored under. |
 | `stored` | `boolean` | Yes | Whether the person's own value is now stored at `key`. |
-| `credentialCreated` | `boolean` | Yes | Whether this call created the credential at `key`. |
+| `credentialCreated` | `boolean` | Yes | Whether this call created the credential at `key` and kept it. A credential this call created is removed again when no value was stored. |
 | `timedOut` | `boolean` | No | True when the dialog got no answer in time. |
 
 ## Tool Discovery

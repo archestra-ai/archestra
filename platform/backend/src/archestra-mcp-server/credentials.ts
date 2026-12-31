@@ -21,6 +21,7 @@ import {
   createRuntimeCredentialForCaller,
   declarePersonalSecretCredential,
   deleteRuntimeCredentialDefinition,
+  discardUnusedPersonalSecretCredential,
   getRuntimeCredential,
   hasPersonalRuntimeCredentialConnection,
   listRuntimeCredentialDefinitions,
@@ -166,7 +167,9 @@ const RequestSecretOutputSchema = z.object({
     .describe("Whether the person's own value is now stored at `key`."),
   credentialCreated: z
     .boolean()
-    .describe("Whether this call created the credential at `key`."),
+    .describe(
+      "Whether this call created the credential at `key` and kept it. A credential this call created is removed again when no value was stored.",
+    ),
   timedOut: z
     .boolean()
     .optional()
@@ -375,20 +378,38 @@ const registry = defineArchestraTools([
         return credentialError(error, "preparing the secret credential");
       }
 
-      const outcome = await dialogs.elicit({
-        toolName,
-        message: args.reason,
-        header: declared.name,
-        toolCallId: context.currentToolCallId,
-        kind: "secret_request",
-        secretKey: declared.key,
-        secretName: declared.name,
-        requestedSchema: { type: "object", properties: {} },
-      });
-      if (outcome.status === "no_viewer")
+      // A credential this call created and that got no value is removed
+      // again, so a closed or unanswered dialog leaves nothing behind.
+      const discardIfEmpty = async () =>
+        declared.created &&
+        (await discardUnusedPersonalSecretCredential({
+          organizationId,
+          userId,
+          key: declared.key,
+        }));
+
+      let outcome: Awaited<ReturnType<typeof dialogs.elicit>>;
+      try {
+        outcome = await dialogs.elicit({
+          toolName,
+          message: args.reason,
+          header: declared.name,
+          toolCallId: context.currentToolCallId,
+          kind: "secret_request",
+          secretKey: declared.key,
+          secretName: declared.name,
+          requestedSchema: { type: "object", properties: {} },
+        });
+      } catch (error) {
+        await discardIfEmpty();
+        throw error;
+      }
+      if (outcome.status === "no_viewer") {
+        await discardIfEmpty();
         return errorResult(
           "No one can answer a dialog in this chat right now. Ask the person to add the secret in Settings → Credentials themselves, and never ask for it in the conversation.",
         );
+      }
 
       const action =
         outcome.status === "answered" ? outcome.result.action : "cancel";
@@ -402,12 +423,13 @@ const registry = defineArchestraTools([
           key: declared.key,
         }));
       const timedOut = outcome.status === "unanswered";
+      const discarded = !stored && (await discardIfEmpty());
       return structuredSuccessResult(
         {
           action,
           key: declared.key,
           stored,
-          credentialCreated: declared.created,
+          credentialCreated: declared.created && !discarded,
           ...(timedOut ? { timedOut: true } : {}),
         },
         stored

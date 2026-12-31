@@ -625,6 +625,31 @@ export async function declarePersonalSecretCredential(params: {
   return { key: created.key, name: created.name, created: true };
 }
 
+/**
+ * Removes the credential a chat secret request declared when the dialog ended
+ * without a value, so a cancelled or unanswered request leaves nothing behind.
+ * Keeps it once the caller has a value stored at `key`, or when it can no
+ * longer be deleted (managed, or already in use): those are not empty
+ * leftovers. Returns whether it was removed.
+ */
+export async function discardUnusedPersonalSecretCredential(params: {
+  organizationId: string;
+  userId: string;
+  key: string;
+}): Promise<boolean> {
+  if (await hasPersonalRuntimeCredentialConnection(params)) return false;
+  try {
+    await deleteRuntimeCredentialDefinition({
+      organizationId: params.organizationId,
+      key: params.key,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError) return false;
+    throw error;
+  }
+}
+
 /** Whether the caller has their own value stored for the credential at `key`. */
 export async function hasPersonalRuntimeCredentialConnection(params: {
   organizationId: string;

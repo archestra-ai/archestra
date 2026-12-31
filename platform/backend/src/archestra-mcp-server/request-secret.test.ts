@@ -141,7 +141,7 @@ describe("request_secret", () => {
     ]);
   });
 
-  test("reuses the caller's existing secret credential and audits nothing", async ({
+  test("reuses the caller's existing secret credential, and a closed dialog keeps it", async ({
     makeAgent,
     makeMember,
     makeOrganization,
@@ -152,55 +152,35 @@ describe("request_secret", () => {
       makeMember,
       makeOrganization,
       makeUser,
-    });
-    const accept = async () => ({
-      status: "answered" as const,
-      result: { action: "accept" as const },
     });
     const first = await executeArchestraTool(
       REQUEST_SECRET,
       ARGS,
-      chatContext({ organizationId, userId, agent, elicit: vi.fn(accept) }),
+      chatContext({
+        organizationId,
+        userId,
+        agent,
+        elicit: vi.fn(async (request: Parameters<Elicit>[0]) => {
+          await setRuntimeCredentialConnection({
+            organizationId,
+            userId,
+            credentialId: request.secretKey ?? "",
+            scope: "personal",
+            value: "sk_live_never_in_context",
+          });
+          return {
+            status: "answered" as const,
+            result: { action: "accept" as const },
+          };
+        }),
+      }),
     );
-    expect(first.structuredContent).toMatchObject({ credentialCreated: true });
+    expect(first.structuredContent).toMatchObject({
+      stored: true,
+      credentialCreated: true,
+    });
 
     const second = await executeArchestraTool(
-      REQUEST_SECRET,
-      ARGS,
-      chatContext({ organizationId, userId, agent, elicit: vi.fn(accept) }),
-    );
-    expect(second.isError).toBeFalsy();
-    // Accepted, but the dialog stored nothing: the result reads the
-    // credential, never the answer.
-    expect(second.structuredContent).toMatchObject({
-      action: "accept",
-      stored: false,
-      credentialCreated: false,
-    });
-
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const { data } = await AuditLogModel.findPaginated({
-      organizationId,
-      resourceType: "credential",
-      limit: 20,
-      offset: 0,
-    });
-    expect(data).toHaveLength(1);
-  });
-
-  test("a closed or unanswered dialog stores nothing", async ({
-    makeAgent,
-    makeMember,
-    makeOrganization,
-    makeUser,
-  }) => {
-    const { organizationId, userId, agent } = await setup({
-      makeAgent,
-      makeMember,
-      makeOrganization,
-      makeUser,
-    });
-    const cancelled = await executeArchestraTool(
       REQUEST_SECRET,
       ARGS,
       chatContext({
@@ -213,33 +193,113 @@ describe("request_secret", () => {
         })),
       }),
     );
-    expect(cancelled.structuredContent).toMatchObject({
+    expect(second.isError).toBeFalsy();
+    expect(second.structuredContent).toMatchObject({
       action: "cancel",
       stored: false,
+      credentialCreated: false,
     });
-
-    const unanswered = await executeArchestraTool(
-      REQUEST_SECRET,
-      ARGS,
-      chatContext({
-        organizationId,
-        userId,
-        agent,
-        elicit: vi.fn(async () => ({ status: "unanswered" as const })),
-      }),
-    );
-    expect(unanswered.structuredContent).toMatchObject({
-      action: "cancel",
-      stored: false,
-      timedOut: true,
-    });
+    // The credential and its value predate this call, so closing the
+    // dialog removes neither.
+    expect(
+      await listRuntimeCredentialDefinitions({ organizationId, userId }),
+    ).toEqual([expect.objectContaining({ key: "stripe-api-key" })]);
     expect(
       await hasPersonalRuntimeCredentialConnection({
         organizationId,
         userId,
         key: "stripe-api-key",
       }),
-    ).toBe(false);
+    ).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const { data } = await AuditLogModel.findPaginated({
+      organizationId,
+      resourceType: "credential",
+      limit: 20,
+      offset: 0,
+    });
+    expect(data).toHaveLength(1);
+  });
+
+  test("a closed, unanswered or empty dialog stores nothing and leaves no credential behind", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const { organizationId, userId, agent } = await setup({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    });
+    const outcomes = [
+      {
+        answer: {
+          status: "answered" as const,
+          result: { action: "cancel" as const },
+        },
+        expected: { action: "cancel" },
+      },
+      {
+        answer: { status: "unanswered" as const },
+        expected: { action: "cancel", timedOut: true },
+      },
+      // Accepted, but nothing was stored: the result reads the credential,
+      // never the answer.
+      {
+        answer: {
+          status: "answered" as const,
+          result: { action: "accept" as const },
+        },
+        expected: { action: "accept" },
+      },
+    ];
+    for (const { answer, expected } of outcomes) {
+      const result = await executeArchestraTool(
+        REQUEST_SECRET,
+        ARGS,
+        chatContext({
+          organizationId,
+          userId,
+          agent,
+          elicit: vi.fn(async () => answer),
+        }),
+      );
+      expect(result.structuredContent).toMatchObject({
+        ...expected,
+        stored: false,
+        credentialCreated: false,
+      });
+      expect(
+        await listRuntimeCredentialDefinitions({ organizationId, userId }),
+      ).toEqual([]);
+    }
+
+    const noViewer = await executeArchestraTool(
+      REQUEST_SECRET,
+      ARGS,
+      chatContext({
+        organizationId,
+        userId,
+        agent,
+        elicit: vi.fn(async () => ({ status: "no_viewer" as const })),
+      }),
+    );
+    expect(noViewer.isError).toBe(true);
+    expect(
+      await listRuntimeCredentialDefinitions({ organizationId, userId }),
+    ).toEqual([]);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const { data } = await AuditLogModel.findPaginated({
+      organizationId,
+      resourceType: "credential",
+      limit: 20,
+      offset: 0,
+    });
+    expect(data).toEqual([]);
   });
 
   test("refuses outside the chat UI, before declaring anything", async ({

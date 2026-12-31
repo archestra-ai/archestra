@@ -506,6 +506,14 @@ export const VIRTUAL_KEY_HEADER = "X-Archestra-Virtual-Key";
  * This enables session-based grouping in the LLM proxy logs UI.
  */
 export const SESSION_ID_HEADER = "X-Archestra-Session-Id";
+/**
+ * Request header that asks the LLM proxy to answer an exact repeat of this
+ * request from its response cache, and to keep the answer for this many
+ * seconds. Lower case: it is looked up in parsed request headers.
+ */
+export const RESPONSE_CACHE_TTL_HEADER = "x-archestra-cache-ttl";
+/** Response header that says whether the answer came from the response cache: `hit` or `miss`. */
+export const RESPONSE_CACHE_HEADER = "x-archestra-cache";
 
 /**
  * Header name for interaction source.

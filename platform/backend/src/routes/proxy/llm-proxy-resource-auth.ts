@@ -109,10 +109,8 @@ export async function resolveProxyResourceCredential(params: {
   const authorization = singleHeader(request, "authorization");
   const token =
     authorization?.match(/^Bearer\s+([^\s,]+)$/i)?.[1] ??
-    // SDK-style credential headers are read for batch clients only.
-    (config.llmProxy.batchEnabled
-      ? providerStyleToken(request, provider)
-      : undefined);
+    // Batch clients send the credential the way the provider's SDK does.
+    providerStyleToken(request, provider);
   const passthroughToken = singleHeader(request, "x-archestra-virtual-key");
   if (!token && !passthroughToken)
     throw new ApiError(401, "Resource requests require a platform credential.");

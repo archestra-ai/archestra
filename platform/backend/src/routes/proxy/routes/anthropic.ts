@@ -249,9 +249,7 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request) => handleListModels(request, request.params.agentId),
   );
 
-  // Codegen registers them so the API reference lists them.
-  if (config.llmProxy.batchEnabled || config.codegenMode)
-    await fastify.register(anthropicBatchRoutes);
+  await fastify.register(anthropicBatchRoutes);
 };
 
 export default anthropicProxyRoutes;

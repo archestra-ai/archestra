@@ -43,7 +43,6 @@ describe.each([
   let upstream: Server;
   let files: Map<string, Buffer>;
   let batches: Map<string, RemoteBatch>;
-  let batchEnabled: boolean;
   let base: string;
   let upstreamBase: string;
 
@@ -119,8 +118,6 @@ describe.each([
     config.llm.openai.baseUrl = upstreamBase;
     config.llm.azure.entraIdEnabled = false;
     config.llmProxy.plugins = [];
-    batchEnabled = config.llmProxy.batchEnabled;
-    config.llmProxy.batchEnabled = true;
     app = createFastifyInstance();
     await app.register(provider === "azure" ? azureRoutes : openAiProxyRoutes);
     base = `${await app.listen({ port: 0, host: "127.0.0.1" })}/v1/${provider}`;
@@ -137,7 +134,6 @@ describe.each([
   });
 
   afterEach(async () => {
-    config.llmProxy.batchEnabled = batchEnabled;
     await app.close();
     upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));

@@ -17,6 +17,8 @@ export { LRUCacheManager } from "@/in-memory-lru-cache";
  * of related entries using deleteByPrefix().
  */
 export const CacheKey = {
+  /** Provider responses the LLM proxy answers repeated requests with. */
+  LlmResponse: "llm-response",
   OpenAppaHitlSummary: "openappa-hitl-summary",
   /** Policy repository pull request results checked, and repositories that refused a check. */
   OpenAppaPolicyCheck: "openappa-policy-check",

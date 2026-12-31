@@ -11,7 +11,6 @@ import {
   type HookHandlerDoneFunction,
 } from "fastify";
 import { mayHoldAttestationToken } from "@/archestra-mcp-server/tool-attestation";
-import config from "@/config";
 import logger from "@/logging";
 import { LimitValidationService } from "@/models/limit";
 import LlmThroughputModel from "@/models/llm-throughput";
@@ -108,7 +107,6 @@ export function createProxyPreHandler(params: {
     captureClientRuntimeEvidence(request);
     const urlPath = request.url.split("?")[0];
     if (
-      config.llmProxy.batchEnabled &&
       provider.success &&
       GOVERNED_BATCH_PROVIDERS.has(provider.data) &&
       isBatchApiPath(urlPath)

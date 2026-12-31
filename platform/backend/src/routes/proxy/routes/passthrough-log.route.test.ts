@@ -229,8 +229,8 @@ describe("pass-through logging", () => {
     respond = (url) =>
       url.startsWith("/v1/files")
         ? json({ object: "list", data: [] })
-        : url.startsWith("/v1/batches")
-          ? json({ error: { message: "No such batch" } }, { status: 404 })
+        : url.startsWith("/v1/fine_tuning/jobs")
+          ? json({ error: { message: "No such file" } }, { status: 404 })
           : json({ object: "response", usage: { input_tokens: 12 } });
     const headers = { authorization: `Bearer ${key.value}` };
 
@@ -247,9 +247,9 @@ describe("pass-through logging", () => {
       (
         await app.inject({
           method: "POST",
-          url: `/v1/openai/${agent.id}/batches`,
+          url: `/v1/openai/${agent.id}/fine_tuning/jobs`,
           headers,
-          payload: { input_file_id: "file-1", endpoint: "/v1/embeddings" },
+          payload: { training_file: "file-1" },
         })
       ).statusCode,
     ).toBe(404);
@@ -270,8 +270,8 @@ describe("pass-through logging", () => {
       rows.map((row) => [(row.request as { path: string }).path, row]),
     );
     expect([...byPath.keys()].sort()).toEqual([
-      "/batches",
       "/files",
+      "/fine_tuning/jobs",
       "/responses/input_tokens",
     ]);
     expect(byPath.get("/files")).toMatchObject({
@@ -280,10 +280,10 @@ describe("pass-through logging", () => {
       request: { method: "GET" },
       response: { status: 200, body: { object: "list" } },
     });
-    expect(byPath.get("/batches")).toMatchObject({
+    expect(byPath.get("/fine_tuning/jobs")).toMatchObject({
       model: null,
       cost: "0.0000000000",
-      response: { status: 404, body: { error: { message: "No such batch" } } },
+      response: { status: 404, body: { error: { message: "No such file" } } },
     });
     expect(byPath.get("/responses/input_tokens")).toMatchObject({
       model: "gpt-4o",
@@ -293,9 +293,9 @@ describe("pass-through logging", () => {
     });
   });
 
-  // A batch reports no cost the gateway can settle, so it would escape the
-  // key's budget. Listings and moderation cost nothing and stay available.
-  test("refuses a batch while the key has a hard budget, but still lists files and moderates", async ({
+  // A fine-tuning job reports no cost the gateway can settle, so it would
+  // escape the key's budget. Listings and moderation cost nothing and stay available.
+  test("refuses an unmetered job while the key has a hard budget, but still lists files and moderates", async ({
     makeAgent,
     makeSecret,
     makeLlmProviderApiKey,
@@ -321,19 +321,15 @@ describe("pass-through logging", () => {
         ? json({ object: "list", data: [] })
         : url.startsWith("/v1/moderations")
           ? json({ id: "modr-1", results: [{ flagged: false }] })
-          : json({ id: "batch-1", object: "batch" });
+          : json({ id: "ftjob-1", object: "fine_tuning.job" });
     };
     const headers = { authorization: `Bearer ${key.value}` };
 
     const refused = await app.inject({
       method: "POST",
-      url: `/v1/openai/${agent.id}/batches`,
+      url: `/v1/openai/${agent.id}/fine_tuning/jobs`,
       headers,
-      payload: {
-        input_file_id: "file-1",
-        endpoint: "/v1/chat/completions",
-        completion_window: "24h",
-      },
+      payload: { training_file: "file-1", model: "gpt-4o-mini" },
     });
     expect(refused.statusCode).toBe(422);
     expect(refused.json()).toEqual({
@@ -362,7 +358,7 @@ describe("pass-through logging", () => {
     expect(forwarded).toEqual(["/v1/files", "/v1/moderations"]);
   });
 
-  test("forwards a batch for a key with no budget", async ({
+  test("forwards an unmetered job for a key with no budget", async ({
     makeAgent,
     makeSecret,
     makeLlmProviderApiKey,
@@ -376,22 +372,21 @@ describe("pass-through logging", () => {
     let upstreamAuthorization: string | undefined;
     respond = (_url, authorization) => {
       upstreamAuthorization = authorization;
-      return json({ id: "batch-1", object: "batch" });
+      return json({ id: "ftjob-1", object: "fine_tuning.job" });
     };
 
     const response = await app.inject({
       method: "POST",
-      url: `/v1/openai/${agent.id}/batches`,
+      url: `/v1/openai/${agent.id}/fine_tuning/jobs`,
       headers: { authorization: `Bearer ${key.value}` },
-      payload: {
-        input_file_id: "file-1",
-        endpoint: "/v1/chat/completions",
-        completion_window: "24h",
-      },
+      payload: { training_file: "file-1", model: "gpt-4o-mini" },
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ id: "batch-1", object: "batch" });
+    expect(response.json()).toEqual({
+      id: "ftjob-1",
+      object: "fine_tuning.job",
+    });
     expect(upstreamAuthorization).toBe("Bearer sk-openai-mapped");
   });
 

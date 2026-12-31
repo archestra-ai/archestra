@@ -913,6 +913,7 @@ const layerTable = [
           "src/routes/proxy/model-router-resolver.ts",
           "src/routes/proxy/passthrough-log.ts",
           "src/routes/proxy/provider-file-handler.ts",
+          "src/routes/proxy/response-cache.ts",
           "src/routes/proxy/realtime/gemini-live-proxy.ts",
           "src/routes/proxy/realtime/openai-realtime-proxy.ts",
           "src/routes/proxy/routes/audio.ts",

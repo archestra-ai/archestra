@@ -11,9 +11,9 @@ Some work does not need an answer right now: scoring ten thousand support ticket
 
 The trouble is that a batch is one HTTP call that starts thousands of model calls later. A proxy that only looks at the call in front of it sees a small upload and nothing else. The model is never checked, the budget is never charged, and the tokens show up on the provider bill with nobody's name on them. Teams usually end up either blocking batch APIs or handing out raw provider keys for them, which gives up the controls the proxy was there for.
 
-With batch endpoints turned on, Archestra serves each provider's batch API itself. Your code keeps using the provider's SDK and points it at Archestra with a [virtual key](/docs/llm-proxy/authentication). Archestra checks the batch before the provider sees it, and reads the results when it ends to record what each request used.
+Archestra serves each provider's batch API itself. Your code keeps using the provider's SDK and points it at Archestra with a [virtual key](/docs/llm-proxy/authentication). Archestra checks the batch before the provider sees it, and reads the results when it ends to record what each request used.
 
-Batch endpoints are off by default. Set `ARCHESTRA_LLM_PROXY_BATCH_ENABLED=true` on the platform to turn them on. Once on, Archestra stops forwarding batch calls it does not serve, so a batch cannot slip past unchecked.
+Archestra does not forward batch calls it does not serve, so a batch cannot slip past unchecked.
 
 ## What Archestra Does With a Batch
 

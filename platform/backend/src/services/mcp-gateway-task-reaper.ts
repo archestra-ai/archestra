@@ -75,6 +75,8 @@ class McpGatewayTaskReaper {
         CacheKey.GitHubActionsTokenRateLimit,
       );
       await LlmThroughputModel.deleteExpired();
+      // A cached LLM response nobody repeats is never read again.
+      await cacheManager.deleteExpiredByPrefix(CacheKey.LlmResponse);
       await ModelPoolUsageModel.deleteExpired().catch(() => {
         // Routing hints must not prevent unrelated task/cache maintenance.
         logger.warn("Unable to sweep model pool routing usage");

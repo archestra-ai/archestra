@@ -48,6 +48,7 @@ import {
   SOURCE_HEADER,
   type SupportedProvider,
   stripClaudeContextVariantSuffix,
+  RESPONSE_CACHE_HEADER,
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import {
@@ -272,6 +273,7 @@ import {
   type PoolWire,
   requestedMaxOutputTokens,
 } from "./model-pool-transport";
+import { planResponseCache, type ResponseCache } from "./response-cache";
 import { StreamKeepAlive } from "./stream-keepalive";
 import {
   openUpstreamWithRetry,
@@ -328,6 +330,8 @@ export interface LLMProxyContext<TRequest> {
   /** The current transport's usage, independent of translated terminal events. */
   getUpstreamStreamUsage?: MemberTransport["getStreamUsage"];
   getUpstreamUsage?: MemberTransport["getUsage"];
+  /** Set when the caller asked for this request to use the response cache. */
+  responseCache?: ResponseCache;
   /** Set when the request's model is a model pool's name. */
   modelPool?: ModelPoolRouting;
   /**
@@ -3053,7 +3057,50 @@ async function handleObservedLLMProxy<
           )
         : undefined,
     });
+    const responseCache = planResponseCache({
+      requestHeaders: request.headers,
+      // Kept content would outlive a chat whose content is not stored, and a
+      // pooled or routed request has no single upstream to key an answer by.
+      eligible:
+        !suppressContent &&
+        !connectionVerification &&
+        !modelPool &&
+        !autoRoutedTier &&
+        // A background Responses call answers before the model has: what
+        // comes back is a receipt, not an answer worth giving again.
+        !(finalRequest as { background?: unknown }).background,
+      organizationId: resolvedAgent.organizationId,
+      provider: providerName,
+      interactionType: provider.interactionType,
+      // Everything the provider client is built from: a connection edited to
+      // another account, project or API version must not get the old answers.
+      credential: apiKey,
+      upstream: {
+        baseUrl: effectiveBaseUrl,
+        providerApiKeyId: perKeyChatApiKeyId,
+        // Session-affinity hints route a request; they do not change the
+        // answer, and keying on them would keep sessions from sharing one.
+        headers: {
+          ...(perKeyExtraHeaders ?? {}),
+          ...headersToForward,
+          ...kimiCodeClientHeaders,
+        },
+        azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
+        vertexAiSettings: perKeyProviderApiKeyRow?.vertexAiSettings,
+        model: requestAdapter.getModel(),
+        azureBackingModel,
+        azureRequest:
+          providerName === "azure" ? getAzureProxyIngress(request) : undefined,
+      },
+      streaming: requestAdapter.isStreaming(),
+      request: finalRequest,
+      onOutcome: (outcome) => {
+        if (!reply.raw.headersSent)
+          reply.raw.setHeader(RESPONSE_CACHE_HEADER, outcome);
+      },
+    });
     const ctx: LLMProxyContext<TRequest> = {
+      ...(responseCache ? { responseCache } : {}),
       telemetry,
       authorizeA2AOAuthAttempt: oauthExecution
         ? () =>
@@ -3797,7 +3844,10 @@ async function handleStreaming<
         const stream = await openUpstream({
           ctx,
           providerName,
-          transport: ownTransport(provider, client, onAccepted),
+          transport: cachedTransport(
+            ctx,
+            ownTransport(provider, client, onAccepted),
+          ),
           onAccepted,
           open: async (transport, answering) => {
             keepAlive.suspendCommit();
@@ -4020,12 +4070,15 @@ async function handleStreaming<
       );
     logger.info("Stream loop completed, processing final events");
 
-    if (
-      await failResponsesGeneration({
-        response: streamAdapter.toProviderResponse(),
-        ctx,
-      })
-    ) {
+    const streamGenerationFailed = await failResponsesGeneration({
+      response: streamAdapter.toProviderResponse(),
+      ctx,
+    });
+    // A stream can end without the provider's finishing event and still be
+    // served; only one that reached its stop is worth giving again.
+    if (!streamGenerationFailed && streamAdapter.state.stopReason)
+      await ctx.responseCache?.commit();
+    if (streamGenerationFailed) {
       // The adapter holds the failure terminal with any executable fragments.
       // Drop those fragments, not the provider's terminal status or usage.
       if (!streamAdapter.formatToolCallsSSE) {
@@ -4689,7 +4742,7 @@ async function handleNonStreaming<
         result = await openUpstream({
           ctx,
           providerName,
-          transport: ownTransport(provider, client),
+          transport: cachedTransport(ctx, ownTransport(provider, client)),
           open: async (transport) =>
             (await llmProxyTiming.upstream(reply, () =>
               transport.execute(request),
@@ -4920,6 +4973,7 @@ async function handleNonStreaming<
     ctx,
     error: codexGenerationError,
   });
+  if (!generationFailed) await ctx.responseCache?.commit();
   const hostedHold =
     !generationFailed && responseAdapter.withHeldHostedToolCalls
       ? await holdProxyPluginHostedToolCalls(
@@ -5874,6 +5928,14 @@ function poolResponseTimeoutMs(request: unknown): number {
     MODEL_POOL_RESPONSE_TIMEOUT_MS +
       maxOutputTokens * MODEL_POOL_MS_PER_OUTPUT_TOKEN,
   );
+}
+
+/** The transport behind the response cache, for a request that uses it. */
+function cachedTransport<TRequest>(
+  ctx: LLMProxyContext<TRequest>,
+  transport: MemberTransport,
+): MemberTransport {
+  return ctx.responseCache?.wrap(transport) ?? transport;
 }
 
 /** The request's own provider and client, as a transport. */

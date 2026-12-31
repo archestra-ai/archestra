@@ -538,9 +538,7 @@ const openAiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request) => handleListModels(request, request.params.agentId),
   );
 
-  // Codegen registers them so the API reference lists them.
-  if (config.llmProxy.batchEnabled || config.codegenMode)
-    await fastify.register(openAiBatchRoutes("openai"));
+  await fastify.register(openAiBatchRoutes("openai"));
 };
 
 export default openAiProxyRoutes;

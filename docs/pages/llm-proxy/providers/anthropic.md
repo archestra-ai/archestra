@@ -18,6 +18,8 @@ Go to **Model Providers → Add API Key**, select **Anthropic**, and configure t
 - **Base URL**: `https://<archestra-host>/v1/anthropic`
 - **Authentication**: Pass your Anthropic API key in the `x-api-key` header
 - **Messages path**: `POST /v1/anthropic/v1/messages`
+- **Batches path**: `/v1/anthropic/v1/messages/batches`, with its results, cancel, and delete calls. See [Batches](/docs/llm-proxy/batches).
+- **Response cache**: Messages requests, streamed or not, can use the [response cache](/docs/llm-proxy/response-cache).
 
 ### Claude Code Auto Mode
 

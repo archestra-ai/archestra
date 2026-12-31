@@ -3,7 +3,6 @@ import type OpenAI from "openai";
 import { toFile } from "openai";
 import { z } from "zod";
 import { isAzureOpenAiV1BaseUrl } from "@/clients/azure-url";
-import config from "@/config";
 import logger from "@/logging";
 import { LimitValidationService } from "@/models/limit";
 import ProxyProviderFileModel, {
@@ -86,8 +85,6 @@ export async function createAzureProviderFile(
       400,
       "Upload one nonempty file with purpose=user_data or purpose=batch. Unsupported file purposes and fields are rejected.",
     );
-  if (values.data.purpose === "batch" && !config.llmProxy.batchEnabled)
-    throw new ApiError(400, "Batch files are not enabled on this proxy.");
   const anchor = values.data["expires_after[anchor]"];
   const seconds = values.data["expires_after[seconds]"];
   if (Boolean(anchor) !== Boolean(seconds))

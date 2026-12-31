@@ -100,6 +100,11 @@ Each provider has its own proxy URL, `https://<archestra-host>/v1/<path>`, with 
 | xAI (Grok) | `xai` | Chat Completions, Responses | Yes | SuperGrok subscription through **Connect** |
 | Zhipu AI | `zhipuai` | Chat Completions, Embeddings | Yes | |
 
+Two more things work on these paths:
+
+- **[Batches](/docs/llm-proxy/batches)** on `anthropic`, `openai`, `azure`, `gemini` (Gemini API and Vertex AI), and `bedrock`. OpenAI batches use `/v1/openai/batches`, with the input uploaded to `/v1/openai/files`. Other providers have no batch endpoints on the proxy.
+- **The [response cache](/docs/llm-proxy/response-cache)** on every provider's Chat Completions, Messages, Responses, Converse, `generateContent`, and Embeddings requests, when the request asks for it.
+
 Each provider's default endpoint can be changed with its `ARCHESTRA_<PROVIDER>_BASE_URL` variable, listed under [LLM Provider Configuration](/docs/admin/deployment/configuration#llm-providers).
 
 ### OpenRouter Free Models

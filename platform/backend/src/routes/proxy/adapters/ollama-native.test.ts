@@ -814,16 +814,18 @@ describe("streaming details", () => {
   });
 
   test("mid-stream errors are framed as NDJSON, not SSE", () => {
-    const frame = factory.formatStreamErrorFrame?.({
-      type: "error",
-      error: { message: "upstream died" },
-    });
+    const frame = String(
+      factory.formatStreamErrorFrame?.({
+        type: "error",
+        error: { message: "upstream died" },
+      }),
+    );
 
     // An `event: error\ndata: …` frame is not a parseable NDJSON line, so the
     // client would report a parse failure instead of the real cause.
-    expect(frame?.startsWith("event:")).toBe(false);
-    expect(frame?.endsWith("\n")).toBe(true);
-    expect(JSON.parse(String(frame))).toMatchObject({
+    expect(frame.startsWith("event:")).toBe(false);
+    expect(frame.endsWith("\n")).toBe(true);
+    expect(JSON.parse(frame)).toMatchObject({
       type: "error",
       error: { message: "upstream died" },
     });

@@ -162,6 +162,47 @@ function encodeEventStreamMessage(
   });
 }
 
+/** The exceptions a ConverseStream response stream can carry. */
+const CONVERSE_STREAM_EXCEPTIONS = new Set([
+  "internalServerException",
+  "modelStreamErrorException",
+  "serviceUnavailableException",
+  "throttlingException",
+  "validationException",
+]);
+
+/**
+ * A failure after the stream opened, as the exception message Bedrock ends a
+ * ConverseStream response with: an AWS SDK raises it as the typed exception.
+ * A Converse exception keeps its type; any other failure (a broken upstream
+ * connection, another provider's error behind a model pool) is an
+ * `internalServerException`.
+ */
+function encodeEventStreamException(event: unknown): Uint8Array {
+  const error = (event as { error?: { type?: unknown; message?: unknown } })
+    ?.error;
+  const type =
+    typeof error?.type === "string" &&
+    CONVERSE_STREAM_EXCEPTIONS.has(error.type)
+      ? error.type
+      : "internalServerException";
+  return eventStreamCodec.encode({
+    headers: {
+      ":exception-type": { type: "string", value: type },
+      ":content-type": { type: "string", value: "application/json" },
+      ":message-type": { type: "string", value: "exception" },
+    },
+    body: fromUtf8(
+      JSON.stringify({
+        message:
+          typeof error?.message === "string"
+            ? error.message
+            : "Internal server error",
+      }),
+    ),
+  });
+}
+
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
@@ -1980,6 +2021,9 @@ export const bedrockAdapterFactory: LLMProvider<
   // request-duration metric the way fetch/Gemini transports do, so the LLM
   // proxy handler records `llm_request_duration_seconds` on its behalf.
   recordRequestDurationInHandler: true,
+  // The stream is binary AWS event stream messages, so a failure inside it is
+  // one too: an SSE `error` frame there is bytes no AWS client can decode.
+  formatStreamErrorFrame: encodeEventStreamException,
 
   createRequestAdapter(
     request: BedrockRequest,

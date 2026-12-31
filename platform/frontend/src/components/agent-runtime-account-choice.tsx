@@ -492,7 +492,7 @@ function AccountLockLine({
   return (
     <InlineNotice variant="neutral">
       <Lock />
-      <span className="font-medium">Account locked</span>
+      <span className="font-medium">No account to choose</span>
       <InlineNoticeText>{accountLockDescription(lock, words)}</InlineNoticeText>
     </InlineNotice>
   );

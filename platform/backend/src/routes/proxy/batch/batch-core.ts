@@ -408,3 +408,21 @@ async function batchAttribution(
     }),
   };
 }
+
+/**
+ * Split an object storage URI (`gs://bucket/key`, `s3://bucket/key`) into its
+ * bucket and key, or null when it is not one. The key is empty for a bare
+ * bucket. Plain string work: the URI comes from the caller.
+ */
+export function parseStorageUri(
+  uri: string,
+  scheme: "gs" | "s3",
+): { bucket: string; key: string } | null {
+  const prefix = `${scheme}://`;
+  if (!uri.startsWith(prefix)) return null;
+  const rest = uri.slice(prefix.length);
+  const slash = rest.indexOf("/");
+  const bucket = slash < 0 ? rest : rest.slice(0, slash);
+  if (!bucket) return null;
+  return { bucket, key: slash < 0 ? "" : rest.slice(slash + 1) };
+}

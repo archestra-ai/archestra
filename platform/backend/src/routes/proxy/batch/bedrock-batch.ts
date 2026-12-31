@@ -19,6 +19,7 @@ import {
   type BatchUpstream,
   batchContext,
   unlessGone,
+  parseStorageUri,
 } from "./batch-core";
 import { jsonLines } from "./json-lines";
 
@@ -366,9 +367,9 @@ function jobPath(batch: Pick<ProxyProviderBatch, "upstreamBatchId">): string {
 }
 
 function parseS3Uri(uri: string): { bucket: string; key: string } {
-  const match = S3Uri.parse(uri).match(/^s3:\/\/([^/]+)\/?(.*)$/);
-  if (!match) throw new ApiError(400, `Invalid S3 URI: ${uri}`);
-  return { bucket: match[1], key: match[2] };
+  const parsed = parseStorageUri(S3Uri.parse(uri), "s3");
+  if (!parsed) throw new ApiError(400, `Invalid S3 URI: ${uri}`);
+  return parsed;
 }
 
 /**

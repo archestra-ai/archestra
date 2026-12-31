@@ -17,6 +17,7 @@ import {
   type BatchUpstream,
   batchContext,
   unlessGone,
+  parseStorageUri,
 } from "./batch-core";
 import { geminiUsage } from "./gemini-batch";
 import { jsonLines } from "./json-lines";
@@ -201,11 +202,13 @@ export async function createVertexBatch(
       "Batch jobs through the proxy write their results to Cloud Storage (outputConfig.gcsDestination). The proxy reads them there to record the job's usage, which it cannot do for a BigQuery table.",
     );
   // Fails now, with the reason, if the results could not be read later.
-  const destination = output.match(/^gs:\/\/([^/]+)\/?(.*)$/);
+  const destination = parseStorageUri(output, "gs");
+  if (!destination)
+    throw new ApiError(400, `Invalid Cloud Storage URI: ${output}`);
   await listObjects(
     context.upstream,
-    destination?.[1] ?? "",
-    destination?.[2] ?? "",
+    destination.bucket,
+    destination.key,
     1,
   ).next();
   const items = await inputItems({
@@ -397,9 +400,10 @@ function jobUrl(batch: Pick<ProxyProviderBatch, "upstreamBatchId">): string {
 }
 
 function parseGcsUri(uri: string): { bucket: string; object: string } {
-  const match = uri.match(/^gs:\/\/([^/]+)\/(.+)$/);
-  if (!match) throw new ApiError(400, `Invalid Cloud Storage URI: ${uri}`);
-  return { bucket: match[1], object: match[2] };
+  const parsed = parseStorageUri(uri, "gs");
+  if (!parsed?.key)
+    throw new ApiError(400, `Invalid Cloud Storage URI: ${uri}`);
+  return { bucket: parsed.bucket, object: parsed.key };
 }
 
 async function* listObjects(

@@ -4,60 +4,88 @@ description: Bring your gateway and skills into ChatGPT, and check the desktop a
 order: 4
 ---
 
+<!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Run one setup command to connect the ChatGPT desktop app to your gateway, install the Archestra connection plugin, and route local model requests through Archestra. [Guardrails](/docs/agents/guardrails) then check tool calls in local Work and Codex conversations.
+ChatGPT runs in two places, and each connects to Archestra differently:
+
+- **Work and Codex in the desktop app** run on your computer. One setup command routes their model requests through the [LLM Proxy](/docs/llm-proxy), connects your gateway, and installs the Archestra plugin with your skills. [Guardrails](/docs/agents/guardrails) then check every tool call, such as a shell command in a Work task.
+- **Chats and dots** run on OpenAI's servers. Upload the Archestra plugin to bring your gateway's tools and your skills there. Guardrails do not check these conversations.
 
 <a id="local-work-inference"></a>
 
-## Use Guardrails in the Desktop App
+## Connect the Desktop App
 
-The desktop app's Work and Codex tabs run on your computer and read the Codex settings there. Route them through the [LLM Proxy](/docs/llm-proxy), and Guardrails check every tool call, such as a shell command in a Work task.
+You need:
 
-Setup checks the local sandbox before changing settings. On Linux, it runs a harmless command through Codex's sandbox. When the Windows desktop app runs Codex in WSL, setup runs the desktop app's Linux Codex sandbox in WSL's default distribution. If your desktop project uses another distribution, set `$env:ARCHESTRA_CODEX_WSL_DISTRIBUTION = "YourDistribution"` in PowerShell before running setup.
+- The `codex` CLI on your `PATH`.
+- Node.js 18 or newer.
+- An Archestra URL on HTTPS. Plain HTTP works only on `localhost`.
 
-Setup identifies the desktop executable from its recent launch logs or a single cached installation. If setup cannot identify it, open a local Work or Codex conversation once, then retry. For an explicit executable, set `$env:ARCHESTRA_CODEX_WSL_EXECUTABLE` to its absolute Linux path before running setup.
-
-A failed check stops setup with repair instructions. On Ubuntu or Debian, run `sudo apt install bubblewrap` in the checked Linux environment, then rerun setup. For namespace errors, follow OpenAI's [sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites).
+Then:
 
 1. On **Connect**, select **ChatGPT**. Keep **LLM proxy** on under **Choose what to include**.
 2. Click **Copy** and run the command in a terminal on the computer with the desktop app. Review and approve the ChatGPT setup in your browser.
-3. The installer configures model routing, connects the gateway, and installs the Archestra plugin with its gateway, onboarding workflow, and selected shared skills through the native marketplace. Sign in to the gateway when asked; a separate plugin ZIP upload is unnecessary for local desktop conversations.
-4. Restart ChatGPT and start a Work task. In the [logs](/docs/insights/logs), its requests show the ChatGPT client.
+3. Sign in to the gateway when asked. Setup routes model requests through Archestra, connects the gateway, and installs the Archestra plugin through ChatGPT's native marketplace, with the gateway, an onboarding workflow, and the shared skills you selected. You do not upload a plugin ZIP for desktop conversations.
+4. Restart ChatGPT and start a Work task. Its requests show the ChatGPT client in the [logs](/docs/insights/logs).
 
-- The setup needs the `codex` CLI on your `PATH`. It changes `~/.codex/config.toml`, so Codex CLI on the same computer uses the same settings. Setup also needs Node.js 18 or newer, and an Archestra URL on HTTPS; plain HTTP works only on `localhost`.
-- On Windows, use the Windows command also when ChatGPT runs Codex in WSL. Codex in WSL cannot read Windows Credential Manager. So while ChatGPT runs Codex in WSL, the setup signs in to the gateway with Codex's `mcp_oauth_credentials_store=file` setting. Codex then saves the sign-in in `.credentials.json` in your Codex folder, where both Codex for Windows and Codex in WSL read it.
-- Chats and dots run on OpenAI's servers and do not read these settings. Guardrails do not check them. The plugin brings your tools and skills there.
+Setup changes `~/.codex/config.toml`, so Codex CLI on the same computer uses the same settings.
 
-For package format and upload requirements, see OpenAI's [plugin packaging guide](https://developers.openai.com/plugins/build/plugins). OAuth approval and workspace policy remain in ChatGPT.
+### Sandbox Check
+
+Before it changes any settings, setup checks that Codex's sandbox works:
+
+- **Linux:** setup runs a harmless command through Codex's sandbox.
+- **Windows with Codex in WSL:** setup runs the desktop app's Linux Codex sandbox in WSL's default distribution. If your desktop project uses another distribution, set `$env:ARCHESTRA_CODEX_WSL_DISTRIBUTION = "YourDistribution"` in PowerShell before running setup.
+
+To find the desktop app's executable, setup reads its recent launch logs or a single cached installation. If setup cannot find it, open a local Work or Codex conversation once, then retry. To name the executable yourself, set `$env:ARCHESTRA_CODEX_WSL_EXECUTABLE` to its absolute Linux path before running setup.
+
+A failed check stops setup and prints repair steps:
+
+- On Ubuntu or Debian, run `sudo apt install bubblewrap` in the checked Linux environment, then rerun setup.
+- For namespace errors, follow OpenAI's [sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites).
+
+### Windows and WSL
+
+Use the Windows command, also when ChatGPT runs Codex in WSL. Codex in WSL cannot read Windows Credential Manager, so setup signs in to the gateway with Codex's `mcp_oauth_credentials_store=file` setting. Codex then saves the sign-in in `.credentials.json` in your Codex folder, where both Codex for Windows and Codex in WSL read it.
 
 <span id="install-the-plugin"></span>
 
 ## Install the Plugin for Web Chats and Dots
 
-Your ChatGPT account must permit plugin archive uploads and custom MCP servers. The generated archive uses a concrete HTTPS gateway URL and automatic OAuth client registration, enabled by default in Archestra. If your deployment disables registration, use a pre-registered connection configured separately. Private deployments need a separately configured Secure MCP Tunnel connection; this URL-based archive does not bind a tunnel automatically.
+You need:
+
+- A ChatGPT account that permits plugin archive uploads and custom MCP servers. If uploads are restricted, ask your workspace administrator to upload the plugin for you.
+- A public HTTPS connection base URL, configured by your Archestra administrator. The plugin uses this concrete gateway URL.
+- Automatic OAuth client registration, which Archestra enables by default. If your deployment disables it, use a pre-registered connection that you configure separately.
+- For a private deployment, a Secure MCP Tunnel connection configured in ChatGPT. The plugin does not set up a tunnel, and ChatGPT cannot reach a `localhost` URL.
+
+Then:
 
 1. On **Connect**, select **ChatGPT**, then **Using ChatGPT on the web? Download the plugin**. Use **Choose what to include** to change the gateway or leave skills out.
-2. Download the plugin. The ZIP contains the gateway URL, OAuth settings, and copies of your accessible portable skills, including their scripts and reference files. The export adds no OAuth access tokens or client secrets.
-3. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Upload plugin archive** and upload the ZIP. If uploads are restricted, ask your workspace administrator to upload it.
+2. Download the plugin. The ZIP holds the gateway URL, OAuth settings, and copies of your accessible portable skills, with their scripts and reference files. It holds no OAuth access tokens or client secrets.
+3. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Upload plugin archive** and upload the ZIP.
 4. Review the plugin, install it, and connect your gateway account through OAuth. Start a web chat or dot with the plugin selected.
 
-**Download again** downloads another copy with your current selections. For local Work and Codex conversations, switch to terminal setup.
-
-The endpoint is inferred from your deployment, like other clients. Administrators must configure a public HTTPS connection base URL. For a private deployment, configure Secure MCP Tunnel in ChatGPT instead of using an unreachable localhost URL. A dot needs the plugin connected in its own configuration, subject to workspace policy.
+A dot needs the plugin connected in its own configuration, as your workspace policy allows. **Download again** gives you another copy with your current selections. OAuth approval and workspace policy stay in ChatGPT. For the package format, see OpenAI's [plugin packaging guide](https://developers.openai.com/plugins/build/plugins).
 
 ## Skills and Updates
 
-The archive includes a gateway setup workflow even when you leave shared skills out. It guides local desktop setup and sandbox repairs; web chats and dots do not need local Linux packages.
+The plugin always includes a gateway setup workflow, even when you leave shared skills out. It guides desktop setup and sandbox repairs. Web chats and dots do not need any local Linux packages.
 
-Shared skills are a snapshot of readable standalone skills. Templated and agent-bound skills require Archestra activation and are omitted with a notice. A skill is also omitted with a notice when its name is not a portable skill name: up to 64 lowercase letters and digits, with single hyphens between words. Rename it to include it. Re-download and upload a new archive after changing skills. Removing the uploaded plugin removes its bundled skills; remove its connection from any dot that uses it too.
+Shared skills are a snapshot of the standalone skills you can read. To pick up skill changes, download the plugin again and upload the new archive. Some skills are left out, each with a notice:
+
+- Templated and agent-bound skills, because they need Archestra to activate them.
+- Skills whose name is not a portable skill name: up to 64 lowercase letters and digits, with single hyphens between words. Rename a skill to include it.
+
+Removing the uploaded plugin removes its bundled skills. Also remove its connection from any dot that uses it.
 
 ## Disconnect This Computer
 
-Use the disconnect command to restore the local settings added by terminal setup.
+The disconnect command restores the local settings that desktop setup added.
 
-1. On **Connect**, select **ChatGPT** and open **How it works** in the disconnect area, inside **Manage** when clients are connected. Run the cleanup command on the computer where you ran setup.
-2. Restart ChatGPT. Cleanup removes the connection plugin and marketplace, signs out of the gateway, restores model routing, and removes the startup check. Unrelated plugins and your ChatGPT account login remain.
+1. On **Connect**, select **ChatGPT** and open **How it works** in the disconnect area. When clients are connected, it is inside **Manage**. Run the cleanup command on the computer where you ran setup.
+2. Restart ChatGPT. Cleanup removes the connection plugin and marketplace, signs out of the gateway, restores model routing, and removes the startup check. Your other plugins and your ChatGPT account sign-in stay.
 3. In **Manage**, choose **Disconnect**, then **Revoke access** to revoke the server-side connection and skill links.
 
-ChatGPT desktop and Codex share these local settings and the gateway sign-in. If you uploaded the web plugin separately, remove it from ChatGPT Plugins and any dots that use it too.
+The ChatGPT desktop app and Codex share these local settings and the gateway sign-in, so cleanup disconnects both. If you also uploaded the web plugin, remove it from ChatGPT Plugins and from any dots that use it.

@@ -176976,6 +176976,7 @@ export type GetMyServiceAccountDelegationsResponses = {
             id: string;
             name: string;
             version: number;
+            subscription: string | null;
         }>;
         federatedCredentials: Array<{
             name: string;

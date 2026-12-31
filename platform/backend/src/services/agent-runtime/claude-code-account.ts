@@ -217,35 +217,14 @@ class ClaudeCodeAccountManager {
     agentId?: string;
   }): Promise<string | null> {
     if (!params.agentId) return null;
-    const run = await AgentRunModel.findByVirtualApiKeyId(params.virtualKeyId);
-    if (
-      !run ||
-      run === "ambiguous" ||
-      run.organizationId !== params.organizationId ||
-      run.actorKind !== "user" ||
-      run.actorUserId !== params.userId ||
-      run.agentId !== params.agentId
-    ) {
-      return null;
-    }
-    if (run.endedAt !== null) {
-      const workspace = await AgentWorkspaceModel.findByWorkloadName(
-        run.workloadName,
-      );
-      if (
-        !workspace ||
-        workspace.organizationId !== run.organizationId ||
-        workspace.agentId !== run.agentId ||
-        workspace.actorKind !== "user" ||
-        workspace.actorId !== run.actorUserId ||
-        (workspace.activeTaskId !== run.taskId &&
-          workspace.lastTaskId !== run.taskId) ||
-        (workspace.state !== "idle" && workspace.state !== "active") ||
-        workspace.expiresAt.getTime() <= Date.now()
-      ) {
-        return null;
-      }
-    }
+    const open = await this.isKeyOfOpenRun({
+      virtualKeyId: params.virtualKeyId,
+      organizationId: params.organizationId,
+      agentId: params.agentId,
+      actorKind: "user",
+      actorId: params.userId,
+    });
+    if (!open) return null;
     const account = await ClaudeCodeAccountModel.find({
       organizationId: params.organizationId,
       userId: params.userId,
@@ -257,6 +236,95 @@ class ClaudeCodeAccountManager {
       );
     }
     return this.readToken(account.secretId);
+  }
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  /**
+   * The same for a run a service account started: the Claude subscription
+   * token of the person the account acts on behalf of for this agent, whom
+   * `onBehalfOfUserId` names. The caller reads the delegation there on every
+   * call, so revoking or pausing it stops the run's next model request. Null
+   * when the key is not that of an open run of the account.
+   */
+  async resolveDelegatedProxyToken(params: {
+    virtualKeyId: string;
+    organizationId: string;
+    serviceAccountId: string;
+    agentId?: string;
+    /** The person an active delegation for the agent names, or null. */
+    onBehalfOfUserId: () => Promise<string | null>;
+  }): Promise<string | null> {
+    if (!params.agentId) return null;
+    const open = await this.isKeyOfOpenRun({
+      virtualKeyId: params.virtualKeyId,
+      organizationId: params.organizationId,
+      agentId: params.agentId,
+      actorKind: "serviceAccount",
+      actorId: params.serviceAccountId,
+    });
+    if (!open) return null;
+    const userId = await params.onBehalfOfUserId();
+    if (!userId) {
+      throw new ApiError(
+        403,
+        "This service account no longer acts on behalf of a person for this agent, so the run cannot use their Claude subscription. They can approve it again under Account → Acting on your behalf.",
+      );
+    }
+    const account = await ClaudeCodeAccountModel.find({
+      organizationId: params.organizationId,
+      userId,
+    });
+    if (!account?.secretId || isExpired(account.expiresAt)) {
+      throw new ApiError(
+        401,
+        "The Claude subscription of the person this service account acts on behalf of is not connected or has expired. They need to reconnect their Claude account.",
+      );
+    }
+    return this.readToken(account.secretId);
+  }
+  // SPDX-SnippetEnd
+
+  /**
+   * Whether a virtual key is that of an open run of the agent by the actor,
+   * or of the current turn of a workspace the actor still retains.
+   */
+  private async isKeyOfOpenRun(params: {
+    virtualKeyId: string;
+    organizationId: string;
+    agentId: string;
+    actorKind: "user" | "serviceAccount";
+    actorId: string;
+  }): Promise<boolean> {
+    const run = await AgentRunModel.findByVirtualApiKeyId(params.virtualKeyId);
+    if (
+      !run ||
+      run === "ambiguous" ||
+      run.organizationId !== params.organizationId ||
+      run.actorKind !== params.actorKind ||
+      (params.actorKind === "user"
+        ? run.actorUserId !== params.actorId
+        : run.actorId !== params.actorId) ||
+      run.agentId !== params.agentId
+    ) {
+      return false;
+    }
+    if (run.endedAt === null) return true;
+    const workspace = await AgentWorkspaceModel.findByWorkloadName(
+      run.workloadName,
+    );
+    return Boolean(
+      workspace &&
+      workspace.organizationId === run.organizationId &&
+      workspace.agentId === run.agentId &&
+      workspace.actorKind === params.actorKind &&
+      workspace.actorId === params.actorId &&
+      (workspace.activeTaskId === run.taskId ||
+        workspace.lastTaskId === run.taskId) &&
+      (workspace.state === "idle" || workspace.state === "active") &&
+      workspace.expiresAt.getTime() > Date.now(),
+    );
   }
 
   private async resolveOwner(params: AccountSubject) {

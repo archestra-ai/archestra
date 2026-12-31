@@ -111,6 +111,13 @@ export async function describeOnBehalfOf(params: {
 /** The delegations naming the caller, with what they would approve. */
 export async function listMyDelegations(
   caller: Caller,
+  options?: {
+    /**
+     * The person's own subscription a run of the agent by the account uses,
+     * by name, or null on a company key. Without it, none is named.
+     */
+    subscriptionOf?: (agentId: string) => Promise<string | null>;
+  },
 ): Promise<MyDelegationResponse[]> {
   const delegations = await ServiceAccountDelegationModel.listForUser(caller);
   return Promise.all(
@@ -123,6 +130,7 @@ export async function listMyDelegations(
         live,
         schedules,
         webhookTriggers,
+        subscriptions,
       ] = await Promise.all([
         evaluate(delegation),
         ServiceAccountModel.findAccount(
@@ -147,6 +155,11 @@ export async function listMyDelegations(
         ServiceAccountDelegationModel.listWebhookTriggers(
           delegation.serviceAccountId,
         ),
+        Promise.all(
+          delegation.agentIds.map(
+            async (id) => (await options?.subscriptionOf?.(id)) ?? null,
+          ),
+        ),
       ]);
       return {
         ...toResponse(
@@ -160,10 +173,11 @@ export async function listMyDelegations(
           name: account?.name ?? "",
           description: account?.description ?? null,
         },
-        agents: delegation.agentIds.map((id) => ({
+        agents: delegation.agentIds.map((id, index) => ({
           id,
           name: agentNames.get(id) ?? id,
           version: live.agentVersions[id] ?? 0,
+          subscription: subscriptions[index],
         })),
         federatedCredentials: credentials.map((credential) => ({
           name: credential.name,

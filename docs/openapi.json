@@ -681082,7 +681082,7 @@
         "tags": [
           "Service Accounts"
         ],
-        "description": "List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, who can sign in as each account, and whether you approved it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "List the service accounts that ask to act on your behalf: the agents whose runs would use your connections, the subscription of yours each agent's runs would use, who can sign in as each account, and whether you approved it.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -681168,12 +681168,17 @@
                             },
                             "version": {
                               "type": "number"
+                            },
+                            "subscription": {
+                              "nullable": true,
+                              "type": "string"
                             }
                           },
                           "required": [
                             "id",
                             "name",
-                            "version"
+                            "version",
+                            "subscription"
                           ],
                           "additionalProperties": false
                         }

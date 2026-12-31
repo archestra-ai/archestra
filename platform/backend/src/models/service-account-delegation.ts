@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, asc, count, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  notExists,
+  or,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DelegationScope,
@@ -262,10 +272,13 @@ class ServiceAccountDelegationModel {
 
   /**
    * API keys of the account that still sign in: not issued by a token
-   * exchange, not disabled, not expired.
+   * exchange, not disabled, not expired. The token an Agent Runtime run of
+   * the account is given for its own calls is not one: nobody holds it, it
+   * lives in the run's pod and ends with the run.
    */
   static async countActiveKeys(serviceAccountId: string): Promise<number> {
     const tokens = schema.serviceAccountTokensTable;
+    const runs = schema.agentRunsTable;
     const [row] = await db
       .select({ value: count() })
       .from(tokens)
@@ -275,6 +288,12 @@ class ServiceAccountDelegationModel {
           isNull(tokens.federatedCredentialId),
           eq(tokens.disabled, false),
           or(isNull(tokens.expiresAt), gt(tokens.expiresAt, new Date())),
+          notExists(
+            db
+              .select({ id: runs.id })
+              .from(runs)
+              .where(eq(runs.gatewayTokenId, tokens.id)),
+          ),
         ),
       );
     return row?.value ?? 0;

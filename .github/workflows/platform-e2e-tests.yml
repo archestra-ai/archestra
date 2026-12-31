@@ -539,7 +539,10 @@ jobs:
   docs-screenshot-validation:
     name: Docs Screenshot Validation
     needs: [platform-e2e-inputs, docs-screenshot-capture]
-    if: always() && github.event_name != 'schedule'
+    # Runs after a failed or skipped capture, so it fails with it. In a
+    # cancelled run it reports cancelled, not failed: the run that replaced it
+    # reports the result.
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

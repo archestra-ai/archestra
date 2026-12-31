@@ -189,11 +189,14 @@ jobs:
         run: pnpm --dir backend test:pr-migration-backport:postgres
 
   # Stable-named required check gate for both `pull_request` and `merge_group`.
+  # It runs after a failed or skipped job, so it fails with it. In a cancelled
+  # run it reports cancelled, not failed: a label added with a push starts a
+  # second run that cancels the first, and the second reports the result.
   gate:
     name: Database Migration & Backport Checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [detect, validate]
     permissions: {}
     steps:

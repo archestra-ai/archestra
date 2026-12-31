@@ -58,11 +58,16 @@ type SseEvent = {
 };
 
 function parseSseEvents(body: string): SseEvent[] {
-  return body
-    .split("\n\n")
-    .map((chunk) => chunk.trim())
-    .filter((chunk) => chunk.startsWith("data:"))
-    .map((chunk) => JSON.parse(chunk.slice("data:".length).trim()) as SseEvent);
+  return (
+    body
+      .split("\n\n")
+      // A frame may open with its `id:` line: the event is on the `data:` line.
+      .map((chunk) =>
+        chunk.split("\n").find((line) => line.startsWith("data:")),
+      )
+      .filter((line) => line !== undefined)
+      .map((line) => JSON.parse(line.slice("data:".length).trim()) as SseEvent)
+  );
 }
 
 function streamingPayload(id: number, text: string) {

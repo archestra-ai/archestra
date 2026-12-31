@@ -15,6 +15,8 @@ export function agentRunUrl(runId: string): string {
  */
 export function submittedRunNextStep(params: {
   reportsToThread: boolean;
+  /** The result starts a new turn for this agent in the same conversation. */
+  reportsToConversation?: boolean;
 }): string {
   return [
     "The run is working in the background. Tell the user it started and give them run_url.",
@@ -22,6 +24,11 @@ export function submittedRunNextStep(params: {
     `Send follow-ups with ${TOOL_STEER_AGENT_RUN_SHORT_NAME} and this run_id.`,
     ...(params.reportsToThread
       ? ["Its result will be posted to this thread."]
+      : []),
+    ...(params.reportsToConversation
+      ? [
+          "When it finishes, you will be given its result in this conversation and can answer the user then.",
+        ]
       : []),
   ].join(" ");
 }

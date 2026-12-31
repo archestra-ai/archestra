@@ -38,12 +38,13 @@ Find tool inputs, output fields, and access requirements by topic.
 
 :::cards
 - [Identity, Chat, and Tool Discovery](/docs/reference/archestra-mcp-server/getting-started): Identify the current agent, manage conversation todos, and discover available tools.
-- [Skills, Files, and Sandbox](/docs/reference/archestra-mcp-server/skills-and-files): Load and edit skills, work with files, and run commands in the sandbox.
+- [Skills, Plugins, Files, and Sandbox](/docs/reference/archestra-mcp-server/skills-and-files): Load and edit skills, publish plugins, work with files, and run commands in the sandbox.
 - [Apps and Projects](/docs/reference/archestra-mcp-server/apps-and-projects): Build and publish apps, manage projects, and configure scheduled work.
 - [Agents and Runtime](/docs/reference/archestra-mcp-server/agents): Create and configure agents, start runs, and manage their workspaces.
 - [Knowledge and MCP](/docs/reference/archestra-mcp-server/knowledge-and-mcp): Manage knowledge sources, MCP servers, gateways, and tool assignments.
 - [Guardrails](/docs/reference/archestra-mcp-server/guardrails): Inspect policy decisions, request reviews, and resolve blocked actions.
-- [Organization](/docs/reference/archestra-mcp-server/organization): Manage limits, teams, and plugins.
+- [Organization](/docs/reference/archestra-mcp-server/organization): Manage organization settings, members, environments, teams, and permissions, and read logs.
+- [LLM Models, Keys, and Limits](/docs/reference/archestra-mcp-server/llm): Manage models, provider keys, virtual keys, and model pools, and set usage limits.
 - [Usage](/docs/reference/archestra-mcp-server/usage): Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.
 :::
 
@@ -80,6 +81,17 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="delete_skill"></span>[`delete_skill`](/docs/reference/archestra-mcp-server/skills-and-files#delete_skill)
 - <span id="update_skill"></span>[`update_skill`](/docs/reference/archestra-mcp-server/skills-and-files#update_skill)
 - <span id="edit_skill"></span>[`edit_skill`](/docs/reference/archestra-mcp-server/skills-and-files#edit_skill)
+
+<span id="plugins"></span>
+
+**[Plugins](/docs/reference/archestra-mcp-server/skills-and-files)**
+
+- <span id="list_plugins"></span>[`list_plugins`](/docs/reference/archestra-mcp-server/skills-and-files#list_plugins)
+- <span id="get_plugin"></span>[`get_plugin`](/docs/reference/archestra-mcp-server/skills-and-files#get_plugin)
+- <span id="create_plugin"></span>[`create_plugin`](/docs/reference/archestra-mcp-server/skills-and-files#create_plugin)
+- <span id="update_plugin"></span>[`update_plugin`](/docs/reference/archestra-mcp-server/skills-and-files#update_plugin)
+- <span id="edit_plugin"></span>[`edit_plugin`](/docs/reference/archestra-mcp-server/skills-and-files#edit_plugin)
+- <span id="delete_plugin"></span>[`delete_plugin`](/docs/reference/archestra-mcp-server/skills-and-files#delete_plugin)
 
 <span id="files"></span>
 
@@ -286,9 +298,9 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="request_runtime_credential_setup"></span>[`request_runtime_credential_setup`](/docs/reference/archestra-mcp-server/guardrails#request_runtime_credential_setup)
 - <span id="request_battery_credentials"></span>[`request_battery_credentials`](/docs/reference/archestra-mcp-server/guardrails#request_battery_credentials)
 
-<span id="organization"></span>
+<span id="settings-and-members"></span>
 
-**[Organization](/docs/reference/archestra-mcp-server/organization)**
+**[Settings and Members](/docs/reference/archestra-mcp-server/organization)**
 
 - <span id="get_organization_settings"></span>[`get_organization_settings`](/docs/reference/archestra-mcp-server/organization#get_organization_settings)
 - <span id="update_skills_settings"></span>[`update_skills_settings`](/docs/reference/archestra-mcp-server/organization#update_skills_settings)
@@ -327,37 +339,6 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="update_environment"></span>[`update_environment`](/docs/reference/archestra-mcp-server/organization#update_environment)
 - <span id="delete_environment"></span>[`delete_environment`](/docs/reference/archestra-mcp-server/organization#delete_environment)
 
-<span id="llm-configuration"></span>
-
-**[LLM Configuration](/docs/reference/archestra-mcp-server/organization)**
-
-- <span id="update_llm_model"></span>[`update_llm_model`](/docs/reference/archestra-mcp-server/organization#update_llm_model)
-- <span id="delete_llm_model"></span>[`delete_llm_model`](/docs/reference/archestra-mcp-server/organization#delete_llm_model)
-- <span id="list_llm_provider_keys"></span>[`list_llm_provider_keys`](/docs/reference/archestra-mcp-server/organization#list_llm_provider_keys)
-- <span id="get_llm_provider_key"></span>[`get_llm_provider_key`](/docs/reference/archestra-mcp-server/organization#get_llm_provider_key)
-- <span id="update_llm_provider_key"></span>[`update_llm_provider_key`](/docs/reference/archestra-mcp-server/organization#update_llm_provider_key)
-- <span id="delete_llm_provider_key"></span>[`delete_llm_provider_key`](/docs/reference/archestra-mcp-server/organization#delete_llm_provider_key)
-- <span id="list_virtual_keys"></span>[`list_virtual_keys`](/docs/reference/archestra-mcp-server/organization#list_virtual_keys)
-- <span id="get_virtual_key"></span>[`get_virtual_key`](/docs/reference/archestra-mcp-server/organization#get_virtual_key)
-- <span id="create_virtual_key"></span>[`create_virtual_key`](/docs/reference/archestra-mcp-server/organization#create_virtual_key)
-- <span id="update_virtual_key"></span>[`update_virtual_key`](/docs/reference/archestra-mcp-server/organization#update_virtual_key)
-- <span id="delete_virtual_key"></span>[`delete_virtual_key`](/docs/reference/archestra-mcp-server/organization#delete_virtual_key)
-- <span id="list_model_pools"></span>[`list_model_pools`](/docs/reference/archestra-mcp-server/organization#list_model_pools)
-- <span id="create_model_pool"></span>[`create_model_pool`](/docs/reference/archestra-mcp-server/organization#create_model_pool)
-- <span id="update_model_pool"></span>[`update_model_pool`](/docs/reference/archestra-mcp-server/organization#update_model_pool)
-- <span id="delete_model_pool"></span>[`delete_model_pool`](/docs/reference/archestra-mcp-server/organization#delete_model_pool)
-
-<span id="limits"></span>
-
-**[Limits](/docs/reference/archestra-mcp-server/organization)**
-
-- <span id="create_limit"></span>[`create_limit`](/docs/reference/archestra-mcp-server/organization#create_limit)
-- <span id="get_limits"></span>[`get_limits`](/docs/reference/archestra-mcp-server/organization#get_limits)
-- <span id="update_limit"></span>[`update_limit`](/docs/reference/archestra-mcp-server/organization#update_limit)
-- <span id="delete_limit"></span>[`delete_limit`](/docs/reference/archestra-mcp-server/organization#delete_limit)
-- <span id="get_agent_token_usage"></span>[`get_agent_token_usage`](/docs/reference/archestra-mcp-server/organization#get_agent_token_usage)
-- <span id="get_llm_proxy_token_usage"></span>[`get_llm_proxy_token_usage`](/docs/reference/archestra-mcp-server/organization#get_llm_proxy_token_usage)
-
 <span id="logs"></span>
 
 **[Logs](/docs/reference/archestra-mcp-server/organization)**
@@ -368,30 +349,6 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="get_llm_interaction"></span>[`get_llm_interaction`](/docs/reference/archestra-mcp-server/organization#get_llm_interaction)
 - <span id="list_llm_sessions"></span>[`list_llm_sessions`](/docs/reference/archestra-mcp-server/organization#list_llm_sessions)
 - <span id="get_llm_session_logs"></span>[`get_llm_session_logs`](/docs/reference/archestra-mcp-server/organization#get_llm_session_logs)
-
-<span id="usage"></span>
-
-**[Usage](/docs/reference/archestra-mcp-server/usage)**
-
-- <span id="get_team_statistics"></span>[`get_team_statistics`](/docs/reference/archestra-mcp-server/usage#get_team_statistics)
-- <span id="get_llm_usage"></span>[`get_llm_usage`](/docs/reference/archestra-mcp-server/usage#get_llm_usage)
-- <span id="get_cost_statistics"></span>[`get_cost_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_statistics)
-- <span id="get_overview_statistics"></span>[`get_overview_statistics`](/docs/reference/archestra-mcp-server/usage#get_overview_statistics)
-- <span id="get_cost_savings_statistics"></span>[`get_cost_savings_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_savings_statistics)
-- <span id="get_agent_statistics"></span>[`get_agent_statistics`](/docs/reference/archestra-mcp-server/usage#get_agent_statistics)
-- <span id="get_model_statistics"></span>[`get_model_statistics`](/docs/reference/archestra-mcp-server/usage#get_model_statistics)
-- <span id="get_user_statistics"></span>[`get_user_statistics`](/docs/reference/archestra-mcp-server/usage#get_user_statistics)
-- <span id="get_llm_proxy_statistics"></span>[`get_llm_proxy_statistics`](/docs/reference/archestra-mcp-server/usage#get_llm_proxy_statistics)
-- <span id="get_model_usage"></span>[`get_model_usage`](/docs/reference/archestra-mcp-server/usage#get_model_usage)
-- <span id="get_my_statistics"></span>[`get_my_statistics`](/docs/reference/archestra-mcp-server/usage#get_my_statistics)
-- <span id="get_my_usage_breakdown"></span>[`get_my_usage_breakdown`](/docs/reference/archestra-mcp-server/usage#get_my_usage_breakdown)
-- <span id="get_my_model_usage"></span>[`get_my_model_usage`](/docs/reference/archestra-mcp-server/usage#get_my_model_usage)
-- <span id="get_agent_usage"></span>[`get_agent_usage`](/docs/reference/archestra-mcp-server/usage#get_agent_usage)
-- <span id="get_mcp_tool_call_usage"></span>[`get_mcp_tool_call_usage`](/docs/reference/archestra-mcp-server/usage#get_mcp_tool_call_usage)
-- <span id="get_app_statistics"></span>[`get_app_statistics`](/docs/reference/archestra-mcp-server/usage#get_app_statistics)
-- <span id="get_app_usage"></span>[`get_app_usage`](/docs/reference/archestra-mcp-server/usage#get_app_usage)
-- <span id="get_skill_statistics"></span>[`get_skill_statistics`](/docs/reference/archestra-mcp-server/usage#get_skill_statistics)
-- <span id="get_skill_usage"></span>[`get_skill_usage`](/docs/reference/archestra-mcp-server/usage#get_skill_usage)
 
 <span id="teams"></span>
 
@@ -428,15 +385,59 @@ Find tool inputs, output fields, and access requirements by topic.
 - <span id="get_service_account_owned_resources"></span>[`get_service_account_owned_resources`](/docs/reference/archestra-mcp-server/organization#get_service_account_owned_resources)
 - <span id="delete_service_account"></span>[`delete_service_account`](/docs/reference/archestra-mcp-server/organization#delete_service_account)
 
-<span id="plugins"></span>
+<span id="models-and-keys"></span>
 
-**[Plugins](/docs/reference/archestra-mcp-server/organization)**
+**[Models and Keys](/docs/reference/archestra-mcp-server/llm)**
 
-- <span id="list_plugins"></span>[`list_plugins`](/docs/reference/archestra-mcp-server/organization#list_plugins)
-- <span id="get_plugin"></span>[`get_plugin`](/docs/reference/archestra-mcp-server/organization#get_plugin)
-- <span id="create_plugin"></span>[`create_plugin`](/docs/reference/archestra-mcp-server/organization#create_plugin)
-- <span id="update_plugin"></span>[`update_plugin`](/docs/reference/archestra-mcp-server/organization#update_plugin)
-- <span id="edit_plugin"></span>[`edit_plugin`](/docs/reference/archestra-mcp-server/organization#edit_plugin)
-- <span id="delete_plugin"></span>[`delete_plugin`](/docs/reference/archestra-mcp-server/organization#delete_plugin)
+- <span id="update_llm_model"></span>[`update_llm_model`](/docs/reference/archestra-mcp-server/llm#update_llm_model)
+- <span id="delete_llm_model"></span>[`delete_llm_model`](/docs/reference/archestra-mcp-server/llm#delete_llm_model)
+- <span id="list_llm_provider_keys"></span>[`list_llm_provider_keys`](/docs/reference/archestra-mcp-server/llm#list_llm_provider_keys)
+- <span id="get_llm_provider_key"></span>[`get_llm_provider_key`](/docs/reference/archestra-mcp-server/llm#get_llm_provider_key)
+- <span id="update_llm_provider_key"></span>[`update_llm_provider_key`](/docs/reference/archestra-mcp-server/llm#update_llm_provider_key)
+- <span id="delete_llm_provider_key"></span>[`delete_llm_provider_key`](/docs/reference/archestra-mcp-server/llm#delete_llm_provider_key)
+- <span id="list_virtual_keys"></span>[`list_virtual_keys`](/docs/reference/archestra-mcp-server/llm#list_virtual_keys)
+- <span id="get_virtual_key"></span>[`get_virtual_key`](/docs/reference/archestra-mcp-server/llm#get_virtual_key)
+- <span id="create_virtual_key"></span>[`create_virtual_key`](/docs/reference/archestra-mcp-server/llm#create_virtual_key)
+- <span id="update_virtual_key"></span>[`update_virtual_key`](/docs/reference/archestra-mcp-server/llm#update_virtual_key)
+- <span id="delete_virtual_key"></span>[`delete_virtual_key`](/docs/reference/archestra-mcp-server/llm#delete_virtual_key)
+- <span id="list_model_pools"></span>[`list_model_pools`](/docs/reference/archestra-mcp-server/llm#list_model_pools)
+- <span id="create_model_pool"></span>[`create_model_pool`](/docs/reference/archestra-mcp-server/llm#create_model_pool)
+- <span id="update_model_pool"></span>[`update_model_pool`](/docs/reference/archestra-mcp-server/llm#update_model_pool)
+- <span id="delete_model_pool"></span>[`delete_model_pool`](/docs/reference/archestra-mcp-server/llm#delete_model_pool)
+
+<span id="limits"></span>
+
+**[Limits](/docs/reference/archestra-mcp-server/llm)**
+
+- <span id="create_limit"></span>[`create_limit`](/docs/reference/archestra-mcp-server/llm#create_limit)
+- <span id="get_limits"></span>[`get_limits`](/docs/reference/archestra-mcp-server/llm#get_limits)
+- <span id="update_limit"></span>[`update_limit`](/docs/reference/archestra-mcp-server/llm#update_limit)
+- <span id="delete_limit"></span>[`delete_limit`](/docs/reference/archestra-mcp-server/llm#delete_limit)
+- <span id="get_agent_token_usage"></span>[`get_agent_token_usage`](/docs/reference/archestra-mcp-server/llm#get_agent_token_usage)
+- <span id="get_llm_proxy_token_usage"></span>[`get_llm_proxy_token_usage`](/docs/reference/archestra-mcp-server/llm#get_llm_proxy_token_usage)
+
+<span id="usage"></span>
+
+**[Usage](/docs/reference/archestra-mcp-server/usage)**
+
+- <span id="get_team_statistics"></span>[`get_team_statistics`](/docs/reference/archestra-mcp-server/usage#get_team_statistics)
+- <span id="get_llm_usage"></span>[`get_llm_usage`](/docs/reference/archestra-mcp-server/usage#get_llm_usage)
+- <span id="get_cost_statistics"></span>[`get_cost_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_statistics)
+- <span id="get_overview_statistics"></span>[`get_overview_statistics`](/docs/reference/archestra-mcp-server/usage#get_overview_statistics)
+- <span id="get_cost_savings_statistics"></span>[`get_cost_savings_statistics`](/docs/reference/archestra-mcp-server/usage#get_cost_savings_statistics)
+- <span id="get_agent_statistics"></span>[`get_agent_statistics`](/docs/reference/archestra-mcp-server/usage#get_agent_statistics)
+- <span id="get_model_statistics"></span>[`get_model_statistics`](/docs/reference/archestra-mcp-server/usage#get_model_statistics)
+- <span id="get_user_statistics"></span>[`get_user_statistics`](/docs/reference/archestra-mcp-server/usage#get_user_statistics)
+- <span id="get_llm_proxy_statistics"></span>[`get_llm_proxy_statistics`](/docs/reference/archestra-mcp-server/usage#get_llm_proxy_statistics)
+- <span id="get_model_usage"></span>[`get_model_usage`](/docs/reference/archestra-mcp-server/usage#get_model_usage)
+- <span id="get_my_statistics"></span>[`get_my_statistics`](/docs/reference/archestra-mcp-server/usage#get_my_statistics)
+- <span id="get_my_usage_breakdown"></span>[`get_my_usage_breakdown`](/docs/reference/archestra-mcp-server/usage#get_my_usage_breakdown)
+- <span id="get_my_model_usage"></span>[`get_my_model_usage`](/docs/reference/archestra-mcp-server/usage#get_my_model_usage)
+- <span id="get_agent_usage"></span>[`get_agent_usage`](/docs/reference/archestra-mcp-server/usage#get_agent_usage)
+- <span id="get_mcp_tool_call_usage"></span>[`get_mcp_tool_call_usage`](/docs/reference/archestra-mcp-server/usage#get_mcp_tool_call_usage)
+- <span id="get_app_statistics"></span>[`get_app_statistics`](/docs/reference/archestra-mcp-server/usage#get_app_statistics)
+- <span id="get_app_usage"></span>[`get_app_usage`](/docs/reference/archestra-mcp-server/usage#get_app_usage)
+- <span id="get_skill_statistics"></span>[`get_skill_statistics`](/docs/reference/archestra-mcp-server/usage#get_skill_statistics)
+- <span id="get_skill_usage"></span>[`get_skill_usage`](/docs/reference/archestra-mcp-server/usage#get_skill_usage)
 
 </details>

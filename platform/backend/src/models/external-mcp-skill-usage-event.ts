@@ -28,6 +28,10 @@ class ExternalMcpSkillUsageEventModel {
       userId: string | null;
       sessionId?: string | null;
       contextTokens?: number | null;
+      /** The agent that loaded the skill. */
+      agentId?: string | null;
+      /** The version loaded: the digest of its SKILL.md. */
+      manifestDigest?: string | null;
     },
   ): void {
     const usedAt = new Date();
@@ -37,6 +41,8 @@ class ExternalMcpSkillUsageEventModel {
       userId: params.userId,
       sessionId: params.sessionId ?? null,
       contextTokens: params.contextTokens ?? null,
+      agentId: params.agentId ?? null,
+      manifestDigest: params.manifestDigest ?? null,
       createdAt: usedAt,
     });
 
@@ -52,6 +58,69 @@ class ExternalMcpSkillUsageEventModel {
         );
       }),
     );
+  }
+
+  /**
+   * The MCP-served skills a session loaded, oldest first, each with the
+   * version it loaded. The server and skill names are read now: a skill or
+   * server since removed keeps its row with null names.
+   *
+   * Only loads by an agent of the organization, and with `userId`, only that
+   * user's: a session ID is a caller's own string and proves nothing alone.
+   */
+  static async findBySession(params: {
+    sessionId: string;
+    organizationId: string;
+    userId?: string;
+  }): Promise<
+    Array<{
+      mcpServerId: string;
+      uri: string;
+      skillId: string | null;
+      serverName: string | null;
+      skillName: string | null;
+      manifestDigest: string | null;
+      agentId: string | null;
+      loadedAt: Date;
+    }>
+  > {
+    const events = schema.externalMcpSkillUsageEventsTable;
+    return await db
+      .select({
+        mcpServerId: events.mcpServerId,
+        uri: events.uri,
+        skillId: schema.mcpCatalogSkillsTable.id,
+        serverName: schema.mcpServersTable.name,
+        skillName: schema.mcpCatalogSkillsTable.name,
+        manifestDigest: events.manifestDigest,
+        agentId: events.agentId,
+        loadedAt: events.createdAt,
+      })
+      .from(events)
+      .leftJoin(
+        schema.mcpServersTable,
+        eq(schema.mcpServersTable.id, events.mcpServerId),
+      )
+      .leftJoin(
+        schema.mcpCatalogSkillsTable,
+        and(
+          eq(
+            schema.mcpCatalogSkillsTable.catalogId,
+            schema.mcpServersTable.catalogId,
+          ),
+          eq(schema.mcpCatalogSkillsTable.uri, events.uri),
+        ),
+      )
+      .innerJoin(schema.agentsTable, eq(schema.agentsTable.id, events.agentId))
+      .where(
+        and(
+          eq(events.sessionId, params.sessionId),
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          ...(params.userId ? [eq(events.userId, params.userId)] : []),
+        ),
+      )
+      .orderBy(events.createdAt)
+      .limit(200);
   }
 
   /** Batch aggregate usage for installation-qualified Skill references. */

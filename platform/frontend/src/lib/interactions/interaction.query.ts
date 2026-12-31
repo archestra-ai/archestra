@@ -25,6 +25,7 @@ const {
   getLlmProxyLogs,
   getLlmProxyLogSessionChatErrors,
   getLlmProxyLogSessionLineage,
+  getLlmProxyLogSessionMcpSkills,
   getLlmProxyLogSessionHandoffs,
   getLlmProxyLogAutoRouting,
   getMcpToolCalls,
@@ -312,6 +313,27 @@ export function useSessionLineage({
       if (response.response?.status === 409) return none;
       throwOnApiError(response.error, { toastOnError: false });
       return response.data ?? none;
+    },
+    enabled,
+  });
+}
+
+/** The MCP-served skills a session loaded, oldest first, with their versions. */
+export function useSessionMcpSkills({
+  sessionId,
+  enabled,
+}: {
+  sessionId: string;
+  enabled: boolean;
+}) {
+  return useQuery({
+    queryKey: ["interactions", "sessions", sessionId, "mcp-skills"],
+    queryFn: async () => {
+      const response = await getLlmProxyLogSessionMcpSkills({
+        path: { sessionId },
+      });
+      throwOnApiError(response.error, { toastOnError: false });
+      return response.data?.skills ?? [];
     },
     enabled,
   });

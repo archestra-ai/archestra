@@ -1,11 +1,14 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  boolean,
   index,
   integer,
   jsonb,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
@@ -67,6 +70,36 @@ const a2aTaskTable = pgTable(
      * strictly ordered per task (mirrors `skill_sandboxes.next_replay_sequence`).
      */
     nextEventSeq: integer("next_event_seq").notNull().default(1),
+    /**
+     * The task whose agent delegated this one to another agent's run. Set
+     * once, when the run starts, and only after the starter was shown to own
+     * that task. Later turns of the same run carry it too, so a task's
+     * descendants are every turn of every run it started. SET NULL: a child
+     * outlives a pruned parent.
+     */
+    parentTaskId: uuid("parent_task_id").references(
+      (): AnyPgColumn => a2aTaskTable.id,
+      { onDelete: "set null" },
+    ),
+    /**
+     * The delegated task whose result this task delivers back to the
+     * conversation that started it. Unique, so one finished run starts at
+     * most one follow-up however often its delivery is retried.
+     */
+    followUpOfTaskId: uuid("follow_up_of_task_id").references(
+      (): AnyPgColumn => a2aTaskTable.id,
+      { onDelete: "set null" },
+    ),
+    /**
+     * Whether a background run this task's agent delegates reports back as a
+     * follow-up task in this task's context. True for a task a client
+     * submitted over the A2A protocol, and for the follow-ups of such a task:
+     * there a caller is reading the context. False everywhere else, where the
+     * result has its own way back (a chat thread, an email) or none.
+     */
+    deliversDelegatedResults: boolean("delivers_delegated_results")
+      .notNull()
+      .default(false),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()
@@ -76,6 +109,12 @@ const a2aTaskTable = pgTable(
   (table) => [
     index("a2a_task_context_id_idx").on(table.contextId),
     index("a2a_task_updated_at_idx").on(table.updatedAt),
+    index("a2a_task_parent_task_id_idx")
+      .on(table.parentTaskId)
+      .where(sql`${table.parentTaskId} IS NOT NULL`),
+    uniqueIndex("a2a_task_follow_up_of_task_id_uidx")
+      .on(table.followUpOfTaskId)
+      .where(sql`${table.followUpOfTaskId} IS NOT NULL`),
     // ListTasks scans an actor's contexts' tasks ordered by status change;
     // the cursor is (stateChangedAt, id).
     index("a2a_task_agent_state_changed_idx").on(

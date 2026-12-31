@@ -1,5 +1,6 @@
 import type { TokenAuthContext } from "@/clients/mcp-client";
 import {
+  ExternalMcpSkillSessionPinModel,
   ExternalMcpSkillUsageEventModel,
   InternalMcpCatalogModel,
   McpCatalogSkillModel,
@@ -7,8 +8,16 @@ import {
   MemberModel,
   TeamModel,
 } from "@/models";
+import type { ExternalMcpSkillPinScope } from "@/models/external-mcp-skill-session-pin";
 import McpServerUserModel from "@/models/mcp-server-user";
-import { readExternalMcpSkill } from "@/skills/mcp-external";
+import {
+  type ExternalMcpSkillManifest,
+  McpSkillResourceChangedError,
+  readExternalMcpSkill,
+  readExternalMcpSkillFile,
+  readExternalMcpSkillManifest,
+} from "@/skills/mcp-external";
+import { ApiError } from "@/types";
 import type {
   ExternalMcpSkillCatalogItem,
   ExternalMcpSkillDetail,
@@ -78,6 +87,7 @@ export async function listExternalMcpSkills(
         description: skill.description,
         uri: skill.uri,
         resources: skill.resources,
+        requiredTools: readRequiredTools(skill.frontmatter),
       }),
     ),
   );
@@ -114,7 +124,104 @@ export async function getExternalMcpSkill(params: {
     owner: params.owner,
     tokenAuth: params.tokenAuth,
   });
+  // `live` last: its resources are the server's now, the listing's are as old
+  // as the last refresh.
   return { ...metadata, ...live };
+}
+
+/** A skill as an agent is given it: instructions, and its files by path. */
+export type ExternalMcpSkillActivation = ExternalMcpSkillCatalogItem &
+  ExternalMcpSkillManifest;
+
+/**
+ * Read a skill for an agent to work with, in the version the session holds.
+ *
+ * The first read of a skill in a session pins it: the digests of its SKILL.md
+ * and of every file it lists. Each later read in the session, of the skill or
+ * of one of its files, is verified against the pin, so a session never mixes
+ * instructions from one version with a file from another. A skill its server
+ * changed since is refused with a 409, as the server no longer has the pinned
+ * bytes to give. A caller with no session reads the skill as it is now.
+ *
+ * Returns null for a skill the caller cannot see, like the listing.
+ */
+export async function activateExternalMcpSkill(
+  params: Parameters<typeof getExternalMcpSkill>[0] & {
+    pinScope: ExternalMcpSkillPinScope | null;
+  },
+): Promise<ExternalMcpSkillActivation | null> {
+  const listed = await listExternalMcpSkills(params);
+  const match = listed.find(
+    (skill) =>
+      skill.id === params.id && skill.mcpServerId === params.mcpServerId,
+  );
+  if (!match) return null;
+  const skill = { mcpServerId: match.mcpServerId, uri: match.uri };
+  const read = { ...skill, owner: params.owner, tokenAuth: params.tokenAuth };
+  const pinned = params.pinScope
+    ? await ExternalMcpSkillSessionPinModel.find({
+        ...params.pinScope,
+        ...skill,
+      })
+    : null;
+  if (pinned) {
+    const manifest = await refuseChangedSkill(match.name, () =>
+      readExternalMcpSkillManifest({
+        ...read,
+        pinnedResources: pinned.resources,
+      }),
+    );
+    return { ...match, ...manifest };
+  }
+
+  const manifest = await readExternalMcpSkillManifest(read);
+  if (!params.pinScope) return { ...match, ...manifest };
+  const pin = await ExternalMcpSkillSessionPinModel.pin({
+    ...params.pinScope,
+    ...skill,
+    manifestDigest: manifest.manifestDigest,
+    resources: manifest.resources,
+  });
+  // Another load of this session pinned first, and the skill changed between
+  // the two: this one read the newer version, so read the pinned one.
+  if (pin.manifestDigest !== manifest.manifestDigest) {
+    return activateExternalMcpSkill(params);
+  }
+  return { ...match, ...manifest };
+}
+
+/** Read one file of an activated skill, in the version the activation read. */
+export async function readActivatedExternalMcpSkillFile(params: {
+  skill: ExternalMcpSkillActivation;
+  path: string;
+  owner?: ToolOwner;
+  tokenAuth?: TokenAuthContext;
+}): Promise<{ content: string; encoding: "utf8" | "base64" } | null> {
+  const { skill } = params;
+  return refuseChangedSkill(skill.name, () =>
+    readExternalMcpSkillFile({
+      mcpServerId: skill.mcpServerId,
+      uri: skill.uri,
+      resources: skill.resources,
+      path: params.path,
+      owner: params.owner,
+      tokenAuth: params.tokenAuth,
+    }),
+  );
+}
+
+/**
+ * Whether an agent can call every tool a skill needs. A skill whose
+ * instructions call tools the agent lacks would only fail when followed, so
+ * it is not offered. `availableTools` is {@link agentToolsByCatalog}'s result.
+ */
+export function hasRequiredTools(
+  skill: Pick<ExternalMcpSkillCatalogItem, "catalogId" | "requiredTools">,
+  availableTools: Map<string, Set<string>>,
+): boolean {
+  if (skill.requiredTools.length === 0) return true;
+  const tools = availableTools.get(skill.catalogId);
+  return skill.requiredTools.every((name) => tools?.has(name) === true);
 }
 
 export async function canReadExternalMcpSkillUsage(params: {
@@ -153,6 +260,54 @@ export async function canReadExternalMcpSkillUsage(params: {
       uri: params.uri,
     })) !== null
   );
+}
+
+/**
+ * The tools a skill declares it needs: `metadata.required-tools` in its
+ * frontmatter, as a list or as one string of names separated by commas or
+ * spaces (frontmatter metadata values are strings in the Agent Skills format).
+ */
+function readRequiredTools(frontmatter: Record<string, unknown>): string[] {
+  const metadata = frontmatter.metadata;
+  if (typeof metadata !== "object" || metadata === null) return [];
+  const declared = (metadata as Record<string, unknown>)["required-tools"];
+  const names = Array.isArray(declared)
+    ? declared
+    : typeof declared === "string"
+      ? declared.split(/[\s,]+/)
+      : [];
+  return [
+    ...new Set(
+      names
+        .filter((name): name is string => typeof name === "string")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0),
+    ),
+  ].slice(0, MAX_REQUIRED_TOOLS);
+}
+
+/** More than a skill plausibly needs; bounds what one listing can carry. */
+const MAX_REQUIRED_TOOLS = 50;
+
+/**
+ * Turn a failed digest check on a pinned read into what happened: the server
+ * changed the skill under a session that is working with the earlier version.
+ */
+async function refuseChangedSkill<T>(
+  name: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof McpSkillResourceChangedError) {
+      throw new ApiError(
+        409,
+        `The skill "${name}" changed on its MCP server after this session loaded it. A session keeps the version it loaded, and the server no longer serves that one. Start a new session to use the current version.`,
+      );
+    }
+    throw error;
+  }
 }
 
 type ExternalMcpSkillListParams = {

@@ -968,6 +968,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetLlmProxyLogUserIds]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessions]: { log: ["read-metadata"] },
   [RouteId.GetLlmProxyLogSessionLineage]: { log: ["read"] },
+  [RouteId.GetLlmProxyLogSessionMcpSkills]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionChatErrors]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionHandoffs]: { log: ["read"] },
   [RouteId.GetInternalMcpCatalog]: {},

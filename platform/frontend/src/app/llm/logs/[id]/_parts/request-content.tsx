@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useCallback,
 } from "react";
 import { describeKey } from "@/app/llm/logs/_parts/describe-key";
 import { CopyButton } from "@/components/copy-button";
@@ -35,7 +36,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
-import { useInteraction } from "@/lib/interactions/interaction.query";
+import {
+  useInteraction,
+  useSessionMcpSkills,
+} from "@/lib/interactions/interaction.query";
 import { copilotCredentialSourceLabel } from "@/lib/organization-subscription";
 import { formatDate } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
@@ -47,6 +51,7 @@ import {
   shortToolName,
 } from "./session-timeline";
 import { silentReplyExplanation } from "./silent-reply";
+import { SkillLoadNote, skillLoadedByToolCall } from "./skill-load-note";
 
 /**
  * The right column for a selected request: what it said and what came back,
@@ -217,6 +222,21 @@ function ConversationView({
       }),
     };
   }, [record]);
+  const sessionId = record.sessionId ?? "";
+  const { data: sessionSkills } = useSessionMcpSkills({
+    sessionId,
+    enabled: sessionId !== "",
+  });
+  const skillNote = useCallback(
+    (call: { toolName: string; input: unknown }) => {
+      const skill = skillLoadedByToolCall({
+        ...call,
+        skills: sessionSkills ?? [],
+      });
+      return skill ? <SkillLoadNote skill={skill} /> : null;
+    },
+    [sessionSkills],
+  );
 
   // Content that is not here (archived to a deleted provider, never stored,
   // sealed in an encrypted chat) says why, not that nothing was captured.
@@ -279,6 +299,7 @@ function ConversationView({
         agentName={profileName ?? undefined}
         selectedModel={thread.modelName}
         openPendingTools
+        toolNote={skillNote}
       />
       {thread.silentReply ? (
         // A reply with no text, tool calls or transcript would otherwise

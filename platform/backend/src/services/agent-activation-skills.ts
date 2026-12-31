@@ -21,6 +21,7 @@ import {
   projectLiveSkillNames,
   toAgentActivationSkill,
 } from "@/services/agent-activation-skill-projection";
+import { keepSkillsWithRequiredTools } from "@/services/agent-skill-required-tools";
 import {
   agentToolExclusionsService,
   isToolIdentityExcluded,
@@ -58,10 +59,23 @@ export async function listAvailableAgentSkills(
     params.agentId === undefined
       ? null
       : await agentActivationSkillPolicyService.getEvaluator(params.agentId);
-  return projectEffectiveAvailableAgentSkills(
+  const available = projectEffectiveAvailableAgentSkills(
     candidates,
     params.userId,
     policyEvaluator,
+  );
+  const { agentId } = params;
+  if (agentId === undefined) return available;
+  // An MCP-served skill that calls tools the agent cannot call is left out:
+  // the agent could load it and not follow it.
+  const external = await keepSkillsWithRequiredTools({
+    skills: available.filter((skill) => skill.source === "external"),
+    agentId,
+    userId: params.userId,
+    organizationId: params.organizationId,
+  });
+  return available.filter(
+    (skill) => skill.source !== "external" || external.includes(skill),
   );
 }
 

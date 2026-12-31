@@ -17098,6 +17098,11 @@ export type GetV2A2aAgentsResponses = {
                 streaming: boolean;
                 pushNotifications: boolean;
                 extendedAgentCard: boolean;
+                extensions: Array<{
+                    uri: string;
+                    description: string;
+                    required: boolean;
+                }>;
             };
             securitySchemes: {
                 [key: string]: {
@@ -17158,6 +17163,11 @@ export type GetV2A2aByAgentIdWellKnownAgentCardJsonResponses = {
             streaming: boolean;
             pushNotifications: boolean;
             extendedAgentCard: boolean;
+            extensions: Array<{
+                uri: string;
+                description: string;
+                required: boolean;
+            }>;
         };
         securitySchemes: {
             [key: string]: {
@@ -68978,6 +68988,7 @@ export type GetExternalMcpSkillsResponses = {
             uri: string;
             digest: string;
         }> | null;
+        requiredTools: Array<string>;
         usageCount: number;
         usageUserCount: number;
         lastUsedAt: string | null;
@@ -69184,10 +69195,12 @@ export type GetExternalMcpSkillResponses = {
             uri: string;
             digest: string;
         }> | null;
+        requiredTools: Array<string>;
         usageCount: number;
         usageUserCount: number;
         lastUsedAt: string | null;
         content: string;
+        manifestDigest: string;
         files: Array<{
             path: string;
             content: string;
@@ -91409,6 +91422,103 @@ export type GetLlmProxyLogSessionLineageResponses = {
 };
 
 export type GetLlmProxyLogSessionLineageResponse = GetLlmProxyLogSessionLineageResponses[keyof GetLlmProxyLogSessionLineageResponses];
+
+export type GetLlmProxyLogSessionMcpSkillsData = {
+    body?: never;
+    path: {
+        sessionId: string;
+    };
+    query?: never;
+    url: '/api/llm-proxy-logs/sessions/{sessionId}/mcp-skills';
+};
+
+export type GetLlmProxyLogSessionMcpSkillsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetLlmProxyLogSessionMcpSkillsError = GetLlmProxyLogSessionMcpSkillsErrors[keyof GetLlmProxyLogSessionMcpSkillsErrors];
+
+export type GetLlmProxyLogSessionMcpSkillsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        skills: Array<{
+            mcpServerId: string;
+            uri: string;
+            skillId: string | null;
+            serverName: string | null;
+            skillName: string | null;
+            manifestDigest: string | null;
+            agentId: string | null;
+            loadedAt: string;
+        }>;
+    };
+};
+
+export type GetLlmProxyLogSessionMcpSkillsResponse = GetLlmProxyLogSessionMcpSkillsResponses[keyof GetLlmProxyLogSessionMcpSkillsResponses];
 
 export type GetLlmProxyLogSessionChatErrorsData = {
     body?: never;

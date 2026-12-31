@@ -1316,7 +1316,12 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         systemParams: {
           resumeFromTaskId: run.taskId,
           runtimeMode: "interactive",
-          completionTarget: session?.completionTarget ?? undefined,
+          // A person took the run over on its page: what they do next is
+          // theirs to read there, not a result for the agent that started it.
+          completionTarget:
+            session?.completionTarget?.type === "a2a"
+              ? undefined
+              : (session?.completionTarget ?? undefined),
           projectId: run.projectId ?? undefined,
         },
       });

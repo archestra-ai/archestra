@@ -942,6 +942,7 @@ const layerTable = [
           "src/routes/mcp-gateway/files.ts",
           "src/routes/mcp-gateway/mrtr.ts",
           "src/routes/mcp-gateway/reauth-elicitation.ts",
+          "src/routes/mcp-gateway/run-activity.ts",
           "src/routes/mcp-gateway/skills.ts",
           "src/routes/mcp-gateway/undeclared-tool-call.ts",
           "src/routes/mcp-gateway/upload-store.ts",

@@ -87,6 +87,7 @@ const MessageThread = ({
   agentName,
   selectedModel,
   openPendingTools = false,
+  toolNote,
 }: {
   messages: PartialUIMessage[];
   chatErrors?: PersistedChatError[];
@@ -103,6 +104,8 @@ const MessageThread = ({
    * one is waiting on it, so it is what a reader opened the request to see.
    */
   openPendingTools?: boolean;
+  /** A line under a tool call's header, for what the caller knows about it. */
+  toolNote?: (call: { toolName: string; input: unknown }) => React.ReactNode;
 }) => {
   const status: ChatStatus = "streaming" as ChatStatus;
   const { data: organization } = useOrganization();
@@ -380,6 +383,7 @@ const MessageThread = ({
                                   }
                                   icon={getIcon()}
                                 />
+                                {toolNote?.({ toolName, input: part.input })}
                                 <ToolContent>
                                   {part.input &&
                                   Object.keys(part.input).length > 0 ? (
@@ -546,6 +550,10 @@ const MessageThread = ({
                                           : part.state
                                     }
                                   />
+                                  {toolNote?.({
+                                    toolName: part.type.replace(/^tool-/, ""),
+                                    input: part.input,
+                                  })}
                                   <ToolContent>
                                     {part.input &&
                                     typeof part.input === "object" &&

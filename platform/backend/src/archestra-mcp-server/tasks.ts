@@ -26,6 +26,7 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { type A2AActor, A2AError, A2AErrorKind } from "@/agents/a2a/a2a-base";
+import { a2aTaskRunService } from "@/agents/a2a/a2a-task-run-service";
 import { withRunUpdateCredentialNotice } from "@/agents/task-completion-watcher";
 import { watchTaskCompletion } from "@/agents/task-completion-watcher";
 import { userHasPermission } from "@/auth";
@@ -60,6 +61,11 @@ import {
   preflightAgentRuntimeCredentials,
   SharedCredentialAccessDeniedError,
 } from "@/services/agent-runtime/credentials";
+import {
+  delegatedRunA2ACompletionTarget,
+  delegatedRunLineage,
+  resolveDelegatingTask,
+} from "@/services/agent-runtime/delegating-task";
 import { ephemeralCredentialGrantManager } from "@/services/agent-runtime/ephemeral-credential-grants";
 import {
   pendingExports,
@@ -1066,7 +1072,7 @@ async function launchDelegatedTask(params: {
       restoreConsumedGrants = consumed.restore;
     }
 
-    const completionTarget =
+    const chatOpsCompletionTarget =
       context.chatOpsBindingId && context.chatOpsThreadId
         ? {
             type: "chatops" as const,
@@ -1077,6 +1083,16 @@ async function launchDelegatedTask(params: {
             }),
           }
         : undefined;
+    // The task this call is part of, when the caller owns one: the new run is
+    // recorded as its child, and reports back into its context when a client
+    // is reading it and no chat thread already hears the result.
+    const delegating = await resolveDelegatingTask({
+      runId: context.runId,
+      actor,
+      delegatingAgentId: context.agent.id,
+    });
+    const completionTarget =
+      chatOpsCompletionTarget ?? delegatedRunA2ACompletionTarget(delegating);
     // The caller's LLM session, when the gateway or chat knows it exactly:
     // recorded on the run so the session trace can show the handoff.
     const originLlmSessionId = context.tokenAuth?.llmSessionId;
@@ -1097,10 +1113,11 @@ async function launchDelegatedTask(params: {
                 }),
             }
           : {}),
-        routeCategory: completionTarget
+        routeCategory: chatOpsCompletionTarget
           ? RouteCategory.CHATOPS
           : RouteCategory.A2A,
         completionTarget,
+        lineage: delegatedRunLineage(delegating),
         runtimeLimits: limits,
         ...(crossing ? { runtimeCrossing: crossing } : {}),
         ...(params.ephemeralCredentials
@@ -1121,6 +1138,19 @@ async function launchDelegatedTask(params: {
           : {}),
       },
     });
+
+    if (delegating) {
+      await a2aTaskRunService.appendActivity({
+        taskId: delegating.taskId,
+        contextId: delegating.contextId,
+        activity: {
+          kind: "delegation.started",
+          childTaskId: taskRow.id,
+          childAgentId: agent.id,
+          childAgentName: agent.name,
+        },
+      });
+    }
 
     // Work started from a chat thread reports back to that thread when it
     // settles. The callback coordinates are also persisted on the Agent run,
@@ -1144,13 +1174,16 @@ async function launchDelegatedTask(params: {
       agent_name: agent.name,
     };
     const state = RuntimeLaunchStateSchema.safeParse(run.state);
-    const reportsToThread = completionTarget !== undefined;
+    const reportsToThread = chatOpsCompletionTarget !== undefined;
     return {
       result: structuredSuccessResult({
         run,
         run_url: agentRunUrl(taskRow.id),
         limits: runLimitsOutput(limits),
-        next_step: submittedRunNextStep({ reportsToThread }),
+        next_step: submittedRunNextStep({
+          reportsToThread,
+          reportsToConversation: completionTarget?.type === "a2a",
+        }),
       }),
       outcome: {
         kind: "launched",
@@ -2271,7 +2304,10 @@ const registry = defineArchestraTools([
             run_id: args.run_id,
             run_url: agentRunUrl(args.run_id),
             next_step: submittedRunNextStep({
-              reportsToThread: Boolean(session.completionTarget),
+              reportsToThread:
+                session.completionTarget?.type === "chatops" ||
+                session.completionTarget?.type === "email",
+              reportsToConversation: session.completionTarget?.type === "a2a",
             }),
           });
         if (session.endedAt) {

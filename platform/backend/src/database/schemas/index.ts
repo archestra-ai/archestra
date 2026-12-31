@@ -162,6 +162,7 @@ export { default as environmentsTable } from "./environment";
 export { default as environmentDefaultUserLimitsTable } from "./environment-default-user-limits";
 export { default as environmentLabelsTable } from "./environment-label";
 export { default as environmentResourceDefaultsTable } from "./environment-resource-default";
+export { default as externalMcpSkillSessionPinsTable } from "./external-mcp-skill-session-pin";
 export { default as externalMcpSkillUsageEventsTable } from "./external-mcp-skill-usage-event";
 export { default as filesTable } from "./file";
 export { default as githubAppAccountsTable } from "./github-app-account";

@@ -2,6 +2,7 @@ import {
   and,
   desc,
   eq,
+  gt,
   inArray,
   isNull,
   lt,
@@ -54,6 +55,21 @@ class ApprovalConflictError extends Error {
   ) {
     super(`Approval decision conflict: ${conflict}`);
   }
+}
+
+/**
+ * How a new task relates to other work. Built by the server only, never read
+ * from a protocol request.
+ */
+export interface A2ATaskLineage {
+  /** The task whose agent delegated this one. */
+  parentTaskId?: string;
+  /** The delegated task whose result this task delivers. */
+  followUpOfTaskId?: string;
+  /** Give the new task the webhooks of this task. */
+  copyPushConfigsFromTaskId?: string;
+  /** Runs this task delegates report back as follow-up tasks in its context. */
+  deliversDelegatedResults?: boolean;
 }
 
 class A2ATaskModel {
@@ -133,6 +149,8 @@ class A2ATaskModel {
     userMessage: Omit<InsertA2AMessageWithId, "contextId" | "taskId">;
     /** The trace context of the request that made the submission. */
     traceContext?: A2ATaskTraceContext | null;
+    /** Server-built links of the new task to the work it belongs to. */
+    lineage?: A2ATaskLineage;
   }): Promise<{ context: A2AContext; task: A2ATask; message: A2AMessage }> {
     const now = new Date();
     try {
@@ -156,8 +174,24 @@ class A2ATaskModel {
             stateChangedAt: now,
             lastHeartbeatAt: now,
             traceContext: params.traceContext ?? null,
+            parentTaskId: params.lineage?.parentTaskId ?? null,
+            followUpOfTaskId: params.lineage?.followUpOfTaskId ?? null,
+            deliversDelegatedResults:
+              params.lineage?.deliversDelegatedResults ?? false,
           })
           .returning();
+
+        if (params.lineage?.copyPushConfigsFromTaskId) {
+          // In the task's own transaction: a follow-up that exists always has
+          // the webhooks of the task it answers for.
+          await tx.execute(sql`
+            INSERT INTO ${schema.a2aPushNotificationConfigsTable}
+              (task_id, url, token, auth_scheme, auth_credentials)
+            SELECT ${task.id}, url, token, auth_scheme, auth_credentials
+            FROM ${schema.a2aPushNotificationConfigsTable}
+            WHERE task_id = ${params.lineage.copyPushConfigsFromTaskId}
+          `);
+        }
 
         const [message] = await tx
           .insert(schema.a2aMessagesTable)
@@ -563,6 +597,8 @@ class A2ATaskModel {
     staleMs: number;
     statusReason: string;
     buildEventPayload: (task: A2ATask) => A2AProtocolStreamResponse;
+    /** Called for each task this call settled, with its committed event. */
+    onSettled?: (task: A2ATask, event: A2AProtocolStreamResponse) => void;
   }): Promise<number> {
     const cutoff = new Date(Date.now() - params.staleMs);
     // Reapability is opt-in via the heartbeat: only full-task-mode runs (and
@@ -617,16 +653,14 @@ class A2ATaskModel {
           allowedFrom: ACTIVE_RUN_STATES,
           statusReason: params.statusReason,
         });
-        if (updated)
-          await A2ATaskModel.appendEventInTx(
-            tx,
-            current.id,
-            params.buildEventPayload(current),
-          );
-        return updated;
+        if (!updated) return null;
+        const event = params.buildEventPayload(current);
+        await A2ATaskModel.appendEventInTx(tx, current.id, event);
+        return { task: updated, event };
       });
       if (transitioned) {
         reaped += 1;
+        params.onSettled?.(transitioned.task, transitioned.event);
       }
     }
 
@@ -795,6 +829,8 @@ class A2ATaskModel {
     ids: string[];
     statusReason: string;
     buildEventPayload: (task: A2ATask) => A2AProtocolStreamResponse;
+    /** Called for each task this call settled, with its committed event. */
+    onSettled?: (task: A2ATask, event: A2AProtocolStreamResponse) => void;
   }): Promise<number> {
     let failed = 0;
     for (const id of params.ids) {
@@ -802,15 +838,17 @@ class A2ATaskModel {
       if (!task) {
         continue;
       }
+      const event = params.buildEventPayload(task);
       const transitioned = await A2ATaskModel.transitionStateWithEvent({
         id,
         to: "TASK_STATE_FAILED",
         allowedFrom: ACTIVE_RUN_STATES,
         statusReason: params.statusReason,
-        eventPayload: params.buildEventPayload(task),
+        eventPayload: event,
       });
       if (transitioned) {
         failed += 1;
+        params.onSettled?.(transitioned, event);
       }
     }
     return failed;
@@ -905,6 +943,58 @@ class A2ATaskModel {
       .returning();
 
     return task ?? null;
+  }
+
+  /** How many of a task's stream events after `afterSeq` are still stored. */
+  static async countEventsAfter(params: {
+    taskId: string;
+    afterSeq: number;
+  }): Promise<number> {
+    const [row] = await db
+      .select({ total: sql<number>`COUNT(*)::int` })
+      .from(schema.a2aTaskEventsTable)
+      .where(
+        and(
+          eq(schema.a2aTaskEventsTable.taskId, params.taskId),
+          gt(schema.a2aTaskEventsTable.seq, params.afterSeq),
+        ),
+      );
+    return row?.total ?? 0;
+  }
+
+  static async findByIds(ids: string[]): Promise<A2ATask[]> {
+    if (ids.length === 0) return [];
+    return await db
+      .select()
+      .from(schema.a2aTasksTable)
+      .where(inArray(schema.a2aTasksTable.id, ids));
+  }
+
+  /**
+   * A task, only when its context belongs to the given actor. The lookup
+   * for a caller that names a task by an ID it supplied itself.
+   */
+  static async findOwnedByActor(params: {
+    taskId: string;
+    actorKind: string;
+    actorId: string;
+  }): Promise<A2ATask | null> {
+    const [row] = await db
+      .select({ task: schema.a2aTasksTable })
+      .from(schema.a2aTasksTable)
+      .innerJoin(
+        schema.a2aContextsTable,
+        eq(schema.a2aTasksTable.contextId, schema.a2aContextsTable.id),
+      )
+      .where(
+        and(
+          eq(schema.a2aTasksTable.id, params.taskId),
+          eq(schema.a2aContextsTable.actorKind, params.actorKind),
+          eq(schema.a2aContextsTable.actorId, params.actorId),
+        ),
+      )
+      .limit(1);
+    return row?.task ?? null;
   }
 
   /** The context actor a task belongs to, for caller-scoped access checks. */
@@ -1024,6 +1114,13 @@ class A2ATaskModel {
       throw new Error(`A2A task ${taskId} vanished during event append`);
     }
     const seq = allocated.next - 1;
+
+    // Every status event says when it was recorded, in the field the
+    // protocol has for it. Set here so no writer of an event can leave it out.
+    const status = payload.statusUpdate?.status;
+    if (status && !status.timestamp) {
+      status.timestamp = new Date().toISOString();
+    }
 
     await tx.insert(schema.a2aTaskEventsTable).values({
       taskId,

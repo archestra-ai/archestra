@@ -218,7 +218,8 @@ What to know:
 
 - **Join the `artifactUpdate` text** to build the answer. Skip lines that do not start with `data:`, such as `: keep-alive`.
 - Without the header, the stream uses the older A2A 0.3 shape. It ends with a `final: true` status update.
-- If the connection drops, call `SubscribeToTask` with the task `id` to join again.
+- Every event has an `id`. If the connection drops, call `SubscribeToTask` with the task `id` and a `Last-Event-ID` header holding the last `id` you read. The stream replays what you missed, then continues. This works after the task has finished too, for as long as its events are kept.
+- Without `Last-Event-ID`, `SubscribeToTask` joins a running task from now on, and refuses a finished one: fetch that with `GetTask`.
 
 ## Approving Tool Calls
 
@@ -266,7 +267,81 @@ What to know:
 
 ## Reading Usage
 
+For totals in the A2A response itself, turn on the [usage extension](#usage). For each request behind them, read the logs:
+
 Every model and tool call a run makes is logged under a run ID: the task ID, or the `messageId` you sent when the reply came back without a task. Pass it as `runId` to [`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#tag/llm-proxy-logs/GET/api/llm-proxy-logs/sessions) to get that run's requests, tokens, cost, and tool outcomes. A service account API key with the [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) permission reads its own runs this way without seeing prompts or responses.
+
+## Extensions
+
+A2A has no fields for what a run costs, which tools it called, or which runs it handed to other agents. Archestra adds these as [A2A extensions](https://a2a-protocol.org/latest/topics/extensions/): each has a URI, the AgentCard lists them under `capabilities.extensions`, and a client turns them on per request.
+
+To turn extensions on, send their URIs in the `A2A-Extensions` header, separated by commas. The response repeats the ones it applied in the same header. A client that sends none gets plain A2A.
+
+| Extension URI | What it adds |
+| --- | --- |
+| `https://archestra.ai/a2a/extensions/usage/v1` | Tokens, cost, model requests and tool calls, in the task's `metadata` |
+| `https://archestra.ai/a2a/extensions/delegated-runs/v1` | The runs a task handed to other agents, in the task's `metadata` |
+| `https://archestra.ai/a2a/extensions/activity/v1` | Tool and delegation progress events in the stream |
+
+Each extension's data sits in `metadata` under its own URI.
+
+### Usage
+
+```json
+"metadata": {
+  "https://archestra.ai/a2a/extensions/usage/v1": {
+    "llmRequests": 3, "inputTokens": 5589, "outputTokens": 158, "costUsd": 0.00093315, "toolCalls": 1,
+    "complete": true,
+    "byAgent": [
+      { "agentId": "...", "agentName": "Orchestrator", "role": "root", "llmRequests": 2, "inputTokens": 5571, "outputTokens": 148, "costUsd": 0.00092445, "toolCalls": 1 },
+      { "agentId": "...", "agentName": "Researcher", "role": "delegate", "llmRequests": 1, "inputTokens": 18, "outputTokens": 10, "costUsd": 0.0000087, "toolCalls": 0 }
+    ]
+  }
+}
+```
+
+The totals cover the task and every run it handed to another agent, so the agent you called carries the cost of the work it started. `byAgent` splits them: `root` is the agent you called, `delegate` did work it handed on. `complete` is `false` while any of that work is still running. Read the task again later for the final numbers.
+
+Usage is on every task you fetch, on the last event of a stream, and on a reply that comes back as a message with no task.
+
+### Delegated runs
+
+When an agent starts a background run on another agent, the task that started it lists the run:
+
+```json
+"metadata": {
+  "https://archestra.ai/a2a/extensions/delegated-runs/v1": {
+    "runs": [
+      { "taskId": "<child task>", "contextId": "...", "agentId": "...", "agentName": "Researcher",
+        "state": "TASK_STATE_COMPLETED", "timestamp": "2026-01-01T12:00:00.000Z", "followUpTaskId": "<follow-up task>" }
+    ]
+  }
+}
+```
+
+`taskId` is a normal task: fetch it with `GetTask` or follow it with `SubscribeToTask` on the agent in `agentId`. You see the runs that belong to you.
+
+A background run usually finishes after the agent has answered you. When it does, the agent takes the result as a new turn in the same `contextId` and answers it. That turn is a new task, the follow-up. It gets the push configs of the task that started the run, so your webhook hears about it, and `ListTasks` with the `contextId` returns it. Its metadata names the run it answers:
+
+```json
+"followUpOf": { "taskId": "<child task>", "delegatedByTaskId": "<the task that started it>" }
+```
+
+### Activity
+
+With the activity extension on, the stream carries extra `statusUpdate` events while the task works. Each has the event in its `metadata`:
+
+```json
+{ "kind": "tool.started", "toolCallId": "call_1", "toolName": "github__create_issue", "category": "mcp" }
+{ "kind": "delegation.started", "childTaskId": "...", "childAgentId": "...", "childAgentName": "Researcher" }
+```
+
+| `kind` | When |
+| --- | --- |
+| `tool.started`, `tool.completed`, `tool.failed` | A tool call began, returned, or could not run |
+| `delegation.started`, `delegation.completed` | A background run on another agent began or finished |
+
+`category` is `platform`, `skill`, `delegation` or `mcp`. An event names the tool, never its arguments or its output. An agent that runs in [Agent Runtime](/docs/agents/runtime) reports the tools it calls through Archestra. What its client does inside the container without Archestra, such as a shell command or a file edit, is not reported.
 
 ## Other Methods
 
@@ -275,7 +350,7 @@ Every model and tool call a run makes is logged under a run ID: the task ID, or 
 | `ListTasks` | `contextId`, `status`, `pageSize`, `pageToken` (all optional) | Your tasks for this agent, newest first |
 | `CancelTask` | `id` | Stops a task |
 | `SubscribeToTask` | `id` | Rejoins a running task's event stream |
-| `CreateTaskPushNotificationConfig` | `taskId`, `pushNotificationConfig.url` | POSTs each status change of the task to your `https` URL |
+| `CreateTaskPushNotificationConfig` | `taskId`, `pushNotificationConfig.url` | POSTs each status change of the task to your `https` URL, including when it fails or is canceled |
 
 Push URLs must be public `https` addresses. A delivery can arrive twice, so your receiver must handle repeats. Manage push configs with `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, and `DeleteTaskPushNotificationConfig`.
 

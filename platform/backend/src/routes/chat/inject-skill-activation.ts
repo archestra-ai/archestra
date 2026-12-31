@@ -21,8 +21,9 @@ import {
 import { reportSkillActivation } from "@/observability/metrics/skill";
 import { getPluginSkill } from "@/plugins/plugin-skills";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
+import { keepSkillsWithRequiredTools } from "@/services/agent-skill-required-tools";
 import { skillVisibleInEnvironment } from "@/services/environments/environment-isolation";
-import { getExternalMcpSkill } from "@/services/external-mcp-skills";
+import { activateExternalMcpSkill } from "@/services/external-mcp-skills";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { formatExternalSkillActivation } from "@/skills/external-skill-activation";
 import { formatPluginSkillActivation } from "@/skills/plugin-skill-activation";
@@ -361,7 +362,16 @@ async function injectExternalMcpSkillActivationForLastMessage({
     ]);
 
   try {
-    const live = await getExternalMcpSkill({
+    const live = await activateExternalMcpSkill({
+      // The conversation is the session: its turns keep one version.
+      pinScope: conversationId
+        ? {
+            organizationId,
+            agentId,
+            principal: userId,
+            sessionKey: conversationId,
+          }
+        : null,
       id: skillRef.id,
       mcpServerId: skillRef.mcpServerId,
       userId,
@@ -382,6 +392,14 @@ async function injectExternalMcpSkillActivationForLastMessage({
         : undefined,
     });
     if (!live || live.uri !== skillRef.uri) return messages;
+    // Attaching a skill is loading it: the same tools must be callable.
+    const [usable] = await keepSkillsWithRequiredTools({
+      skills: [{ skill: live }],
+      agentId,
+      userId,
+      organizationId,
+    });
+    if (!usable) return messages;
     if (
       !(await agentActivationSkillPolicyService.isReferenceAllowed({
         agentId,
@@ -406,6 +424,8 @@ async function injectExternalMcpSkillActivationForLastMessage({
       uri: live.uri,
       userId,
       sessionId: conversationId ?? null,
+      agentId,
+      manifestDigest: live.manifestDigest,
       contextTokens,
     });
     reportSkillActivation({

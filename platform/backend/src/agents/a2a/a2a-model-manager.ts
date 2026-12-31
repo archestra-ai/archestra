@@ -8,6 +8,7 @@ import {
   A2ATaskModel,
 } from "@/models";
 import { A2AMessageIdExistsError } from "@/models/a2a/message";
+import type { A2ATaskLineage } from "@/models/a2a/task";
 import { redactCredentials } from "@/openappa/review-display";
 import type {
   A2AArtifact,
@@ -342,6 +343,7 @@ export class A2ATaskManager {
     message: A2AProtocolMessage;
     uiMessage: UIMessage;
     traceContext?: A2ATaskTraceContext | null;
+    lineage?: A2ATaskLineage;
   }): Promise<{ context: A2AContext; task: A2ATaskWithData } | null> {
     const { actor, message, uiMessage } = params;
     try {
@@ -355,6 +357,7 @@ export class A2ATaskManager {
           content: uiMessage,
         },
         traceContext: params.traceContext,
+        lineage: params.lineage,
       });
       message.contextId = accepted.context.id;
       return {

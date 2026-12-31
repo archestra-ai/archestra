@@ -2,6 +2,7 @@
 title: "Apps and Projects"
 description: "Archestra MCP Server tools for apps and projects"
 order: 3
+tocTitle: false
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

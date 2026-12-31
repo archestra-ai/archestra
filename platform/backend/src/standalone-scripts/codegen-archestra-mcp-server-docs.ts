@@ -45,36 +45,38 @@ type ToolPermissionDisplay = string;
 // `@archestra/shared` (also drives the agent tool-picker UI). The docs page
 // orders groups by what a reader looks for — the agent's own work first, then
 // the resources it manages, then organization administration — and renames the
-// two groups whose picker labels do not match the docs' product names. A
+// groups whose picker labels do not match the docs' product names. A
 // Record keyed by group id makes a new group a compile error until it is placed.
 const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   identity: 0,
   chat: 1,
   meta: 2,
   skills: 3,
-  files: 4,
-  skill_sandbox: 5,
-  apps: 6,
-  projects: 7,
-  tasks: 8,
-  agents: 9,
-  knowledge_management: 10,
-  mcp_servers: 11,
-  mcp_gateways: 12,
-  tool_assignment: 13,
-  openappa: 14,
-  organization: 15,
-  llm: 16,
-  limits: 17,
-  logs: 18,
-  usage: 19,
-  teams: 20,
-  permissions: 21,
-  plugins: 22,
+  plugins: 4,
+  files: 5,
+  skill_sandbox: 6,
+  apps: 7,
+  projects: 8,
+  tasks: 9,
+  agents: 10,
+  knowledge_management: 11,
+  mcp_servers: 12,
+  mcp_gateways: 13,
+  tool_assignment: 14,
+  openappa: 15,
+  organization: 16,
+  logs: 17,
+  teams: 18,
+  permissions: 19,
+  llm: 20,
+  limits: 21,
+  usage: 22,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
   openappa: "Guardrails",
+  llm: "Models and Keys",
+  organization: "Settings and Members",
 };
 const groupLabel = new Map<ArchestraToolGroupId, string>(
   ARCHESTRA_TOOL_GROUPS.map((group) => [
@@ -433,11 +435,21 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
     slug: "getting-started",
     title: "Identity, Chat, and Tool Discovery",
   },
-  Skills: { slug: "skills-and-files", title: "Skills, Files, and Sandbox" },
-  Files: { slug: "skills-and-files", title: "Skills, Files, and Sandbox" },
+  Skills: {
+    slug: "skills-and-files",
+    title: "Skills, Plugins, Files, and Sandbox",
+  },
+  Plugins: {
+    slug: "skills-and-files",
+    title: "Skills, Plugins, Files, and Sandbox",
+  },
+  Files: {
+    slug: "skills-and-files",
+    title: "Skills, Plugins, Files, and Sandbox",
+  },
   "Code Sandbox": {
     slug: "skills-and-files",
-    title: "Skills, Files, and Sandbox",
+    title: "Skills, Plugins, Files, and Sandbox",
   },
   Apps: { slug: "apps-and-projects", title: "Apps and Projects" },
   Projects: { slug: "apps-and-projects", title: "Apps and Projects" },
@@ -451,13 +463,12 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   "MCP Gateways": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   "Tool Assignment": { slug: "knowledge-and-mcp", title: "Knowledge and MCP" },
   Guardrails: { slug: "guardrails", title: "Guardrails" },
-  Organization: { slug: "organization", title: "Organization" },
-  "LLM Configuration": { slug: "organization", title: "Organization" },
-  Limits: { slug: "organization", title: "Organization" },
+  "Settings and Members": { slug: "organization", title: "Organization" },
   Logs: { slug: "organization", title: "Organization" },
   Teams: { slug: "organization", title: "Organization" },
   Permissions: { slug: "organization", title: "Organization" },
-  Plugins: { slug: "organization", title: "Organization" },
+  "Models and Keys": { slug: "llm", title: "LLM Models, Keys, and Limits" },
+  Limits: { slug: "llm", title: "LLM Models, Keys, and Limits" },
   Usage: { slug: "usage", title: "Usage" },
 };
 
@@ -509,7 +520,7 @@ function splitToolReference(markdown: string): {
     "getting-started":
       "Identify the current agent, manage conversation todos, and discover available tools.",
     "skills-and-files":
-      "Load and edit skills, work with files, and run commands in the sandbox.",
+      "Load and edit skills, publish plugins, work with files, and run commands in the sandbox.",
     "apps-and-projects":
       "Build and publish apps, manage projects, and configure scheduled work.",
     agents:
@@ -518,7 +529,9 @@ function splitToolReference(markdown: string): {
       "Manage knowledge sources, MCP servers, gateways, and tool assignments.",
     guardrails:
       "Inspect policy decisions, request reviews, and resolve blocked actions.",
-    organization: "Manage limits, teams, and plugins.",
+    organization:
+      "Manage organization settings, members, environments, teams, and permissions, and read logs.",
+    llm: "Manage models, provider keys, virtual keys, and model pools, and set usage limits.",
     usage:
       "Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.",
   };
@@ -532,8 +545,17 @@ function splitToolReference(markdown: string): {
 
   const output: Record<string, string> = {};
   for (const [slug, { title, sections: pageSections }] of pages) {
-    const content = pageSections
-      .join("\n\n")
+    // A page that holds one group named like the page would repeat its title
+    // as the first heading, so that group's heading is left out. Its name
+    // heads the page's rail instead, where the other pages show their groups.
+    const repeatedHeading = `### ${title}\n\n`;
+    const repeatsTitle =
+      pageSections.length === 1 && pageSections[0].startsWith(repeatedHeading);
+    const body = repeatsTitle
+      ? pageSections[0].slice(repeatedHeading.length)
+      : pageSections.join("\n\n");
+    const tocTitle = repeatsTitle ? `"${title}"` : "false";
+    const content = body
       .replace(
         /^(#{3,5}) /gm,
         (_match, hashes: string) => `${hashes.slice(1)} `,
@@ -543,7 +565,7 @@ function splitToolReference(markdown: string): {
         "](/docs/reference/archestra-mcp-server/skills-and-files#code-sandbox)",
       );
     output[slug] =
-      `---\ntitle: "${title}"\ndescription: "Archestra MCP Server tools for ${title.toLowerCase()}"\norder: ${[...pages.keys()].indexOf(slug) + 1}\n---\n\n${DOCS_WRITER_SKILL_COMMENT}\n\n<!-- Auto-generated by pnpm codegen:archestra-mcp-server-docs. Do not edit manually. -->\n\n${content}`;
+      `---\ntitle: "${title}"\ndescription: "Archestra MCP Server tools for ${title.toLowerCase()}"\norder: ${[...pages.keys()].indexOf(slug) + 1}\ntocTitle: ${tocTitle}\n---\n\n${DOCS_WRITER_SKILL_COMMENT}\n\n<!-- Auto-generated by pnpm codegen:archestra-mcp-server-docs. Do not edit manually. -->\n\n${content}`;
   }
   return { index, pages: output };
 }

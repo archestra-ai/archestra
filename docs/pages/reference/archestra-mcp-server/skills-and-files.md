@@ -2,6 +2,7 @@
 title: "Skills, Files, and Sandbox"
 description: "Archestra MCP Server tools for skills, files, and sandbox"
 order: 2
+tocTitle: "Available tools"
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

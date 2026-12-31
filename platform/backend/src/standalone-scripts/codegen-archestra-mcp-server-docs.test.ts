@@ -36,6 +36,17 @@ describe("codegen-archestra-mcp-server-docs", () => {
     }
   });
 
+  test("does not repeat a page's title as its first heading", () => {
+    const files = generateDocsFiles();
+    for (const [name, content] of Object.entries(files)) {
+      const title = content.match(/^title: "(.+)"$/m)?.[1];
+      expect(title, name).toBeDefined();
+      expect(content, name).not.toContain(`\n## ${title}\n`);
+    }
+    expect(files["guardrails.md"]).toContain("\n### yell\n");
+    expect(files["knowledge-and-mcp.md"]).toContain("\n## MCP Servers\n");
+  });
+
   test("renders compact nullable types without losing nested fields", () => {
     const rows = renderSchemaRows({
       type: "object",

@@ -22,8 +22,8 @@ export type SessionSkillLoad = {
 };
 
 /**
- * The session skill a tool call loaded, or null: only a `load_skill` call
- * that activates a skill names one, not one that reads a file of it.
+ * The session skill a `load_skill` call read, or null. A call that reads one
+ * file of a skill counts: it is served from the same version.
  */
 export function skillLoadedByToolCall(params: {
   toolName: string;
@@ -38,15 +38,13 @@ export function skillLoadedByToolCall(params: {
     return null;
   }
   if (typeof input !== "object" || input === null) return null;
-  const { name, path } = input as { name?: unknown; path?: unknown };
-  if (typeof name !== "string" || (typeof path === "string" && path !== "")) {
-    return null;
-  }
+  const { name } = input as { name?: unknown };
+  if (typeof name !== "string") return null;
   return skills.find((skill) => skill.skillName === name) ?? null;
 }
 
 /**
- * Under a `load_skill` call: the MCP-served skill it loaded, the version the
+ * Under a `load_skill` call: the MCP-served skill it read, the version the
  * session is kept on, and the server it came from.
  */
 export function SkillLoadNote({ skill }: { skill: SessionSkillLoad }) {

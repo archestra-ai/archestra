@@ -13,6 +13,7 @@ import {
 } from "@google/genai";
 import { get } from "lodash-es";
 import { createGoogleGenAIClient } from "@/clients/gemini-client";
+import { raiseStreamErrorEvents } from "@/clients/gemini-stream-errors";
 import config from "@/config";
 import logger from "@/logging";
 import { metrics } from "@/observability";
@@ -1591,7 +1592,7 @@ export const geminiAdapterFactory: LLMProvider<
       generateContent(withSignal(params));
     observed.models.generateContentStream = (params) =>
       generateContentStream(withSignal(params));
-    return observed;
+    return raiseStreamErrorEvents(observed);
   },
 
   async execute(

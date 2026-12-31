@@ -630,14 +630,14 @@ export interface LLMProvider<TRequest, TResponse, TMessages, TChunk, THeaders> {
    * failure has to travel inside the stream — which means it has to be shaped
    * like the stream. Leave unset for the SSE majority and the shared default
    * (`event: error\ndata: …`) applies. Implement it for providers on a
-   * different transport: an SSE frame injected into an NDJSON stream is a parse
-   * error at the client, which reports the framing problem instead of the real
-   * upstream cause.
+   * different transport: an SSE frame injected into an NDJSON stream, or into
+   * Bedrock's binary event stream, is a parse error at the client, which
+   * reports the framing problem instead of the real upstream cause.
    */
   readonly formatStreamErrorFrame?: (
     event: unknown,
     context?: StreamErrorFrameContext,
-  ) => string;
+  ) => string | Uint8Array;
 
   /**
    * Whether a write to the client carries a terminal event of this stream.

@@ -232,7 +232,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance.
       attestations: write # Store the build provenance.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@a3d3a450fdd820ffd779db8c9dd57df638a19ca1 # v1.52.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
     with:
       subjects: ${{ needs.release-image-security.outputs.subjects }}
 

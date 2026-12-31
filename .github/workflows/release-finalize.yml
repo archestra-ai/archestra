@@ -47,7 +47,7 @@ jobs:
       actions: write # Read the release run; the sweep dispatches this workflow on each request's branch.
       attestations: read # Verify the published digests' attestations.
       id-token: write # The shared workflow mints the release App and publisher tokens through workload federation.
-    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
+    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
     with:
       # archestra-platform-releaser trusts this file on main and each release/X.Y; the
       # environment keeps every other branch out.

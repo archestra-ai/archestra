@@ -336,7 +336,7 @@ class TaskModel {
    */
   static async findActivePayloadValues(
     taskType: TaskType,
-    field: "connectorId" | "triggerId" | "skillId" | "pluginId",
+    field: "connectorId" | "triggerId" | "skillId" | "pluginId" | "batchId",
   ): Promise<Set<string>> {
     const { rows } = await db.execute<{ value: string | null }>(sql`
       SELECT DISTINCT payload->>${field} AS value

@@ -95,6 +95,16 @@ export async function registerMediaMultipartParser(
   );
 }
 
+/**
+ * The bytes of a multipart upload the parser set aside, for a route that sends
+ * the upload on as it came (a provider's files API) and does not parse it.
+ */
+export function takeMultipartBody(request: FastifyRequest): Buffer | undefined {
+  const raw = bodies.get(request);
+  bodies.delete(request);
+  return raw;
+}
+
 /** Bounded, memory-only parsing. No authentication, persistence, or logging. */
 export async function parseMediaMultipart(
   request: FastifyRequest,

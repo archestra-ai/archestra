@@ -117,6 +117,7 @@ import {
 } from "@/openappa/service";
 import { initializeLlmProxyPlugins } from "@/proxy/plugins/registry";
 import guardrailsNoopAnnotatorRoutes from "@/routes/guardrails-policy/guardrails-noop-annotator.routes";
+import { registerLlmBatchTaskHandlers } from "@/routes/proxy/batch/batch-tasks";
 import { captureClientRuntimeEvidence } from "@/routes/proxy/utils/client-runtime-evidence";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { ensureAgentRuntimeLockUpgrade } from "@/services/agent-runtime/agent-runtime-lock-upgrade";
@@ -1086,6 +1087,7 @@ const startWebServer = async () => {
     // In "web" mode, a separate worker Deployment handles background jobs
     if (shouldRunWorker) {
       registerTaskHandlers(taskQueueService);
+      registerLlmBatchTaskHandlers(taskQueueService);
       await taskQueueService.seedPeriodicTasks();
       taskQueueService.startWorker();
       // Fire-and-forget index maintenance, all concurrent (non-write-blocking):
@@ -1582,6 +1584,7 @@ const startWorker = async () => {
     void startOpenappaRuntime();
 
     registerTaskHandlers(taskQueueService);
+    registerLlmBatchTaskHandlers(taskQueueService);
     await taskQueueService.seedPeriodicTasks();
     taskQueueService.startWorker();
     // SPDX-SnippetBegin

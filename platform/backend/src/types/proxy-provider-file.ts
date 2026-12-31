@@ -19,7 +19,8 @@ export const ProviderFileResponseSchema = z.object({
   bytes: z.number().int().nonnegative(),
   created_at: z.number().int().nonnegative(),
   filename: z.string(),
-  purpose: z.literal("user_data"),
+  // `batch` is a batch's input file; `batch_output` its results or errors.
+  purpose: z.enum(["user_data", "batch", "batch_output"]),
   expires_at: z.number().int().positive().optional(),
   status: z
     .enum([

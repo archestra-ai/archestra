@@ -83,6 +83,12 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "openai:passthrough",
   "anthropic:passthrough",
   "gemini:passthrough",
+  // One row per item of a provider batch, written when the batch is settled.
+  "openai:batch",
+  "anthropic:batch",
+  "gemini:batch",
+  "azure:batch",
+  "bedrock:batch",
   "openai:realtime",
   "azure:realtime",
   "github-copilot:chatCompletions",

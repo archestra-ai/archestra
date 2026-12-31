@@ -22,6 +22,7 @@ import {
 import { handleLLMProxy } from "../llm-proxy-handler";
 import { passthroughReplyOptions } from "../passthrough-log";
 import { getExternalAgentId } from "../utils/headers/external-agent-id";
+import anthropicBatchRoutes from "./anthropic-batches";
 import {
   AnthropicModelsHeadersSchema,
   AnthropicModelsListResponseSchema,
@@ -247,6 +248,10 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request) => handleListModels(request, request.params.agentId),
   );
+
+  // Codegen registers them so the API reference lists them.
+  if (config.llmProxy.batchEnabled || config.codegenMode)
+    await fastify.register(anthropicBatchRoutes);
 };
 
 export default anthropicProxyRoutes;

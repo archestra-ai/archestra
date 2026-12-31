@@ -27,6 +27,7 @@ import {
   notePassthroughRequestBody,
   passthroughReplyOptions,
 } from "../passthrough-log";
+import geminiBatchRoutes from "./gemini-batches";
 import {
   isVertexServedMethod,
   serveGeminiMethodOnVertex,
@@ -333,6 +334,10 @@ const geminiProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
     },
   );
+
+  // Codegen registers them so the API reference lists them.
+  if (config.llmProxy.batchEnabled || config.codegenMode)
+    await fastify.register(geminiBatchRoutes);
 };
 
 export default geminiProxyRoutes;
@@ -365,6 +370,25 @@ function createGeminiProxyPreHandler(apiPrefix: string) {
     });
 
     const urlPath = request.url.split("?")[0];
+    if (
+      config.llmProxy.batchEnabled &&
+      // Google decodes the path it is sent, so match what it would see.
+      (/\/batches(?:[/:]|$)/.test(safeDecode(urlPath)) ||
+        /:(?:batchGenerateContent|asyncBatchEmbedContent)\/?$/.test(
+          safeDecode(urlPath),
+        ))
+    ) {
+      // Batch routes check and meter a batch; forwarding the call here would
+      // run it unchecked. Only a misspelled path or an unsupported batch
+      // method (embedding batches) reaches this point.
+      return reply.code(404).send({
+        error: {
+          code: 404,
+          message: `Gemini batch requests are served only on this proxy's batch endpoints; ${request.method} ${urlPath} is not one of them.`,
+          status: "NOT_FOUND",
+        },
+      });
+    }
     if (
       request.method === "POST" &&
       (urlPath.includes(":generateContent") ||

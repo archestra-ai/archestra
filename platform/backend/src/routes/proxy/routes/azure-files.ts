@@ -51,13 +51,13 @@ const azureFilesRoutes: FastifyPluginAsyncZod = async (fastify) => {
             ? RouteId.AzureCreateFileWithAgent
             : RouteId.AzureCreateFile,
           description:
-            "Upload a bounded user_data file to the uniquely selected Azure account. File handles are principal/account scoped and support lifecycle operations only.",
+            "Upload a bounded user_data or batch input file to the uniquely selected Azure account. File handles are principal/account scoped; a batch file handle is the input_file_id of a batch.",
           consumes: ["multipart/form-data"],
           body: z.unknown().meta({
             type: "object",
             properties: {
               file: { type: "string", format: "binary" },
-              purpose: { type: "string", enum: ["user_data"] },
+              purpose: { type: "string", enum: ["user_data", "batch"] },
               "expires_after[anchor]": { type: "string", enum: ["created_at"] },
               "expires_after[seconds]": {
                 type: "integer",

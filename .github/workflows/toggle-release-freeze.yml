@@ -39,7 +39,7 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@a91c5000fe788baa09b4f7761d275f21841e5faf # v1.54.0
+        uses: archestra-ai/.github/actions/github-app-token@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
         with:
           client-id: ${{ vars.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_CLIENT_ID }}
 

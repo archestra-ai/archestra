@@ -76,7 +76,7 @@ runs:
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Set up retry
-      uses: archestra-ai/.github/actions/retry@8a50e04a391b58b54f5e3c896efb56e9b0d69d3d # v1.53.1
+      uses: archestra-ai/.github/actions/retry@2f31a9a701f4216a87bd0bced579bb9fe22622db # v2.2.0
 
     - name: Run E2E tests
       id: e2e

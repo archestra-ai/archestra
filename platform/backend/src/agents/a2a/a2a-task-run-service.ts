@@ -1,6 +1,7 @@
 import config from "@/config";
 import logger from "@/logging";
 import { A2ATaskApprovalRequestModel, A2ATaskModel } from "@/models";
+import { type A2AActivity, buildA2AActivityEvent } from "./a2a-activity";
 import {
   A2AProtocolRole,
   type A2AProtocolStreamResponse,
@@ -86,6 +87,11 @@ class A2ATaskRunService {
   }): {
     signal: AbortSignal;
     onTextDelta: (delta: string) => void;
+    /**
+     * Append a stream event that is not text, in order with the text around
+     * it: what was generated before it is flushed first.
+     */
+    appendEvent: (event: A2AProtocolStreamResponse) => void;
     /** Resolves once every queued delta append settled. */
     drainDeltas: () => Promise<void>;
     finish: () => void;
@@ -148,6 +154,7 @@ class A2ATaskRunService {
     return {
       signal: controller.signal,
       onTextDelta: (delta) => batcher.write(delta),
+      appendEvent: (event) => batcher.writeEvent(event),
       drainDeltas: () => batcher.flush(),
       finish: () => {
         clearInterval(poller);
@@ -208,6 +215,7 @@ class A2ATaskRunService {
             A2AProtocolTaskState.Failed,
             SHUTDOWN_TASK_REASON,
           ),
+        onSettled: (task, event) => this.notify(task.id, event),
       });
       if (failed > 0) {
         logger.info({ failed }, "Failed in-flight A2A task runs on shutdown");
@@ -225,10 +233,39 @@ class A2ATaskRunService {
    * Push one persisted stream event to the task's registered webhooks.
    * Fire-and-forget: the event log is the durable record, so a webhook that
    * is down costs push updates, never the task's outcome.
+   *
+   * Call it only for an event this caller committed. A state change that lost
+   * its race wrote no event, and announcing it would tell a webhook about an
+   * outcome the task never had.
    */
   notify(taskId: string, event: A2AProtocolStreamResponse): void {
     void a2aPushNotificationService.deliver({ taskId, event });
     this.wakeSubscribers(taskId);
+  }
+
+  /**
+   * Record an activity on a task from outside its run: a tool that delegated
+   * a run, or the delivery of that run's result. Written only while the task
+   * is still running, and best-effort like every progress event: the task
+   * reads the same without it.
+   */
+  async appendActivity(params: {
+    taskId: string;
+    contextId: string;
+    activity: A2AActivity;
+  }): Promise<void> {
+    try {
+      const appended = await A2ATaskModel.appendRunDelta({
+        taskId: params.taskId,
+        eventPayload: buildA2AActivityEvent(params),
+      });
+      if (appended) this.wakeSubscribers(params.taskId);
+    } catch (error) {
+      logger.warn(
+        { error, taskId: params.taskId },
+        "Failed to persist an A2A task activity event; dropping it",
+      );
+    }
   }
 
   /**
@@ -257,6 +294,7 @@ class A2ATaskRunService {
             A2AProtocolTaskState.Failed,
             ORPHANED_TASK_REASON,
           ),
+        onSettled: (task, event) => this.notify(task.id, event),
       });
       if (reaped > 0) {
         logger.info({ reaped }, "Reaped stale A2A task runs");
@@ -286,18 +324,20 @@ class A2ATaskRunService {
     for (const taskId of taskIds) {
       const task = await A2ATaskModel.findById(taskId);
       if (!task) continue;
-      await A2ATaskModel.transitionStateWithEvent({
+      const event = buildStatusEventPayload(
+        task,
+        A2AProtocolTaskState.Canceled,
+        EXPIRED_OPENAPPA_REVIEW_REASON,
+      );
+      const canceled = await A2ATaskModel.transitionStateWithEvent({
         id: task.id,
         to: A2AProtocolTaskState.Canceled,
         allowedFrom: [A2AProtocolTaskState.InputRequired],
         statusReason: EXPIRED_OPENAPPA_REVIEW_REASON,
         clearApprovals: true,
-        eventPayload: buildStatusEventPayload(
-          task,
-          A2AProtocolTaskState.Canceled,
-          EXPIRED_OPENAPPA_REVIEW_REASON,
-        ),
+        eventPayload: event,
       });
+      if (canceled) this.notify(task.id, event);
     }
     if (taskIds.length > 0) {
       logger.info(
@@ -421,6 +461,39 @@ class A2ATaskDeltaBatcher {
       }, DELTA_FLUSH_INTERVAL_MS);
       this.flushTimer.unref?.();
     }
+  }
+
+  /**
+   * Append one event with no text of its own, after the text generated so
+   * far. Shares the text chunks' failure policy: an append that fails is
+   * logged and dropped, because progress events are transport, never the
+   * task's outcome.
+   */
+  writeEvent(event: A2AProtocolStreamResponse): void {
+    if (this.stopped) {
+      return;
+    }
+    void this.flush();
+    this.flushChain = this.flushChain.then(async () => {
+      if (this.stopped) return;
+      try {
+        const appended = await A2ATaskModel.appendRunDelta({
+          taskId: this.params.taskId,
+          eventPayload: event,
+        });
+        if (appended === null) {
+          this.stopped = true;
+          this.params.onTaskNoLongerActive();
+          return;
+        }
+        a2aTaskRunService.wakeSubscribers(this.params.taskId);
+      } catch (error) {
+        logger.warn(
+          { error, taskId: this.params.taskId },
+          "Failed to persist an A2A task activity event; dropping it",
+        );
+      }
+    });
   }
 
   async flush(): Promise<void> {

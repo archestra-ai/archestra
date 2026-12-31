@@ -33,6 +33,7 @@ import {
   TeamModel,
   UserModel,
 } from "@/models";
+import type { A2ATaskLineage } from "@/models/a2a/task";
 import {
   applyCallerTrace,
   type CallerTrace,
@@ -53,13 +54,13 @@ import {
 } from "@/services/agent-runtime/pod-run";
 import { preflightAgentRuntimeLaunch } from "@/services/agent-runtime/preflight";
 import { fileStore } from "@/skills-sandbox/file-store";
-import type {
-  A2AContext,
-  A2AMessage,
-  AgentRunCompletionTarget,
-  AgentRunLimits,
-  AgentRunRecord,
-  AgentRunTrigger,
+import {
+  type A2AContext,
+  type A2AMessage,
+  type AgentRunCompletionTarget,
+  type AgentRunLimits,
+  type AgentRunRecord,
+  type AgentRunTrigger,
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
@@ -69,6 +70,10 @@ import {
 } from "@/utils/outbound-url";
 import type { InteractionSource } from "../../../../shared";
 import { type A2AExecuteResult, executeA2AMessage } from "../a2a-executor";
+import {
+  buildA2AActivityEvent,
+  createA2AToolActivityTracker,
+} from "./a2a-activity";
 import { type A2AActor, A2AError, A2AErrorKind } from "./a2a-base";
 import {
   type A2AContextCompactionEvent,
@@ -185,6 +190,12 @@ interface A2AManagerConfig {
    * `taskOps.approvalDecisions` becomes the reviewer's ruling.
    */
   callerAnswersOpenappaReviews?: boolean;
+  /**
+   * A client reads the contexts this manager's tasks live in. A background
+   * run one of those tasks delegates then reports back as a follow-up task in
+   * the same context, since no chat thread or email carries its result.
+   */
+  deliversDelegatedResults?: boolean;
 }
 
 /**
@@ -240,6 +251,11 @@ export interface A2ASystemParams {
   subagentExecutionPolicy?: import("@/services/agent-runtime/pod-run").SubagentExecutionPolicy;
   /** Called if a detached runtime launch fails before any workload starts. */
   onRuntimeLaunchFailed?: () => Promise<void>;
+  /**
+   * How the task this send creates relates to other work: the task that
+   * delegated it, or the run whose result it delivers. Server-built only.
+   */
+  lineage?: A2ATaskLineage;
 }
 
 /**
@@ -549,6 +565,11 @@ export class A2AManager {
           : null;
       const resumeFromTaskId =
         systemParams?.resumeFromTaskId ?? previousRuntimeRun?.taskId;
+      // A later turn of a run keeps the links of the turn it continues.
+      const turnLineage: A2ATaskLineage = {
+        ...(await inheritedTurnLineage(resumeFromTaskId)),
+        ...systemParams?.lineage,
+      };
       if (
         fullTaskMode &&
         params.taskRun?.createTask &&
@@ -759,6 +780,12 @@ export class A2AManager {
           // Written with the task, so a retry that is answered with the
           // original task leaves the original request's context in place.
           traceContext: callerTrace?.context ?? null,
+          lineage: {
+            ...turnLineage,
+            ...(this.config.deliversDelegatedResults
+              ? { deliversDelegatedResults: true }
+              : {}),
+          },
         });
         if (!accepted) {
           const replayed = await this.replayAcceptedSubmission(params);
@@ -1259,6 +1286,7 @@ export class A2AManager {
     executeRun: (runOpts: {
       abortSignal?: AbortSignal;
       onTextDelta?: (delta: string) => void;
+      onUiMessageChunk?: (chunk: UIMessageChunk) => Promise<void>;
       taskId?: string;
     }) => Promise<A2AExecuteResult>;
     /** This task's work runs in a container, so it outlives this process. */
@@ -1334,10 +1362,17 @@ export class A2AManager {
       },
     });
 
+    const trackToolActivity = createA2AToolActivityTracker((activity) =>
+      run.appendEvent(buildA2AActivityEvent({ taskId, contextId, activity })),
+    );
+
     try {
       const result = await params.executeRun({
         abortSignal: run.signal,
         onTextDelta: run.onTextDelta,
+        // Tool progress for the activity extension. Recorded for every run,
+        // and left out of a stream whose client did not ask for it.
+        onUiMessageChunk: async (chunk) => trackToolActivity(chunk),
         taskId,
       });
       await run.drainDeltas();
@@ -1375,7 +1410,7 @@ export class A2AManager {
             status: { state: A2AProtocolTaskState.InputRequired },
           },
         };
-        await A2ATaskModel.interruptForApproval({
+        const interrupted = await A2ATaskModel.interruptForApproval({
           taskId,
           agentMessage,
           approvalRequests: sortedRequests.map((request) => ({
@@ -1395,9 +1430,12 @@ export class A2AManager {
           taskId,
           approvalRequests,
         });
-        a2aTaskRunService.notify(taskId, interruptEvent);
         // A CAS miss here means a cancellation landed while the run was
-        // interrupting — the refreshed task carries whichever outcome won.
+        // interrupting — the refreshed task carries whichever outcome won,
+        // and the pause that lost is not announced to webhooks.
+        if (interrupted) {
+          a2aTaskRunService.notify(taskId, interruptEvent);
+        }
         const refreshed = await A2ATaskManager.loadTaskWithDataById(taskId);
         return { task: A2ATaskManager.toProtocolTask(refreshed) };
       }
@@ -1431,7 +1469,7 @@ export class A2AManager {
           files: await A2ATaskFileModel.findDeliveredFiles(taskId),
         }),
       ];
-      await A2ATaskModel.completeRun({
+      const completed = await A2ATaskModel.completeRun({
         taskId,
         agentMessage,
         artifact: {
@@ -1458,7 +1496,9 @@ export class A2AManager {
           completedEvent,
         ],
       });
-      a2aTaskRunService.notify(taskId, completedEvent);
+      if (completed) {
+        a2aTaskRunService.notify(taskId, completedEvent);
+      }
 
       // CAS miss = cancellation won while the run was completing: the
       // completion transaction rolled back, and the task stays CANCELED with
@@ -1474,7 +1514,21 @@ export class A2AManager {
       const reason = error instanceof Error ? error.message : String(error);
       try {
         if (wasAborted) {
-          await A2ATaskModel.transitionStateWithEvent({
+          const abortedEvent: A2AProtocolStreamResponse = {
+            statusUpdate: {
+              taskId,
+              contextId,
+              status: {
+                state: A2AProtocolTaskState.Canceled,
+                message: buildStatusReasonMessage({
+                  taskId,
+                  contextId,
+                  reason: "The task run was aborted.",
+                }),
+              },
+            },
+          };
+          const aborted = await A2ATaskModel.transitionStateWithEvent({
             id: taskId,
             to: A2AProtocolTaskState.Canceled,
             allowedFrom: [
@@ -1483,24 +1537,16 @@ export class A2AManager {
             ],
             statusReason: "The task run was aborted.",
             clearApprovals: true,
-            eventPayload: {
-              statusUpdate: {
-                taskId,
-                contextId,
-                status: {
-                  state: A2AProtocolTaskState.Canceled,
-                  message: buildStatusReasonMessage({
-                    taskId,
-                    contextId,
-                    reason: "The task run was aborted.",
-                  }),
-                },
-              },
-            },
+            eventPayload: abortedEvent,
           });
-          // Terminal state and its event committed together; let parked
-          // subscribers read the cancellation now.
-          a2aTaskRunService.wakeSubscribers(taskId);
+          // Terminal state and its event committed together. A miss means
+          // CancelTask or the shutdown settle got there first and announced
+          // its own outcome.
+          if (aborted) {
+            a2aTaskRunService.notify(taskId, abortedEvent);
+          } else {
+            a2aTaskRunService.wakeSubscribers(taskId);
+          }
         } else {
           await settleFailedA2ATask({
             taskId,
@@ -1843,6 +1889,20 @@ export class A2AManager {
 
     const statusReason =
       params.statusReason ?? "The task was canceled by the client.";
+    const canceledEvent: A2AProtocolStreamResponse = {
+      statusUpdate: {
+        taskId: task.id,
+        contextId: task.contextId,
+        status: {
+          state: A2AProtocolTaskState.Canceled,
+          message: buildStatusReasonMessage({
+            taskId: task.id,
+            contextId: task.contextId,
+            reason: statusReason,
+          }),
+        },
+      },
+    };
     const canceled = await A2ATaskModel.transitionStateWithEvent({
       id: task.id,
       to: A2AProtocolTaskState.Canceled,
@@ -1855,20 +1915,7 @@ export class A2AManager {
       ],
       statusReason,
       clearApprovals: true,
-      eventPayload: {
-        statusUpdate: {
-          taskId: task.id,
-          contextId: task.contextId,
-          status: {
-            state: A2AProtocolTaskState.Canceled,
-            message: buildStatusReasonMessage({
-              taskId: task.id,
-              contextId: task.contextId,
-              reason: statusReason,
-            }),
-          },
-        },
-      },
+      eventPayload: canceledEvent,
     });
     if (!canceled) {
       // Lost the race to another terminal transition (concurrent cancel or a
@@ -1878,9 +1925,9 @@ export class A2AManager {
 
     a2aTaskRunService.abortLocal(task.id);
     // The canceled state and its terminal event committed together above, so
-    // subscribers on every replica can read the cancellation now rather than
-    // waiting out their fallback interval.
-    a2aTaskRunService.wakeSubscribers(task.id);
+    // webhooks hear of it, and subscribers on every replica can read it now
+    // rather than waiting out their fallback interval.
+    a2aTaskRunService.notify(task.id, canceledEvent);
 
     const refreshed = await A2ATaskManager.loadTaskWithData(canceled);
     return A2ATaskManager.toProtocolTask(refreshed);
@@ -1898,12 +1945,51 @@ export class A2AManager {
     actor: A2AActor;
     agentId: string;
     request: A2AProtocolSubscribeToTaskRequest;
-  }): Promise<{ task: A2AProtocolTask; taskId: string; watermark: number }> {
+    /**
+     * The last event the client received, from `Last-Event-ID`. The stream
+     * then continues after it and carries no snapshot.
+     */
+    resumeAfterSeq?: number;
+  }): Promise<{
+    task: A2AProtocolTask;
+    taskId: string;
+    watermark: number;
+    /** The client holds everything up to the watermark: send no snapshot. */
+    resumed: boolean;
+  }> {
     const task = await this.findTaskForAgent({
       taskId: params.request.id,
       actor: params.actor,
       agentId: params.agentId,
     });
+
+    if (params.resumeAfterSeq !== undefined) {
+      // A resumed stream replays the event log, so every event after the
+      // cursor must still be there. A finished task's log is pruned after a
+      // while; then the task itself is the only record left.
+      const lastSeq = task.nextEventSeq - 1;
+      const retained = await A2ATaskModel.countEventsAfter({
+        taskId: task.id,
+        afterSeq: params.resumeAfterSeq,
+      });
+      if (
+        params.resumeAfterSeq > lastSeq ||
+        // Fewer, not different: a running task can add an event between the
+        // two reads above, and a stream that starts with one more is whole.
+        retained < lastSeq - params.resumeAfterSeq
+      ) {
+        throw new A2AError(
+          A2AErrorKind.UnsupportedOperation,
+          "the events after that Last-Event-ID are no longer kept; use GetTask to fetch the task",
+        );
+      }
+      return {
+        task: A2ATaskManager.toProtocolTask(task),
+        taskId: task.id,
+        watermark: params.resumeAfterSeq,
+        resumed: true,
+      };
+    }
 
     if (isTerminalA2ATaskState(task.state)) {
       throw new A2AError(
@@ -1930,6 +2016,7 @@ export class A2AManager {
           task: A2ATaskManager.toProtocolTask(snapshot),
           taskId: snapshot.id,
           watermark,
+          resumed: false,
         };
       }
       watermark = after.nextEventSeq - 1;
@@ -2412,4 +2499,15 @@ function agentRunTrigger(
     return "email";
   if (routeCategory === RouteCategory.A2A) return "a2a";
   return "other";
+}
+
+/** What a new turn of a run takes over from the turn it continues. */
+async function inheritedTurnLineage(
+  resumeFromTaskId: string | undefined,
+): Promise<A2ATaskLineage> {
+  if (!resumeFromTaskId) return {};
+  const previous = await A2ATaskModel.findById(resumeFromTaskId);
+  return {
+    ...(previous?.parentTaskId ? { parentTaskId: previous.parentTaskId } : {}),
+  };
 }

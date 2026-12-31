@@ -206,6 +206,7 @@ import {
   withPrivateCacheHint,
 } from "./protocol";
 import { recoverExpiredAuthWithUrlElicitation } from "./reauth-elicitation";
+import { trackRunToolActivity } from "./run-activity";
 import { serveSkillResource } from "./skills";
 import {
   clientDeclaredTasks,
@@ -1758,7 +1759,13 @@ export async function createAgentServer(params: {
       // `InputRequiredResult` includes its own `resultType`.
       execute: async (signal) => {
         const result = await withoutPlatformErrorEnvelopeForSchemaTool({
-          result: await executeCallToolRequest(signal),
+          result: await trackRunToolActivity({
+            tokenAuth,
+            agentId,
+            toolName: name,
+            input: args,
+            execute: () => executeCallToolRequest(signal),
+          }),
           agentId,
           toolName: name,
         });

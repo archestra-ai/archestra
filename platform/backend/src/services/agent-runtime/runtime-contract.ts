@@ -127,6 +127,15 @@ export function agentRunGatewayTokenId(runId: string): string {
   return `${AGENT_RUN_GATEWAY_TOKEN_ID_PREFIX}${runId}`;
 }
 
+/** The run a per-run gateway token ID names, or null for any other token. */
+export function agentRunIdOfGatewayToken(
+  tokenId: string | null | undefined,
+): string | null {
+  return tokenId?.startsWith(AGENT_RUN_GATEWAY_TOKEN_ID_PREFIX)
+    ? tokenId.slice(AGENT_RUN_GATEWAY_TOKEN_ID_PREFIX.length)
+    : null;
+}
+
 /**
  * Whether an authenticated gateway caller is using a per-run Agent Runtime
  * OAuth token (`authenticateOAuthTokenByHash` keeps `tokenId: "agent-run:<id>"`

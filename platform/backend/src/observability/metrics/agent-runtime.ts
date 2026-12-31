@@ -23,7 +23,7 @@ type AgentRunTerminationOutcome =
   | "stopped_by_user"
   | "expired_ttl"
   | "expired_idle";
-type AgentRunCompletionInterface = "chatops" | "email";
+type AgentRunCompletionInterface = "chatops" | "email" | "a2a";
 type AgentRunCompletionDeliveryOutcome = "success" | "failed";
 /** Why Guardrails refused or held a call that crosses into or out of a runtime. */
 export type AgentRuntimeCrossingRefusalReason =

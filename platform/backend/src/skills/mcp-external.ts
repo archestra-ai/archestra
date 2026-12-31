@@ -110,79 +110,129 @@ export async function refreshMcpSkillMetadata(params: {
   }
 }
 
-export async function readExternalMcpSkill(params: {
+/**
+ * A resource is gone, or its bytes are not the ones its digest names. On a
+ * read against a session's pin, this is the server having changed the skill.
+ */
+export class McpSkillResourceChangedError extends ApiError {
+  constructor(message: string) {
+    super(502, message);
+  }
+}
+
+/** What every read of an MCP-served skill takes. */
+interface ExternalMcpSkillReadParams {
   mcpServerId: string;
   uri: string;
+  /**
+   * The resources a session pinned when it first loaded the skill. The read
+   * then uses these digests instead of asking the server what the skill is
+   * now, so bytes that changed since fail verification.
+   */
+  pinnedResources?: McpSkillResource[];
   owner?: ToolOwner;
   tokenAuth?: TokenAuthContext;
-}): Promise<{
+}
+
+/** A skill's instructions and the files it lists, without their contents. */
+export interface ExternalMcpSkillManifest {
   uri: string;
   name: string;
   description: string;
   content: string;
-  files: Array<{
+  /** `sha256:` digest of the SKILL.md bytes: the version of the skill. */
+  manifestDigest: string;
+  /** Every resource of the skill as read now, the manifest included. */
+  resources: McpSkillResource[];
+  files: Array<{ path: string; kind: ReturnType<typeof deriveSkillFileKind> }>;
+}
+
+/**
+ * Read a skill's SKILL.md, verified against its digest, and list its files.
+ * No file is fetched: a caller that needs one reads it with
+ * {@link readExternalMcpSkillFile}, so a skill with many large references
+ * costs one request to load.
+ */
+export async function readExternalMcpSkillManifest(
+  params: ExternalMcpSkillReadParams,
+): Promise<ExternalMcpSkillManifest> {
+  return mcpClient.withSkillsSession({
+    caller: callerOf(params.tokenAuth),
+    mcpServerId: params.mcpServerId,
+    owner: params.owner,
+    tokenAuth: params.tokenAuth,
+    run: async (client, session) =>
+      (await openSkill({ client, session, params })).manifest,
+  });
+}
+
+/** Read one file of a skill by its path, verified against its digest. */
+export async function readExternalMcpSkillFile(
+  params: ExternalMcpSkillReadParams & {
+    /** The skill's resources as the manifest read returned them. */
+    resources: McpSkillResource[];
     path: string;
-    content: string;
-    encoding: "utf8" | "base64";
-    kind: ReturnType<typeof deriveSkillFileKind>;
-  }>;
-}> {
+  },
+): Promise<{ content: string; encoding: "utf8" | "base64" } | null> {
+  const root = skillRoot(params.uri);
+  const resource = params.resources.find(
+    (candidate) =>
+      relativeSkillPathOrNull(root, candidate.uri) === params.path &&
+      params.path !== SKILL_MANIFEST_FILENAME,
+  );
+  if (!resource) return null;
+  const file = await mcpClient.withSkillsSession({
+    caller: callerOf(params.tokenAuth),
+    mcpServerId: params.mcpServerId,
+    owner: params.owner,
+    tokenAuth: params.tokenAuth,
+    run: (client) => readVerifiedResource(client, resource),
+  });
+  return { content: file.content, encoding: file.encoding };
+}
+
+/** Read a skill with the contents of every file it lists. */
+export async function readExternalMcpSkill(
+  params: ExternalMcpSkillReadParams,
+): Promise<
+  Omit<ExternalMcpSkillManifest, "files"> & {
+    files: Array<{
+      path: string;
+      content: string;
+      encoding: "utf8" | "base64";
+      kind: ReturnType<typeof deriveSkillFileKind>;
+    }>;
+  }
+> {
   return mcpClient.withSkillsSession({
     caller: callerOf(params.tokenAuth),
     mcpServerId: params.mcpServerId,
     owner: params.owner,
     tokenAuth: params.tokenAuth,
     run: async (client, session) => {
-      if (!declaresSkills(session)) {
-        throw new ApiError(404, "The MCP server no longer serves skills");
-      }
-      const result = await client.request(
-        { method: "skills/get", params: { uri: params.uri } },
-        GetResultSchema,
-        { timeout: REQUEST_TIMEOUT_MS },
-      );
-      if (result.skill.uri !== params.uri) {
-        throw new ApiError(502, "The MCP server returned a different skill");
-      }
-      const resources = result.skill.resources;
-      if (!resources || resources.length === 0) {
-        throw new ApiError(
-          422,
-          "This skill has no digest-backed resources to verify",
-        );
-      }
-      if (resources.length > MAX_FILES_PER_SKILL + 1) {
-        throw new ApiError(422, "This skill has too many resource files");
-      }
-
-      const root = skillRoot(params.uri);
+      const { manifest, manifestBytes, root } = await openSkill({
+        client,
+        session,
+        params,
+      });
       const files = [];
-      let totalBytes = 0;
-      for (const resource of resources) {
+      let totalBytes = manifestBytes;
+      for (const resource of manifest.resources) {
+        const path = relativeSkillPath(root, resource.uri);
+        if (path === SKILL_MANIFEST_FILENAME) continue;
         const file = await readVerifiedResource(client, resource);
         totalBytes += file.byteLength;
         if (totalBytes > MAX_TOTAL_SKILL_BYTES) {
           throw new ApiError(422, "This skill exceeds the total size limit");
         }
         files.push({
-          path: relativeSkillPath(root, resource.uri),
+          path,
           content: file.content,
           encoding: file.encoding,
-          kind: deriveSkillFileKind(relativeSkillPath(root, resource.uri)),
+          kind: deriveSkillFileKind(path),
         });
       }
-      const manifest = files.find((file) => file.path === "SKILL.md");
-      if (!manifest || manifest.encoding !== "utf8") {
-        throw new ApiError(422, "The skill does not provide a text SKILL.md");
-      }
-      const parsed = parseSkillManifest(manifest.content);
-      return {
-        uri: params.uri,
-        name: parsed.name,
-        description: parsed.description,
-        content: parsed.content,
-        files: files.filter((file) => file.path !== "SKILL.md"),
-      };
+      return { ...manifest, files };
     },
   });
 }
@@ -288,6 +338,86 @@ export async function readVerifiedMcpSkillResource(params: {
 
 // ===== Internal helpers =====
 
+/**
+ * Resolve a skill's resources (pinned, or as the server lists them now) and
+ * read its verified SKILL.md.
+ */
+async function openSkill(args: {
+  client: Client;
+  session: DirectServerSession;
+  params: ExternalMcpSkillReadParams;
+}): Promise<{
+  manifest: ExternalMcpSkillManifest;
+  manifestBytes: number;
+  root: string;
+}> {
+  const { client, params } = args;
+  if (!declaresSkills(args.session)) {
+    throw new ApiError(404, "The MCP server no longer serves skills");
+  }
+  const resources =
+    params.pinnedResources ?? (await listSkillResources(client, params.uri));
+  if (resources.length === 0) {
+    throw new ApiError(
+      422,
+      "This skill has no digest-backed resources to verify",
+    );
+  }
+  if (resources.length > MAX_FILES_PER_SKILL + 1) {
+    throw new ApiError(422, "This skill has too many resource files");
+  }
+
+  const root = skillRoot(params.uri);
+  const files = resources.map((resource) => ({
+    resource,
+    path: relativeSkillPath(root, resource.uri),
+  }));
+  const manifestResource = files.find(
+    (file) => file.path === SKILL_MANIFEST_FILENAME,
+  )?.resource;
+  const manifestFile = manifestResource
+    ? await readVerifiedResource(client, manifestResource)
+    : null;
+  if (!manifestResource || manifestFile?.encoding !== "utf8") {
+    throw new ApiError(422, "The skill does not provide a text SKILL.md");
+  }
+  const parsed = parseSkillManifest(manifestFile.content);
+  return {
+    root,
+    manifestBytes: manifestFile.byteLength,
+    manifest: {
+      uri: params.uri,
+      name: parsed.name,
+      description: parsed.description,
+      content: parsed.content,
+      manifestDigest: manifestResource.digest.toLowerCase(),
+      resources,
+      files: files
+        .filter((file) => file.path !== SKILL_MANIFEST_FILENAME)
+        .map((file) => ({
+          path: file.path,
+          kind: deriveSkillFileKind(file.path),
+        })),
+    },
+  };
+}
+
+/** The resources the server lists for the skill now. */
+async function listSkillResources(
+  client: Client,
+  uri: string,
+): Promise<McpSkillResource[]> {
+  const result = await client.request(
+    { method: "skills/get", params: { uri } },
+    GetResultSchema,
+    { timeout: REQUEST_TIMEOUT_MS },
+  );
+  if (result.skill.uri !== uri) {
+    throw new ApiError(502, "The MCP server returned a different skill");
+  }
+  return result.skill.resources ?? [];
+}
+
 async function listSkills(
   client: Client,
 ): Promise<z.infer<typeof EntrySchema>[]> {
@@ -328,7 +458,9 @@ async function readVerifiedResource(
   const item = response.contents.find(
     (content) => content.uri === resource.uri,
   );
-  if (!item) throw new ApiError(502, `Missing resource ${resource.uri}`);
+  if (!item) {
+    throw new McpSkillResourceChangedError(`Missing resource ${resource.uri}`);
+  }
   const bytes =
     "blob" in item && typeof item.blob === "string"
       ? Buffer.from(item.blob, "base64")
@@ -341,8 +473,7 @@ async function readVerifiedResource(
   const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
   // Hex is case-insensitive, and the listing schema accepts either case.
   if (digest !== resource.digest.toLowerCase()) {
-    throw new ApiError(
-      502,
+    throw new McpSkillResourceChangedError(
       `Resource ${resource.uri} failed digest verification`,
     );
   }

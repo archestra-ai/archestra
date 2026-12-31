@@ -1,6 +1,6 @@
 "use client";
 
-import { Radio } from "lucide-react";
+import { Radio, Wrench } from "lucide-react";
 import { useMemo } from "react";
 import { skillArchiveFiles } from "@/app/skills/_parts/skill-draft";
 import { Chip } from "@/components/kit/chip";
@@ -61,6 +61,17 @@ export default function NextExternalMcpSkillPage() {
         <>
           <Chip icon={<Radio aria-hidden />}>Live</Chip>
           <Chip>{skill.serverName} MCP</Chip>
+          {/* The digest of SKILL.md as read now: a session keeps the one it
+              first loaded. */}
+          <Chip title={skill.manifestDigest}>
+            Version {skill.manifestDigest.replace(/^sha256:/, "").slice(0, 12)}
+          </Chip>
+          {/* Only agents that can call each of these are offered the skill. */}
+          {skill.requiredTools.map((tool) => (
+            <Chip key={tool} icon={<Wrench aria-hidden />}>
+              Requires {tool}
+            </Chip>
+          ))}
         </>
       }
       notice={

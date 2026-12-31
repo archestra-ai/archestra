@@ -28,7 +28,10 @@ import { archestraMcpBranding } from "@/archestra-mcp-server";
 import { getUnlistedLoadBalancedRouterToolNames } from "@/archestra-mcp-server/delegation";
 import { AgentModel, MemberModel, TeamModel, UserModel } from "@/models";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
-import { selectEffectiveNativeSkills } from "@/services/agent-activation-skills";
+import {
+  listAvailableAgentSkills,
+  selectEffectiveNativeSkills,
+} from "@/services/agent-activation-skills";
 import {
   callerUsesImplicitLoadBalancedRunStarter,
   resolveCandidateRuntimeSubagentIds,
@@ -40,6 +43,7 @@ import {
   SKILL_SANDBOX_ATTACHMENTS_DIR,
   SKILL_SANDBOX_HOME,
 } from "@/skills-sandbox/runtime-image";
+import { formatExternalSkillCatalog } from "@/skills/external-skill-activation";
 import {
   buildSkillCatalogPrompt,
   listAccessibleCatalogSkills,
@@ -301,6 +305,17 @@ export async function buildAgentSystemPrompt(params: {
         })
       : null;
 
+  // Skills its MCP servers serve are listed the same way, so an agent finds
+  // them without first asking for the catalog.
+  const externalSkillCatalogPrompt =
+    archestraMcpBranding.getToolName(TOOL_LOAD_SKILL_SHORT_NAME) in mcpTools
+      ? await buildExternalSkillCatalogPrompt({
+          organizationId,
+          userId,
+          agentId,
+        })
+      : null;
+
   // Scope file-handling guidance to what the agent can actually do: emit it only
   // when the sandbox and/or persistent-file tools are in its tool set, and word
   // it from the tools actually present. Keyed off mcpTools (already RBAC- and
@@ -385,6 +400,7 @@ export async function buildAgentSystemPrompt(params: {
       projectFilesPrompt,
       openedAppPrompt,
       skillCatalogPrompt,
+      externalSkillCatalogPrompt,
       fileHandlingInstruction,
       knowledgeSearchInstruction,
       toolDenialInstruction,
@@ -422,6 +438,29 @@ async function buildEffectiveNativeSkillCatalogPrompt(params: {
     catalogSkills: selectEffectiveNativeSkills(available, scope.userId),
     promptBudget: { canSearchCatalog },
   });
+}
+
+/**
+ * The MCP-served skills the agent can load for this caller: allowed by its
+ * skill policy, and calling only tools it can call.
+ */
+async function buildExternalSkillCatalogPrompt(scope: {
+  organizationId: string;
+  userId?: string;
+  agentId: string;
+}): Promise<string | null> {
+  const skills = (
+    await listAvailableAgentSkills({ ...scope, includeContent: false })
+  ).filter((skill) => skill.source === "external");
+  return (
+    formatExternalSkillCatalog({
+      skills,
+      loadSkillToolName: archestraMcpBranding.getToolName(
+        TOOL_LOAD_SKILL_SHORT_NAME,
+      ),
+      bounded: true,
+    }) || null
+  );
 }
 
 // ===== Internal helpers =====

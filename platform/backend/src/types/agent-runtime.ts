@@ -165,6 +165,17 @@ export const AgentRunCompletionTargetSchema = z.discriminatedUnion("type", [
     toAddress: z.string().email(),
     subject: z.string().nullable(),
   }),
+  /**
+   * The run was delegated by an agent answering an A2A task. Its result
+   * starts a follow-up task for that agent in the same context, so the
+   * caller hears it without sending another message.
+   */
+  z.object({
+    type: z.literal("a2a"),
+    parentTaskId: z.string().uuid(),
+    parentContextId: z.string().uuid(),
+    parentAgentId: z.string().uuid(),
+  }),
 ]);
 export type AgentRunCompletionTarget = z.infer<
   typeof AgentRunCompletionTargetSchema

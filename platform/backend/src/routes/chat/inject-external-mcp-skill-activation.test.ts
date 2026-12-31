@@ -33,7 +33,7 @@ test("injects an attached external Skill without changing visible user text", as
   const uri = "skill://example/release/SKILL.md";
   vi.spyOn(chatMcpClient, "selectMCPGatewayToken").mockResolvedValue(null);
   const getExternalSkill = vi
-    .spyOn(externalMcpSkills, "getExternalMcpSkill")
+    .spyOn(externalMcpSkills, "activateExternalMcpSkill")
     .mockResolvedValue({
       source: "external_mcp",
       id: skillId,
@@ -46,18 +46,10 @@ test("injects an attached external Skill without changing visible user text", as
       description: "Verify a release.",
       uri,
       resources: [],
-      usageCount: 0,
-      usageUserCount: 0,
-      lastUsedAt: null,
+      requiredTools: [],
+      manifestDigest: `sha256:${"a".repeat(64)}`,
       content: "# Release\nRun the checks.",
-      files: [
-        {
-          path: "guide.md",
-          content: "Guide",
-          encoding: "utf8",
-          kind: "reference",
-        },
-      ],
+      files: [{ path: "guide.md", kind: "reference" }],
     });
   const messages: ChatMessage[] = [
     {
@@ -138,7 +130,7 @@ test("rejects an external attachment whose catalog URI changed", async ({
   await makeMember(user.id, organization.id);
   const agent = await makeAgent({ organizationId: organization.id });
   vi.spyOn(chatMcpClient, "selectMCPGatewayToken").mockResolvedValue(null);
-  vi.spyOn(externalMcpSkills, "getExternalMcpSkill").mockResolvedValue({
+  vi.spyOn(externalMcpSkills, "activateExternalMcpSkill").mockResolvedValue({
     source: "external_mcp",
     id: crypto.randomUUID(),
     catalogId: crypto.randomUUID(),
@@ -150,9 +142,8 @@ test("rejects an external attachment whose catalog URI changed", async ({
     description: "Verify a release.",
     uri: "skill://example/new/SKILL.md",
     resources: [],
-    usageCount: 0,
-    usageUserCount: 0,
-    lastUsedAt: null,
+    requiredTools: [],
+    manifestDigest: `sha256:${"b".repeat(64)}`,
     content: "Changed source",
     files: [],
   });

@@ -70,6 +70,13 @@ Set **Settings → Skills → Online skill catalog** to **Disabled**. This hides
 
 An MCP server can publish skills with its tools. Skills from servers you can access show under the **MCP skills** filter on **Skills**. They are read-only, because the server owns them.
 
+What to know:
+
+- **Agents find them like any other skill.** The skills an agent can use are listed in its instructions, and it loads one when the work calls for it. Only the instructions load at first. The agent reads a skill's other files one at a time, when the instructions call for them.
+- **A skill can name the tools it needs.** A server lists them in the skill's frontmatter, under `metadata.required-tools`: names of its own tools, as a list or separated by commas. An agent is offered the skill only if it can call every one of them. A skill that names none is offered to every agent that can reach the server.
+- **A session keeps the version it loaded.** A server can change a skill at any time. A chat or run keeps working with the version it first loaded, and its files are checked against that version. If the server no longer serves it, the load is refused and says to start a new session.
+- **You can see which version ran.** The skill's page shows the current version, the digest of its `SKILL.md`, and the tools it requires. A session in [Logs](/docs/insights/logs) shows the MCP skills it loaded and their versions.
+
 Archestra follows the draft [MCP skills extension (SEP-2640)](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640). The same extension works the other way, too: a gateway can [publish your Archestra skills to MCP clients](/docs/mcp/gateway#publish-skills).
 
 ## Skills from Plugins

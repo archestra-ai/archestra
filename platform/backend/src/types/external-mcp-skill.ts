@@ -14,6 +14,12 @@ const ExternalMcpSkillCatalogItemSchema = z.object({
   description: z.string(),
   uri: z.string(),
   resources: z.array(McpSkillResourceSchema).nullable(),
+  /**
+   * Tools of the skill's own MCP server its instructions call, by the names
+   * the server gives them. An agent that cannot call all of them is not
+   * offered the skill.
+   */
+  requiredTools: z.array(z.string()),
 });
 
 /** The Skills page row: the catalog item plus its activation usage summary. */
@@ -27,6 +33,8 @@ export const ExternalMcpSkillListItemSchema =
 export const ExternalMcpSkillDetailSchema =
   ExternalMcpSkillListItemSchema.extend({
     content: z.string(),
+    /** `sha256:` digest of the SKILL.md as read now: the skill's version. */
+    manifestDigest: z.string(),
     files: z.array(
       z.object({
         path: z.string(),

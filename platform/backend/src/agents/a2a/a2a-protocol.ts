@@ -195,9 +195,12 @@ export type A2AArchestraApprovalRequest = z.infer<
   typeof A2AArchestraApprovalRequestSchema
 >;
 
-const A2AArchestraTaskMetadataSchema = z.object({
-  approvalRequests: z.array(A2AArchestraApprovalRequestSchema).optional(),
-});
+const A2AArchestraTaskMetadataSchema = z
+  .object({
+    approvalRequests: z.array(A2AArchestraApprovalRequestSchema).optional(),
+  })
+  // An active extension adds its data under its own URI.
+  .catchall(z.unknown());
 
 // --- A2A Task ---
 

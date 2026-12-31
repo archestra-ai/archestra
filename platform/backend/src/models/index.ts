@@ -4,6 +4,7 @@ export { default as A2AContextCompactionModel } from "./a2a/context-compaction";
 export { default as A2AMessageModel } from "./a2a/message";
 export { default as A2APushNotificationConfigModel } from "./a2a/push-notification-config";
 export { default as A2ATaskModel } from "./a2a/task";
+export { default as A2ATaskLineageModel } from "./a2a/task-lineage";
 export { default as A2ATaskApprovalRequestModel } from "./a2a/task-approval-request";
 export { default as A2ATaskFileModel } from "./a2a/task-file";
 export { default as A2aOutboundRunModel } from "./a2a-outbound-run";
@@ -82,6 +83,7 @@ export {
 export { default as EnvironmentModel } from "./environment";
 export { default as EnvironmentDefaultUserLimitModel } from "./environment-default-user-limit";
 export { default as EnvironmentResourceDefaultModel } from "./environment-resource-default";
+export { default as ExternalMcpSkillSessionPinModel } from "./external-mcp-skill-session-pin";
 export { default as ExternalMcpSkillUsageEventModel } from "./external-mcp-skill-usage-event";
 export { default as FileModel, FileNameExistsError } from "./file";
 export { default as GithubAppAccountModel } from "./github-app-account";

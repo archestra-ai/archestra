@@ -5,7 +5,7 @@ import {
   getArchestraToolFullName,
   getArchestraToolShortName,
   getCreationDefaultArchestraToolShortNames,
-  isAppRuntimeOnlyArchestraToolShortName,
+  isUnseededArchestraToolShortName,
   PROJECTS_FILE_ARCHESTRA_TOOL_SHORT_NAMES,
   REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
   TOOL_CREATE_SKILL_FULL_NAME,
@@ -775,6 +775,6 @@ describe("Archestra Tools Dynamic Assignment", () => {
 function seededArchestraTools() {
   return getArchestraMcpTools().filter((tool) => {
     const shortName = getArchestraToolShortName(tool.name);
-    return !(shortName && isAppRuntimeOnlyArchestraToolShortName(shortName));
+    return !(shortName && isUnseededArchestraToolShortName(shortName));
   });
 }

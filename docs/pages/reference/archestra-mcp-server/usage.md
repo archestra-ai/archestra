@@ -1,8 +1,8 @@
 ---
 title: "Usage"
 description: "Archestra MCP Server tools for usage"
-order: 8
-tocTitle: false
+order: 9
+tocTitle: "Usage"
 ---
 
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->

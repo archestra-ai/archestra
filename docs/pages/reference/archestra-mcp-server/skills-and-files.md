@@ -1,6 +1,6 @@
 ---
-title: "Skills, Files, and Sandbox"
-description: "Archestra MCP Server tools for skills, files, and sandbox"
+title: "Skills, Plugins, Files, and Sandbox"
+description: "Archestra MCP Server tools for skills, plugins, files, and sandbox"
 order: 2
 tocTitle: false
 ---
@@ -105,6 +105,125 @@ Required RBAC permission: `update` on the skill (granted per item)
 | `edits[].old_str` | `string` | Yes | Exact text to replace; must occur exactly once in the target (add surrounding context to disambiguate). |
 | `edits[].new_str` | `string` | Yes | Replacement text (may be empty to delete). |
 | `replacementContent` | `string` | No | The complete new content of the target, replacing it outright with no old_str matching — use it for a small file or a full rewrite. Prefer edits for the SKILL.md body so you don't resend the whole thing. Pass either edits or replacementContent, never both. |
+
+## Plugins
+
+| Tool | Description | Permission |
+|------|-------------|--------------------------|
+| [`list_plugins`](#list_plugins) | List the plugins available to you in this organization — one line per plugin with its id, client, platforms, visibility, and file count. | None † |
+| [`get_plugin`](#get_plugin) | Read one plugin, including every file's exact bytes and the plugin's current contentHash. | None † |
+| [`create_plugin`](#create_plugin) | Create a plugin from an explicit file set. | [`plugin:create`](/docs/reference/permissions#plugin:create) |
+| [`update_plugin`](#update_plugin) | Update a plugin's metadata, visibility, or entire file set. | None † |
+| [`edit_plugin`](#edit_plugin) | Make a targeted edit to one file of a plugin without resending the whole file set. | None † |
+| [`delete_plugin`](#delete_plugin) | Delete a plugin. | None † |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
+
+### list_plugins
+
+Required RBAC permission: None
+
+Additional access requirement: Returns only plugins the caller holds a `read` grant on. Callers with [`plugin:read`](/docs/reference/permissions#plugin:read) or [`plugin:create`](/docs/reference/permissions#plugin:create) but no grants receive an empty list.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `access` | `string[]` | No | Only return items the caller reaches in one of these ways: mine (created by the caller), shared (shared with the caller or one of their teams), org (shared with the whole organization), others (not shared with the caller; visible only through admin access). Omit for everything the caller can read. Use ["mine"] for "my plugins". |
+| `shared_with` | `string[]` | No | Only return items whose own permissions grant read to one of these subjects: org (the whole organization), role:&lt;roleId&gt;, team:&lt;teamId&gt;, user:&lt;userId&gt;, serviceAccount:&lt;serviceAccountId&gt;. Omit for no filtering. |
+| `owner_ids` | `string[]` | No | Only return items created by one of these user IDs. Omit for no filtering. |
+
+
+### get_plugin
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a `read` grant on the target plugin; unreadable plugins return not found.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The plugin id, as listed by list_plugins. |
+
+
+### create_plugin
+
+Required RBAC permission: [`plugin:create`](/docs/reference/permissions#plugin:create)
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `initialGrants` | `object[]` | No |  |
+| `initialGrants[].subject` | `object` | Yes |  |
+| `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
+| `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
+| `initialGrants[].actions` | `string[]` | Yes |  |
+| `displayName` | `string` | Yes | Human-readable plugin name. |
+| `description` | `string` | No | What the plugin does. |
+| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor" \| "antigravity"` | Yes | The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, cursor, or antigravity. |
+| `supportedPlatforms` | `string[]` | No | Operating systems the payload supports. |
+| `files` | `object[]` | Yes | The plugin's files as { path, content, encoding?, mode? }. Hook configuration bytes are stored verbatim — review them as code, they execute on developer machines. |
+| `files[].path` | `string` | Yes |  |
+| `files[].content` | `string` | Yes |  |
+| `files[].encoding` | `"utf8" \| "base64"` | No |  |
+| `files[].mode` | `"100644" \| "100755"` | No |  |
+
+
+### update_plugin
+
+Required RBAC permission: None
+
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The plugin id, as listed by list_plugins. |
+| `displayName` | `string` | No | Human-readable plugin name. |
+| `description` | `string` | No | What the plugin does. |
+| `supportedPlatforms` | `string[]` | No | Operating systems the payload supports. |
+| `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor" \| "antigravity"` | No | The coding client the plugin is for. Manual plugins only. The files are left as they are, so they have to suit the new client's layout. |
+| `baseContentHash` | `string` | No | Required when files is provided. Use the current contentHash from get_plugin; the replacement is rejected if newer bytes landed first. |
+| `files` | `object[]` | No | WHEN PROVIDED, REPLACES THE PLUGIN'S ENTIRE file set. Omit it to edit only metadata/visibility. Manual plugins only — GitHub-sourced files are read-only. For a small change to one file, prefer edit_plugin over resending every file. |
+| `files[].path` | `string` | Yes |  |
+| `files[].content` | `string` | Yes |  |
+| `files[].encoding` | `"utf8" \| "base64"` | No |  |
+| `files[].mode` | `"100644" \| "100755"` | No |  |
+
+
+### edit_plugin
+
+Required RBAC permission: None
+
+Additional access requirement: Requires an `update` grant (**Can edit** or **Full access**) on the target plugin.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The plugin id, as listed by list_plugins. |
+| `baseContentHash` | `string` | Yes | The plugin's current contentHash, as returned by get_plugin. The edit is rejected when the plugin's bytes have moved past it. |
+| `path` | `string` | Yes | The plugin file to edit, from the file list returned by get_plugin. Only text (utf8) files are editable — binary files are not. |
+| `edits` | `object[]` | No | str_replace edits applied in order to the target file; the whole edit is atomic (any failure leaves the plugin unchanged). Pass either edits or replacementContent, never both. |
+| `edits[].old_str` | `string` | Yes | Exact text to replace; must occur exactly once in the target (add surrounding context to disambiguate). |
+| `edits[].new_str` | `string` | Yes | Replacement text (may be empty to delete). |
+| `replacementContent` | `string` | No | The complete new content of the target file, replacing it outright with no old_str matching. Pass either edits or replacementContent, never both. |
+
+
+### delete_plugin
+
+Required RBAC permission: None
+
+Additional access requirement: Requires a `delete` grant (**Full access**) on the target plugin.
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The plugin id, as listed by list_plugins. |
 
 ## Files
 

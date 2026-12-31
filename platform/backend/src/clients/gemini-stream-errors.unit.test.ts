@@ -132,6 +132,49 @@ describe("raiseStreamErrorEvents", () => {
     expect((failure as ApiError).status).toBe(503);
   });
 
+  // What Vertex AI sends when a stream outlives its deadline: HTTP 200, the
+  // chunks so far, then this body with no event framing.
+  const vertexBody = `{\n  "error": {\n    "code": 504,\n    "message": "Deadline expired before operation could complete.",\n    "status": "DEADLINE_EXCEEDED"\n  }\n}\n`;
+
+  it("the SDK alone loses the status of a bare body that shares a network write with a chunk", async () => {
+    fetchMock.mockResolvedValue(
+      streaming([event(chunk("partial")) + vertexBody]),
+    );
+
+    const { texts, failure } = await read(newClient());
+
+    // It fails on the bytes it cannot place, with nothing of the error in it.
+    expect(texts).toEqual(["partial"]);
+    expect(failure).not.toBeInstanceOf(ApiError);
+    expect(String(failure)).not.toContain("Deadline expired");
+  });
+
+  it.each([
+    ["in a network write of its own", [event(chunk("partial")), vertexBody]],
+    ["sharing a network write", [event(chunk("partial")) + vertexBody]],
+    [
+      "split across network writes",
+      [
+        event(chunk("partial")) + vertexBody.slice(0, 30),
+        vertexBody.slice(30, 90),
+        vertexBody.slice(90),
+      ],
+    ],
+  ])(
+    "raises the bare body Vertex AI ends a failed stream with, %s",
+    async (_name, writes) => {
+      fetchMock.mockResolvedValue(streaming(writes));
+
+      const { texts, failure } = await read(
+        raiseStreamErrorEvents(newClient()),
+      );
+
+      expect(texts).toEqual(["partial"]);
+      expect((failure as ApiError).status).toBe(504);
+      expect((failure as ApiError).message).toContain("Deadline expired");
+    },
+  );
+
   it("still raises an error that arrives as a bare body", async () => {
     fetchMock.mockResolvedValue(
       streaming([event(chunk("partial")), JSON.stringify(error)]),

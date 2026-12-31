@@ -196,14 +196,22 @@ poolTest.for(memberFailures)(
   },
 );
 
-poolTest.for(framings)(
+poolTest.for([
+  ...framings,
+  // How Vertex AI ends a stream that outlives its deadline, when the body
+  // reaches the reader together with the chunk before it.
+  "a bare body in the same network write as the chunk before it",
+] as const)(
   "a failure as %s after output stays with the request, and the member sits out",
   async (framing, { pool }) => {
     const [first, second] = await pool.deploy();
-    first.parts = [
-      partial("partial from member 1"),
-      failure(framing, 503, "UNAVAILABLE"),
-    ];
+    const output = partial("partial from member 1");
+    first.parts =
+      framing === "an event" || framing === "a bare body"
+        ? [output, failure(framing, 503, "UNAVAILABLE")]
+        : [
+            `data: ${JSON.stringify(output)}\r\n\r\n${failure("a bare body", 503, "UNAVAILABLE")}\n`,
+          ];
 
     const response = await pool.ask();
 

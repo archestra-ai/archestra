@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.5.13](https://github.com/archestra-ai/archestra/compare/platform-v1.5.12...platform-v1.5.13) (2026-12-31)
+
+
+### Features
+
+* **knowledge:** let an administrator set how many results a knowledge search returns (backport rele ([#13143](https://github.com/archestra-ai/archestra/issues/13143)) ([8f5fc3f](https://github.com/archestra-ai/archestra/commit/8f5fc3fa779eba5c7efcf1d2aa0c8aab8afe986d))
+
+
+### Bug Fixes
+
+* **agent-runtime:** cold-start a run whose warm pool is retired under its cla (backport release/1.5) ([#13152](https://github.com/archestra-ai/archestra/issues/13152)) ([8f999e4](https://github.com/archestra-ai/archestra/commit/8f999e4a12666544c3bbd24d9659eb0869a1524b))
+* **agents:** say a credential is already set up when its setup link is opened (backport release/1.5) ([#13179](https://github.com/archestra-ai/archestra/issues/13179)) ([5d82a32](https://github.com/archestra-ai/archestra/commit/5d82a326fe2831b8903104e13c001d64f6686175))
+* **backend:** place the Gemini stream error reader in the llm-clients layer (release/1.5) ([#13191](https://github.com/archestra-ai/archestra/issues/13191)) ([a86f473](https://github.com/archestra-ai/archestra/commit/a86f47303934088d470929a86c02937017889f4c))
+* **connect:** start Codex without the MCP gateway and drop the Windows DEP019 (backport release/1.5) ([#13142](https://github.com/archestra-ai/archestra/issues/13142)) ([59394a5](https://github.com/archestra-ai/archestra/commit/59394a5da16eeb93a274f81786089aeedd36f820))
+* **guardrails:** retry a slow decision when the policy changes under it (backport release/1.5) ([#13171](https://github.com/archestra-ai/archestra/issues/13171)) ([cf8e05d](https://github.com/archestra-ai/archestra/commit/cf8e05d9086dbfa5335bdeecccfac8357b3e3364))
+* **llm-proxy:** fail over a model pool on a failure reported inside a Bedrock (backport release/1.5) ([#13182](https://github.com/archestra-ai/archestra/issues/13182)) ([196443a](https://github.com/archestra-ai/archestra/commit/196443adae94a88e0fc9ddff4be2ef86f945ad9a))
+* **llm-proxy:** fail over a model pool when a member fails inside its stream (backport release/1.5) ([#13164](https://github.com/archestra-ai/archestra/issues/13164)) ([b016e42](https://github.com/archestra-ai/archestra/commit/b016e42b317bb22d77aca968b6c45c4dc3cab898))
+* **logs:** open a session's logs from an A2A task or context ID ([#13146](https://github.com/archestra-ai/archestra/issues/13146)) ([f5665ad](https://github.com/archestra-ai/archestra/commit/f5665add9729b8733e444f7233b2c5d92fd76b17))
+* **mcp:** name the owner and keep Install when removing another user's connection (backport release/ ([#13159](https://github.com/archestra-ai/archestra/issues/13159)) ([412cc04](https://github.com/archestra-ai/archestra/commit/412cc044a5bd2a6e9043d8ef8485cf85c687a42f))
+* **members:** hand over what a removed user or deleted service account owns, and finish slow user deletes (backport release/1.5) ([#13150](https://github.com/archestra-ai/archestra/issues/13150)) ([bacdbd8](https://github.com/archestra-ai/archestra/commit/bacdbd8603e3a50dc21653db647edb0f91b0053d))
+* **members:** name the permissions the caller lacks to hand resources over, also in the bulk confirmations (release/1.5) ([#13156](https://github.com/archestra-ai/archestra/issues/13156)) ([1debd16](https://github.com/archestra-ai/archestra/commit/1debd165c6ba3c3bdc98707b9eb652eccb19a726))
+
+
+### Miscellaneous Chores
+
+* **deps:** upgrade ws to 8.23.4 and js-yaml to 4.3.3 in the release images (backport release/1.5) ([#13169](https://github.com/archestra-ai/archestra/issues/13169)) ([93909cd](https://github.com/archestra-ai/archestra/commit/93909cd6ac6d7e7007029a2b9cd0da0f28e7b522))
+
 ## [1.5.12](https://github.com/archestra-ai/archestra/compare/platform-v1.5.11...platform-v1.5.12) (2026-12-30)
 
 

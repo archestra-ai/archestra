@@ -458,6 +458,7 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
         {onOverview && (
           <>
             <div className="flex flex-col gap-4 pt-8 empty:hidden">
+              <ReadOnlyNotice item={item} />
               {overview.issues}
               {editable && <ImageApproval item={item} />}
               {state.instructions && (
@@ -621,27 +622,6 @@ function ServerSetup({
 function ServerChips({ parts }: { parts: CatalogItemFrameParts }) {
   const { state, overview, item } = parts;
   const { createdBy, interactiveTools, skillCount } = overview.spec;
-  const appName = useAppName();
-  const { canModify } = useCanModifyCatalogItem(item);
-  const codeReason = useIacManagedLockReason(item.labels);
-  const locked =
-    isBuiltInCatalogId(item.id) || isPlaywrightCatalogItem(item.id)
-      ? {
-          label: "Built in, read-only",
-          reason: `This server comes with ${appName}, so nobody can change it.`,
-        }
-      : codeReason
-        ? {
-            label: "Managed as code, read-only",
-            reason: `${codeReason}. Change it where it is defined, such as in Terraform.`,
-          }
-        : !canModify
-          ? {
-              label: "Read-only",
-              reason:
-                "You can view this server but not change it. Ask its owner or an admin for access.",
-            }
-          : null;
   return (
     <>
       {parts.isBeta && <Chip>Beta</Chip>}
@@ -659,18 +639,41 @@ function ServerChips({ parts }: { parts: CatalogItemFrameParts }) {
           Added by {creatorLabel(createdBy)}
         </Chip>
       )}
-      {locked && (
-        <Tooltip content={locked.reason}>
-          <Chip icon={<Lock aria-hidden />} tabIndex={0}>
-            {locked.label}
-          </Chip>
-        </Tooltip>
-      )}
       {interactiveTools && <Chip>Interactive tools</Chip>}
       {!!skillCount && (
         <Chip>{skillCount === 1 ? "1 skill" : `${skillCount} skills`}</Chip>
       )}
     </>
+  );
+}
+
+/** Says up front that the page can't be edited, why, and who can change it. */
+function ReadOnlyNotice({ item }: { item: CatalogItemFrameParts["item"] }) {
+  const appName = useAppName();
+  const { canModify } = useCanModifyCatalogItem(item);
+  const managedAsCode = !!useIacManagedLockReason(item.labels);
+  const notice =
+    isBuiltInCatalogId(item.id) || isPlaywrightCatalogItem(item.id)
+      ? {
+          title: "This server is built in",
+          body: `It comes with ${appName}, so its settings can't be changed.`,
+        }
+      : managedAsCode
+        ? {
+            title: "This server is managed as code",
+            body: "To change its settings, edit it where it is defined, such as in Terraform.",
+          }
+        : !canModify
+          ? {
+              title: "You can view this server but not change it",
+              body: "Ask its owner or an admin for access.",
+            }
+          : null;
+  if (!notice) return null;
+  return (
+    <Notice tone="info" icon={<Lock aria-hidden />} title={notice.title}>
+      {notice.body}
+    </Notice>
   );
 }
 

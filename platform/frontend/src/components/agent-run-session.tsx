@@ -46,10 +46,12 @@ import {
   AgentRunStatusDetailsDialog,
 } from "@/components/agent-run-state";
 import { AgentRunTerminal } from "@/components/agent-run-terminal";
+import { ChatBackPill } from "@/components/chat/chat-back-pill";
 import {
   MOBILE_HEADER_ACTIONS_CONTAINER_ID,
   MOBILE_HEADER_TITLE_CONTAINER_ID,
 } from "@/components/chat/chat-help-link";
+import { ChatSwitcher } from "@/components/chat/chat-switcher";
 import { ShareAgentRunDialog } from "@/components/chat/share-agent-run-dialog";
 import { CopyableCode } from "@/components/copyable-code";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -92,6 +94,7 @@ import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
 import { useRouter } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import { useProject } from "@/lib/projects/projects.query";
 import { useScheduleTrigger } from "@/lib/schedule-trigger.query";
 import { cn } from "@/lib/utils/tailwind";
@@ -571,12 +574,19 @@ export function AgentRunChatSession({
           {mobileTitleSlot &&
             createPortal(
               <div className="flex min-w-0 flex-1 items-center gap-2">
-                <h1
-                  className="min-w-0 truncate text-sm font-medium"
-                  title={run.title}
-                >
-                  {run.title}
-                </h1>
+                {nextPages.isOldDesign ? (
+                  <h1
+                    className="min-w-0 truncate text-sm font-medium"
+                    title={run.title}
+                  >
+                    {run.title}
+                  </h1>
+                ) : (
+                  <>
+                    <ChatBackPill />
+                    <ChatSwitcher title={run.title} />
+                  </>
+                )}
               </div>,
               mobileTitleSlot,
             )}

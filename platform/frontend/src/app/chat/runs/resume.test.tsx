@@ -14,7 +14,7 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useRouter } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { AgentRunChatSession } from "./page.client";
 
 vi.mock("@/lib/navigation");
@@ -54,6 +54,9 @@ const previous = {
 };
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 beforeEach(() => {
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams() as ReturnType<typeof useSearchParams>,
+  );
   vi.mocked(useHasPermissions).mockReturnValue({
     data: false,
   } as ReturnType<typeof useHasPermissions>);

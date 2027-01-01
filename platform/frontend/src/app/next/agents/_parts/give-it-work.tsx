@@ -15,7 +15,6 @@ import {
 import { type ReactNode, useState } from "react";
 import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import { channelDisplayName } from "@/app/settings/messaging-channels/_parts/channel-details-dialog";
-import { agentEditHref } from "@/components/agent-pages/agent-page-config";
 import { ChannelIcon } from "@/components/channel-icon";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
@@ -37,6 +36,7 @@ import {
 import { useConfig } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
+import { oldAgentEditHref } from "./agent-links";
 
 /**
  * Where people give the agent work, each with the one action that gets
@@ -175,7 +175,7 @@ export function GiveItWorkSection({
             </p>
           </div>
           <Button asChild>
-            <Link href={agentEditHref(agentId)}>Set up Agent Runtime</Link>
+            <Link href={oldAgentEditHref(agentId)}>Set up Agent Runtime</Link>
           </Button>
         </Card>
       )}
@@ -243,7 +243,7 @@ function ChannelsTile({
     bindings.isPending ||
     providerStatus.isPending ||
     (slackOffered && slackBots.isPending);
-  const manageHref = agentEditHref(agentId, "messaging");
+  const manageHref = oldAgentEditHref(agentId, "messaging");
   const addBotHref = `/settings/messaging-channels/slack?addBot=${encodeURIComponent(agentId)}`;
   const reachable = listed.length > 0 || !!slackBot;
   const shownCount = slackBot ? 2 : 3;

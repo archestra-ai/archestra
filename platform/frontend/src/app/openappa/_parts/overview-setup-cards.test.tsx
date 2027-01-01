@@ -24,6 +24,7 @@ import { appaGithubSyncQueryKey } from "@/lib/openappa-policy-views";
 import { FinishSetupHost } from "./finish-setup-dialog";
 import { OverviewSetupCards } from "./overview-setup-cards";
 
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");

@@ -46,6 +46,7 @@ import {
   syncBuiltInAgents,
   syncBuiltInSkills,
   syncOpenAppaConfigAgentCapabilities,
+  syncPlatformKeeperCapabilities,
 } from "./seed";
 
 const [BASE_SKILL] = getEnabledBuiltInSkills();
@@ -119,6 +120,101 @@ describe("syncBuiltInAgents", () => {
         }),
       ).toBe(allowed);
     }
+  });
+
+  test("the platform keeper has every built-in tool but the ones that publish guardrails, for everyone", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    await syncBuiltInAgents();
+    await syncPlatformKeeperCapabilities();
+    const keeper = await AgentModel.getBuiltInAgent(
+      BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+      org.id,
+    );
+    if (!keeper) throw new Error("Platform keeper missing");
+    expect(keeper.name).toBe("Archestra Keeper");
+
+    const seeded = await db
+      .select({ id: schema.toolsTable.id, name: schema.toolsTable.name })
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, ARCHESTRA_MCP_CATALOG_ID));
+    const held = new Set(await AgentToolModel.findToolIdsByAgent(keeper.id));
+    expect(
+      seeded
+        .filter(({ id }) => !held.has(id))
+        .map(({ name }) => name)
+        .sort(),
+    ).toEqual(
+      [
+        "bind_guardrails_credential",
+        "connect_guardrails_repository",
+        "create_guardrails_repository",
+        "propose_guardrails_server_rules_change",
+        "sync_guardrails_repository",
+        "update_guardrails_policy",
+        "update_guardrails_validation",
+      ].map((name) => archestraMcpBranding.getToolName(name as never)),
+    );
+
+    const member = await makeUser();
+    await makeMember(member.id, org.id, { role: MEMBER_ROLE_NAME });
+    const allows = (action: "use" | "update") =>
+      ResourcePermissions.allows({
+        organizationId: org.id,
+        userId: member.id,
+        resource: "agent",
+        scope: keeper.id,
+        action,
+      });
+    expect(await allows("use")).toBe(true);
+    expect(await allows("update")).toBe(false);
+  });
+
+  test("a restart restores the platform keeper's tools and keeps the access an admin set", async ({
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    await ToolModel.seedArchestraTools(ARCHESTRA_MCP_CATALOG_ID);
+    await syncBuiltInAgents();
+    await syncPlatformKeeperCapabilities();
+    const keeper = await AgentModel.getBuiltInAgent(
+      BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+      org.id,
+    );
+    if (!keeper) throw new Error("Platform keeper missing");
+    const tools = await AgentToolModel.findToolIdsByAgent(keeper.id);
+    const adminOnly = [
+      {
+        subject: { type: "role" as const, id: ADMIN_ROLE_NAME },
+        actions: ["read" as const, "use" as const],
+      },
+    ];
+    await db
+      .update(schema.resourcePermissionPoliciesTable)
+      .set({ grants: adminOnly })
+      .where(eq(schema.resourcePermissionPoliciesTable.scope, keeper.id));
+    await db
+      .delete(schema.agentToolsTable)
+      .where(eq(schema.agentToolsTable.toolId, tools[0]));
+
+    await syncPlatformKeeperCapabilities();
+
+    expect((await AgentToolModel.findToolIdsByAgent(keeper.id)).sort()).toEqual(
+      tools.sort(),
+    );
+    expect(
+      (
+        await ResourcePermissionPolicyModel.find({
+          organizationId: org.id,
+          resource: "agent",
+          scope: keeper.id,
+        })
+      )?.grants,
+    ).toEqual(adminOnly);
   });
 
   test("reuses the built-in OpenAPPA agent and reconciles its capabilities", async ({

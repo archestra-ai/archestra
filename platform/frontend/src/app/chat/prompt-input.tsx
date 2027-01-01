@@ -16,7 +16,7 @@ import {
 } from "@archestra/shared";
 import type { ChatStatus } from "ai";
 import { PaperclipIcon, TerminalSquare, XIcon } from "lucide-react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -244,6 +244,11 @@ export interface ArchestraPromptInputProps extends Omit<
    * composer is vertically centered and would otherwise jump when it opens.
    */
   drawerBelow?: boolean;
+  /**
+   * Hangs under the composer, after the drawer, without moving it: what the
+   * new chat offers below. Needs `drawerBelow`.
+   */
+  below?: ReactNode;
 }
 
 type SlashCommand = {
@@ -320,6 +325,7 @@ const PromptInputContent = ({
   runtimeMode = false,
   runtimeAgentName,
   drawerBelow = false,
+  below,
 }: Omit<ArchestraPromptInputProps, "onSubmit"> & {
   onSubmit: ArchestraPromptInputProps["onSubmit"];
   sandboxAvailable: boolean;
@@ -1054,10 +1060,10 @@ const PromptInputContent = ({
   // EncryptedChat/runtime "drawer": a slim strip tucked against the composer,
   // carrying the explanation that used to live in the toggle's tooltip.
   // Paired with the dashed composer border so an encrypted chat is
-  // unmistakable while composing. With drawerBelow it overlays the space under
-  // the composer rather than taking layout room above it.
+  // unmistakable while composing. With drawerBelow it hangs in the space
+  // under the composer rather than taking layout room above it.
   const drawerPlacement = drawerBelow
-    ? "absolute inset-x-3 top-full z-10 -mt-px rounded-b-lg border-t-0 slide-in-from-top-2"
+    ? "mx-3 -mt-px rounded-b-lg border-t-0 slide-in-from-top-2"
     : "mx-3 -mb-px rounded-t-lg border-b-0 slide-in-from-bottom-2";
   const drawer = runtimeMode ? (
     <div
@@ -1084,6 +1090,13 @@ const PromptInputContent = ({
       {privacyDetails}
     </div>
   ) : null;
+
+  const hanging = drawerBelow && (drawer || below) && (
+    <div className="absolute inset-x-0 top-full z-10">
+      {drawer}
+      {below}
+    </div>
+  );
 
   const composer = (
     <PromptInput
@@ -1406,13 +1419,13 @@ const PromptInputContent = ({
         >
           {!drawerBelow && drawer}
           {composer}
-          {drawerBelow && drawer}
+          {hanging}
         </ChatComposerSecurity>
       ) : (
         <>
           {!drawerBelow && drawer}
           {composer}
-          {drawerBelow && drawer}
+          {hanging}
         </>
       )}
       <SensitiveDataConfirmDialog
@@ -1483,6 +1496,7 @@ const ArchestraPromptInput = ({
   runtimeMode,
   runtimeAgentName,
   drawerBelow,
+  below,
 }: ArchestraPromptInputProps) => {
   const { data: activeAgent } = useProfile(agentId ?? undefined);
   const sandboxAvailable = activeAgent?.sandboxAvailable ?? false;
@@ -1605,6 +1619,7 @@ const ArchestraPromptInput = ({
           runtimeMode={runtimeMode}
           runtimeAgentName={runtimeAgentName}
           drawerBelow={drawerBelow}
+          below={below}
           prefillText={prefillText}
           onPrefillApplied={onPrefillApplied}
           externalMcpSkillAttachment={externalMcpSkillAttachment}

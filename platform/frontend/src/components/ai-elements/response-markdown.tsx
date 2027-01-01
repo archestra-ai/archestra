@@ -1,18 +1,20 @@
 "use client";
 
+import { BACKEND_PATH_PREFIXES } from "@archestra/shared/route-table";
 import { code } from "@streamdown/code";
-import { createMathPlugin } from "@streamdown/math";
 // Ships with this lazy chunk, so only pages that render markdown load it.
 // The workspace pins one katex, the version rehype-katex renders with, so the
 // stylesheet always matches the markup.
 import "katex/dist/katex.min.css";
-import { type ComponentProps, memo, useMemo } from "react";
+import { createMathPlugin } from "@streamdown/math";
+import { type ComponentProps, memo, type ReactNode, useMemo } from "react";
 import remarkBreaks from "remark-breaks";
 import {
   defaultRehypePlugins,
   defaultRemarkPlugins,
   Streamdown,
 } from "streamdown";
+import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 import { normalizeMathDelimiters } from "./math-delimiters";
 import { isSameOriginUrl } from "./response";
@@ -101,11 +103,69 @@ function tagPreAsFocusableRegion(node: unknown): void {
 const rehypeFocusablePre = () => (tree: unknown) =>
   tagPreAsFocusableRegion(tree);
 
+// Streamdown opens every link in a new tab. One to a page of this app opens in
+// place, as any other link in the app does, so it gets an element of its own.
+function tagPageLinks(node: unknown): void {
+  if (node === null || typeof node !== "object") return;
+  const element = node as {
+    type?: unknown;
+    tagName?: unknown;
+    properties?: Record<string, unknown>;
+    children?: unknown;
+  };
+  if (
+    element.type === "element" &&
+    element.tagName === "a" &&
+    typeof element.properties?.href === "string" &&
+    isPageUrl(element.properties.href)
+  ) {
+    element.tagName = PAGE_LINK_TAG;
+  }
+  if (Array.isArray(element.children)) {
+    for (const child of element.children) tagPageLinks(child);
+  }
+}
+
+// Files and API answers come from the backend, not from a page; an app under
+// `/a/` fills the whole window. Those keep the chat open behind them.
+function isPageUrl(url: string): boolean {
+  if (!isSameOriginUrl(url)) return false;
+  const { pathname } = new URL(url, window.location.origin);
+  return ![...BACKEND_PATH_PREFIXES, "/a"].some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+const PAGE_LINK_TAG = "page-link";
+
+function PageLink(props: Record<string, unknown>) {
+  const { href, title, children } = props as {
+    href?: string;
+    title?: string;
+    children?: ReactNode;
+  };
+  return (
+    <Link
+      href={href ?? ""}
+      title={title}
+      data-streamdown="link"
+      className="wrap-anywhere font-medium underline"
+    >
+      {children}
+    </Link>
+  );
+}
+
+const COMPONENTS: ResponseProps["components"] = { [PAGE_LINK_TAG]: PageLink };
+
+const rehypePageLinks = () => (tree: unknown) => tagPageLinks(tree);
+
 // Appended after the defaults so the sanitizing passes can't strip the
 // attributes we add.
 const REHYPE_PLUGINS: ResponseProps["rehypePlugins"] = [
   ...Object.values(defaultRehypePlugins),
   rehypeFocusablePre,
+  rehypePageLinks,
 ];
 
 // Single-dollar math stays off: remark-math would pair any two `$` on a line,
@@ -220,6 +280,7 @@ const ResponseMarkdown = memo(
         }
         rehypePlugins={REHYPE_PLUGINS}
         linkSafety={mergedLinkSafety}
+        components={COMPONENTS}
         {...props}
       >
         {markdown}

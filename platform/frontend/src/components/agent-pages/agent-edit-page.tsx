@@ -145,6 +145,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
   const showPermissions =
     !isBuiltIn ||
     agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.SRE ||
+    agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.PLATFORM_KEEPER ||
     agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG;
   const permissionResource =
     agent.agentType === "mcp_gateway" ? "mcpGateway" : "agent";

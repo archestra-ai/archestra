@@ -278,3 +278,26 @@ describe("Response math", () => {
     expect(container.querySelector("p code")?.textContent).toBe("$x$");
   });
 });
+
+describe("Response links", () => {
+  it("opens a page of the app in the same tab", () => {
+    for (const href of [
+      "/agents/1/edit",
+      `${window.location.origin}/agents/1/edit`,
+    ]) {
+      const { container } = renderResponse(`[Open](${href})`);
+      const anchor = container.querySelector("a");
+      expect(anchor?.getAttribute("href")).toBe(href);
+      expect(anchor?.hasAttribute("target")).toBe(false);
+    }
+  });
+
+  it.each([
+    ["another site", "https://example.com/agents/1"],
+    ["a file", "/api/skill-sandbox/artifacts/1"],
+    ["a full-window app", `/a/${APP_ID}`],
+  ])("opens %s in a new tab", (_, href) => {
+    const { container } = renderResponse(`[Open](${href})`);
+    expect(container.querySelector("a")?.getAttribute("target")).toBe("_blank");
+  });
+});

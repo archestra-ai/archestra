@@ -122,6 +122,17 @@ describe("Nocturne on /next", () => {
     );
   });
 
+  it("offers to get started until the first run", async () => {
+    responses["/api/nocturne/runs"] = [];
+    renderPage("");
+    expect(await screen.findByText("Getting started")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
+    // Records can be there before any run.
+    cleanup();
+    renderPage("tab=records");
+    expect(await screen.findByText("Fix the build")).toBeVisible();
+  });
+
   it("shows the records tab's list", async () => {
     renderPage("tab=records");
     expect(await screen.findByText("Fix the build")).toBeVisible();

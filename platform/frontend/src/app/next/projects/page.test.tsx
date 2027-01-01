@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
@@ -97,6 +98,14 @@ vi.mock("@/components/list-filters/labels-filter", () => ({
 vi.mock("@/components/resource-scope-filter", () => ({
   useScopeFilterParams: () => ({ hasActiveScopeFilters: false }),
 }));
+vi.mock("@/components/chat/chat-page-bar", () => ({
+  ChatPageBar: (props: { actions: ReactNode; primaryAction: ReactNode }) => (
+    <div>
+      {props.actions}
+      {props.primaryAction}
+    </div>
+  ),
+}));
 vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
@@ -138,7 +147,7 @@ beforeEach(() => {
     push,
     replace: vi.fn(),
   } as unknown as ReturnType<typeof useRouter>);
-  vi.mocked(usePathname).mockReturnValue("/next/projects");
+  vi.mocked(usePathname).mockReturnValue("/next/registries/projects");
   vi.mocked(useOrganization).mockReturnValue({
     data: {},
     isSuccess: true,
@@ -221,6 +230,24 @@ describe("Projects", () => {
     expect(screen.getByText("Pinned project")).toBeTruthy();
     expect(screen.getByText("Project 11")).toBeTruthy();
     expect(screen.queryByText("Project 10")).toBeNull();
+  });
+
+  it("asks in chat for the reader's own, and for everything they pinned", () => {
+    vi.mocked(usePathname).mockReturnValue("/next/projects");
+    mockProjects = [makeProject({ id: "plain", name: "Plain project" })];
+    render(<NextProjectsPage />);
+    expect(mockUseProjects).toHaveBeenCalledWith(
+      expect.objectContaining({ pinned: false, access: ["mine", "shared"] }),
+    );
+    expect(mockUseProjects).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pinned: true,
+        access: expect.arrayContaining(["org"]),
+      }),
+    );
+    expect(
+      screen.getByRole("link", { name: "All projects" }).getAttribute("href"),
+    ).toBe("/next/registries/projects");
   });
 
   it("opens a row's project page, but pinning stays on the list", async () => {
@@ -350,7 +377,9 @@ describe("Projects", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Clear filters" }),
     );
-    expect(push).toHaveBeenCalledWith("/next/projects", { scroll: false });
+    expect(push).toHaveBeenCalledWith("/next/registries/projects", {
+      scroll: false,
+    });
   });
 
   it("lists the trash with Restore and Delete permanently, and no search", async () => {

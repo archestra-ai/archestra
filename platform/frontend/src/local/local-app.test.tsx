@@ -62,7 +62,6 @@ const PLACEHOLDERS = [
   "Agents",
   "Skills & Prompts",
   "MCPs",
-  "AGENTS.md",
   "Guardrails",
   "Deploy for my team",
 ];

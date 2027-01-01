@@ -1,8 +1,11 @@
 import {
+  AppWindow,
   Bot,
   Boxes,
   Building2,
+  ChartNoAxesColumn,
   Database,
+  FolderKanban,
   Library,
   type LucideIcon,
   MessagesSquare,
@@ -61,6 +64,18 @@ export const SETTINGS_NAV_GROUPS: {
         pages: ["/registries/mcp", "/settings/mcp"],
       },
       {
+        label: "Projects",
+        icon: FolderKanban,
+        summary: "Every project",
+        pages: ["/registries/projects"],
+      },
+      {
+        label: "Apps",
+        icon: AppWindow,
+        summary: "Every app",
+        pages: ["/registries/apps"],
+      },
+      {
         label: "Guardrails",
         icon: Shield,
         summary: "How the tool-call policy is enforced",
@@ -100,6 +115,12 @@ export const SETTINGS_NAV_GROUPS: {
         icon: ScrollText,
         summary: "Changes, model requests and tool calls",
         pages: ["/audit/logs", "/llm/logs", "/mcp/logs", "/consults/logs"],
+      },
+      {
+        label: "Usage",
+        icon: ChartNoAxesColumn,
+        summary: "Spend, adoption and activity",
+        pages: ["/usage"],
       },
       {
         label: "Messaging channels",

@@ -18170,6 +18170,8 @@ export type GetAgentCatalogResponses = {
                     };
                 } | null;
                 builtInAgentConfig: {
+                    name: 'platform-keeper-agent';
+                } | {
                     name: 'openappa-configuration-agent';
                 } | {
                     name: 'context-compaction-subagent';
@@ -18577,6 +18579,8 @@ export type GetAgentsResponses = {
                 };
             } | null;
             builtInAgentConfig: {
+                name: 'platform-keeper-agent';
+            } | {
                 name: 'openappa-configuration-agent';
             } | {
                 name: 'context-compaction-subagent';
@@ -18746,6 +18750,8 @@ export type CreateAgentData = {
             };
         } | null;
         builtInAgentConfig?: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -19049,6 +19055,8 @@ export type CreateAgentResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -19386,6 +19394,8 @@ export type GetChatAgentRosterResponses = {
         agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
         builtIn: boolean | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -19537,6 +19547,8 @@ export type GetChatAgentRosterPageResponses = {
             agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
             builtIn: boolean | null;
             builtInAgentConfig: {
+                name: 'platform-keeper-agent';
+            } | {
                 name: 'openappa-configuration-agent';
             } | {
                 name: 'context-compaction-subagent';
@@ -20349,6 +20361,8 @@ export type GetDefaultMcpGatewayResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -20675,6 +20689,8 @@ export type ImportAgentResponses = {
                 };
             } | null;
             builtInAgentConfig: {
+                name: 'platform-keeper-agent';
+            } | {
                 name: 'openappa-configuration-agent';
             } | {
                 name: 'context-compaction-subagent';
@@ -21010,6 +21026,8 @@ export type GetAgentResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -21168,6 +21186,8 @@ export type UpdateAgentData = {
             };
         } | null;
         builtInAgentConfig?: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -21366,6 +21386,8 @@ export type UpdateAgentResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -22170,6 +22192,8 @@ export type RestoreAgentVersionResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -22441,6 +22465,8 @@ export type CloneAgentResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -25013,6 +25039,8 @@ export type RestoreAgentResponses = {
             };
         } | null;
         builtInAgentConfig: {
+            name: 'platform-keeper-agent';
+        } | {
             name: 'openappa-configuration-agent';
         } | {
             name: 'context-compaction-subagent';
@@ -52325,6 +52353,8 @@ export type GetNewChatBootstrapResponses = {
             agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
             builtIn: boolean | null;
             builtInAgentConfig: {
+                name: 'platform-keeper-agent';
+            } | {
                 name: 'openappa-configuration-agent';
             } | {
                 name: 'context-compaction-subagent';
@@ -52623,6 +52653,8 @@ export type GetNewChatBootstrapResponses = {
                     };
                 } | null;
                 builtInAgentConfig: {
+                    name: 'platform-keeper-agent';
+                } | {
                     name: 'openappa-configuration-agent';
                 } | {
                     name: 'context-compaction-subagent';
@@ -52973,6 +53005,8 @@ export type GetConversationBootstrapResponses = {
                 agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
                 builtIn: boolean | null;
                 builtInAgentConfig: {
+                    name: 'platform-keeper-agent';
+                } | {
                     name: 'openappa-configuration-agent';
                 } | {
                     name: 'context-compaction-subagent';
@@ -53271,6 +53305,8 @@ export type GetConversationBootstrapResponses = {
                         };
                     } | null;
                     builtInAgentConfig: {
+                        name: 'platform-keeper-agent';
+                    } | {
                         name: 'openappa-configuration-agent';
                     } | {
                         name: 'context-compaction-subagent';

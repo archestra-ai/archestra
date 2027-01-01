@@ -79,6 +79,12 @@ describe("bounded chat roster", () => {
       builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
       access: "org",
     });
+    const keeper = await makeAgent({
+      organizationId: ctx.organizationId,
+      agentType: "agent",
+      builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.PLATFORM_KEEPER },
+      access: "org",
+    });
     const compaction = await makeAgent({
       organizationId: ctx.organizationId,
       agentType: "agent",
@@ -112,9 +118,10 @@ describe("bounded chat roster", () => {
       expect(bootstrap.map((agent: { id: string }) => agent.id)).toEqual([
         own.id,
         system.id,
+        keeper.id,
       ]);
       expect(bootstrap).toEqual(
-        [own, system].map((agent) =>
+        [own, system, keeper].map((agent) =>
           legacy.find((row: { id: string }) => row.id === agent.id),
         ),
       );
@@ -142,6 +149,7 @@ describe("bounded chat roster", () => {
         teamAgent.id,
         organization.id,
         system.id,
+        keeper.id,
       ]);
       expect(rows.map((row) => row.id)).not.toContain(hidden.id);
       expect(rows.map((row) => row.id)).not.toContain(compaction.id);

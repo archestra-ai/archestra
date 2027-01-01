@@ -12,7 +12,11 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentIcon } from "@/components/agent-icon";
+import { ChatBackPill } from "@/components/chat/chat-back-pill";
 import { MOBILE_HEADER_TITLE_CONTAINER_ID } from "@/components/chat/chat-help-link";
+import { ChatSwitcher } from "@/components/chat/chat-switcher";
+import { Skeleton } from "@/components/kit/skeleton";
+import { TAB_CLASS } from "@/components/kit/tabs";
 import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,6 +73,8 @@ interface ConversationHeaderProps {
   isAppOversight?: boolean;
   /** The app owner's display name, appended to the oversight badge. */
   oversightOwnerName?: string | null;
+  /** The title opens the list of chats; the kit's bar and tabs with it. */
+  chatListInTitle?: boolean;
   /** The shared chat actions (`useConversationActions().items`). */
   actionItems?: ReactNode;
   panel: PanelControls;
@@ -81,6 +87,7 @@ export function ConversationHeader({
   isTitleAnimating,
   isAppOversight,
   oversightOwnerName,
+  chatListInTitle = false,
   actionItems,
   panel,
 }: ConversationHeaderProps) {
@@ -119,6 +126,14 @@ export function ConversationHeader({
       : "text-sm md:text-base font-normal text-muted-foreground",
   );
 
+  const tabClassName = chatListInTitle
+    ? cn(TAB_CLASS, "flex-none border-0 data-[state=active]:shadow-none")
+    : "text-xs px-3";
+
+  const title = conversation
+    ? getConversationDisplayTitle(conversation.title, conversation.messages)
+    : "";
+
   // On phones the app shell already has a bar for the sidebar toggle, so the
   // title and its menu move into it instead of stacking a second bar below.
   const isMobile = useIsMobile();
@@ -135,6 +150,17 @@ export function ConversationHeader({
     <div className="relative flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2">
       {/* Left side - conversation title + actions */}
       <div className="flex items-center gap-2 min-w-0">
+        {chatListInTitle && <ChatBackPill />}
+        {chatListInTitle && conversationId && !conversation && (
+          <ChatSwitcher
+            title={
+              <Skeleton
+                aria-label="Loading chat"
+                className="inline-block h-4 w-32 align-middle"
+              />
+            }
+          />
+        )}
         {conversationId && conversation && (
           <div className="flex items-center flex-shrink min-w-0 gap-2">
             {/* Project chats read as "{ProjectName}/{Chat title}" — the
@@ -145,7 +171,7 @@ export function ConversationHeader({
             )}
             {/* App-opened chats: an app glyph anchors the title, mirroring the
                   Projects detail header's icon + name. */}
-            {isAppConversation && (
+            {isAppConversation && !chatListInTitle && (
               <AppWindow
                 className="h-[22px] w-[22px] shrink-0 text-foreground"
                 aria-hidden
@@ -154,7 +180,27 @@ export function ConversationHeader({
             {/* Skip TruncatedTooltip while the title animates: its resize
                   measurement re-renders on every TypingText tick, which loops
                   past React's nested-update cap. */}
-            {panel.scheduledRun?.runId ? (
+            {chatListInTitle ? (
+              <ChatSwitcher
+                title={
+                  panel.scheduledRun?.runId ? (
+                    <ScheduledRunLabel
+                      triggerId={panel.scheduledRun.triggerId}
+                      runId={panel.scheduledRun.runId}
+                    />
+                  ) : isTitleAnimating ? (
+                    <TypingText
+                      text={title}
+                      typingSpeed={35}
+                      showCursor
+                      cursorClassName="bg-muted-foreground"
+                    />
+                  ) : (
+                    <span>{title}</span>
+                  )
+                }
+              />
+            ) : panel.scheduledRun?.runId ? (
               <ScheduledRunTitle
                 triggerId={panel.scheduledRun.triggerId}
                 runId={panel.scheduledRun.runId}
@@ -163,28 +209,15 @@ export function ConversationHeader({
             ) : isTitleAnimating ? (
               <h1 className={titleClassName}>
                 <TypingText
-                  text={getConversationDisplayTitle(
-                    conversation.title,
-                    conversation.messages,
-                  )}
+                  text={title}
                   typingSpeed={35}
                   showCursor
                   cursorClassName="bg-muted-foreground"
                 />
               </h1>
             ) : (
-              <TruncatedTooltip
-                content={getConversationDisplayTitle(
-                  conversation.title,
-                  conversation.messages,
-                )}
-              >
-                <h1 className={titleClassName}>
-                  {getConversationDisplayTitle(
-                    conversation.title,
-                    conversation.messages,
-                  )}
-                </h1>
+              <TruncatedTooltip content={title}>
+                <h1 className={titleClassName}>{title}</h1>
               </TruncatedTooltip>
             )}
           </div>
@@ -219,7 +252,12 @@ export function ConversationHeader({
             visible (open or collapsed) so it never moves. Clicking a different
             tab switches; clicking the already-open tab collapses the panel —
             there is no separate collapse button. */}
-      <div className="hidden md:flex items-center flex-shrink-0">
+      <div
+        className={cn(
+          "hidden items-center flex-shrink-0",
+          conversationId && "md:flex",
+        )}
+      >
         <Tabs
           value={panel.isOpen ? resolvedTab : ""}
           activationMode="manual"
@@ -232,11 +270,13 @@ export function ConversationHeader({
             panel.onOpenTab(value as RightPanelTab);
           }}
         >
-          <TabsList className="h-8">
+          <TabsList
+            className={cn("h-8", chatListInTitle && "gap-1 bg-transparent p-0")}
+          >
             {panel.scheduledRun && (
               <TabsTrigger
                 value="runs"
-                className="text-xs px-3"
+                className={tabClassName}
                 onMouseDown={handleTabMouseDown("runs")}
               >
                 <CalendarClock className="h-3 w-3" />
@@ -245,7 +285,7 @@ export function ConversationHeader({
             )}
             <TabsTrigger
               value="files"
-              className="text-xs px-3"
+              className={tabClassName}
               onMouseDown={handleTabMouseDown("files")}
             >
               <FileText className="h-3 w-3" />
@@ -254,7 +294,7 @@ export function ConversationHeader({
             {panel.showBrowserButton && (
               <TabsTrigger
                 value="browser"
-                className="text-xs px-3"
+                className={tabClassName}
                 onMouseDown={handleTabMouseDown("browser")}
               >
                 <Globe className="h-3 w-3" />
@@ -263,7 +303,7 @@ export function ConversationHeader({
             )}
             <TabsTrigger
               value="apps"
-              className="text-xs px-3"
+              className={tabClassName}
               onMouseDown={handleTabMouseDown("apps")}
             >
               <AppWindow className="h-3 w-3" />
@@ -273,7 +313,12 @@ export function ConversationHeader({
         </Tabs>
       </div>
       {/* Right side - mobile: 3-dot dropdown */}
-      <div className="flex md:hidden items-center gap-2 flex-shrink-0">
+      <div
+        className={cn(
+          "flex md:hidden items-center gap-2 flex-shrink-0",
+          !conversationId && "hidden",
+        )}
+      >
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" title="More options">
@@ -335,8 +380,9 @@ export function ConversationHeader({
   return (
     <div
       className={cn(
-        "sticky top-0 z-10 bg-background border-b p-2",
-        !conversationId && "hidden",
+        "sticky top-0 z-10 bg-background",
+        chatListInTitle ? "px-4 py-3" : "p-2",
+        conversationId ? "border-b" : "hidden",
       )}
     >
       {row}
@@ -360,6 +406,17 @@ function ScheduledRunTitle({
       <h1 className={className}>{title}</h1>
     </TruncatedTooltip>
   );
+}
+
+function ScheduledRunLabel({
+  triggerId,
+  runId,
+}: {
+  triggerId: string;
+  runId: string;
+}) {
+  const { data: run } = useScheduleTriggerRun(triggerId, runId);
+  return <span>{run ? formatRunLabel(run) : "Scheduled run"}</span>;
 }
 
 /**

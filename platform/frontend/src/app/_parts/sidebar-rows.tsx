@@ -121,6 +121,17 @@ export function SidebarPrefetchLink(
   );
 }
 
+/** A click that follows the link here, not in a new tab or window. */
+export function isPlainClick(event: React.MouseEvent) {
+  return (
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
 function isRegistryHref(href: unknown): href is string {
   return (
     typeof href === "string" &&

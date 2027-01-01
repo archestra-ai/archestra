@@ -1,3 +1,8 @@
+import {
+  agentEditHref,
+  type AgentSetupStepId,
+} from "@/components/agent-pages/agent-page-config";
+
 /** Where the /next agent pages live, and how old links reach them. */
 
 export const AGENTS_HREF = "/next/agents";
@@ -16,6 +21,29 @@ export function agentHref(
   if (options.run) params.set("run", options.run);
   const query = params.toString();
   return query ? `${base}?${query}` : base;
+}
+
+/**
+ * The old editor, for what an agent's own page cannot set yet: its runtime
+ * and its channels. `old` keeps the link from landing back on that page.
+ */
+export function oldAgentEditHref(id: string, step?: AgentSetupStepId): string {
+  const href = agentEditHref(id, step);
+  return `${href}${href.includes("?") ? "&" : "?"}old=1`;
+}
+
+/**
+ * `/next/agents/[id]/edit`: the agent's own page. `?step=` named a step of the
+ * old editor, so it is dropped; the rest of the query travels along.
+ */
+export function agentEditRedirectHref(
+  id: string,
+  searchParams: URLSearchParams,
+): string {
+  const carried = new URLSearchParams(searchParams.toString());
+  carried.delete("step");
+  const rest = carried.toString();
+  return rest ? `${agentHref(id)}?${rest}` : agentHref(id);
 }
 
 /**

@@ -11,6 +11,7 @@ describe("areaForPath", () => {
     ["/chat", "chat"],
     ["/chat/abc", "chat"],
     ["/projects/1", "chat"],
+    ["/projects", "chat"],
     ["/apps", "chat"],
     ["/agents/1", "main"],
     ["/mcp/registry", "main"],

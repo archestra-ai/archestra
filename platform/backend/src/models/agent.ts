@@ -1147,13 +1147,21 @@ class AgentModel {
           ? personal
           : first(and(fallbackWhere, eq(table.builtIn, false)));
       })(),
-      first(
-        and(
-          where,
-          eq(table.builtIn, true),
-          sql`${table.builtInAgentConfig}->>'name' = ${BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG}`,
-        ),
-      ),
+      // The agents that pages open a chat with by name. One of each exists.
+      db
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            where,
+            eq(table.builtIn, true),
+            inArray(sql<string>`${table.builtInAgentConfig}->>'name'`, [
+              BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
+              BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+            ]),
+          ),
+        )
+        .orderBy(asc(table.createdAt), asc(table.id)),
     ]);
     const ids = [...new Set([...fallback, ...system].map((row) => row.id))];
     const rows = await AgentModel.findChatRosterRows({
@@ -2550,8 +2558,15 @@ class AgentModel {
 
     const includeBuiltIn =
       filters?.includeBuiltIn === true && isAgentAdmin && !filters?.scope;
-    const chatAssistant =
-      filters?.view === "chat" && enterpriseTier.isOpenappaActive();
+    const chatAssistants: string[] =
+      filters?.view !== "chat"
+        ? []
+        : enterpriseTier.isOpenappaActive()
+          ? [
+              BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+              BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
+            ]
+          : [BUILT_IN_AGENT_IDS.PLATFORM_KEEPER];
     if (filters?.scope === "built_in") {
       whereConditions.push(eq(schema.agentsTable.builtIn, true));
     } else if (
@@ -2565,16 +2580,16 @@ class AgentModel {
       );
     }
     // SRE stays in the user-facing catalog wherever its grants permit it.
-    // Chat selection also includes the system assistant when enabled; the
+    // Chat selection also includes the keepers that are enabled; the
     // platform's other built-in agents stay hidden.
     if (!isAgentAdmin || (!includeBuiltIn && !filters?.scope)) {
       whereConditions.push(
         or(
           AgentModel.isRegularOrSreAgent(),
-          chatAssistant
-            ? eq(
+          chatAssistants.length > 0
+            ? inArray(
                 sql<string>`coalesce(${schema.agentsTable.builtInAgentConfig}->>'name', '')`,
-                BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
+                chatAssistants,
               )
             : undefined,
         ) as SQL,
@@ -6275,7 +6290,12 @@ class AgentModel {
     if (options?.excludeBuiltIn || !isAgentAdmin || isChatView) {
       const visibleAgents = [eq(schema.agentsTable.builtIn, false)];
       if (isChatView) {
-        visibleAgents.push(eq(builtInName, BUILT_IN_AGENT_IDS.SRE));
+        visibleAgents.push(
+          inArray(builtInName, [
+            BUILT_IN_AGENT_IDS.SRE,
+            BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+          ]),
+        );
       }
       if (isChatView && enterpriseTier.isOpenappaActive()) {
         visibleAgents.push(eq(builtInName, BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG));
@@ -6362,7 +6382,12 @@ class AgentModel {
       const builtInName = sql<string>`coalesce(${table.builtInAgentConfig}->>'name', '')`;
       const visibleAgents = [eq(table.builtIn, false)];
       if (isChatView) {
-        visibleAgents.push(eq(builtInName, BUILT_IN_AGENT_IDS.SRE));
+        visibleAgents.push(
+          inArray(builtInName, [
+            BUILT_IN_AGENT_IDS.SRE,
+            BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+          ]),
+        );
       }
       if (isChatView && enterpriseTier.isOpenappaActive()) {
         visibleAgents.push(eq(builtInName, BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG));

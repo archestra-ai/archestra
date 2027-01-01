@@ -31,6 +31,7 @@ export function filterAndSortInitialAgents<
     if (agent.builtIn)
       return (
         agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.SRE ||
+        agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.PLATFORM_KEEPER ||
         agent.builtInAgentConfig?.name === BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG
       );
     // Another user's personal agent is offered only when it is shared with

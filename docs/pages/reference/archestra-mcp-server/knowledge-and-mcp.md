@@ -65,6 +65,7 @@ Required RBAC permission: [`knowledgeSource:create`](/docs/reference/permissions
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `name` | `string` | Yes | Name of the knowledge base. |
 | `description` | `string \| null` | No | Description of the knowledge base. |
 
@@ -171,6 +172,7 @@ Required RBAC permission: [`knowledgeSource:create`](/docs/reference/permissions
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `name` | `string` | Yes | Name of the knowledge connector. |
 | `connector_type` | `string` | Yes | Type of the knowledge connector (for example jira, confluence, or google_drive). |
 | `config` | `object` | Yes | Provider-specific configuration object. |
@@ -532,6 +534,7 @@ Required RBAC permission: [`mcpRegistry:create`](/docs/reference/permissions#mcp
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `serverType` | `"local" \| "remote" \| "builtin"` | No | Server type: local, remote, or builtin. |
 | `serverUrl` | `string \| null` | No | [Remote] The URL of the remote MCP server. |
 | `requiresAuth` | `boolean` | No | [Remote] Whether the server requires authentication. |
@@ -658,6 +661,7 @@ Required RBAC permission: None
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `name` | `string` | Yes | Name for the new resource. |
 | `labels` | `object[]` | No | Optional key-value labels for organization and categorization. |
 | `labels[].key` | `string` | Yes |  |

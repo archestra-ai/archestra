@@ -4,8 +4,8 @@ import { AppWindow, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { AppCreateDialog } from "@/app/apps/_parts/app-create-dialog";
 import { pinTarget } from "@/app/apps/_parts/apps-table";
+import { ChatListBar, useChatList, YOURS } from "@/app/next/_parts/chat-list";
 import { useRowSelection } from "@/app/next/knowledge/_parts/use-row-selection";
-import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -15,7 +15,7 @@ import {
   FilterSingleChoice,
 } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
-import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
+import { PAGE_COLUMN_CLASS } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
 import { Skeleton } from "@/components/kit/skeleton";
@@ -74,15 +74,17 @@ export default function NextAppsPage() {
   const { searchParams, pageIndex, pageSize, setFilters, setPagination } =
     useDataTableQueryParams();
 
+  const { showsAll, defaultAccess } = useChatList("apps");
+
   // ===== Filters, from the URL =====
   const search = searchParams.get("search") ?? "";
   const kind = parseKind(searchParams.get("kind"));
   const labels = searchParams.get("labels") || undefined;
   // Access and labels filter on the server; the kind here.
   const { hasActiveScopeFilters, scope, access, sharedWith, owner } =
-    useScopeFilterParams();
+    useScopeFilterParams({ defaultAccess });
   const filtered = Boolean(
-    search || kind !== "all" || labels || hasActiveScopeFilters,
+    search || kind !== "all" || labels || (showsAll && hasActiveScopeFilters),
   );
   const clearFilters = () =>
     setFilters({
@@ -95,12 +97,25 @@ export default function NextAppsPage() {
     });
 
   // ===== Data =====
-  const query = useAllApps(
-    { search: search || undefined, scope, access, sharedWith, owner, labels },
-    { toastOnError: false },
-  );
+  const filters = { search: search || undefined, labels };
+  const all = { ...filters, scope, access, sharedWith, owner };
+  const query = useAllApps(showsAll ? all : { ...filters, access: YOURS }, {
+    toastOnError: false,
+  });
+  // A pin makes an app theirs, whoever it is open to. All settings has the
+  // pinned ones in its one list.
+  const pinned = useAllApps(showsAll ? all : { ...filters, pinned: true }, {
+    toastOnError: false,
+  });
+  const yours = [
+    // The access filter covers the apps built here, not an MCP server's.
+    ...(query.data?.data ?? []).filter(
+      (app) => !app.pinnedAt && (app.source === "owned" || app.scope !== "org"),
+    ),
+    ...(pinned.data?.data ?? []).filter((app) => app.pinnedAt),
+  ];
   const apps = sortAppsPinnedFirst(
-    (query.data?.data ?? []).filter(
+    (showsAll ? (query.data?.data ?? []) : yours).filter(
       (app) => kind === "all" || app.source === kind,
     ),
   );
@@ -167,6 +182,8 @@ export default function NextAppsPage() {
   // ===== Filter categories =====
   const accessCategories = useAccessFilterCategories({
     resource: "app",
+    defaultAccess,
+    visible: showsAll,
     onChange: (updates) => setFilters(updates),
   });
   const labelsCategory = useLabelsFilterCategory({
@@ -193,17 +210,18 @@ export default function NextAppsPage() {
   };
 
   // ===== Render =====
-  const loading = query.isPending && apps.length === 0;
-  const nothingAtAll = query.isSuccess && !filtered && apps.length === 0;
+  const loading = (query.isPending || pinned.isPending) && apps.length === 0;
+  const nothingAtAll =
+    query.isSuccess && pinned.isSuccess && !filtered && apps.length === 0;
   // Nothing left for the table once every app is a tile.
   const tableShown =
     loading || tableApps.length > 0 || (filtered && pinnedApps.length === 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageBar
-        title="Apps"
-        actions={<ResourceListActions resource="app" />}
+      <ChatListBar
+        list="apps"
+        showsAll={showsAll}
         primaryAction={
           <CreateButton
             canCreate={canCreate}
@@ -217,11 +235,14 @@ export default function NextAppsPage() {
           "flex min-h-0 flex-1 flex-col gap-8 pt-8",
         )}
       >
-        {query.isLoadingError ? (
+        {query.isLoadingError || pinned.isLoadingError ? (
           <LoadError
             title="Couldn't load your apps"
-            error={query.error}
-            onRetry={() => void query.refetch()}
+            error={query.error ?? pinned.error}
+            onRetry={() => {
+              void query.refetch();
+              void pinned.refetch();
+            }}
           />
         ) : nothingAtAll ? (
           <EmptyCard
@@ -281,7 +302,7 @@ export default function NextAppsPage() {
             <PinnedAppTiles apps={pinnedApps} context={context} />
 
             {tableShown && (
-              <section aria-label="All apps">
+              <section aria-label={showsAll ? "All apps" : "Your apps"}>
                 <TableCard>
                   {(loading || pageApps.length > 0) && (
                     <Table>

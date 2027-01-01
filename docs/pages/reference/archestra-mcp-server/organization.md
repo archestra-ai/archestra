@@ -1128,12 +1128,16 @@ Additional access requirement: Requires a user or service account token. Reading
 | `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `grants[].subject.id` | `string \| "*"` | Yes |  |
 | `grants[].actions` | `string[]` | Yes |  |
+| `grants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `grants[].name` | `string` | Yes |  |
+| `grants[].email` | `string` | No |  |
+| `grants[].memberCount` | `integer` | No |  |
 | `inheritedGrants` | `object[]` | Yes |  |
 | `inheritedGrants[].subject` | `object` | Yes |  |
 | `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `inheritedGrants[].name` | `string` | Yes |  |
 | `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
 | `effectiveActions` | `string[]` | Yes |  |
@@ -1160,6 +1164,7 @@ Additional access requirement: Requires a user or service account token. Changin
 | `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `grants[].subject.id` | `string \| "*"` | Yes |  |
 | `grants[].actions` | `string[]` | Yes |  |
+| `grants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 
 #### Output
 
@@ -1175,12 +1180,16 @@ Additional access requirement: Requires a user or service account token. Changin
 | `grants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `grants[].subject.id` | `string \| "*"` | Yes |  |
 | `grants[].actions` | `string[]` | Yes |  |
+| `grants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `grants[].name` | `string` | Yes |  |
+| `grants[].email` | `string` | No |  |
+| `grants[].memberCount` | `integer` | No |  |
 | `inheritedGrants` | `object[]` | Yes |  |
 | `inheritedGrants[].subject` | `object` | Yes |  |
 | `inheritedGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `inheritedGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `inheritedGrants[].actions` | `string[]` | Yes |  |
+| `inheritedGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `inheritedGrants[].name` | `string` | Yes |  |
 | `inheritedGrants[].sourceScope` | `"*" \| string` | No |  |
 | `effectiveActions` | `string[]` | Yes |  |

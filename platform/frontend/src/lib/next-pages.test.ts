@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { nextPages, sidebarPathname } from "./next-pages";
 
 describe("redesigned pages under /next", () => {
-  afterEach(() => window.localStorage.clear());
+  afterEach(() => {
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
 
   it("sends an old page that has a /next version there, keeping its query", async () => {
     const router = await routerAt("/agents?search=bot");
@@ -49,6 +52,59 @@ describe("redesigned pages under /next", () => {
     expect(where(router)).toBe("/agents");
   });
 
+  describe("old design", () => {
+    /** Opens the app on `href`, as the switch does with a full page load. */
+    const load = (href: string) => {
+      window.history.replaceState(null, "", href);
+      return routerAt(href);
+    };
+
+    it("keeps old pages everywhere, and across page loads, until switched back", async () => {
+      await load("/agents?ui=old");
+      expect(nextPages.isOldDesign).toBe(true);
+      expect(window.location.search).toBe("");
+
+      const router = await load("/agents");
+      expect(where(router)).toBe("/agents");
+      await router.navigate("/next/agents/7?tab=runs");
+      expect(where(router)).toBe("/agents/7?tab=runs");
+
+      await load("/agents?ui=new");
+      expect(nextPages.isOldDesign).toBe(false);
+      expect(where(await load("/agents"))).toBe("/next/agents");
+    });
+
+    it("switches to the same page in the other design, keeping its query", async () => {
+      await load("/agents");
+      const at = (pathname: string, search = "", hash = "") =>
+        nextPages.otherDesignHref({ pathname, search, hash });
+      expect(at("/next/agents/7", "?tab=runs", "#top")).toBe(
+        "/agents/7?tab=runs&ui=old#top",
+      );
+      expect(at("/agents/7", "?old")).toBe("/agents/7?ui=old");
+      expect(at("/chat/c1")).toBe("/chat/c1?ui=old");
+
+      await load("/agents?ui=old");
+      expect(at("/agents/7", "?tab=runs")).toBe(
+        "/next/agents/7?tab=runs&ui=new",
+      );
+      expect(at("/settings/teams")).toBe("/settings/teams?ui=new");
+    });
+
+    it("opens the closest page above one the old design lacks", async () => {
+      await load("/agents");
+      expect(
+        nextPages.otherDesignHref({
+          pathname: "/next/settings/teams/t1",
+          search: "?tab=members",
+          hash: "",
+        }),
+      ).toBe("/settings/teams?ui=old");
+      const router = await load("/next/settings/teams/t1?ui=old");
+      expect(where(router)).toBe("/settings/teams");
+    });
+  });
+
   it("links a /next page to its old page, and selects its sidebar item", () => {
     nextPages.register(pages());
     expect(nextPages.oldPageFor("/next/agents/7")).toBe("/agents/7");
@@ -79,6 +135,7 @@ function pages(): RouteObject[] {
         { path: "next/llm/model-providers/models", ...page },
         { path: "next/only-new", ...page },
         { path: "next/settings", ...page },
+        { path: "next/settings/teams/:id", ...page },
         { path: "next/settings/appearance/branding", ...page },
       ],
     },

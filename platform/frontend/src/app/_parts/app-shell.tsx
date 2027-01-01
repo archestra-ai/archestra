@@ -43,6 +43,7 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsAppLoading } from "@/lib/hooks/use-is-app-loading";
 import { useSidebarOpenState } from "@/lib/hooks/use-sidebar-open";
 import { usePathname, useScrollToTopOnNavigation } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import { useOrganization } from "@/lib/organization.query";
@@ -54,6 +55,7 @@ import { AuthSurfaceFrame } from "./auth-surface-frame";
 import { MaintenanceModeOverlay } from "./maintenance-mode-overlay";
 import { McpDeploymentStatusFeed } from "./mcp-deployment-status-feed";
 import { NotKitMarker } from "./not-kit-marker";
+import { OldAppSidebar } from "./old-sidebar";
 import { AppSidebar } from "./sidebar";
 import {
   SidebarResizeHandle,
@@ -329,7 +331,7 @@ function DeferredSidebar({ defer }: { defer: boolean }) {
     afterNextPaint(() => startTransition(() => setMounted(true)));
   }, []);
   if (!mounted) return <SidebarPlaceholder collapsible="icon" />;
-  return <AppSidebar />;
+  return nextPages.isOldDesign ? <OldAppSidebar /> : <AppSidebar />;
 }
 
 /** Renders its children from the first idle callback after the app is interactive. */

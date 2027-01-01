@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { nextPages } from "@/lib/next-pages";
 import { SidebarUserMenu } from "./sidebar-user-menu";
 
 vi.mock("@/lib/clients/auth/auth-client");
@@ -141,5 +142,23 @@ describe("SidebarUserMenu", () => {
 
     await user.click(darkButton);
     expect(setTheme).toHaveBeenCalledWith("dark");
+  });
+
+  it("offers the old design, and from there the new one marked Alpha", async () => {
+    const user = userEvent.setup();
+    mockSignedInSession();
+    const { unmount } = renderMenu();
+    await user.click(await screen.findByRole("button", { name: /Ada/ }));
+    expect(
+      screen.getByRole("menuitem", { name: "Switch to old design" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(nextPages, "isOldDesign", "get").mockReturnValue(true);
+    renderMenu();
+    await user.click(await screen.findByRole("button", { name: /Ada/ }));
+    expect(
+      screen.getByRole("menuitem", { name: /Switch to new design\s*Alpha/ }),
+    ).toBeInTheDocument();
   });
 });

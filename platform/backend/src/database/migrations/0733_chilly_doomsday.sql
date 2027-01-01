@@ -1,0 +1,1 @@
+ALTER TABLE "chatops_channel_binding" ADD COLUMN "participation_mode" varchar(32) DEFAULT 'thread' NOT NULL;

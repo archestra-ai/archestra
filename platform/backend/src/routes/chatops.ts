@@ -132,6 +132,7 @@ const slackWebhookDedup = new EventDedupMap();
 const ChatOpsAssignmentPlanUpdateSchema =
   UpdateChatOpsChannelBindingSchema.pick({
     answerAllMessages: true,
+    participationMode: true,
     channelInstructions: true,
   }).extend({
     bindingId: z.string().uuid(),
@@ -458,6 +459,12 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 text: message.text,
                 // Teams stamps the bot's display name on every activity.
                 botDisplayName: context.activity.recipient?.name,
+                // Teams puts the post that opens a channel thread in that
+                // thread too, under its own id, so only a later message in it
+                // is a reply.
+                isThreadReply:
+                  message.isThreadReply &&
+                  message.threadId !== message.messageId,
                 // The :mute: reaction (see isMuteReaction) is the only
                 // acknowledgement; no confirmation message is posted.
                 postMutedNotice: async () => {},
@@ -494,6 +501,11 @@ export const msTeamsWebhookRoutes: FastifyPluginAsyncZod = async (fastify) => {
             } else if (
               context.activity.conversation?.conversationType === "groupChat"
             ) {
+              // A group chat is one flat stream with no threads, so it already
+              // asks for a mention on every request. Of the participation
+              // modes that leaves "commands only" (decided once the sender is
+              // known) with something to change; "new conversations" has no
+              // thread to start here and reads as mentions only.
               addressed = provider.wasBotMentioned(context.activity);
               if (
                 !addressed &&
@@ -1623,6 +1635,7 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // in channels assigned to that agent.
       if (
         request.body.answerAllMessages !== undefined ||
+        request.body.participationMode !== undefined ||
         request.body.agentId !== undefined
       ) {
         await invalidateChannelAnswerAll({

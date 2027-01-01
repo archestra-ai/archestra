@@ -175,6 +175,7 @@ const bindings = [
     workspaceId: "W1",
     agentId: "agent-1",
     isDm: false,
+    participationMode: "thread",
   },
   {
     id: "binding-2",
@@ -185,6 +186,7 @@ const bindings = [
     workspaceId: "W2",
     agentId: "agent-2",
     isDm: false,
+    participationMode: "thread",
   },
 ];
 
@@ -490,6 +492,68 @@ describe("AgentChatAppsEditor", () => {
     expect(
       screen.getByRole("button", { name: "Save channel changes" }),
     ).toBeDisabled();
+  });
+
+  it("chooses when the agent answers in a channel that does not answer everything", async () => {
+    // jsdom has no pointer capture, which the select's trigger asks for.
+    Element.prototype.hasPointerCapture = vi.fn(() => false);
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    render(<AgentChatApps agent={agent} />);
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "General" });
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "When it answers" }),
+    );
+    const option = screen.getByRole("option", { name: /^Mentions only/ });
+    expect(option).toHaveTextContent(
+      "Every answer needs a mention, in threads too.",
+    );
+    await user.click(option);
+
+    expect(
+      within(dialog).getByRole("combobox", { name: "When it answers" }),
+    ).toHaveTextContent("Mentions only");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await user.click(
+      screen.getByRole("button", { name: "Save channel changes" }),
+    );
+
+    expect(applyBindingPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updates: [
+          {
+            bindingId: "binding-1",
+            expectedAgentId: "agent-1",
+            nextAgentId: "agent-1",
+            answerAllMessages: false,
+            participationMode: "mentions_only",
+            channelInstructions: null,
+          },
+        ],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("hides the choice while the channel answers every message", async () => {
+    const user = userEvent.setup();
+    render(<AgentChatApps agent={agent} />);
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "General" });
+    expect(
+      within(dialog).getByRole("combobox", { name: "When it answers" }),
+    ).toBeVisible();
+    await user.click(
+      within(dialog).getByRole("switch", { name: "Answer all messages" }),
+    );
+
+    expect(
+      within(dialog).queryByRole("combobox", { name: "When it answers" }),
+    ).toBeNull();
   });
 
   it("edits channel behavior and instructions from one details dialog", async () => {

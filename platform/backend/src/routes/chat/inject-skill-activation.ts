@@ -1,9 +1,7 @@
 import {
   type ChatMessage,
   ChatMessageMetadataSchema,
-  SKILL_TOOL_PREFIX,
   type SupportedProvider,
-  slugify,
 } from "@archestra/shared";
 import { getMcpCatalogPermissionChecker } from "@/auth/mcp-catalog-permissions";
 import { getSkillPermissionChecker } from "@/auth/skill-permissions";
@@ -13,29 +11,17 @@ import {
   AgentModel,
   ExternalMcpSkillUsageEventModel,
   PluginSkillUsageEventModel,
-  SkillEnvironmentModel,
-  SkillModel,
-  SkillTeamModel,
-  SkillVersionModel,
 } from "@/models";
 import { reportSkillActivation } from "@/observability/metrics/skill";
 import { getPluginSkill } from "@/plugins/plugin-skills";
 import { agentActivationSkillPolicyService } from "@/services/agent-activation-skill-policy";
 import { keepSkillsWithRequiredTools } from "@/services/agent-skill-required-tools";
-import { skillVisibleInEnvironment } from "@/services/environments/environment-isolation";
 import { activateExternalMcpSkill } from "@/services/external-mcp-skills";
-import { ResourcePermissions } from "@/services/resource-permissions";
+import { activateSkillForUser } from "@/services/skill-user-activation";
 import { formatExternalSkillActivation } from "@/skills/external-skill-activation";
 import { formatPluginSkillActivation } from "@/skills/plugin-skill-activation";
-import {
-  buildSkillActivationPromptContext,
-  escapeXmlAttr,
-  formatSkillActivation,
-  neutralizeFrameTags,
-} from "@/skills/skill-activation";
+import {} from "@/skills/skill-activation";
 import { measureSkillContextTokens } from "@/skills/skill-context-tokens";
-import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
-import { resolveActivationVersion } from "@/skills/skill-version-resolution";
 import { agentOwner } from "@/types";
 import { spliceText } from "./augment-last-user-message";
 
@@ -142,179 +128,31 @@ async function injectSkillActivationForLastMessage({
     return messages;
   }
 
-  const skill = await SkillModel.findById(skillRef.id);
-  if (!skill || skill.organizationId !== organizationId) {
-    logger.warn(
-      { organizationId, skillId: skillRef.id },
-      "[Skills] Slash-command skill not found for org; sending message unchanged",
-    );
-    return messages;
-  }
-
-  // Enforce RBAC — a slash command must not bypass the `skill:read` gate that
-  // guards the skills API and the MCP skill tools.
-  const checker = await getSkillPermissionChecker({ userId, organizationId });
-  if (!checker.canRead) {
-    logger.warn(
-      { organizationId, userId, skillId: skill.id },
-      "[Skills] User lacks skill:read for slash-command skill; sending message unchanged",
-    );
-    return messages;
-  }
-
-  // Enforce the skill's scope on top of the read gate.
-  const hasAccess = await SkillTeamModel.userHasSkillAccess({
+  const activation = await activateSkillForUser({
+    skillId: skillRef.id,
     organizationId,
     userId,
-    skill,
-  });
-  // SPDX-SnippetBegin
-  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
-  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-  const effective = await ResourcePermissions.getEffective({
-    organizationId,
-    userId,
-    resource: "skill",
-    scope: skill.id,
-  });
-  // SPDX-SnippetEnd
-  const canUse = effective.grants.some(
-    (grant) =>
-      grant.action === "use" &&
-      (grant.scope === "*" || grant.scope === skill.id),
-  );
-  if (!hasAccess || !canUse) {
-    logger.warn(
-      { organizationId, userId, skillId: skill.id },
-      "[Skills] User lacks access to slash-command skill; sending message unchanged",
-    );
-    return messages;
-  }
-
-  // Skills are environment-scoped like tools and connectors: a slash command
-  // must not activate a skill from another environment (skills with no
-  // environment assignments and built-in skills are visible everywhere).
-  if (agentId !== undefined) {
-    const [environmentId, environmentIdsBySkill] = await Promise.all([
-      AgentModel.findEnvironmentId(agentId),
-      SkillEnvironmentModel.getEnvironmentIdsForSkills([skill.id]),
-    ]);
-    const skillEnvironments = {
-      sourceType: skill.sourceType,
-      environmentIds: environmentIdsBySkill.get(skill.id) ?? [],
-    };
-    if (!skillVisibleInEnvironment(skillEnvironments, environmentId)) {
-      logger.warn(
-        { organizationId, agentId, skillId: skill.id },
-        "[Skills] Slash-command skill is outside the agent's environment; sending message unchanged",
-      );
-      return messages;
-    }
-    if (
-      !(await agentActivationSkillPolicyService.isReferenceAllowed({
-        agentId,
-        reference: { source: "native", skillId: skill.id },
-      }))
-    ) {
-      return messages;
-    }
-  }
-
-  // An agent-designated skill runs in its subagent, not inline: instead of the
-  // instructions, prepend a directive to call the skill's `skill__<slug>`
-  // delegation tool (advertised whenever the designated agent resolves for
-  // this caller). The dispatch path renders the instructions for the subagent.
-  if (skill.agentName !== null) {
-    const toolName = `${SKILL_TOOL_PREFIX}${slugify(skill.name)}`;
-    logger.info(
-      { organizationId, skillName: skill.name, agentName: skill.agentName },
-      "[Skills] Agent-designated skill activated via slash command; injecting delegation directive",
-    );
-    const next = [...messages];
-    next[lastUserIndex] = spliceText(
-      userMessage,
-      `<skill_delegation skill="${escapeXmlAttr(skill.name)}" agent="${escapeXmlAttr(skill.agentName)}">\n` +
-        `This skill runs in the "${neutralizeFrameTags(skill.agentName)}" subagent. Call the \`${toolName}\` ` +
-        "tool now, passing the user's request below as `message` — the " +
-        "subagent receives the skill's instructions automatically and " +
-        "returns the result. Do not attempt the skill's task yourself. If " +
-        `\`${toolName}\` is not in your tools list, tell the user the ` +
-        "skill's designated agent is not available to them.\n" +
-        "</skill_delegation>",
-      "prepend",
-    );
-    return next;
-  }
-
-  const canRunSandbox = await isSkillSandboxAvailableForAgent({
-    userId,
-    organizationId,
     agentId,
-  });
-
-  // resolve the effective version and pin it by mounting (shared with
-  // load_skill), so the injected block, the mounted bytes, and a later
-  // load_skill file read all expose the same version.
-  const activation = await resolveActivationVersion({
-    skill,
-    organizationId,
-    userId,
     conversationId,
-    canRunSandbox,
-  });
-  if (!activation) {
-    return messages;
-  }
-  const { version, mounted } = activation;
-  const files = await SkillVersionModel.findFiles(version.id);
-
-  const activationBlock = formatSkillActivation({
-    skill: {
-      name: skill.name,
-      content: version.content,
-      compatibility: skill.compatibility,
-      allowedTools: skill.allowedTools,
-      templated: skill.templated,
-    },
-    version: version.version,
-    files,
-    // only claim sandbox runnability when this skill actually holds the mount.
-    canRunSandbox: mounted,
-    promptContext: skill.templated
-      ? await buildSkillActivationPromptContext({ userId, organizationId })
-      : null,
-  });
-
-  // an inline slash-command activation counts one use; the agent-designated
-  // branch above doesn't — its use is counted at delegation dispatch. The
-  // conversation id is also the interaction session id every turn of this chat
-  // is recorded under, which is what makes the activation's spend attributable.
-  const contextTokens = measureSkillContextTokens({
-    block: activationBlock,
     provider,
     model,
+    activationType: "slash_command",
   });
-  SkillModel.recordUsage({
-    skillId: skill.id,
-    userId,
-    sessionId: conversationId ?? null,
-    contextTokens,
-  });
-  reportSkillActivation({ activationType: "slash_command", contextTokens });
-  logger.info(
-    {
-      organizationId,
-      skillName: skill.name,
-      version: version.version,
-      mounted,
-      fileCount: files.length,
-      contextTokens,
-    },
-    "[Skills] Skill activated via slash command",
-  );
+  if (activation.status !== "activated") {
+    logger.warn(
+      {
+        organizationId,
+        userId,
+        skillId: skillRef.id,
+        reason: activation.status,
+      },
+      "[Skills] Slash-command skill not activated; sending message unchanged",
+    );
+    return messages;
+  }
 
   const next = [...messages];
-  next[lastUserIndex] = spliceText(userMessage, activationBlock, "prepend");
+  next[lastUserIndex] = spliceText(userMessage, activation.block, "prepend");
   return next;
 }
 

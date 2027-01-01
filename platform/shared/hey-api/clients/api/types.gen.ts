@@ -57926,6 +57926,7 @@ export type CreateJiraChatOpsBindingResponses = {
         workspaceName: string | null;
         isDm: boolean;
         answerAllMessages: boolean;
+        participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions: string | null;
         dmOwnerEmail: string | null;
         agentId: string | null;
@@ -58585,6 +58586,7 @@ export type ListChatOpsBindingsResponses = {
             workspaceName: string | null;
             isDm: boolean;
             answerAllMessages: boolean;
+            participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
             channelInstructions: string | null;
             dmOwnerEmail: string | null;
             agentId: string | null;
@@ -58710,6 +58712,7 @@ export type BulkUpdateChatOpsBindingsResponses = {
         workspaceName: string | null;
         isDm: boolean;
         answerAllMessages: boolean;
+        participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions: string | null;
         dmOwnerEmail: string | null;
         agentId: string | null;
@@ -58812,6 +58815,7 @@ export type UpdateChatOpsBindingData = {
     body: {
         agentId?: string | null;
         answerAllMessages?: boolean;
+        participationMode?: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions?: string | null;
     };
     path: {
@@ -58903,6 +58907,7 @@ export type UpdateChatOpsBindingResponses = {
         workspaceName: string | null;
         isDm: boolean;
         answerAllMessages: boolean;
+        participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions: string | null;
         dmOwnerEmail: string | null;
         agentId: string | null;
@@ -59006,6 +59011,7 @@ export type CreateChatOpsDmBindingResponses = {
         workspaceName: string | null;
         isDm: boolean;
         answerAllMessages: boolean;
+        participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions: string | null;
         dmOwnerEmail: string | null;
         agentId: string | null;
@@ -59021,6 +59027,7 @@ export type ApplyChatOpsBindingPlanData = {
         targetAgentId: string;
         updates: Array<{
             answerAllMessages?: boolean;
+            participationMode?: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
             channelInstructions?: string | null;
             bindingId: string;
             expectedAgentId: string | null;
@@ -59117,6 +59124,7 @@ export type ApplyChatOpsBindingPlanResponses = {
         workspaceName: string | null;
         isDm: boolean;
         answerAllMessages: boolean;
+        participationMode: 'thread' | 'mentions_only' | 'new_conversations' | 'commands_only';
         channelInstructions: string | null;
         dmOwnerEmail: string | null;
         agentId: string | null;

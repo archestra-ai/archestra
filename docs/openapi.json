@@ -217679,6 +217679,15 @@
                     "answerAllMessages": {
                       "type": "boolean"
                     },
+                    "participationMode": {
+                      "type": "string",
+                      "enum": [
+                        "thread",
+                        "mentions_only",
+                        "new_conversations",
+                        "commands_only"
+                      ]
+                    },
                     "channelInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -217715,6 +217724,7 @@
                     "workspaceName",
                     "isDm",
                     "answerAllMessages",
+                    "participationMode",
                     "channelInstructions",
                     "dmOwnerEmail",
                     "agentId",
@@ -219669,6 +219679,15 @@
                           "answerAllMessages": {
                             "type": "boolean"
                           },
+                          "participationMode": {
+                            "type": "string",
+                            "enum": [
+                              "thread",
+                              "mentions_only",
+                              "new_conversations",
+                              "commands_only"
+                            ]
+                          },
                           "channelInstructions": {
                             "nullable": true,
                             "type": "string"
@@ -219705,6 +219724,7 @@
                           "workspaceName",
                           "isDm",
                           "answerAllMessages",
+                          "participationMode",
                           "channelInstructions",
                           "dmOwnerEmail",
                           "agentId",
@@ -220167,6 +220187,15 @@
                       "answerAllMessages": {
                         "type": "boolean"
                       },
+                      "participationMode": {
+                        "type": "string",
+                        "enum": [
+                          "thread",
+                          "mentions_only",
+                          "new_conversations",
+                          "commands_only"
+                        ]
+                      },
                       "channelInstructions": {
                         "nullable": true,
                         "type": "string"
@@ -220203,6 +220232,7 @@
                       "workspaceName",
                       "isDm",
                       "answerAllMessages",
+                      "participationMode",
                       "channelInstructions",
                       "dmOwnerEmail",
                       "agentId",
@@ -220757,6 +220787,15 @@
                   "answerAllMessages": {
                     "type": "boolean"
                   },
+                  "participationMode": {
+                    "type": "string",
+                    "enum": [
+                      "thread",
+                      "mentions_only",
+                      "new_conversations",
+                      "commands_only"
+                    ]
+                  },
                   "channelInstructions": {
                     "nullable": true,
                     "type": "string",
@@ -220829,6 +220868,15 @@
                     "answerAllMessages": {
                       "type": "boolean"
                     },
+                    "participationMode": {
+                      "type": "string",
+                      "enum": [
+                        "thread",
+                        "mentions_only",
+                        "new_conversations",
+                        "commands_only"
+                      ]
+                    },
                     "channelInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -220865,6 +220913,7 @@
                     "workspaceName",
                     "isDm",
                     "answerAllMessages",
+                    "participationMode",
                     "channelInstructions",
                     "dmOwnerEmail",
                     "agentId",
@@ -221211,6 +221260,15 @@
                     "answerAllMessages": {
                       "type": "boolean"
                     },
+                    "participationMode": {
+                      "type": "string",
+                      "enum": [
+                        "thread",
+                        "mentions_only",
+                        "new_conversations",
+                        "commands_only"
+                      ]
+                    },
                     "channelInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -221247,6 +221305,7 @@
                     "workspaceName",
                     "isDm",
                     "answerAllMessages",
+                    "participationMode",
                     "channelInstructions",
                     "dmOwnerEmail",
                     "agentId",
@@ -221527,6 +221586,15 @@
                         "answerAllMessages": {
                           "type": "boolean"
                         },
+                        "participationMode": {
+                          "type": "string",
+                          "enum": [
+                            "thread",
+                            "mentions_only",
+                            "new_conversations",
+                            "commands_only"
+                          ]
+                        },
                         "channelInstructions": {
                           "nullable": true,
                           "type": "string",
@@ -221640,6 +221708,15 @@
                       "answerAllMessages": {
                         "type": "boolean"
                       },
+                      "participationMode": {
+                        "type": "string",
+                        "enum": [
+                          "thread",
+                          "mentions_only",
+                          "new_conversations",
+                          "commands_only"
+                        ]
+                      },
                       "channelInstructions": {
                         "nullable": true,
                         "type": "string"
@@ -221676,6 +221753,7 @@
                       "workspaceName",
                       "isDm",
                       "answerAllMessages",
+                      "participationMode",
                       "channelInstructions",
                       "dmOwnerEmail",
                       "agentId",

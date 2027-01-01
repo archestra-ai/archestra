@@ -34,12 +34,6 @@ vi.mock("@/lib/auth/auth.query", () => ({
   }),
 }));
 
-// A channel's commands load and save on their own and have their own tests;
-// these are about the rest of the dialog, so the section renders nothing here.
-vi.mock("@/app/settings/messaging-channels/_parts/channel-commands", () => ({
-  ChannelCommands: () => null,
-}));
-
 vi.mock("@/lib/chatops/chatops.query", () => ({
   useAllChatOpsBindings: vi.fn(),
   useChatOpsStatus: vi.fn(),

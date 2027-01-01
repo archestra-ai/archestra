@@ -56,7 +56,7 @@ To change this for one channel, open its **Settings** and pick an option under *
 | **A mention, then the whole thread** | The default, as described above. |
 | **Mentions only** | Answers a message only when it mentions the bot, inside threads too. |
 | **New conversations** | Answers each new post in the channel. Inside the thread, it waits for a mention. The installer must approve the app's permissions, as for **Answer all messages**. |
-| **Commands only** | Answers a mention only when it carries one of the channel's [commands](#commands-that-run-a-skill). |
+| **Commands only** | Answers a mention only when it carries a [command](#commands-that-run-a-skill). |
 
 A group chat has no threads, so it always asks for a mention on each request. There, only **Commands only** changes anything.
 
@@ -100,25 +100,21 @@ The bot also reads a channel's description from Teams, to know what the channel 
 
 ## Commands That Run a Skill
 
-A team often asks the same agent for the same few things, and each one needs its own steps. Give each a command, a word after the mention:
+A team often asks the same agent for the same few things, and each one needs its own steps. A command is a word after the mention, and the word is the name of one of the agent's [skills](/docs/agents/skills):
 
 ```
-@Archestra review https://github.com/acme/api/pull/42
-@Archestra investigate checkout-api production
+@Archestra pr-review https://github.com/acme/api/pull/42
+@Archestra incident-investigation checkout-api production
 ```
 
-Each command runs one [skill](/docs/agents/skills). Whatever follows the command goes to the skill as its input, and the agent sees the rest of the thread as usual. Commands work inside threads.
+There is nothing to set up. Every skill the agent has is a command. Whatever follows the name goes to the skill as its input, and the agent sees the rest of the thread as usual. Commands work inside threads.
 
-To add one, open a channel's **Settings** and choose **Add command**. Pick its name, the skill it runs, and where it works:
+`@Archestra help` lists them. An agent with many skills shows the first 15; `@Archestra help deploy` narrows the list to the skills with "deploy" in their name or description.
 
-- **Every channel the agent answers in.** The agent's own commands.
-- **This channel only.** A command of the same name replaces the agent's one in this channel.
-
-`@Archestra help` lists the commands of the channel you are in.
-
-- A command reaches a skill only for people who can already use that skill. Anyone else is told they lack access, and no model is called.
-- A first word that is not a command is an ordinary message.
+- You see and run only the skills you can already use. A skill you lack access to is not a command for you.
+- A first word that is not a skill's name is an ordinary message, so "review the plan with me" still goes to the agent unless it has a skill named `review`.
 - In a channel set to **Commands only**, anything else gets the list of commands back.
+- Skills that come from a plugin or an MCP server are not commands.
 
 <span id="autoprovisioning-ms-teams-users"></span><span id="attachments"></span>
 

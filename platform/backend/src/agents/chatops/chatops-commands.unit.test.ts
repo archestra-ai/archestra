@@ -1,28 +1,22 @@
 import { describe, expect, test } from "vitest";
-import type { ChatOpsCommandWithSkill } from "@/types/chatops-command";
 import {
   buildChatOpsCommandBlock,
+  type ChatOpsSkillCommand,
+  filterChatOpsCommands,
   describeCommandRefusal,
   formatChatOpsCommandHelp,
   parseChatOpsCommand,
 } from "./chatops-commands";
 
+/** How many skills one help reply lists. */
+const CHATOPS_HELP_LIMIT = 15;
+
 function command(
-  overrides: Partial<ChatOpsCommandWithSkill> = {},
-): ChatOpsCommandWithSkill {
+  overrides: Partial<ChatOpsSkillCommand> = {},
+): ChatOpsSkillCommand {
   return {
-    id: "command-id",
-    organizationId: "org-id",
-    agentId: "agent-id",
-    channelBindingId: null,
-    name: "review",
-    skillId: "skill-id",
-    description: null,
-    argumentHint: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    skillName: "pr-review",
-    skillDescription: "Review a pull request",
+    name: "pr-review",
+    description: "Review a pull request",
     ...overrides,
   };
 }
@@ -55,20 +49,22 @@ describe("parseChatOpsCommand", () => {
   );
 
   test("a name longer than a command can be is not one", () => {
-    expect(parseChatOpsCommand(`${"a".repeat(33)} now`)).toBeNull();
+    expect(parseChatOpsCommand(`${"a".repeat(65)} now`)).toBeNull();
   });
 });
 
 describe("formatChatOpsCommandHelp", () => {
   const commands = [
-    command({ argumentHint: "<PR URL>" }),
+    command(),
     command({
       name: "handoff",
       description: "Write a handoff note\nfor the next on-call",
     }),
   ];
+  const usage =
+    "Mention me with a command, for example `@Ops Helper pr-review`. What you write after it is its input.";
 
-  test("lists each command with its input and what it does, in Slack's markup", () => {
+  test("lists each skill with what it does, in Slack's markup", () => {
     expect(
       formatChatOpsCommandHelp({
         commands,
@@ -78,10 +74,10 @@ describe("formatChatOpsCommandHelp", () => {
     ).toBe(
       [
         "*Commands*",
-        "• `review <PR URL>` — Review a pull request",
+        "• `pr-review` — Review a pull request",
         "• `handoff` — Write a handoff note",
         "",
-        "Mention me with a command, for example `@Ops Helper review`.",
+        usage,
       ].join("\n"),
     );
   });
@@ -97,15 +93,33 @@ describe("formatChatOpsCommandHelp", () => {
       [
         "**Commands**",
         "",
-        "- `review <PR URL>` — Review a pull request",
+        "- `pr-review` — Review a pull request",
         "- `handoff` — Write a handoff note",
         "",
-        "Mention me with a command, for example `@Ops Helper review`.",
+        usage,
       ].join("\n"),
     );
   });
 
-  test("says so when a channel has no commands, after the lead", () => {
+  test("stops at a page of skills and says how to narrow the rest", () => {
+    const many = Array.from({ length: CHATOPS_HELP_LIMIT + 3 }, (_, index) =>
+      command({ name: `skill-${index}`, description: null }),
+    );
+
+    const help = formatChatOpsCommandHelp({
+      commands: many,
+      botName: "Ops Helper",
+      slack: true,
+    });
+
+    expect(help).toContain(`\`skill-${CHATOPS_HELP_LIMIT - 1}\``);
+    expect(help).not.toContain(`\`skill-${CHATOPS_HELP_LIMIT}\``);
+    expect(help).toContain(
+      "…and 3 more. Narrow the list with `@Ops Helper help <word>`.",
+    );
+  });
+
+  test("says so when the agent has no skills, after the lead", () => {
     expect(
       formatChatOpsCommandHelp({
         commands: [],
@@ -114,37 +128,43 @@ describe("formatChatOpsCommandHelp", () => {
         lead: "I only answer commands in this channel.",
       }),
     ).toBe(
-      "I only answer commands in this channel.\n\nNo commands are set up for this channel yet.",
+      "I only answer commands in this channel.\n\nThis agent has no skills you can run here.",
     );
+  });
+});
+
+describe("filterChatOpsCommands", () => {
+  test("keeps the skills whose name or description has the word", () => {
+    const commands = [
+      command(),
+      command({ name: "handoff", description: "Notes for the next REVIEW" }),
+      command({ name: "deploy-check", description: null }),
+    ];
+
+    expect(
+      filterChatOpsCommands(commands, "Review").map((each) => each.name),
+    ).toEqual(["pr-review", "handoff"]);
   });
 });
 
 describe("describeCommandRefusal", () => {
   test("tells the sender when the skill is not shared with them", () => {
-    expect(describeCommandRefusal("review", "forbidden")).toContain(
-      "You do not have access to the skill behind `review`",
+    expect(describeCommandRefusal("pr-review", "forbidden")).toContain(
+      "You do not have access to the `pr-review` skill",
     );
   });
 
-  test.each(["blocked_by_agent", "outside_environment"] as const)(
-    "%s: the agent cannot use the skill",
-    (refusal) => {
-      expect(describeCommandRefusal("review", refusal)).toContain(
-        "This agent cannot use the skill behind `review`",
-      );
-    },
-  );
-
-  test.each(["not_found", "unavailable"] as const)(
-    "%s: the skill is gone",
-    (refusal) => {
-      expect(describeCommandRefusal("review", refusal)).toContain(
-        "no longer available",
-      );
-    },
-  );
+  test.each([
+    "blocked_by_agent",
+    "outside_environment",
+    "not_found",
+    "unavailable",
+  ] as const)("%s: the agent cannot run the skill now", (refusal) => {
+    expect(describeCommandRefusal("pr-review", refusal)).toContain(
+      "The `pr-review` skill is not available to this agent right now.",
+    );
+  });
 });
-
 describe("buildChatOpsCommandBlock", () => {
   test("names the command and carries the skill, never the sender's input", () => {
     const block = buildChatOpsCommandBlock({

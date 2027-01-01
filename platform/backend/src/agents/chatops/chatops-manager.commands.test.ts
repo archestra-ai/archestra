@@ -3,7 +3,6 @@ import * as a2aExecutor from "@/agents/a2a-executor";
 import {
   AgentTeamModel,
   ChatOpsChannelBindingModel,
-  ChatOpsCommandModel,
   SkillModel,
 } from "@/models";
 import {
@@ -160,23 +159,6 @@ describe.each(["slack", "ms-teams"] as const)(
             metadata: { botMentioned: true, botName: "Ops Helper" },
           } satisfies IncomingChatMessage,
         });
-      const addCommand = async (
-        name: string,
-        skillId: string,
-        scope: "agent" | "channel" = "agent",
-      ) => {
-        const created = await ChatOpsCommandModel.create({
-          organizationId: org.id,
-          agentId: agent.id,
-          channelBindingId: scope === "channel" ? binding.id : null,
-          name,
-          skillId,
-          description: null,
-          argumentHint: null,
-        });
-        if (!created) throw new Error("failed to seed command");
-        return created;
-      };
       /** Everything the model was given for the turn, as one string. */
       const modelInput = () => JSON.stringify(execute.mock.calls.at(-1));
       return {
@@ -186,12 +168,11 @@ describe.each(["slack", "ms-teams"] as const)(
         execute,
         replies,
         say,
-        addCommand,
         modelInput,
       };
     }
 
-    test("a command runs its skill, with what follows it left in the sender's message", async ({
+    test("a skill's name runs that skill, with what follows it left in the sender's message", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -208,18 +189,17 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures);
-      const skill = await seedSkill({
+      await seedSkill({
         organizationId: channel.org.id,
         name: "pr-review",
       });
-      await channel.addCommand("review", skill.id);
 
-      const result = await channel.say("Review https://example.com/pull/4");
+      const result = await channel.say("PR-Review https://example.com/pull/4");
 
       expect(result.success).toBe(true);
       expect(channel.execute).toHaveBeenCalledTimes(1);
       expect(channel.modelInput()).toContain(
-        "The sender ran the `review` command.",
+        "The sender ran the `pr-review` command.",
       );
       expect(channel.modelInput()).toContain("Follow the pr-review steps.");
       expect(channel.modelInput()).toContain("https://example.com/pull/4");
@@ -242,11 +222,10 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures);
-      const skill = await seedSkill({
+      await seedSkill({
         organizationId: channel.org.id,
         name: "pr-review",
       });
-      await channel.addCommand("review", skill.id);
 
       await channel.say("summarize the last incident");
 
@@ -257,7 +236,7 @@ describe.each(["slack", "ms-teams"] as const)(
       );
     });
 
-    test("help lists the channel's commands without calling a model", async ({
+    test("help lists the agent's skills without calling a model", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -274,11 +253,10 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures);
-      const skill = await seedSkill({
+      await seedSkill({
         organizationId: channel.org.id,
         name: "pr-review",
       });
-      await channel.addCommand("review", skill.id);
 
       const result = await channel.say("help");
 
@@ -287,12 +265,12 @@ describe.each(["slack", "ms-teams"] as const)(
         slack ? "*Commands*" : "**Commands**",
       );
       expect(channel.replies).toEqual([
-        expect.stringContaining("`review` — pr-review description"),
+        expect.stringContaining("`pr-review` — pr-review description"),
       ]);
-      expect(channel.replies[0]).toContain("`@Ops Helper review`");
+      expect(channel.replies[0]).toContain("`@Ops Helper pr-review`");
     });
 
-    test("help is the agent's to answer where no commands are set up", async ({
+    test("help is the agent's to answer where it has no skills", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -315,7 +293,7 @@ describe.each(["slack", "ms-teams"] as const)(
       expect(channel.execute).toHaveBeenCalledTimes(1);
     });
 
-    test("a channel's own command replaces the agent's command of the same name", async ({
+    test("help stops at a page of skills and narrows to a word", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -332,23 +310,57 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures);
-      const general = await seedSkill({
+      for (let index = 1; index <= 16; index++) {
+        await seedSkill({
+          organizationId: channel.org.id,
+          name: `runbook-${String(index).padStart(2, "0")}`,
+        });
+      }
+      await seedSkill({
         organizationId: channel.org.id,
-        name: "pr-review",
+        name: "deploy-check",
       });
-      const security = await seedSkill({
-        organizationId: channel.org.id,
-        name: "security-review",
-      });
-      await channel.addCommand("review", general.id);
-      await channel.addCommand("review", security.id, "channel");
 
-      await channel.say("review https://example.com/pull/4");
+      await channel.say("help");
+      await channel.say("help deploy");
 
-      expect(channel.modelInput()).toContain(
-        "Follow the security-review steps.",
+      expect(channel.replies[0]).toContain("`deploy-check`");
+      expect(channel.replies[0]).toContain("`runbook-14`");
+      expect(channel.replies[0]).not.toContain("`runbook-15`");
+      expect(channel.replies[0]).toContain(
+        "…and 2 more. Narrow the list with `@Ops Helper help <word>`.",
       );
-      expect(channel.modelInput()).not.toContain("Follow the pr-review steps.");
+      expect(channel.replies[1]).toContain("`deploy-check`");
+      expect(channel.replies[1]).not.toContain("runbook");
+      expect(channel.execute).not.toHaveBeenCalled();
+    });
+
+    test("a sentence that starts with help is a message, not a search", async ({
+      makeUser,
+      makeOrganization,
+      makeMember,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const fixtures = {
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      };
+      const channel = await seedChannel(fixtures);
+      await seedSkill({
+        organizationId: channel.org.id,
+        name: "deploy-check",
+      });
+
+      await channel.say("help me with this deploy");
+
+      expect(channel.execute).toHaveBeenCalledTimes(1);
+      expect(channel.replies.join("\n")).not.toContain("Commands");
     });
 
     test("a commands-only channel answers a non-command with its commands, without a model", async ({
@@ -368,11 +380,10 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures, "commands_only");
-      const skill = await seedSkill({
+      await seedSkill({
         organizationId: channel.org.id,
         name: "pr-review",
       });
-      await channel.addCommand("review", skill.id);
 
       await channel.say("how are you today?");
 
@@ -380,7 +391,7 @@ describe.each(["slack", "ms-teams"] as const)(
       expect(channel.replies).toEqual([
         expect.stringContaining("I only answer commands in this channel."),
       ]);
-      expect(channel.replies[0]).toContain("`review`");
+      expect(channel.replies[0]).toContain("`pr-review`");
     });
 
     test("a commands-only channel still runs a command", async ({
@@ -400,19 +411,18 @@ describe.each(["slack", "ms-teams"] as const)(
         makeInternalAgent,
       };
       const channel = await seedChannel(fixtures, "commands_only");
-      const skill = await seedSkill({
+      await seedSkill({
         organizationId: channel.org.id,
         name: "pr-review",
       });
-      await channel.addCommand("review", skill.id);
 
-      await channel.say("review https://example.com/pull/4");
+      await channel.say("pr-review https://example.com/pull/4");
 
       expect(channel.execute).toHaveBeenCalledTimes(1);
       expect(channel.modelInput()).toContain("Follow the pr-review steps.");
     });
 
-    test("a commands-only channel with no commands says so", async ({
+    test("a commands-only channel whose agent has no skills says so", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -434,11 +444,11 @@ describe.each(["slack", "ms-teams"] as const)(
 
       expect(channel.execute).not.toHaveBeenCalled();
       expect(channel.replies).toEqual([
-        expect.stringContaining("No commands are set up for this channel yet."),
+        expect.stringContaining("This agent has no skills you can run here."),
       ]);
     });
 
-    test("a command whose skill the sender cannot use is refused, without a model", async ({
+    test("a skill the sender cannot use is not a command for them", async ({
       makeUser,
       makeOrganization,
       makeMember,
@@ -456,21 +466,20 @@ describe.each(["slack", "ms-teams"] as const)(
       };
       const channel = await seedChannel(fixtures);
       const author = await fixtures.makeUser();
-      // Personal to someone else: the command exists, the sender has no access.
-      const skill = await seedSkill({
+      // Personal to someone else: its name means nothing to this sender.
+      await seedSkill({
         organizationId: channel.org.id,
         name: "private-review",
         access: "personal",
         authorId: author.id,
       });
-      await channel.addCommand("review", skill.id);
 
-      const result = await channel.say("review https://example.com/pull/4");
+      await channel.say("private-review https://example.com/pull/4");
 
-      expect(channel.execute).not.toHaveBeenCalled();
-      expect(result.agentResponse).toContain("the skill behind `review`");
-      expect(channel.replies).toHaveLength(1);
-      expect(channel.replies[0]).not.toContain("Follow the private-review");
+      // An ordinary message: the agent answers it, without the skill.
+      expect(channel.execute).toHaveBeenCalledTimes(1);
+      expect(channel.modelInput()).not.toContain("The sender ran the");
+      expect(channel.modelInput()).not.toContain("Follow the private-review");
     });
   },
 );

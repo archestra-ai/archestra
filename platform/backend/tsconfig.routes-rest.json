@@ -24,7 +24,6 @@
     "src/routes/browser-storage-state/browser-storage-state.routes.ts",
     "src/routes/bulk-route.ts",
     "src/routes/chatops-jira-webhook.ts",
-    "src/routes/chatops-command/chatops-command.routes.ts",
     "src/routes/chatops-jira/chatops-jira.routes.ts",
     "src/routes/chatops.ts",
     "src/routes/client-connection/client-connection.routes.ts",

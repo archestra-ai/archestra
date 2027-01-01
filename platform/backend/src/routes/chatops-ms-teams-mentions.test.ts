@@ -9,7 +9,6 @@ import A2AContextModel from "@/models/a2a/context";
 import A2AMessageModel from "@/models/a2a/message";
 import AgentTeamModel from "@/models/agent-team";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
-import ChatOpsCommandModel from "@/models/chatops-command";
 import ChatOpsThreadContextModel from "@/models/chatops-thread-context";
 import SkillModel from "@/models/skill";
 import {
@@ -251,7 +250,7 @@ describe("Teams conversation addressing", () => {
     expect(replies).toHaveLength(2);
   });
 
-  test("a commands-only channel lists its commands and answers nothing else", async ({
+  test("a commands-only channel lists the agent's skills and answers nothing else", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -266,11 +265,7 @@ describe("Teams conversation addressing", () => {
     await makeTeamMember(team.id, user.id);
     const agent = await makeInternalAgent({ organizationId: organization.id });
     await AgentTeamModel.assignTeamsToAgent(agent.id, [team.id]);
-    const binding = await channelInMode(
-      organization.id,
-      "commands_only",
-      agent.id,
-    );
+    await channelInMode(organization.id, "commands_only", agent.id);
     const skill = await SkillModel.createWithFiles({
       skill: {
         organizationId: organization.id,
@@ -286,15 +281,6 @@ describe("Teams conversation addressing", () => {
       ...accessGrants("org"),
     });
     if (!skill) throw new Error("failed to seed skill");
-    await ChatOpsCommandModel.create({
-      organizationId: organization.id,
-      agentId: agent.id,
-      channelBindingId: binding.id,
-      name: "review",
-      skillId: skill.id,
-      description: null,
-      argumentHint: "<PR URL>",
-    });
     // A reply sent after the webhook's own turn goes out through a continued
     // conversation; run it on the same faked transport instead of Entra.
     vi.spyOn(CloudAdapter.prototype, "continueConversation").mockImplementation(
@@ -322,9 +308,7 @@ describe("Teams conversation addressing", () => {
     await send("channel", "help", mention);
     expect(replies).toHaveLength(1);
     expect(replies[0].text).toContain("**Commands**");
-    expect(replies[0].text).toContain(
-      "`review <PR URL>` — Review a pull request",
-    );
+    expect(replies[0].text).toContain("`pr-review` — Review a pull request");
 
     // In the thread, where a Teams slash command cannot run.
     await send("channel", "how are you today?", {

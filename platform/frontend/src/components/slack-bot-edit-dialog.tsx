@@ -197,9 +197,6 @@ function BotChannels({
   const detailsRepliesToAll = repliesToAllAgent(detailsFor?.binding);
   const slackBotSettings = detailsFor
     ? {
-        agent: agentId
-          ? { id: agentId, name: agentNameFor(agentId) }
-          : undefined,
         handle,
         description: detailsFor.description,
         repliesToAll: detailsRepliesToAll === agentId,

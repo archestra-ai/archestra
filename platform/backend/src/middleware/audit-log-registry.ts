@@ -10,7 +10,6 @@ import AutoRouterModel from "@/models/auto-router";
 import BlobProviderModel from "@/models/blob-provider";
 import BrowserStorageStateModel from "@/models/browser-storage-state";
 import ChatOpsChannelBindingModel from "@/models/chatops-channel-binding";
-import ChatOpsCommandModel from "@/models/chatops-command";
 import chatOpsConfigModel from "@/models/chatops-config";
 import CostExportModel from "@/models/cost-export";
 import DesktopDeviceModel from "@/models/desktop-device";
@@ -1418,14 +1417,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
   },
 
   // ChatOps
-  "/api/chatops/commands": {
-    resourceType: "chatOpsCommand",
-    fetchById: (id, orgId) => ChatOpsCommandModel.findByIdForAudit(id, orgId),
-  },
-  "/api/chatops/commands/:id": {
-    resourceType: "chatOpsCommand",
-    fetchById: (id, orgId) => ChatOpsCommandModel.findByIdForAudit(id, orgId),
-  },
   "/api/chatops/bindings": {
     resourceType: "chatOpsBinding",
     resourceIdSource: "organizationContext",

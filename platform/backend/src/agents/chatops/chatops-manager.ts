@@ -38,7 +38,6 @@ import {
   AgentRunModel,
   AgentWorkspaceModel,
   ChatOpsChannelBindingModel,
-  ChatOpsCommandModel,
   ChatOpsConfigModel,
   ChatOpsProcessedMessageModel,
   ChatOpsThreadContextModel,
@@ -63,6 +62,7 @@ import {
 } from "@/openappa/a2a-hitl-review";
 import { approvalPromptCall } from "@/openappa/review-display";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
+import { listAvailableAgentSkills } from "@/services/agent-activation-skills";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
   cancelDetachedAgentTask,
@@ -120,8 +120,10 @@ import {
 } from "./channel-activation";
 import {
   buildChatOpsCommandBlock,
+  type ChatOpsSkillCommand,
   CHATOPS_HELP_COMMAND,
   describeCommandRefusal,
+  filterChatOpsCommands,
   formatChatOpsCommandHelp,
   parseChatOpsCommand,
 } from "./chatops-commands";
@@ -1562,7 +1564,7 @@ export class ChatOpsManager {
       });
     }
 
-    // "@agent review <PR URL>": a command runs the skill it is mapped to, and a
+    // "@agent pr-review <PR URL>": a command runs the skill of that name, and a
     // channel set to commands only answers nothing else. Decided here, after
     // the sender is known (a command reaches only the skills they can use) and
     // before any model is called.
@@ -4583,7 +4585,7 @@ export class ChatOpsManager {
    *   skill the sender cannot use, or anything but a command in a channel set
    *   to commands only.
    *
-   * The commands are the agent's defaults plus the channel's own, so the same
+   * The commands are the agent's skills that the sender can use, so the same
    * mention means the same thing for every bot the platform runs: nothing here
    * is specific to Slack or MS Teams beyond how the help text is marked up.
    */
@@ -4614,11 +4616,23 @@ export class ChatOpsManager {
     const invocation = parseChatOpsCommand(params.text);
     if (!invocation && !commandsOnly) return { kind: "none" };
 
-    const commands = await ChatOpsCommandModel.listForChannel({
-      agentId: params.agent.id,
-      channelBindingId: binding.id,
-    });
-    // No commands here: `help` and everything else stay the agent's to answer.
+    // Every skill this sender can use through this agent is a command, named
+    // after the skill. Plugin and MCP-served skills are left out: only a
+    // platform skill can be handed to the model with the message.
+    const skills = (
+      await listAvailableAgentSkills({
+        organizationId: params.organizationId,
+        userId: params.userId,
+        agentId: params.agent.id,
+        includeContent: false,
+      })
+    ).flatMap((available) =>
+      available.source === "native" ? [available.skill] : [],
+    );
+    const commands = skills
+      .map((skill) => ({ name: skill.name, description: skill.description }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    // No skills here: `help` and everything else stay the agent's to answer.
     if (commands.length === 0 && !commandsOnly) return { kind: "none" };
 
     const reply = async (text: string) => {
@@ -4634,9 +4648,9 @@ export class ChatOpsManager {
         result: { success: true, agentResponse: text },
       };
     };
-    const help = (lead?: string) =>
+    const help = (listed: ChatOpsSkillCommand[], lead?: string) =>
       formatChatOpsCommandHelp({
-        commands,
+        commands: listed,
         botName:
           typeof message.metadata?.botName === "string"
             ? message.metadata.botName
@@ -4645,20 +4659,27 @@ export class ChatOpsManager {
         lead,
       });
 
-    if (invocation?.name === CHATOPS_HELP_COMMAND && !invocation.args) {
-      return reply(help());
+    if (invocation?.name === CHATOPS_HELP_COMMAND) {
+      if (!invocation.args) return reply(help(commands));
+      // "help deploy" narrows a long list to the skills named like that.
+      // "help me with this" is a message, so only one word of some length
+      // that names a skill counts.
+      const narrowed = /^[a-z0-9-]{3,}$/i.test(invocation.args)
+        ? filterChatOpsCommands(commands, invocation.args)
+        : [];
+      if (narrowed.length > 0) return reply(help(narrowed));
     }
     const matched = invocation
-      ? commands.find((candidate) => candidate.name === invocation.name)
+      ? skills.find((skill) => skill.name.toLowerCase() === invocation.name)
       : undefined;
     if (!matched) {
       return commandsOnly
-        ? reply(help("I only answer commands in this channel."))
+        ? reply(help(commands, "I only answer commands in this channel."))
         : { kind: "none" };
     }
 
     const activation = await activateSkillForUser({
-      skillId: matched.skillId,
+      skillId: matched.id,
       organizationId: params.organizationId,
       userId: params.userId,
       agentId: params.agent.id,

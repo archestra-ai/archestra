@@ -34,7 +34,6 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { cn } from "@/lib/utils/tailwind";
-import { ChannelCommands } from "./channel-commands";
 
 type Binding =
   archestraApiTypes.ListChatOpsBindingsResponses["200"]["data"][number];
@@ -134,8 +133,6 @@ export function ChannelDetailsDialog({
    * Slack description.
    */
   slackBot?: {
-    /** The agent the bot answers as; its commands are the ones listed. */
-    agent?: { id: string; name: string };
     handle: string;
     description: string | null;
     repliesToAll: boolean;
@@ -194,7 +191,6 @@ export function ChannelDetailsDialog({
   // A direct message is not a channel, and saying so in the one dialog that
   // configures it saves the reader working out which of the two they have.
   const noun = binding.isDm ? "direct message" : "channel";
-  const commandsAgent = slackBot?.agent ?? assignedAgent;
   return (
     <>
       <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
@@ -321,13 +317,12 @@ export function ChannelDetailsDialog({
               </div>
             )}
 
-            {commandsAgent && provider !== "telegram" && (
-              <ChannelCommands
-                agent={commandsAgent}
-                bindingId={binding.id}
-                botHandle={slackBot?.handle}
-                readOnly={readOnly}
-              />
+            {provider !== "telegram" && (
+              <p className="text-xs text-muted-foreground">
+                Commands: mention the bot with the name of one of the agent's
+                skills to run it. What follows is the skill's input.{" "}
+                <code>help</code> lists them.
+              </p>
             )}
 
             <div className="space-y-2">

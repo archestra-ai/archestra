@@ -94,7 +94,7 @@ To change this for one channel, edit the agent, open the channel's **Settings**,
 | **A mention, then the whole thread** | The default, as described above. |
 | **Mentions only** | Answers a message only when it mentions the bot, inside threads too. |
 | **New conversations** | Answers each new message posted to the channel. Inside the thread, it waits for a mention. |
-| **Commands only** | Answers a mention only when it carries one of the channel's [commands](#commands-that-run-a-skill). |
+| **Commands only** | Answers a mention only when it carries a [command](#commands-that-run-a-skill). |
 
 A message the channel's setting leaves out never reaches a model.
 
@@ -107,25 +107,21 @@ The first reply in a channel thread includes a reminder of how to mute it. Chann
 
 ## Commands That Run a Skill
 
-A team often asks the same agent for the same few things, and each one needs its own steps. Slack's slash commands would be the natural fit, but Slack does not run them inside a thread, which is where most of this work happens. So a command here is a word after the mention:
+A team often asks the same agent for the same few things, and each one needs its own steps. Slack's slash commands would be the natural fit, but Slack does not run them inside a thread, which is where most of this work happens. So a command here is a word after the mention, and the word is the name of one of the agent's [skills](/docs/agents/skills):
 
 ```
-@archestra_coding review https://github.com/acme/api/pull/42
-@archestra_coding investigate checkout-api production
+@archestra_coding pr-review https://github.com/acme/api/pull/42
+@archestra_coding incident-investigation checkout-api production
 ```
 
-Each command runs one [skill](/docs/agents/skills). Whatever follows the command goes to the skill as its input, and the agent sees the rest of the thread as usual.
+There is nothing to set up. Every skill the agent has is a command. Whatever follows the name goes to the skill as its input, and the agent sees the rest of the thread as usual.
 
-To add one, edit the agent, open a channel's **Settings**, and choose **Add command**. Pick its name, the skill it runs, and where it works:
+`@archestra_coding help` lists them. An agent with many skills shows the first 15; `@archestra_coding help deploy` narrows the list to the skills with "deploy" in their name or description.
 
-- **Every channel the agent answers in.** The agent's own commands.
-- **This channel only.** A command of the same name replaces the agent's one in this channel.
-
-`@archestra_coding help` lists the commands of the channel you are in.
-
-- A command reaches a skill only for people who can already use that skill. Anyone else is told they lack access, and no model is called.
-- A first word that is not a command is an ordinary message, so "review the plan with me" still goes to the agent wherever no `review` command exists.
+- You see and run only the skills you can already use. A skill you lack access to is not a command for you.
+- A first word that is not a skill's name is an ordinary message, so "review the plan with me" still goes to the agent unless it has a skill named `review`.
 - In a channel set to **Commands only**, anything else gets the list of commands back.
+- Skills that come from a plugin or an MCP server are not commands.
 
 <span id="streaming"></span>
 

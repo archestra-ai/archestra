@@ -52,5 +52,8 @@ const KIT_FILES = [
   /\/src\/app\/app-root\.tsx$/,
   // Used by kit components.
   /\/src\/components\/link\.tsx$/,
+  // Icons and images pages hand to kit components, such as `TableRowSelect`.
+  /\/src\/components\/image\.tsx$/,
+  /\/src\/components\/mcp-catalog-icon\.tsx$/,
   /\/src\/components\/site-announcement-slot\.tsx$/,
 ];

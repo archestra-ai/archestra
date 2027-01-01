@@ -56,9 +56,7 @@ export function Section({
     >
       <div className="min-w-0 space-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-base leading-6 font-medium text-strong">
-            {title}
-          </h2>
+          <SectionTitle>{title}</SectionTitle>
           {aside}
         </div>
         {description && (
@@ -86,6 +84,22 @@ export function Section({
         </Card>
       )}
     </section>
+  );
+}
+
+/**
+ * A section's name on its own, for a part of a page that is not a `Section`:
+ * a list with buttons or a link beside its name.
+ */
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2
+      data-kit
+      data-slot="section-title"
+      className="text-base leading-6 font-medium text-strong"
+    >
+      {children}
+    </h2>
   );
 }
 

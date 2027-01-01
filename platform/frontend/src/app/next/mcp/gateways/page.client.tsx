@@ -103,7 +103,6 @@ import {
   type GatewayListFilters,
   useRememberGatewayOrder,
 } from "./_parts/list-order";
-import { SortHeading } from "./_parts/sort-heading";
 
 /** /next: the MCP gateways, pinned ones as tiles and the rest in one table. */
 export default function NextMcpGatewaysPage() {
@@ -699,9 +698,9 @@ function McpGateways() {
                   ) : (
                     <Table>
                       <TableHeader>
-                        <Th>
-                          <div className="flex items-center gap-2">
-                            {!isDeletedView && (
+                        <Th
+                          leading={
+                            !isDeletedView && (
                               <TableSelectAll
                                 label="Select all gateways on this page"
                                 checked={
@@ -723,9 +722,11 @@ function McpGateways() {
                                   );
                                 }}
                               />
-                            )}
-                            <SortHeading label="Name" {...sortable("name")} />
-                          </div>
+                            )
+                          }
+                          sort={sortable("name")}
+                        >
+                          Name
                         </Th>
                         <Th
                           className={cn("w-[120px]", COLUMN.tools)}

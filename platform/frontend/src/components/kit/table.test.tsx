@@ -7,6 +7,8 @@ import {
   TableCard,
   TableEmpty,
   TableHeader,
+  TableRowName,
+  TableRowNote,
   TableRowSelect,
   TableSelectAll,
   Td,
@@ -127,5 +129,23 @@ describe("Table", () => {
     expect(
       screen.getByRole("button", { name: "Clear filters" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("TableRowName", () => {
+  it("links to the record only when it has somewhere to go", () => {
+    render(
+      <>
+        <TableRowName href="/servers/docs">Docs</TableRowName>
+        <TableRowName>Laptop server</TableRowName>
+        <TableRowNote tone="danger">Couldn't install</TableRowNote>
+      </>,
+    );
+    expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute(
+      "href",
+      "/servers/docs",
+    );
+    expect(screen.getByText("Laptop server").closest("a")).toBeNull();
+    expect(screen.getByText("Couldn't install")).toHaveClass("text-danger");
   });
 });

@@ -6,7 +6,13 @@ import { type MyAiServer, useMyAi } from "@/app/my-ai/_parts/my-ai.query";
 import { harnessesOf } from "@/app/my-ai/_parts/my-ai.utils";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
-import { TableRowSelect, Td, Tr } from "@/components/kit/table";
+import {
+  TableRowName,
+  TableRowNote,
+  TableRowSelect,
+  Td,
+  Tr,
+} from "@/components/kit/table";
 import Link from "@/components/link";
 import { AddControl } from "./add-control";
 import { newDeviceServerHref, serverHref } from "./registry-links";
@@ -55,14 +61,10 @@ export function DeviceServerRow({
           />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium" title={server.name}>
-                {server.name}
-              </span>
+              <TableRowName>{server.name}</TableRowName>
               <HarnessIcons ids={harnessesOf(server.sources)} />
             </div>
-            <div className="truncate text-xs text-muted-foreground @xl:hidden">
-              {DEVICE_STATUS}
-            </div>
+            <TableRowNote className="@xl:hidden">{DEVICE_STATUS}</TableRowNote>
           </div>
         </div>
       </Td>

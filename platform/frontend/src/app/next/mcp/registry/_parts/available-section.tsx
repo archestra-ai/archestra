@@ -17,11 +17,11 @@ import {
 } from "@/app/mcp/registry/_parts/registry-list-query";
 import { useDesktopInstallState } from "@/app/mcp/registry/_parts/use-desktop-install-state";
 import { MyListChip } from "@/app/next/_parts/my-list-row";
-import { SortHeading } from "@/app/next/mcp/gateways/_parts/sort-heading";
 import { Button } from "@/components/kit/button";
 import { FilterBar } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
 import { Pagination } from "@/components/kit/pagination";
+import { SectionTitle } from "@/components/kit/section";
 import { Skeleton } from "@/components/kit/skeleton";
 import {
   Table,
@@ -180,9 +180,7 @@ export function AvailableSection({
   return (
     <section aria-label="Available" className="flex flex-col gap-3">
       <div className="flex min-h-8 items-center justify-between gap-4">
-        <h2 className="text-base leading-6 font-medium text-strong">
-          Available
-        </h2>
+        <SectionTitle>Available</SectionTitle>
         {(open || total > FEW) && (
           <Button
             type="button"
@@ -256,20 +254,19 @@ export function AvailableSection({
             <Table>
               {open && (
                 <TableHeader>
-                  <Th>
-                    <SortHeading
-                      label="Name"
-                      direction={
+                  <Th
+                    sort={{
+                      direction:
                         sort === "name-asc"
                           ? "asc"
                           : sort === "name-desc"
                             ? "desc"
-                            : null
-                      }
-                      onSort={(direction) =>
-                        sortBy(direction === "asc" ? "name-asc" : "name-desc")
-                      }
-                    />
+                            : null,
+                      onSort: (direction) =>
+                        sortBy(direction === "asc" ? "name-asc" : "name-desc"),
+                    }}
+                  >
+                    Name
                   </Th>
                   <Th
                     className={TOOLS_COLUMN}
@@ -339,7 +336,7 @@ function AvailableRow({
 }) {
   const refusal = useInstallRefusal(row, desktopState);
   return (
-    <Tr className="[&:last-child>td]:border-b-0">
+    <Tr>
       <Td>
         <RegistryNameCell
           row={row}
@@ -364,7 +361,7 @@ function AvailableRow({
         </RegistryNameCell>
       </Td>
       {withTools && (
-        <Td className={`${TOOLS_COLUMN} text-muted-foreground tabular-nums`}>
+        <Td muted className={TOOLS_COLUMN}>
           {row.toolCount ?? 0}
         </Td>
       )}

@@ -3,9 +3,6 @@
 import type { ResourceAccessRelation } from "@archestra/shared";
 import {
   ArchiveRestore,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
   BookOpen,
   Braces,
   ChartColumn,
@@ -980,15 +977,7 @@ export default function NextSkillsPage() {
                   <Table>
                     <TableHeader>
                       <Th
-                        aria-sort={
-                          sortBy === "name"
-                            ? sortDirection === "asc"
-                              ? "ascending"
-                              : "descending"
-                            : undefined
-                        }
-                      >
-                        <div className="flex items-center gap-2">
+                        leading={
                           <TableSelectAll
                             label="Select all skills on this page"
                             checked={
@@ -1013,20 +1002,18 @@ export default function NextSkillsPage() {
                               });
                             }}
                           />
-                          <SortHeading
-                            label="Skill"
-                            column="name"
-                            sortBy={sortBy}
-                            direction={sortDirection}
-                            onSort={(direction) =>
-                              updateQueryParams({
-                                sortBy: "name",
-                                sortDirection: direction,
-                                page: "1",
-                              })
-                            }
-                          />
-                        </div>
+                        }
+                        sort={{
+                          direction: sortBy === "name" ? sortDirection : null,
+                          onSort: (direction) =>
+                            updateQueryParams({
+                              sortBy: "name",
+                              sortDirection: direction,
+                              page: "1",
+                            }),
+                        }}
+                      >
+                        Skill
                       </Th>
                       <Th className={cn("w-[184px]", COLUMN.source)}>Source</Th>
                       <Th align="end" className={cn("w-[88px]", COLUMN.files)}>
@@ -1220,40 +1207,6 @@ const COLUMN = {
   source: "hidden @2xl:table-cell",
   uses: "hidden @sm:table-cell",
 };
-
-function SortHeading({
-  label,
-  column,
-  sortBy,
-  direction,
-  onSort,
-}: {
-  label: string;
-  column: SkillSortBy;
-  sortBy: SkillSortBy;
-  direction: "asc" | "desc";
-  onSort: (direction: "asc" | "desc") => void;
-}) {
-  const current = sortBy === column ? direction : null;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="-mx-2 gap-1 px-2 font-medium text-inherit"
-      onClick={() => onSort(current === "asc" ? "desc" : "asc")}
-    >
-      <span>{label}</span>
-      {current === "asc" ? (
-        <ArrowUp aria-hidden className="size-3.5" />
-      ) : current === "desc" ? (
-        <ArrowDown aria-hidden className="size-3.5" />
-      ) : (
-        <ArrowUpDown aria-hidden className="size-3.5 opacity-50" />
-      )}
-    </Button>
-  );
-}
 
 /** Shows why a control is refused, on hover and keyboard focus. */
 function ReasonTooltip({

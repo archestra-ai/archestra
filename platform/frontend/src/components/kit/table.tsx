@@ -6,6 +6,7 @@ import * as React from "react";
 import { Button } from "@/components/kit/button";
 import { Checkbox } from "@/components/kit/checkbox";
 import { NoTooltips } from "@/components/kit/tooltip";
+import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -55,7 +56,11 @@ function TableCard({ className, ...props }: React.ComponentProps<"div">) {
       ref={ref}
       data-kit
       data-slot="table-card"
-      className={cn("@container rounded-lg border bg-card", className)}
+      className={cn(
+        // The card's own border closes the last row, unless a footer follows.
+        "@container rounded-lg border bg-card [&>table:last-child>tbody>tr:last-child>td]:border-b-0",
+        className,
+      )}
       {...props}
     />
   );
@@ -222,7 +227,8 @@ function Tr({
 }
 
 /**
- * A cell. `actions` marks the row's actions cell: no tooltips there, so
+ * A cell. `muted` is for what matters less than the name: counts, dates.
+ * `actions` marks the row's actions cell: no tooltips there, so
  * moving across rows never pops one up. Icon buttons in it still need an
  * `aria-label`, and a reason a button is disabled goes in the ⋯ menu or the
  * row, not in a tooltip.
@@ -231,11 +237,13 @@ function Td({
   className,
   align = "start",
   actions = false,
+  muted = false,
   children,
   ...props
 }: Omit<React.ComponentProps<"td">, "align"> & {
   align?: "start" | "end";
   actions?: boolean;
+  muted?: boolean;
 }) {
   return (
     <td
@@ -244,12 +252,69 @@ function Td({
       className={cn(
         "h-[52px] border-b border-divider px-3",
         align === "end" && "text-right tabular-nums",
+        muted && "text-muted-foreground tabular-nums",
         className,
       )}
       {...props}
     >
       {actions ? <NoTooltips>{children}</NoTooltips> : children}
     </td>
+  );
+}
+
+/**
+ * The name in a row's first cell, medium weight on one line. With `href` it
+ * opens the row's record. Chips sit right after it.
+ */
+function TableRowName({ children, href }: { children: string; href?: string }) {
+  return href ? (
+    <Link
+      data-kit
+      data-slot="table-row-name"
+      href={href}
+      title={children}
+      className="truncate font-medium underline-offset-4 hover:underline"
+    >
+      {children}
+    </Link>
+  ) : (
+    <span
+      data-kit
+      data-slot="table-row-name"
+      title={children}
+      className="truncate font-medium"
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The line under a row's name, 12px and muted: its description, or with
+ * `tone="danger"` what went wrong. `className` is for when it shows.
+ */
+function TableRowNote({
+  children,
+  tone = "muted",
+  className,
+}: {
+  children: string;
+  tone?: "muted" | "danger";
+  className?: string;
+}) {
+  return (
+    <div
+      data-kit
+      data-slot="table-row-note"
+      title={children}
+      className={cn(
+        "truncate text-xs",
+        tone === "danger" ? "text-danger" : "text-muted-foreground",
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -387,6 +452,8 @@ export {
   TableCard,
   TableEmpty,
   TableHeader,
+  TableRowName,
+  TableRowNote,
   TableRowSelect,
   TableSelectAll,
   Td,

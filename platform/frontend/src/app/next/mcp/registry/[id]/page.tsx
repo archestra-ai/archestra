@@ -46,7 +46,7 @@ import { AgentIconPicker } from "@/components/agent-icon-picker";
 import { ProfileLabels } from "@/components/agent-labels";
 import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { Button } from "@/components/kit/button";
-import { Card, EditCard } from "@/components/kit/card";
+import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -92,10 +92,7 @@ import { changedParts } from "../_parts/changed-parts";
 import { useRegistryNeighbours } from "../_parts/list-order";
 import { REGISTRY_HREF } from "../_parts/registry-links";
 import { RegistryStatus } from "../_parts/registry-status";
-import {
-  resetFields,
-  ServerConnectionSection,
-} from "../_parts/server-connection-section";
+import { ServerConnectionSection } from "../_parts/server-connection-section";
 import { ServerSettingsSections } from "../_parts/server-settings-sections";
 import { ServerTools } from "../_parts/server-tools";
 
@@ -409,8 +406,12 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                 fallbackType="server"
                 showLogos
                 disabled={!editable}
-                // No frame around a logo, and no taller than the title's line.
-                className="size-8 shrink-0 rounded-md border-0 bg-transparent p-0"
+                // Framed like the name beside it, and only when it is pointed at.
+                className={cn(
+                  "-ml-2 size-10 shrink-0 rounded-md border border-solid border-transparent bg-transparent p-0 transition-[border-color] duration-150 [&_img]:size-6 [&_svg]:size-6",
+                  editable &&
+                    "hover:border-input hover:bg-transparent group-hover/header:border-input",
+                )}
               />
               <div className="min-w-0 flex-1">
                 {canRename ? (
@@ -433,6 +434,11 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                 )}
               </div>
             </div>
+          }
+          description={
+            onOverview && (
+              <ServerDescription state={state} editable={editable} />
+            )
           }
           error={nameError}
           chips={<ServerChips parts={parts} />}
@@ -466,11 +472,6 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                     onDevice={item.serverType === "desktop_mcp"}
                   />
                 )}
-                <DescriptionSection
-                  key={`description-${revision}`}
-                  state={state}
-                  editable={editable}
-                />
                 {overview.spec.serverType !== "builtin" && (
                   // Old links to the edit page point here.
                   <div id="settings" className="scroll-mt-24">
@@ -673,51 +674,36 @@ function ServerChips({ parts }: { parts: CatalogItemFrameParts }) {
   );
 }
 
-function DescriptionSection({
+/** The description as the line under the name, typed into in place like it. */
+function ServerDescription({
   state,
   editable,
 }: {
   state: McpCatalogFormState;
   editable: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const description = state.form.watch("description") ?? "";
-  if (!editable && !description) return null;
+  if (!editable) {
+    return description ? (
+      <span className="whitespace-pre-wrap">{description}</span>
+    ) : null;
+  }
   return (
-    <Section
-      title="Description"
-      summary={
-        <p
-          className={cn(
-            "text-pretty whitespace-pre-wrap",
-            description && "text-foreground",
-          )}
-        >
-          {description || "No description."}
-        </p>
-      }
-      onEdit={editable ? () => setOpen(true) : undefined}
-      open={editable && open}
-    >
-      <EditCard
-        onCancel={() => {
-          resetFields(state, ["description"]);
-          setOpen(false);
-        }}
-      >
-        <Textarea
-          aria-label="Description"
-          value={description}
-          onChange={(event) =>
-            state.form.setValue("description", event.target.value, {
-              shouldDirty: true,
-            })
-          }
-          placeholder="What this server is for, so people pick the right one"
-          rows={3}
-        />
-      </EditCard>
-    </Section>
+    // As wide as the line, so pointing anywhere on it shows it can be edited.
+    <span className="-mx-2 block">
+      <Textarea
+        aria-label="Description"
+        value={description}
+        onChange={(event) =>
+          state.form.setValue("description", event.target.value, {
+            shouldDirty: true,
+          })
+        }
+        placeholder="What this server is for, so people pick the right one"
+        rows={1}
+        className="min-h-10 resize-none border-transparent bg-transparent px-2 py-2 shadow-none transition-[border-color] duration-150 hover:border-input group-hover/header:border-input"
+      />
+    </span>
   );
 }
 

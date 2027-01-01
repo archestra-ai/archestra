@@ -17,12 +17,11 @@ import {
 import { DesktopMcpTargetField } from "@/components/desktop-mcp-target-field";
 import { EditCard } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
-import { CopyButton } from "@/components/kit/copy-button";
+import { CodeBlock } from "@/components/kit/copy-button";
 import { Field, Input, Textarea } from "@/components/kit/field";
 import { Section } from "@/components/kit/section";
 import { Select } from "@/components/kit/select";
 import { Tooltip } from "@/components/kit/tooltip";
-import { Truncate } from "@/components/kit/truncate";
 import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { ServerAuthFields } from "./server-auth-fields";
 
@@ -66,20 +65,18 @@ export function ServerConnectionSection({
       open={editable && open}
       onEdit={editable ? () => onOpenChange(true) : undefined}
       summary={
-        <>
+        // As wide as the card allows, or a short URL's block would hug its text.
+        <div className="flex w-3xl max-w-full flex-col gap-2">
           {codes.map(({ name, value }) => (
-            <div
+            // Its fill is enough inside the card's own border.
+            <CodeBlock
               key={name}
-              className="flex min-h-6 min-w-0 items-center gap-1 text-foreground"
-            >
-              <Truncate>
-                {/* Its tooltip repeats this, where a long hash must break. */}
-                <span className="font-mono wrap-anywhere">{value}</span>
-              </Truncate>
-              <CopyButton read={value} label={`Copy ${name}`} />
-            </div>
+              code={value}
+              label={name}
+              className="border-transparent"
+            />
           ))}
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap gap-2 pt-1 empty:hidden">
             {settings.map(({ text, detail }) => (
               <Tooltip key={text} content={detail}>
                 <Chip tone="muted" tabIndex={detail ? 0 : undefined}>
@@ -88,7 +85,7 @@ export function ServerConnectionSection({
               </Tooltip>
             ))}
           </div>
-        </>
+        </div>
       }
     >
       <EditCard onCancel={cancel}>

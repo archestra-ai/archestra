@@ -3,6 +3,7 @@
 import { ChevronLeft } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { Button } from "@/components/kit/button";
+import { HOVER_BAND_CLASS } from "@/components/kit/hover-band";
 import { PageTabs, type PageTabsProps } from "@/components/kit/tabs";
 import Link from "@/components/link";
 import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
@@ -154,7 +155,14 @@ export function PageTitle({
 }) {
   return (
     <header className={cn("space-y-4", className)}>
-      <div className="flex items-center gap-4">
+      {/* An editable title's hover area reaches up to the page bar and across
+          the page, and lights up everything editable in it together. */}
+      <div
+        className={cn(
+          "group/header flex items-center gap-4",
+          typeof title !== "string" && cn(HOVER_BAND_CLASS, "-mt-8 pt-8"),
+        )}
+      >
         {icon && (
           <div
             aria-hidden
@@ -265,6 +273,8 @@ export function TitleInput({
             ref={ref}
             id={id}
             type="text"
+            // An input's own width is 20 characters; the copy's is the name's.
+            size={1}
             aria-label={prefix ? `Name, after ${prefix}` : "Name"}
             aria-invalid={invalid || undefined}
             value={value}
@@ -273,7 +283,7 @@ export function TitleInput({
             className={cn(
               shared,
               "h-10 w-full min-w-0 rounded-md border border-transparent bg-transparent text-strong outline-none transition-[border-color] duration-150",
-              "cursor-text placeholder:text-placeholder group-hover/title:border-input",
+              "cursor-text placeholder:text-placeholder group-hover/title:border-input group-hover/header:border-input",
               "focus:border-ring focus:ring-[3px] focus:ring-ring/50",
               "aria-invalid:border-destructive",
             )}

@@ -167,17 +167,14 @@ describe("MCP server page", () => {
   it("saves a description without asking, and discards one", async () => {
     const user = userEvent.setup();
     render(<NextMcpServerPage />);
-    const section = () => screen.getByRole("region", { name: "Description" });
-    const type = async (text: string) => {
-      await user.click(within(section()).getByRole("button", { name: "Edit" }));
-      await user.type(within(section()).getByRole("textbox"), text);
-    };
+    const description = () =>
+      screen.getByRole("textbox", { name: "Description" });
 
-    await type(" and guides");
+    await user.type(description(), " and guides");
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    expect(within(section()).getByText("Team docs")).toBeInTheDocument();
+    expect(description()).toHaveValue("Team docs");
 
-    await type(" here");
+    await user.type(description(), " here");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({

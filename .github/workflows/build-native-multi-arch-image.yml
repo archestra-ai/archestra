@@ -260,6 +260,9 @@ jobs:
           CACHE_COMPRESSION: ${{ inputs.cache_compression }}
           # Keep the queue's intermediate layers separate from release inputs.
           STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && github.repository == 'archestra-ai/archestra' && inputs.environment == '' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && inputs.image_name == 'platform-slim' }}
+          # A merge that skipped the queue is rebuilt on main. It reads the
+          # queue's layers and writes none.
+          STAGING_REBUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'archestra-ai/archestra' && inputs.environment == '' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && inputs.image_name == 'platform-slim' }}
           STAGING_CACHE: ${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache' || inputs.image_registry }}/platform
           PREVIOUS_CACHE: ${{ inputs.staging_cache_digest }}
         run: |
@@ -285,7 +288,14 @@ jobs:
             echo "cache-to=type=registry,ref=$ref,mode=max,ignore-error=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "cache-from=type=registry,ref=${CACHE_REF}" >> "$GITHUB_OUTPUT"
+          {
+            echo "cache-from<<EOF"
+            if [[ "${STAGING_REBUILD:-}" == true && "${PREVIOUS_CACHE:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "type=registry,ref=${STAGING_CACHE}@${PREVIOUS_CACHE}"
+            fi
+            echo "type=registry,ref=${CACHE_REF}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           if [ "${CAN_EXPORT_CACHE}" = "true" ]; then
             # A cache write that fails (say, its token expired) skips the export
             # rather than failing the build.

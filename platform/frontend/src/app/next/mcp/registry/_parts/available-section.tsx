@@ -179,18 +179,25 @@ export function AvailableSection({
   const last = gone.at(-1);
   return (
     <section aria-label="Available" className="flex flex-col gap-3">
-      <div className="flex min-h-8 items-center justify-between gap-4">
-        <SectionTitle>Available</SectionTitle>
-        {(open || total > FEW) && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="-mr-3 min-w-28"
-            aria-expanded={open}
-            onClick={toggle}
-          >
-            <span>{open ? "Show fewer" : `Show all ${left}`}</span>
-          </Button>
+      <div>
+        <div className="flex min-h-8 items-center justify-between gap-4">
+          <SectionTitle>Available</SectionTitle>
+          {(open || total > FEW) && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="-mr-3 min-w-28"
+              aria-expanded={open}
+              onClick={toggle}
+            >
+              <span>{open ? "Show fewer" : `Show all ${left}`}</span>
+            </Button>
+          )}
+        </div>
+        {!(listHidden && !open) && (
+          <p className="text-sm text-muted-foreground">
+            Servers shared with you that you haven't added yet.
+          </p>
         )}
       </div>
       <output className="sr-only">{last && `${last.row.name} added`}</output>

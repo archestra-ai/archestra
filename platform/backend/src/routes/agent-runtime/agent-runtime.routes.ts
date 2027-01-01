@@ -60,6 +60,7 @@ import {
 import { getResolvedAgentRuntimeModelCompatibility } from "@/services/agent-runtime/model-compatibility";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
+  claudeSubscriptionNeedsPersonMessage,
   runAccountBindProblem,
   runSetsOwnClaudeToken,
 } from "@/services/agent-runtime/preflight";
@@ -95,6 +96,7 @@ import {
 } from "@/services/agent-runtime/workspace-transfers";
 import { assertPersonalSubscriptionAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { resolveRunAccountUserId } from "@/services/service-account-delegation";
 import {
   type Agent,
   AgentRunLimitsRequestSchema,
@@ -978,22 +980,36 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (modelCompatibility.accountError) {
         throw new ApiError(409, modelCompatibility.accountError);
       }
-      if (
-        modelCompatibility.usesClaudeCodeSubscription &&
-        (
-          await claudeCodeAccountManager.status({
-            runtime: withResolvedClaudeAccount(
-              runtime,
-              modelCompatibility.inputs.runtime,
-            ),
-            userId: request.user.id,
-          })
-        ).state !== "connected"
-      ) {
-        throw new ApiError(
-          409,
-          "Sign in to Claude Code before starting this Agent.",
-        );
+      if (modelCompatibility.usesClaudeCodeSubscription) {
+        // The subscription is the starter's, or for a service account that of
+        // the person it acts on behalf of for this agent: the same person the
+        // launch checks, so a delegated run is not refused here first.
+        const actor = actorFromUserId(request.user.id);
+        const claudeAccountUserId = await resolveRunAccountUserId({
+          actor: { ...actor, organizationId: request.organizationId },
+          agentId: agent.id,
+        });
+        if (!claudeAccountUserId) {
+          throw new ApiError(
+            409,
+            claudeSubscriptionNeedsPersonMessage(actor.kind),
+          );
+        }
+        const claudeAccount = await claudeCodeAccountManager.status({
+          runtime: withResolvedClaudeAccount(
+            runtime,
+            modelCompatibility.inputs.runtime,
+          ),
+          userId: claudeAccountUserId,
+        });
+        if (claudeAccount.state !== "connected") {
+          throw new ApiError(
+            409,
+            actor.kind === "serviceAccount"
+              ? "The person this service account acts on behalf of has to sign in to Claude Code before it can start this Agent."
+              : "Sign in to Claude Code before starting this Agent.",
+          );
+        }
       }
 
       const limits = resolveAgentRunLimits({

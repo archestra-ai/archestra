@@ -926,6 +926,9 @@ export const handlers: HttpHandler[] = [
     moves: [],
   }),
   ...getJson("/api/llm-proxy-logs/:logId/auto-routing", { decision: null }),
+  ...getJson("/api/llm-proxy-logs/sessions/:sessionId/mcp-skills", {
+    skills: [],
+  }),
   // The chat's error cards, by the conversation whose id is the session id.
   ...paths("/api/llm-proxy-logs/sessions/:sessionId/chat-errors").map((url) =>
     http.get(url, ({ params }) =>

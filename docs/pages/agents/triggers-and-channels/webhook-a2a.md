@@ -329,7 +329,7 @@ A background run usually finishes after the agent has answered you. When it does
 "followUpOf": { "taskId": "<child task>", "delegatedByTaskId": "<the task that started it>" }
 ```
 
-A run started for an [OAuth client that signs in as itself](/docs/mcp/authentication/applications#agent-runtime-access) has no follow-up, so `followUpTaskId` stays empty. Read the run's own task for its result.
+A run started for an [OAuth client that signs in as itself](/docs/mcp/authentication/applications#agent-runtime-access) reports back the same way, and the follow-up runs for that client. It runs only while the access token the run began under is still valid and the client may still use the agent. Otherwise the follow-up fails without running, and you read the run's own task for its result.
 
 ### Activity
 

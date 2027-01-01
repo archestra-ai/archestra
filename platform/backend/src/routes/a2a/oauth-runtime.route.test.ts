@@ -3,9 +3,13 @@ import {
   OAUTH_CLIENT_REFERENCE_PREFIX,
   OAUTH_TOKEN_ID_PREFIX,
   slugify,
+  TOOL_CANCEL_AGENT_RUN_FULL_NAME,
+  TOOL_GET_AGENT_RUN_FULL_NAME,
+  TOOL_LIST_AGENT_RUNS_FULL_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
 } from "@archestra/shared";
 import { afterEach, describe, vi } from "vitest";
+import { deliverDelegatedResultToA2AContext } from "@/agents/a2a/a2a-delegated-result-delivery";
 import { A2AManager } from "@/agents/a2a/a2a-manager";
 import { A2AProtocolRole } from "@/agents/a2a/a2a-protocol";
 import { executeArchestraTool } from "@/archestra-mcp-server";
@@ -16,6 +20,7 @@ import {
   A2AContextModel,
   A2AMessageModel,
   A2ATaskModel,
+  AgentRunModel,
   AgentToolModel,
   ManagedOauthClientModel,
   OAuthAccessTokenModel,
@@ -29,6 +34,7 @@ import {
 import * as runtimeBackends from "@/services/agent-runtime/backends";
 import type { AgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/types";
 import * as runtimeExecution from "@/services/agent-runtime/pod-run";
+import * as detachedStart from "@/services/agent-runtime/start-task";
 import { beforeEach, expect, test } from "@/test";
 import type { Agent } from "@/types";
 import a2aV2Routes from "./v2";
@@ -466,8 +472,9 @@ for (const bound of [false, true]) {
         isError: true,
         content: [{ type: "text", text: expect.stringContaining(refusal) }],
       });
-      // The run tools stay closed to an application, and so does a start with
-      // the application's own gateway token, which has no A2A turn behind it.
+      // The run tools stay closed to an application's own gateway token,
+      // which has no A2A turn behind it, and to one bound to no service
+      // account. So does a start.
       for (const auth of [
         context.tokenAuth,
         { ...tokenAuth, oauthExecution: undefined },
@@ -481,7 +488,11 @@ for (const bound of [false, true]) {
           { ...context, userId, tokenAuth: auth },
         );
         expect(steer.isError).toBe(true);
-        expect(JSON.stringify(steer.content)).not.toContain("Run not found");
+        // Only a bound application in an A2A turn gets as far as the lookup.
+        const lookedUp = JSON.stringify(steer.content).includes(
+          "Run not found",
+        );
+        expect(lookedUp).toBe(bound && Boolean(auth.oauthExecution));
         const start = await startDelegatedTask({
           agentId: agent.id,
           message: "Start.",
@@ -528,6 +539,7 @@ for (const bound of [false, true]) {
           contextId: conversation.id,
           agentId: parent.id,
           state: "TASK_STATE_WORKING",
+          deliversDelegatedResults: true,
         });
         return {
           turn,
@@ -578,12 +590,7 @@ for (const bound of [false, true]) {
         );
         const launched = delegated.structuredContent as {
           run: { run_id: string };
-          next_step: string;
         };
-        // The agent has no run tools to follow the run with, and is told so.
-        expect(launched.next_step).toContain(
-          "its result will not come back to this conversation",
-        );
         await vi.waitFor(() =>
           expect(runtimeExecution.runTaskInAgentRuntime).toHaveBeenCalledOnce(),
         );
@@ -598,9 +605,14 @@ for (const bound of [false, true]) {
           oauthExecution: execution,
           oauthClientId: execution.clientId,
         });
-        // No turn comes back for the delegating agent: it would run as the
-        // service account alone, past the application's limits.
-        expect(started.completionTarget).toBeUndefined();
+        // The result comes back as a turn that carries the application too.
+        expect(started.completionTarget).toEqual({
+          type: "a2a",
+          parentTaskId: turn.id,
+          parentContextId: turn.contextId,
+          parentAgentId: parent.id,
+          oauthExecution: execution,
+        });
         // The caller finds the run under the turn that started it.
         expect(await A2ATaskModel.findById(launched.run.run_id)).toMatchObject({
           agentId: agent.id,
@@ -700,6 +712,183 @@ for (const bound of [false, true]) {
           .calls[0];
         expect(started.agentId).toBe(agent.id);
         expect(started.actor.oauthClientId).toBe(execution.clientId);
+      });
+
+      /** A run on `agent` that acts as the service account. */
+      const seedRun = async (oauthClientId: string | null) => {
+        const serviceAccountId = execution.serviceAccountId as string;
+        const conversation = await A2AContextModel.create({
+          actorKind: "serviceAccount",
+          actorId: serviceAccountId,
+        });
+        const task = await A2ATaskModel.create({
+          contextId: conversation.id,
+          agentId: agent.id,
+          state: "TASK_STATE_WORKING",
+        });
+        await AgentRunModel.create({
+          organizationId: agent.organizationId,
+          taskId: task.id,
+          agentId: agent.id,
+          actorKind: "serviceAccount",
+          actorId: serviceAccountId,
+          oauthClientId,
+          workloadName: `run-${task.id.slice(0, 8)}`,
+          backend: "kubernetes",
+          runtimeScope: "test",
+        });
+        return task;
+      };
+      const textOf = (result: { content: unknown }) =>
+        JSON.stringify(result.content);
+
+      test("the run tools reach the runs the application started and no others", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        const { context } = await delegatingTurn(parent);
+        const own = await seedRun(execution.clientId);
+        // The service account started this one with its own key.
+        const other = await seedRun(null);
+
+        const read = await executeArchestraTool(
+          TOOL_GET_AGENT_RUN_FULL_NAME,
+          { run_id: own.id },
+          context,
+        );
+        expect(read.isError, textOf(read)).not.toBe(true);
+        expect(read.structuredContent).toMatchObject({
+          run: { run_id: own.id },
+        });
+
+        for (const tool of [
+          TOOL_GET_AGENT_RUN_FULL_NAME,
+          TOOL_CANCEL_AGENT_RUN_FULL_NAME,
+        ]) {
+          const refused = await executeArchestraTool(
+            tool,
+            { run_id: other.id },
+            context,
+          );
+          expect(refused.isError).toBe(true);
+          expect(textOf(refused)).toContain("Run not found");
+        }
+        const steered = await executeArchestraTool(
+          TOOL_STEER_AGENT_RUN_FULL_NAME,
+          { run_id: other.id, message: "Continue." },
+          context,
+        );
+        expect(textOf(steered)).toContain("Run not found");
+        expect(await A2ATaskModel.findById(other.id)).toMatchObject({
+          state: "TASK_STATE_WORKING",
+        });
+
+        const listed = await executeArchestraTool(
+          TOOL_LIST_AGENT_RUNS_FULL_NAME,
+          { agent_ids: [agent.id], mine_only: true },
+          context,
+        );
+        expect(listed.isError, textOf(listed)).not.toBe(true);
+        expect(
+          (listed.structuredContent as { runs: { run_id: string }[] }).runs.map(
+            (run) => run.run_id,
+          ),
+        ).toEqual([own.id]);
+      });
+
+      test("the run tools close again once the agent is taken back from the application", async ({
+        makeInternalAgent,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        const { context } = await delegatingTurn(parent);
+        const own = await seedRun(execution.clientId);
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+        });
+        await ResourcePermissionPolicyModel.replace({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+          revision: policy?.revision ?? 0,
+          grants: [],
+        });
+
+        for (const [tool, args] of [
+          [TOOL_GET_AGENT_RUN_FULL_NAME, { run_id: own.id }],
+          [TOOL_CANCEL_AGENT_RUN_FULL_NAME, { run_id: own.id }],
+          [
+            TOOL_LIST_AGENT_RUNS_FULL_NAME,
+            { agent_ids: [agent.id], mine_only: true },
+          ],
+        ] as const) {
+          const refused = await executeArchestraTool(tool, args, context);
+          expect(refused.isError).toBe(true);
+          expect(textOf(refused)).toContain(refusal);
+        }
+      });
+
+      /** A finished run and the turn of `agent` that delegated it. */
+      const finishedDelegation = async () => {
+        const serviceAccountId = execution.serviceAccountId as string;
+        const conversation = await A2AContextModel.create({
+          actorKind: "serviceAccount",
+          actorId: serviceAccountId,
+        });
+        const delegating = await A2ATaskModel.create({
+          contextId: conversation.id,
+          agentId: agent.id,
+          state: "TASK_STATE_COMPLETED",
+        });
+        const run = await seedRun(execution.clientId);
+        return {
+          run,
+          target: {
+            type: "a2a" as const,
+            parentTaskId: delegating.id,
+            parentContextId: conversation.id,
+            parentAgentId: agent.id,
+          },
+        };
+      };
+
+      test("a finished run's result starts a follow-up turn that carries the application", async () => {
+        const start = vi
+          .spyOn(detachedStart, "startDetachedAgentTask")
+          .mockResolvedValue({} as never);
+        const { run, target } = await finishedDelegation();
+
+        await deliverDelegatedResultToA2AContext({
+          taskId: run.id,
+          target: {
+            ...target,
+            oauthExecution: {
+              ...execution,
+              serviceAccountId: execution.serviceAccountId as string,
+            },
+          },
+          agentName: agent.name,
+          text: "Done.",
+        });
+
+        expect(start).toHaveBeenCalledOnce();
+        expect(start.mock.calls[0][0]).toMatchObject({
+          agentId: agent.id,
+          contextId: target.parentContextId,
+          actor: {
+            kind: "serviceAccount",
+            id: execution.serviceAccountId,
+            oauthExecution: execution,
+            oauthClientId: execution.clientId,
+          },
+        });
       });
     }
   });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { A2ATaskModel, AgentRunModel } from "@/models";
 import type { A2ATaskLineage } from "@/models/a2a/task";
-import type { A2AActor } from "@/types/a2a-actor";
+import type { A2AActor, A2AOAuthExecution } from "@/types/a2a-actor";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
 import type { AgentRunCompletionTarget } from "@/types/agent-runtime";
 
@@ -54,17 +54,33 @@ export function delegatedRunLineage(
 
 /**
  * Where a delegated run reports when no chat thread or email does: back into
- * the delegating task's context, when a caller is reading it.
+ * the delegating task's context, when a caller is reading it. A run started
+ * for an OAuth application names it, so the follow-up runs for it too.
  */
 export function delegatedRunA2ACompletionTarget(
   delegating: DelegatingTask | null,
+  oauthExecution?: A2AOAuthExecution,
 ): Extract<AgentRunCompletionTarget, { type: "a2a" }> | undefined {
   if (!delegating?.deliversDelegatedResults) return undefined;
+  if (oauthExecution && !oauthExecution.serviceAccountId) {
+    throw new Error(
+      "A run delegated for an OAuth application needs the service account it acts as.",
+    );
+  }
   return {
     type: "a2a",
     parentTaskId: delegating.taskId,
     parentContextId: delegating.contextId,
     parentAgentId: delegating.agentId,
+    ...(oauthExecution?.serviceAccountId
+      ? {
+          oauthExecution: {
+            tokenId: oauthExecution.tokenId,
+            clientId: oauthExecution.clientId,
+            serviceAccountId: oauthExecution.serviceAccountId,
+          },
+        }
+      : {}),
   };
 }
 

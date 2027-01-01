@@ -175,6 +175,19 @@ export const AgentRunCompletionTargetSchema = z.discriminatedUnion("type", [
     parentTaskId: z.string().uuid(),
     parentContextId: z.string().uuid(),
     parentAgentId: z.string().uuid(),
+    /**
+     * Set when the delegating turn ran for an OAuth application. The
+     * follow-up runs for the same application under the same token, so it is
+     * held to the agents the application was given. Holds the token's ID,
+     * never the token.
+     */
+    oauthExecution: z
+      .object({
+        tokenId: z.string().min(1).max(256),
+        clientId: z.string().min(1).max(256),
+        serviceAccountId: z.string().uuid(),
+      })
+      .optional(),
   }),
 ]);
 export type AgentRunCompletionTarget = z.infer<

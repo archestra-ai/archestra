@@ -186,12 +186,14 @@ describe("MCP server page", () => {
 
   it("says when the viewer may not change the server", () => {
     const { unmount } = render(<NextMcpServerPage />);
-    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
+    expect(screen.queryByText(/not change it/)).not.toBeInTheDocument();
     unmount();
 
     item.effectiveActions = ["read", "use"];
     render(<NextMcpServerPage />);
-    expect(screen.getByText("Read-only")).toBeInTheDocument();
+    expect(
+      screen.getByText("You can view this server but not change it"),
+    ).toBeVisible();
   });
 
   it("says when the server is managed as code", () => {
@@ -199,7 +201,8 @@ describe("MCP server page", () => {
     organization.current = { iacManagedLabel: label };
     item.labels = [label];
     render(<NextMcpServerPage />);
-    expect(screen.getByText("Managed as code, read-only")).toBeInTheDocument();
+    expect(screen.getByText("This server is managed as code")).toBeVisible();
+    expect(screen.getByText(/edit it where it is defined/)).toBeVisible();
   });
 
   it("leads with Install until the server serves the viewer", async () => {

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname } from "@/lib/navigation";
@@ -22,6 +23,35 @@ describe("NotKitMarker", () => {
     vi.mocked(usePathname).mockReturnValue("/chat");
     render(<NotKitMarker />);
     expect(screen.getByText("Not kit")).toBeInTheDocument();
+  });
+
+  it("draws the outlines outside its own layer, so a dialog can't cover them", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/next/mcp/registry");
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        return new DOMRect(
+          this.getAttribute("data-slot") === "behind" ? 0 : 10,
+          20,
+          300,
+          200,
+        );
+      },
+    );
+    render(
+      <>
+        <div data-aria-hidden="true">
+          <div data-slot="behind" />
+        </div>
+        <div role="dialog" data-state="open" data-slot="dialog-content" />
+      </>,
+    );
+    render(<NotKitMarker />);
+    await user.click(screen.getByText("Not kit"));
+    const boxes = document.querySelectorAll('body > [aria-hidden="true"]');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toHaveStyle({ left: "10px", width: "300px" });
+    vi.restoreAllMocks();
   });
 
   it("stays off built pages, where it would cover their footer actions", () => {
@@ -65,6 +95,7 @@ describe("oldPartsIn", () => {
         </main>
       </div>
       <div data-old-ui id="plain"><span data-old-ui></span></div>
+      <div data-slot="dialog-overlay"></div>
       <div data-slot="tooltip-content"><span data-slot="x"></span></div>`;
     expect(oldPartsIn(root).map((element) => element.id)).toEqual([
       "old",

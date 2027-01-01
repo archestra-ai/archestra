@@ -110,14 +110,14 @@ export function describeTimeRange(range: TimeRange, now: Date): string {
   const resolved = resolveTimeRange(range, now);
   if (!resolved) return `${range.from} to ${range.to}`;
   const to = isRelative(range.to) && range.to.trim() === "now";
-  return `${formatMoment(resolved.start)} – ${to ? "now" : formatMoment(resolved.end, resolved.start)}`;
+  return `${formatMoment(resolved.start, now)} – ${to ? "now" : formatMoment(resolved.end, now, resolved.start)}`;
 }
 
 /** The exact times a range covers, for showing beside its name. */
 export function describeResolvedTimeRange(range: TimeRange, now: Date) {
   const resolved = resolveTimeRange(range, now);
   if (!resolved) return "";
-  return `${formatMoment(resolved.start)} – ${formatMoment(resolved.end, resolved.start)}`;
+  return `${formatMoment(resolved.start, now)} – ${formatMoment(resolved.end, now, resolved.start)}`;
 }
 
 export function findQuickRange(range: TimeRange): QuickRange | undefined {
@@ -195,7 +195,7 @@ function subtract(date: Date, amount: number, unit: string) {
   else date.setTime(date.getTime() - amount * UNIT_MS[unit]);
 }
 
-function formatMoment(date: Date, sameDayAs?: Date) {
+function formatMoment(date: Date, now: Date, sameDayAs?: Date) {
   if (
     sameDayAs &&
     date.getFullYear() === sameDayAs.getFullYear() &&
@@ -206,7 +206,7 @@ function formatMoment(date: Date, sameDayAs?: Date) {
   }
   return format(
     date,
-    date.getFullYear() === new Date().getFullYear()
+    date.getFullYear() === now.getFullYear()
       ? "MMM d, HH:mm"
       : "MMM d yyyy, HH:mm",
   );

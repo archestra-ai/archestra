@@ -6,15 +6,21 @@ import { createContext, useContext, useMemo, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
+import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import { useSecretsType } from "@/lib/secrets.query";
 import {
   SettingsBreadcrumb,
   type SettingsBreadcrumbItem,
 } from "./_parts/settings-breadcrumb";
+import { AgentsSubnav } from "./agents/_parts/agents-navigation";
+import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
+import { IdentityProviderPagesSubnav } from "./identity-providers/_parts/identity-provider-pages";
+import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 import { useCanManageInvitations } from "./users/use-can-manage-invitations";
 
@@ -289,9 +295,10 @@ export default function SettingsLayout({
   return (
     <SettingsLayoutContext.Provider value={contextValue}>
       {/* The settings pages are listed in the app sidebar, so the page is
-          one centred column, like a record page. */}
+          one centred column, like a record page. The old design's sidebar
+          has no such list, so there it sits beside the content. */}
       <PageLayout
-        maxWidth="wizard"
+        maxWidth={nextPages.isOldDesign ? undefined : "wizard"}
         title={pageHeader?.title ?? config.title}
         documentTitle={pageHeader?.documentTitle}
         description={pageHeader ? pageHeader.description : config.description}
@@ -304,11 +311,54 @@ export default function SettingsLayout({
         mobileVisibleCount={pageHeader?.tabs?.length}
         actionButton={actionButton}
       >
-        {children}
+        {nextPages.isOldDesign ? (
+          <WithSectionList activeHref={sectionHref}>{children}</WithSectionList>
+        ) : (
+          children
+        )}
       </PageLayout>
     </SettingsLayoutContext.Provider>
   );
 }
+
+/**
+ * The old design's settings page: the section list beside the content, and
+ * below `lg` as one button above it.
+ */
+function WithSectionList({
+  activeHref,
+  children,
+}: {
+  activeHref: string;
+  children: React.ReactNode;
+}) {
+  const tabs = useSettingsTabs();
+  return (
+    // Below `lg` the button sits 8px under the header: PageLayout pads the
+    // content 16px on phones and 24px from `sm`, so the pull-up follows suit.
+    // From `lg` the list sticks under the page header and fits above the
+    // version line (6rem: 24px above and below the list, and that 48px line);
+    // taller, it would make even a short page scroll.
+    <div className="-mt-2 grid items-start gap-2 sm:-mt-4 lg:mt-0 lg:gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="min-w-0 lg:sticky lg:top-[calc(var(--page-header-height)_+_1.5rem)] lg:max-h-[calc(var(--page-scroll-height,100dvh)_-_var(--page-header-height)_-_6rem)] lg:overflow-y-auto lg:overscroll-contain lg:rounded-lg scrollbar-sidebar">
+        <SectionNav
+          label="Settings sections"
+          items={tabs.map((tab) => ({ ...tab, subnav: SUBNAVS[tab.href] }))}
+          activeHref={activeHref}
+        />
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/** Sections with pages of their own, listed under them while open. */
+const SUBNAVS: Record<string, ReactNode> = {
+  "/settings/messaging-channels": <MessagingProvidersSubnav />,
+  "/settings/appearance": <AppearanceSubnav />,
+  "/settings/agents": <AgentsSubnav />,
+  "/settings/identity-providers": <IdentityProviderPagesSubnav />,
+};
 
 /** The pages that stand for one record rather than for a settings section. */
 function isSettingsRecordPath(pathname: string) {

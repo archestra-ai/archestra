@@ -24,7 +24,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "d576e02c7a844ae60c374fbe40097ebbb38902a3:archestra-live-v4";
+    "4ea5b6ab94e2d8f5dc43fc2cb169cf3ea4e0ee52:archestra-live-v4";
 /// `OPENAPPA_VALIDATIONS_MAX` in `shared/openappa-validations.ts` is the same limit.
 const MAX_FILES: usize = 128;
 const MAX_FILE_BYTES: usize = 256 * 1024;

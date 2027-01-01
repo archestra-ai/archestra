@@ -8,6 +8,11 @@ import {
 
 vi.mock("@/logging");
 
+const observeHeap = vi.hoisted(() => vi.fn());
+vi.mock("./heap-sampling-profiler", () => ({
+  heapSamplingProfiler: { observe: observeHeap, stop: vi.fn() },
+}));
+
 // The record file and the control group files are externally-owned storage
 // (the pod's temporary volume / the kernel).
 const readFileMock = vi.hoisted(() => vi.fn());
@@ -43,6 +48,31 @@ describe("memoryFlightRecorder", () => {
     vi.setSystemTime(new Date("2026-01-01T10:00:00.000Z"));
     writeFileMock.mockResolvedValue(undefined);
     renameMock.mockResolvedValue(undefined);
+    observeHeap.mockResolvedValue(null);
+  });
+
+  test("profiles the heap by how close the container is to its limit, page cache aside", async () => {
+    primeFs({
+      "/sys/fs/cgroup/memory.current": `${1900 * MIB}\n`,
+      "/sys/fs/cgroup/memory.max": `${2000 * MIB}\n`,
+      // 400 MiB of the usage is cache the kernel would give back.
+      "/sys/fs/cgroup/memory.stat": `anon ${1450 * MIB}\nfile ${450 * MIB}\nshmem ${50 * MIB}\n`,
+    });
+    const profile = {
+      at: "2026-01-01T10:00:00.000Z",
+      usedPercent: 75,
+      lines: ["sampled live heap: 10MiB in 1 call stacks"],
+    };
+    observeHeap.mockResolvedValueOnce(profile);
+
+    await memoryFlightRecorder.start();
+
+    expect(observeHeap).toHaveBeenCalledWith(0.75);
+    expect(lastWrittenRecord().heapProfile).toEqual(profile);
+
+    // No new profile at the next sample: the earlier one is kept.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(lastWrittenRecord().heapProfile).toEqual(profile);
   });
 
   afterEach(() => {
@@ -59,6 +89,7 @@ describe("memoryFlightRecorder", () => {
       containerOomKills: 0,
       containerLimitHits: 12,
       workload: ["tasks running=0"],
+      heapProfile: null,
       recent: [],
       trend: [],
     };

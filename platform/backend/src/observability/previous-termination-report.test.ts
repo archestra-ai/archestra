@@ -137,6 +137,11 @@ function memoryRecord(params: {
     containerOomKills: 0,
     containerLimitHits: 12,
     workload: ["requests in flight=3: GET /api/agents x3"],
+    heapProfile: {
+      at: "2026-01-02T13:58:00.000Z",
+      usedPercent: 91,
+      lines: ["sampled live heap: 900MiB in 2 call stacks"],
+    },
     recent: [sample],
     trend: [sample],
   };
@@ -278,7 +283,11 @@ describe("reportAbnormalPreviousTermination", () => {
       containerOomKills: 0,
       containerLimitHits: 12,
       workload: ["requests in flight=3: GET /api/agents x3"],
+      heapProfileAt: "2026-01-02T13:58:00.000Z",
+      heapProfileUsedPercent: 91,
+      heapProfile: ["sampled live heap: 900MiB in 2 call stacks"],
     });
+    expect(options.tags).toMatchObject({ heap_profile: "yes" });
   });
 
   test("keeps a crash that was not a memory-limit kill out of the kinds", async () => {

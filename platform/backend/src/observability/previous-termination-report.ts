@@ -263,6 +263,7 @@ function memoryBeforeExit(params: {
     oomKind: oomKind({ record, lastSample }),
     tags: {
       heap_limit_mib: String(record.heapLimitMib),
+      heap_profile: record.heapProfile ? "yes" : "no",
       ...(record.containerLimitMib !== null
         ? { memory_limit_mib: String(record.containerLimitMib) }
         : {}),
@@ -282,6 +283,13 @@ function memoryBeforeExit(params: {
       containerOomKills: record.containerOomKills,
       containerLimitHits: record.containerLimitHits,
       workload: record.workload,
+      ...(record.heapProfile
+        ? {
+            heapProfileAt: record.heapProfile.at,
+            heapProfileUsedPercent: record.heapProfile.usedPercent,
+            heapProfile: record.heapProfile.lines,
+          }
+        : {}),
       memoryRecent: record.recent.map(describeMemorySample),
       memoryTrend: record.trend.map(describeMemorySample),
     },

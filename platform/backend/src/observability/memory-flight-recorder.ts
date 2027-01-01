@@ -9,6 +9,7 @@ import {
 import v8 from "node:v8";
 import { z } from "zod";
 import logger from "@/logging";
+import { heapSamplingProfiler } from "./heap-sampling-profiler";
 
 /**
  * Keeps a short history of this process's memory use in a file, so the process
@@ -27,8 +28,11 @@ import logger from "@/logging";
  * them is what the process was doing at the last sample, as the other parts
  * of the backend describe it (see `registerWorkloadSource`).
  *
- * Only sizes, counts and route patterns are recorded: no request, user or
- * configuration content.
+ * When memory use is high, the record also gets a heap profile: the code
+ * that allocated what the process still holds (see `heapSamplingProfiler`).
+ *
+ * Only sizes, counts, route patterns and function names are recorded: no
+ * request, user or configuration content.
  */
 class MemoryFlightRecorder {
   private timer: NodeJS.Timeout | null = null;
@@ -79,6 +83,7 @@ class MemoryFlightRecorder {
       containerOomKills: null,
       containerLimitHits: null,
       workload: [],
+      heapProfile: null,
       recent: [],
       trend: [],
     };
@@ -97,6 +102,7 @@ class MemoryFlightRecorder {
     this.gcObserver = null;
     this.gcMs = 0;
     this.gcCount = 0;
+    void heapSamplingProfiler.stop();
   }
 
   private describeWorkload(): string[] {
@@ -150,6 +156,11 @@ class MemoryFlightRecorder {
       record.containerOomKills = container.oomKills;
       record.containerLimitHits = container.limitHits;
       record.workload = this.describeWorkload();
+      const heapProfile = await heapSamplingProfiler.observe(
+        usedShare({ sample, record }),
+      );
+      // An earlier profile stays until a later one replaces it.
+      if (heapProfile) record.heapProfile = heapProfile;
 
       record.recent.push(sample);
       if (record.recent.length > RECENT_MAX_SAMPLES) record.recent.shift();
@@ -243,6 +254,14 @@ const MemoryFlightRecordSchema = z.object({
   containerLimitHits: z.number().nullable(),
   /** What the process was doing at the last sample. */
   workload: z.array(z.string()),
+  /** The latest heap profile, taken while memory use was high. */
+  heapProfile: z
+    .object({
+      at: z.string(),
+      usedPercent: z.number(),
+      lines: z.array(z.string()),
+    })
+    .nullable(),
   recent: z.array(MemorySampleSchema),
   trend: z.array(MemorySampleSchema),
 });
@@ -266,6 +285,33 @@ const MAX_WORKLOAD_LINES = 40;
  * the largest 64-bit integer (v1). Anything this large is no limit.
  */
 const NO_LIMIT_BYTES = 2 ** 60;
+
+/**
+ * How close the process is to being killed, as a share of a limit (0 to 1):
+ * the larger of the heap against its own limit, which ends the process with
+ * a fatal error, and the container's memory against its limit, which gets it
+ * killed. Page cache is left out of the container's figure, since the kernel
+ * gives it back before it kills anything; memory-backed files are kept in.
+ */
+function usedShare(params: {
+  sample: MemorySample;
+  record: MemoryFlightRecord;
+}): number {
+  const { sample, record } = params;
+  const heapShare =
+    record.heapLimitMib > 0 ? sample.heapUsedMib / record.heapLimitMib : 0;
+  if (record.containerLimitMib === null || sample.containerUsedMib === null) {
+    return heapShare;
+  }
+  const reclaimable = Math.max(
+    0,
+    (sample.containerFileMib ?? 0) - (sample.containerShmemMib ?? 0),
+  );
+  return Math.max(
+    heapShare,
+    (sample.containerUsedMib - reclaimable) / record.containerLimitMib,
+  );
+}
 
 async function readRecord(): Promise<MemoryFlightRecord | null> {
   try {

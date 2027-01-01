@@ -54,25 +54,22 @@ const PARTICIPATION_MODES: Array<{
   {
     value: "thread",
     label: "A mention, then the whole thread",
-    description:
-      "One mention starts a thread. After that it answers every message in that thread.",
+    description: "One mention starts a thread; it then answers every reply.",
   },
   {
     value: "mentions_only",
     label: "Mentions only",
-    description: "Every answer needs its own mention, inside threads too.",
+    description: "Every answer needs a mention, in threads too.",
   },
   {
     value: "new_conversations",
     label: "New conversations",
-    description:
-      "Answers each new message posted to the channel. Inside its thread, it waits for a mention.",
+    description: "Answers each new post; in its thread, waits for a mention.",
   },
   {
     value: "commands_only",
     label: "Commands only",
-    description:
-      "Answers a mention only when it carries one of the commands below.",
+    description: "Answers only mentions that carry a command.",
   },
 ];
 
@@ -198,13 +195,6 @@ export function ChannelDetailsDialog({
   // configures it saves the reader working out which of the two they have.
   const noun = binding.isDm ? "direct message" : "channel";
   const commandsAgent = slackBot?.agent ?? assignedAgent;
-  const modeDescription =
-    PARTICIPATION_MODES.find((mode) => mode.value === participationMode)
-      ?.description ?? "";
-  const modeHelp = slackBot
-    ? `${modeDescription} Every bot in this channel follows it.`
-    : modeDescription;
-
   return (
     <>
       <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
@@ -311,13 +301,21 @@ export function ChannelDetailsDialog({
                       </SelectTrigger>
                       <SelectContent>
                         {PARTICIPATION_MODES.map((mode) => (
-                          <SelectItem key={mode.value} value={mode.value}>
+                          <SelectItem
+                            key={mode.value}
+                            value={mode.value}
+                            description={mode.description}
+                          >
                             {mode.label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">{modeHelp}</p>
+                    {slackBot && (
+                      <p className="text-xs text-muted-foreground">
+                        Every bot in this channel follows it.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

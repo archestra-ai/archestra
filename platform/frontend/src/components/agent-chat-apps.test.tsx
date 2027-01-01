@@ -513,13 +513,15 @@ describe("AgentChatAppsEditor", () => {
     await user.click(
       within(dialog).getByRole("combobox", { name: "When it answers" }),
     );
-    await user.click(screen.getByRole("option", { name: "Mentions only" }));
+    const option = screen.getByRole("option", { name: /^Mentions only/ });
+    expect(option).toHaveTextContent(
+      "Every answer needs a mention, in threads too.",
+    );
+    await user.click(option);
 
     expect(
-      within(dialog).getByText(
-        "Every answer needs its own mention, inside threads too.",
-      ),
-    ).toBeVisible();
+      within(dialog).getByRole("combobox", { name: "When it answers" }),
+    ).toHaveTextContent("Mentions only");
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await user.click(
       screen.getByRole("button", { name: "Save channel changes" }),

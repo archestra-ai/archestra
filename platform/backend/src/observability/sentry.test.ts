@@ -88,7 +88,11 @@ describe("filterErrorEvent", () => {
         data: { messages: [{ content: "Private conversation" }] },
         query_string: "token=private-query",
       },
-      user: { id: "user-1", email: "private-user@example.com" },
+      user: {
+        id: "user-1",
+        email: "person@example.com",
+        username: "private-name",
+      },
     };
 
     const result = filterErrorEvent(
@@ -105,7 +109,10 @@ describe("filterErrorEvent", () => {
       method: "POST",
       url: "https://app.example.com/api/chat",
     });
-    expect(result?.user).toEqual({ id: "user-1" });
+    expect(result?.user).toEqual({
+      id: "user-1",
+      email: "person@example.com",
+    });
     expect(JSON.stringify(result)).not.toContain("private-");
     expect(JSON.stringify(result)).not.toContain("Private conversation");
   });

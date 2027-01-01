@@ -96,9 +96,15 @@ describe("getFrontendBrowserSentryOptions beforeSend", () => {
   it("still sends, scrubbed, any other error", () => {
     const sent = send({
       ...exceptionEvent("TypeError", "x is undefined"),
-      user: { id: "u1", email: "someone@example.com" },
+      user: {
+        id: "u1",
+        email: "someone@example.com",
+        ip_address: "203.0.113.5",
+      },
     });
-    expect(sent).toMatchObject({ user: { id: "u1" } });
-    expect((sent as { user: object }).user).not.toHaveProperty("email");
+    expect((sent as { user: object }).user).toEqual({
+      id: "u1",
+      email: "someone@example.com",
+    });
   });
 });

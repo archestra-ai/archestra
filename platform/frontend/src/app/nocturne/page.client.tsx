@@ -26,9 +26,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useLocalAppView } from "@/lib/local-app-view";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { DiscoveryView } from "./_parts/discovery-view";
 import { InsightsTab } from "./_parts/insights-tab";
+import { LocalViewFirstRun } from "./_parts/local-view-first-run";
 import {
   type NocturneRun,
   isRunActive,
@@ -164,6 +166,7 @@ export function NocturneBody() {
   // Until a first run is done, the local app shows it going in place of the
   // lists; its settings stay as they are.
   const firstRun = useFirstRun(local ? runs.data : undefined);
+  const localView = useLocalAppView();
 
   const tab = nocturneTabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
@@ -230,7 +233,11 @@ export function NocturneBody() {
   );
 
   if (firstRun && firstRun.kind !== "failed" && tab !== "settings") {
-    return <DiscoveryView firstRun={firstRun} />;
+    return localView ? (
+      <LocalViewFirstRun firstRun={firstRun} />
+    ) : (
+      <DiscoveryView firstRun={firstRun} />
+    );
   }
 
   return (

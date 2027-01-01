@@ -198,6 +198,8 @@ export function useResourceAccessParam(options?: {
   queryParamsAdapter?: QueryParamsAdapter;
   /** False drops "Admin access" and its boxes, even from a bookmarked URL. */
   offerAdminAccess?: boolean;
+  /** What shows while the URL names no access; a stable array. */
+  defaultAccess?: ResourceAccessRelation[];
 }): {
   access: ResourceAccessRelation[];
   sharedWith: string[] | undefined;
@@ -210,6 +212,7 @@ export function useResourceAccessParam(options?: {
   const rawSharedWith = active.get(SHARED_WITH_PARAM);
   const rawOwner = active.get(OWNER_PARAM);
   const offerAdminAccess = options?.offerAdminAccess ?? true;
+  const defaultAccess = options?.defaultAccess;
   return useMemo(
     () =>
       resolveResourceAccess({
@@ -217,8 +220,9 @@ export function useResourceAccessParam(options?: {
         rawSharedWith,
         rawOwner,
         offerAdminAccess,
+        defaultAccess,
       }),
-    [rawAccess, rawSharedWith, rawOwner, offerAdminAccess],
+    [rawAccess, rawSharedWith, rawOwner, offerAdminAccess, defaultAccess],
   );
 }
 

@@ -598,12 +598,8 @@ export default function NextModelProvidersPage() {
       <PageBar
         title={MODEL_PROVIDERS_TITLE}
         tabs={pageTabs}
-        actions={
-          <>
-            {addKeyButton(true)}
-            <ResourceListActions resource="llmProviderApiKey" />
-          </>
-        }
+        actions={<ResourceListActions resource="llmProviderApiKey" />}
+        primaryAction={addKeyButton(true)}
       />
 
       <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>

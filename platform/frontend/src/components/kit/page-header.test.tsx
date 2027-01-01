@@ -2,7 +2,22 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { TitleInput } from "./page-header";
+import { PageBar, TitleInput } from "./page-header";
+
+describe("PageBar", () => {
+  it("puts the primary button last, after the other actions", () => {
+    render(
+      <PageBar
+        title="Agents"
+        primaryAction={<button type="button">New agent</button>}
+        actions={<button type="button">Permissions</button>}
+      />,
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Permissions", "New agent"]);
+  });
+});
 
 describe("TitleInput", () => {
   it("types after a fixed prefix that is part of its name", async () => {

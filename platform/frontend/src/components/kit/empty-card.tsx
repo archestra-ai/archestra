@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 /**
  * A list with nothing in it yet: a solid card with an icon, a title, one
@@ -12,7 +12,7 @@ export function EmptyCard({
   action,
   secondaryAction,
 }: {
-  icon: LucideIcon;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
   title: string;
   description: string;
   action?: ReactNode;

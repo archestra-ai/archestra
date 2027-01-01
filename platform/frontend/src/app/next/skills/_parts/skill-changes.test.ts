@@ -59,7 +59,7 @@ describe("skillChanges", () => {
     ).toEqual([
       "Description",
       "Files",
-      "Who can use it",
+      "Visibility and Promotion",
       "Environments",
       "Labels",
       "Icon",

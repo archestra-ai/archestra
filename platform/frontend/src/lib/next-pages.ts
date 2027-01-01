@@ -5,17 +5,19 @@ import {
   redirect,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
+import { readDocumentBoot } from "@/lib/document-boot";
 
 /**
  * The redesigned pages under `/next` are the default. A page that has one
  * sends its old URL there, so the sidebar and every old link land on the new
- * page; `?old` on the old URL opens the old page instead (the "Old page"
- * button).
+ * page; `?old` on the old URL opens the old page instead.
  *
- * "Switch to old design" in the user menu turns the whole app back: old
+ * New design, at the foot of the sidebar, turns the whole app back: old
  * pages, old sidebar. The choice travels as `?ui=old` / `?ui=new` on a full
  * page load, is stored for the browser, and holds until the next load, so the
- * sidebar and the pages never disagree.
+ * sidebar and the pages never disagree. An administrator can move
+ * everyone to one design (`designReset`): each browser follows that once, and
+ * the person can switch again after it.
  *
  * A browser that stored `archestra-old-pages` = `1` keeps the old pages but
  * the new sidebar: the e2e suite, written against that mix, does.
@@ -30,11 +32,21 @@ class NextPages {
   }
 
   /**
+   * Follows a move of everyone to one design, when this browser has not yet.
+   * True when the page must load again to show it.
+   */
+  followReset(reset: DesignReset): boolean {
+    return applyReset(reset) && reset.design !== this.design;
+  }
+
+  /**
    * Remembers the app's page routes, and makes every old page that has a
    * `/next` version redirect there. Call once, before the router is created.
    */
   register(pages: RouteObject[]) {
     this.pages = pages;
+    const reset = readDocumentBoot().shell?.bootstrap.organization?.designReset;
+    if (reset) applyReset(reset);
     this.oldDesign = readDesignChoice();
     const routes = pageRoutesOf(pages);
     const nextPaths = routes
@@ -75,13 +87,6 @@ class NextPages {
     return this.isPage(next) ? next : null;
   }
 
-  /** The old page for a `/next` page's path, if one still exists. */
-  oldPageFor(pathname: string): string | null {
-    if (NO_OLD_PAGE.includes(pathname)) return null;
-    const old = oldPathOf(pathname);
-    return old && this.isPage(old) ? old : null;
-  }
-
   /**
    * The current page in the other design, for a full page load. A page the
    * other design lacks opens its closest parent there.
@@ -113,6 +118,10 @@ class NextPages {
     return old;
   }
 
+  private get design(): Design {
+    return this.oldDesign ? "old" : "new";
+  }
+
   private isPage(pathname: string) {
     return (matchRoutes(this.pages, pathname) ?? []).length > 0;
   }
@@ -120,8 +129,9 @@ class NextPages {
 
 export const nextPages = new NextPages();
 
-/** The query parameter that opens an old page without the redirect. */
-export const OLD_PAGE_PARAM = "old";
+export type Design = "new" | "old";
+
+type DesignReset = { design: Design; at: string };
 
 /**
  * The path the sidebar highlights for `pathname`: a `/next` page counts as
@@ -135,26 +145,27 @@ export function sidebarPathname(pathname: string): string {
 
 const NEXT = "/next";
 
+/** The query parameter that opens an old page without the redirect. */
+const OLD_PAGE_PARAM = "old";
+
 /** Old pages whose `/next` page lives under another path: [old, next]. */
 const MOVED: Array<[string, string]> = [
   ["/llm/models", "/next/llm/model-providers/models"],
 ];
 
-const NEW_SERVICE_ACCOUNT = "/next/settings/service-accounts/new";
-
 /**
- * `/next` pages whose old path only forwarded somewhere else (`/settings`
- * opened the first settings tab), or only matches an old record page by
- * its shape (a service account was created in a dialog, so
- * `/settings/service-accounts/new` would open an account called "new"):
- * there is no old page to offer.
+ * Its old path would open an account called "new": a service account was
+ * created in a dialog on the list.
  */
-const NO_OLD_PAGE = ["/next/settings", "/next/studio", NEW_SERVICE_ACCOUNT];
+const NEW_SERVICE_ACCOUNT = "/next/settings/service-accounts/new";
 
 /** Chooses the design on a page load: `old` or `new`. */
 const DESIGN_PARAM = "ui";
 
 const DESIGN_STORAGE_KEY = "archestra-design";
+
+/** The `at` of the last move to one design this browser followed. */
+const DESIGN_RESET_STORAGE_KEY = "archestra-design-reset";
 
 const OLD_PAGES_STORAGE_KEY = "archestra-old-pages";
 
@@ -223,6 +234,24 @@ function readDesignChoice(): boolean {
     // Storage blocked: the choice holds for this page load only.
   }
   return choice === "old";
+}
+
+/**
+ * Stores the design everyone was moved to as this browser's choice, once.
+ * False when it was followed before, or when the browser blocks storage.
+ */
+function applyReset({ design, at }: DesignReset): boolean {
+  try {
+    if (window.localStorage.getItem(DESIGN_RESET_STORAGE_KEY) === at)
+      return false;
+    window.localStorage.setItem(DESIGN_RESET_STORAGE_KEY, at);
+    if (design === "old")
+      window.localStorage.setItem(DESIGN_STORAGE_KEY, "old");
+    else window.localStorage.removeItem(DESIGN_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function prefersOldPages() {

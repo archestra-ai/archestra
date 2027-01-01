@@ -1,8 +1,9 @@
 import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { userHasPermission } from "@/auth/utils";
 import logger from "@/logging";
-import { SkillLabelModel, SkillModel } from "@/models";
+import { InternalMcpCatalogModel, SkillLabelModel, SkillModel } from "@/models";
 import MyAiInventoryModel from "@/models/my-ai-inventory";
+import { registryViewerOptions } from "@/services/mcp-registry-viewer";
 import { assertSkillEnvironmentsAssignable } from "@/services/skill-access";
 import {
   parseSkillManifest,
@@ -87,7 +88,10 @@ class MyAiService {
       device: { hostname: row.hostname, platform: row.platform },
       harnesses: row.harnesses,
       reportedAt: row.reportedAt,
-      servers: mergeServers(row.mcpServers),
+      servers: mergeServers(
+        row.mcpServers,
+        row.mcpServers.length > 0 ? await registryEntriesOf(owner) : [],
+      ),
       skills: mergeSkills(row.skills),
     };
   }
@@ -292,6 +296,21 @@ class MyAiService {
 }
 
 export const myAiService = new MyAiService();
+
+/** The MCP registry as the person finds it, with what each entry connects to. */
+async function registryEntriesOf(owner: Owner) {
+  const { options } = await registryViewerOptions(owner);
+  const [entries, mine] = await Promise.all(
+    (["reachable", "mine"] as const).map((list) =>
+      InternalMcpCatalogModel.findConnectionTargets({
+        ...options,
+        access: { list },
+      }),
+    ),
+  );
+  const inList = new Set(mine.map(({ id }) => id));
+  return entries.map((entry) => ({ ...entry, inList: inList.has(entry.id) }));
+}
 
 // === internal ===
 

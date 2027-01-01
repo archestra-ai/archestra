@@ -106,6 +106,7 @@ type SkillsPaginatedParams = Pick<
   | "excludeAuthorIds"
   | "excludeOtherPersonalSkills"
   | "access"
+  | "list"
   | "sharedWith"
   | "owner"
   | "status"

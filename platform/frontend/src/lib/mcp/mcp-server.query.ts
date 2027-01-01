@@ -186,7 +186,7 @@ export function useMcpInstallationStatusCacheSync(enabled = true) {
           // stays visible until a manual refresh.
           void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
           void queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
-          void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+          void invalidateRegistryLists(queryClient);
           void queryClient.invalidateQueries({
             queryKey: ["mcp-servers", serverId, "tools"],
           });
@@ -209,7 +209,7 @@ export function useMcpInstallationStatusCacheSync(enabled = true) {
         void invalidateExternalMcpSkillQueries(queryClient);
         void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
         void queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
-        void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+        void invalidateRegistryLists(queryClient);
         invalidateToolAssignmentQueries(queryClient);
       },
     );
@@ -225,7 +225,7 @@ export function useMcpInstallationStatusCacheSync(enabled = true) {
         });
         void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
         void queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
-        void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+        void invalidateRegistryLists(queryClient);
         invalidateToolAssignmentQueries(queryClient);
       },
     );
@@ -299,9 +299,12 @@ export function useMcpServersGroupedByCatalog(
   }, [servers, currentUserId]);
 }
 
+export const INSTALL_MCP_SERVER_MUTATION_KEY = ["install-mcp-server"];
+
 export function useInstallMcpServer() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: INSTALL_MCP_SERVER_MUTATION_KEY,
     mutationFn: async (
       data: archestraApiTypes.InstallMcpServerData["body"] & {
         dontShowToast?: boolean;
@@ -391,7 +394,7 @@ export function useInstallMcpServer() {
       }
       // Refetch instead of just invalidating to ensure data is fresh
       await queryClient.refetchQueries({ queryKey: ["mcp-servers"] });
-      void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+      void invalidateRegistryLists(queryClient);
       if (installedServer) {
         await invalidateExternalMcpSkillQueries(queryClient);
       }
@@ -461,7 +464,7 @@ export function useBulkUninstallMcpServers() {
     onSettled: async () => {
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         invalidateExternalMcpSkillQueries(queryClient),
       ]);
       invalidateToolAssignmentQueries(queryClient);
@@ -542,7 +545,7 @@ export function useBulkRemoveMcpConnections() {
     onSettled: async () => {
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         invalidateExternalMcpSkillQueries(queryClient),
       ]);
       invalidateToolAssignmentQueries(queryClient);
@@ -583,7 +586,7 @@ export function useDeleteMcpServer() {
       // Refetch instead of just invalidating to ensure data is fresh
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         invalidateExternalMcpSkillQueries(queryClient),
       ]);
       // Invalidate all tool assignment queries (tools, agent-tools, chat, etc.)
@@ -644,7 +647,7 @@ export function useReloadMcpServerTools({
 
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         invalidateExternalMcpSkillQueries(queryClient),
       ]);
       invalidateToolAssignmentQueries(queryClient);
@@ -746,7 +749,7 @@ export function useMcpServerInstallationStatus(
     queryFn: async () => {
       if (!installingMcpServerId) {
         await queryClient.refetchQueries({ queryKey: ["mcp-servers"] });
-        void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+        void invalidateRegistryLists(queryClient);
         return "success";
       }
       const response = await getMcpServer({
@@ -761,7 +764,7 @@ export function useMcpServerInstallationStatus(
       }
       if (result === "error") {
         await queryClient.refetchQueries({ queryKey: ["mcp-servers"] });
-        void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+        void invalidateRegistryLists(queryClient);
         toast.error("Failed to install server");
       }
       return result;
@@ -810,7 +813,7 @@ export function useMcpServerInstallationStatus(
           toast.success("Successfully installed server");
         } else if (status === "error" && previous !== "error") {
           void queryClient.refetchQueries({ queryKey: ["mcp-servers"] });
-          void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+          void invalidateRegistryLists(queryClient);
           toast.error("Failed to install server");
         }
       },
@@ -845,7 +848,7 @@ export function useReauthenticateMcpServer() {
         return;
       }
       await queryClient.refetchQueries({ queryKey: ["mcp-servers"] });
-      void queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
+      void invalidateRegistryLists(queryClient);
       invalidateToolAssignmentQueries(queryClient);
       toast.success(`Successfully re-authenticated ${variables.name}`);
     },
@@ -889,7 +892,7 @@ export function useReinstallMcpServer() {
       // Refetch servers to get updated status (will show "pending" initially)
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         invalidateExternalMcpSkillQueries(queryClient),
       ]);
       // Invalidate tools queries since tools may have been synced
@@ -979,7 +982,7 @@ export function useDismissMcpServerAlerts() {
       if (succeeded.length === 0) return;
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         queryClient.refetchQueries({ queryKey: ["mcp-catalog"] }),
       ]);
       toast.success(
@@ -1038,7 +1041,7 @@ export function useRestoreMcpServerAlerts() {
       if (succeeded.length === 0) return;
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["mcp-servers"] }),
-        queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+        invalidateRegistryLists(queryClient),
         queryClient.refetchQueries({ queryKey: ["mcp-catalog"] }),
       ]);
       toast.success(
@@ -1583,4 +1586,14 @@ function findCachedMcpServer(
   return indexed
     ? { name: indexed.name, catalogId: indexed.catalogId ?? null }
     : undefined;
+}
+
+/** Installing or removing a server also changes the reader's own list. */
+function invalidateRegistryLists(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey }),
+    queryClient.invalidateQueries({ queryKey: ["my-list"] }),
+    // Says which of the computer's servers the reader has here too.
+    queryClient.invalidateQueries({ queryKey: ["my-ai"] }),
+  ]);
 }

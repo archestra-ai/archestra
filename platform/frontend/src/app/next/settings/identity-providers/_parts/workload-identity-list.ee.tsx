@@ -104,17 +104,15 @@ export function WorkloadIdentityList({ disabled }: { disabled: boolean }) {
         title="Identity providers"
         tabs={identityProviderTabs("workload-identity")}
         actions={
-          <>
-            {docsUrl && (
-              <Button variant="ghost" asChild>
-                <a href={docsUrl} target="_blank" rel="noreferrer">
-                  Docs
-                </a>
-              </Button>
-            )}
-            {addButton}
-          </>
+          docsUrl && (
+            <Button variant="ghost" asChild>
+              <a href={docsUrl} target="_blank" rel="noreferrer">
+                Docs
+              </a>
+            </Button>
+          )
         }
+        primaryAction={addButton}
       />
       <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>
         {disabled ? (

@@ -145,7 +145,9 @@ for (const width of [1280, 390]) {
         const report = page.getByText(yell.message, { exact: true });
         await expect(report).toBeVisible();
         await expect(
-          page.getByRole("link", { name: "Guardrails", exact: true }),
+          page
+            .locator("#main-content")
+            .getByRole("link", { name: "Guardrails", exact: true }),
         ).toHaveAttribute("aria-current", "page");
         const table = page.getByRole("table");
         await expect(

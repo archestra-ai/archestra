@@ -141,6 +141,7 @@ export { default as costExportsTable } from "./cost-export";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
+export { default as myListItemsTable } from "./my-list-item";
 export { default as nocturneAppliesTable } from "./nocturne-apply";
 export {
   nocturneCuratorTrajectoriesTable,

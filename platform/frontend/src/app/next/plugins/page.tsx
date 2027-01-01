@@ -495,11 +495,9 @@ export default function NextPluginsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title="Plugins"
-        actions={
-          <>
-            {showCreate && <CreatePluginButton canCreate={canCreate} />}
-            <ResourceListActions resource="plugin" />
-          </>
+        actions={<ResourceListActions resource="plugin" />}
+        primaryAction={
+          showCreate && <CreatePluginButton canCreate={canCreate} />
         }
       />
 

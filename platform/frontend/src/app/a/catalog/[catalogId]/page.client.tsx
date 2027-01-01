@@ -76,7 +76,9 @@ export default function CatalogAppRunPage({
   // but not runnable: send them to install rather than render (FR-31).
   useEffect(() => {
     if (!isPending && data && !activeInstallId) {
-      router.replace(`/mcp/registry?search=${encodeURIComponent(data.name)}`);
+      router.replace(
+        `/next/registries/mcp?search=${encodeURIComponent(data.name)}`,
+      );
     }
   }, [isPending, data, activeInstallId, router]);
 

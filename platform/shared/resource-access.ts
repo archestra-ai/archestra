@@ -68,6 +68,28 @@ export const ResourceAccessQuerySchema = z
   );
 
 /**
+ * Which part of a list to keep, by the caller's own list ("My list"):
+ *
+ * - `mine`: they made it, added it, or it is required for them.
+ * - `others`: everything else they can read.
+ * - `new`: suggested to them, and neither added nor dismissed.
+ * - `reachable`: in their list, or shared with them. Leaves out what they
+ *   read through organization-wide authority only.
+ */
+export const MyListFilterSchema = z.enum([
+  "mine",
+  "others",
+  "new",
+  "reachable",
+]);
+export type MyListFilter = z.infer<typeof MyListFilterSchema>;
+
+/** The `list` list query parameter. Absent means no filtering. */
+export const MyListQuerySchema = MyListFilterSchema.optional().describe(
+  "Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.",
+);
+
+/**
  * The `sharedWith` list query parameter: comma-separated
  * {@link permissionSubjectKey} tokens, parsed into subjects. Keeps objects
  * whose own policy grants read to any of them. Absent means no filtering.

@@ -7,8 +7,9 @@ export type MyAiServer = MyAi["servers"][number];
 export type MyAiSkill = MyAi["skills"][number];
 
 /** What the reader's computer last reported: its MCP servers and skills. */
-export function useMyAi() {
+export function useMyAi(options?: { enabled?: boolean }) {
   return useQuery({
+    enabled: options?.enabled ?? true,
     queryKey: ["my-ai"],
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getMyAi();

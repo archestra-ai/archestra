@@ -615,6 +615,40 @@ describe("MCP registry list routes", () => {
       ).toEqual(["others-only", "own"]);
     });
 
+    test("a caller's own list has what is installed for them, shared copies included", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const other = await makeUser();
+      await makeMember(other.id, ctx.organizationId, { role: "member" });
+      const theirs = (name: string, access: "org" | "personal") =>
+        makeItem(makeInternalMcpCatalog, name, { access, authorId: other.id });
+      const shared = await theirs("a-shared-copy", "org");
+      await theirs("b-not-installed", "org");
+      await theirs("c-not-shared", "personal");
+      await makeMcpServer({
+        catalogId: shared.id,
+        ownerId: other.id,
+        scope: "org",
+      });
+
+      expect(names(await search({ list: "mine" }))).toEqual(["a-shared-copy"]);
+      expect(
+        names(
+          await search({
+            list: "others",
+            access: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+          }),
+        ),
+      ).toEqual(["b-not-installed"]);
+      expect(names(await search({ list: "reachable" }))).toEqual([
+        "a-shared-copy",
+        "b-not-installed",
+      ]);
+    });
+
     test("orders by name, creation time and tool count", async ({
       makeInternalMcpCatalog,
       makeTool,

@@ -1039,6 +1039,7 @@ class OrganizationModel {
       name: org.name,
       slug: org.slug,
       theme: org.theme,
+      designReset: org.designReset,
       customFont: org.customFont,
       logo: media(org.logo),
       logoDark: media(org.logoDark),

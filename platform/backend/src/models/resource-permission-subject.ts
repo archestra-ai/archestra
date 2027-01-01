@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
+  type MyListFilter,
   type PermissionSubject,
   PredefinedRoleNameSchema,
   type ResourceAccessRelation,
   type ScopedResource,
   supportsOauthClientSubject,
 } from "@archestra/shared";
-import { and, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  ilike,
+  inArray,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { requestScope } from "@/auth/request-scope";
 import { SERVICE_ACCOUNT_USER_ID_PREFIX } from "@/auth/service-account-user-id";
 import db, { schema } from "@/database";
@@ -42,7 +52,7 @@ export type ResourceAccessFilter = {
 } & ResourceAccessSelection;
 
 /**
- * What a list's `access`, `sharedWith`, and `owner` query parameters
+ * What a list's `access`, `sharedWith`, `owner` and `list` query parameters
  * selected, before the caller's subjects are resolved. Every part is
  * optional; see `ResourcePermissionPolicyModel.accessRelationCondition`.
  */
@@ -50,6 +60,7 @@ export type ResourceAccessSelection = {
   relations?: ResourceAccessRelation[];
   sharedWith?: PermissionSubject[];
   ownerIds?: string[];
+  list?: MyListFilter;
 };
 
 /**
@@ -60,17 +71,20 @@ export function resourceAccessSelection(query: {
   access?: ResourceAccessRelation[];
   sharedWith?: PermissionSubject[];
   owner?: string[];
+  list?: MyListFilter;
 }): ResourceAccessSelection | undefined {
   if (
     !query.access?.length &&
     !query.sharedWith?.length &&
-    !query.owner?.length
+    !query.owner?.length &&
+    !query.list
   )
     return undefined;
   return {
     relations: query.access,
     sharedWith: query.sharedWith,
     ownerIds: query.owner,
+    list: query.list,
   };
 }
 
@@ -165,11 +179,13 @@ export default class ResourcePermissionSubjectModel {
     relations?: ResourceAccessRelation[];
     sharedWith?: PermissionSubject[];
     ownerIds?: string[];
+    list?: MyListFilter;
   }): Promise<ResourceAccessFilter | undefined> {
     const selection = resourceAccessSelection({
       access: params.relations,
       sharedWith: params.sharedWith,
       owner: params.ownerIds,
+      list: params.list,
     });
     if (!selection) return undefined;
     const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
@@ -415,6 +431,76 @@ export default class ResourcePermissionSubjectModel {
     ];
   }
   /** Validate live recipients inside the organization; never trust picker input. */
+  /**
+   * What tells recipients apart in the access editor: a person's email, and
+   * how many people a team or the whole organization is. Keyed `type:id`.
+   */
+  static async findRecipientDetails(params: {
+    organizationId: string;
+    subjects: PermissionSubject[];
+  }): Promise<Map<string, { email?: string; memberCount?: number }>> {
+    const ids = (type: PermissionSubject["type"]) =>
+      params.subjects
+        .filter((subject) => subject.type === type)
+        .map((subject) => subject.id);
+    const userIds = ids("user");
+    const teamIds = ids("team");
+    const [users, teams, members] = await Promise.all([
+      userIds.length
+        ? db
+            .select({
+              id: schema.usersTable.id,
+              email: schema.usersTable.email,
+            })
+            .from(schema.usersTable)
+            .innerJoin(
+              schema.membersTable,
+              eq(schema.membersTable.userId, schema.usersTable.id),
+            )
+            .where(
+              and(
+                eq(schema.membersTable.organizationId, params.organizationId),
+                inArray(schema.usersTable.id, userIds),
+              ),
+            )
+        : [],
+      teamIds.length
+        ? db
+            .select({
+              id: schema.teamsTable.id,
+              memberCount: count(schema.teamMembersTable.id),
+            })
+            .from(schema.teamsTable)
+            .leftJoin(
+              schema.teamMembersTable,
+              eq(schema.teamMembersTable.teamId, schema.teamsTable.id),
+            )
+            .where(
+              and(
+                eq(schema.teamsTable.organizationId, params.organizationId),
+                inArray(schema.teamsTable.id, teamIds),
+              ),
+            )
+            .groupBy(schema.teamsTable.id)
+        : [],
+      ids("organization").length
+        ? db
+            .select({ memberCount: count() })
+            .from(schema.membersTable)
+            .where(
+              eq(schema.membersTable.organizationId, params.organizationId),
+            )
+        : [],
+    ]);
+    return new Map<string, { email?: string; memberCount?: number }>([
+      ...users.map(({ id, email }) => [`user:${id}`, { email }] as const),
+      ...teams.map(
+        ({ id, memberCount }) => [`team:${id}`, { memberCount }] as const,
+      ),
+      ...members.map((row) => ["organization:*", row] as const),
+    ]);
+  }
+
   static async findExisting(params: {
     organizationId: string;
     subjects: PermissionSubject[];

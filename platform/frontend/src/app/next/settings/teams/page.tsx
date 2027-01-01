@@ -221,12 +221,8 @@ export default function NextTeamsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title="Teams"
-        actions={
-          <>
-            <ResourceListActions resource="team" />
-            {createButton}
-          </>
-        }
+        actions={<ResourceListActions resource="team" />}
+        primaryAction={createButton}
       />
       <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>
         {query.isLoadingError ? (

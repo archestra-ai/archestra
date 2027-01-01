@@ -35,8 +35,12 @@ export function resolveResourceAccess(params: {
   rawSharedWith: string | null;
   rawOwner: string | null;
   offerAdminAccess: boolean;
+  /** What shows while the URL names no access. */
+  defaultAccess?: ResourceAccessRelation[];
 }): ResourceAccessSelectionFromUrl {
-  const parsed = parseAccess(params.rawAccess);
+  const defaultAccess =
+    params.defaultAccess ?? DEFAULT_RESOURCE_ACCESS_RELATIONS;
+  const parsed = parseAccess(params.rawAccess, defaultAccess);
   const withoutAdmin = parsed.filter((relation) => relation !== "others");
   const access = params.offerAdminAccess
     ? parsed
@@ -53,18 +57,20 @@ export function resolveResourceAccess(params: {
     access,
     sharedWith,
     owner,
-    isDefault: serializeAccess(access) === null && !sharedWith && !owner,
+    isDefault:
+      serializeAccess(access, defaultAccess) === null && !sharedWith && !owner,
   };
 }
 
 /** Null for the default selection, so the default keeps a clean URL. */
 export function serializeAccess(
   access: ResourceAccessRelation[],
+  defaultAccess: ResourceAccessRelation[] = DEFAULT_RESOURCE_ACCESS_RELATIONS,
 ): string | null {
   const value = RESOURCE_ACCESS_RELATIONS.filter((relation) =>
     access.includes(relation),
   ).join(",");
-  return value === DEFAULT_RESOURCE_ACCESS_RELATIONS.join(",") ? null : value;
+  return value === defaultAccess.join(",") ? null : value;
 }
 
 type ResourceAccessSelectionFromUrl = {
@@ -74,8 +80,11 @@ type ResourceAccessSelectionFromUrl = {
   isDefault: boolean;
 };
 
-function parseAccess(raw: string | null): ResourceAccessRelation[] {
-  if (!raw) return DEFAULT_RESOURCE_ACCESS_RELATIONS;
+function parseAccess(
+  raw: string | null,
+  defaultAccess: ResourceAccessRelation[],
+): ResourceAccessRelation[] {
+  if (!raw) return defaultAccess;
   const requested = new Set(
     raw.split(",").flatMap((value) => {
       const parsed = ResourceAccessRelationSchema.safeParse(value);
@@ -85,7 +94,7 @@ function parseAccess(raw: string | null): ResourceAccessRelation[] {
   const access = RESOURCE_ACCESS_RELATIONS.filter((relation) =>
     requested.has(relation),
   );
-  return access.length > 0 ? access : DEFAULT_RESOURCE_ACCESS_RELATIONS;
+  return access.length > 0 ? access : defaultAccess;
 }
 
 /** A comma-separated list parameter; undefined when absent or empty. */

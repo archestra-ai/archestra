@@ -95,6 +95,8 @@ type CatalogListOptions = {
   access?: ResourceAccessSelection;
   /** A request's memoized principal source, so the caller is resolved once. */
   lookups?: PrincipalSource;
+  /** Whose installs put an item in the caller's own list (`access.list`). */
+  installViewer?: RegistryInstallViewer;
 };
 
 export type RegistryListOptions = CatalogListOptions & {
@@ -637,6 +639,45 @@ class InternalMcpCatalogModel {
       total: Number(total),
       selectableTotal: Number(selectableTotal),
     };
+  }
+
+  /**
+   * What each item the viewer may list connects to: a URL, or the command
+   * that runs it. For telling whether a server found elsewhere is one of them.
+   */
+  static async findConnectionTargets(options: RegistryListOptions): Promise<
+    Array<{
+      id: string;
+      url: string | null;
+      command: string | null;
+      args: string[];
+    }>
+  > {
+    const catalog = schema.internalMcpCatalogTable;
+    const rows = await db
+      .select({
+        id: catalog.id,
+        serverType: catalog.serverType,
+        serverUrl: catalog.serverUrl,
+        localConfig: catalog.localConfig,
+        desktopConfig: catalog.desktopConfig,
+      })
+      .from(catalog)
+      .where(await InternalMcpCatalogModel.buildRegistryCondition(options, {}))
+      .orderBy(asc(catalog.createdAt), asc(catalog.id));
+    return rows.map((row) => {
+      // A server run by us can keep a URL from before it was.
+      const local = row.serverType === "local" ? row.localConfig : null;
+      const desktop =
+        row.serverType === "desktop_mcp" ? row.desktopConfig : null;
+      return {
+        id: row.id,
+        url:
+          row.serverType === "remote" ? row.serverUrl : (desktop?.url ?? null),
+        command: local?.command ?? desktop?.command ?? null,
+        args: local?.arguments ?? [],
+      };
+    });
   }
 
   /**
@@ -2905,6 +2946,12 @@ class InternalMcpCatalogModel {
               schema.internalMcpCatalogTable.id,
               PLAYWRIGHT_MCP_CATALOG_ID,
             ),
+            installedForCaller: options.installViewer
+              ? McpServerModel.installedForViewerCondition({
+                  viewer: options.installViewer,
+                  catalogIdColumn: schema.internalMcpCatalogTable.id,
+                })
+              : undefined,
             ...options.access,
           });
         if (accessCondition) listConditions.push(accessCondition);

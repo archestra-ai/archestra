@@ -2,6 +2,7 @@
 
 import { Download, MoreHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
+import { listBackLink } from "@/app/next/_parts/my-list";
 import { SkillContentEditor } from "@/app/skills/_parts/skill-content-editor";
 import { useDownloadFiles } from "@/components/file-workspace/download-files-button";
 import type { ArchiveFile } from "@/components/file-workspace/download-zip";
@@ -19,7 +20,6 @@ import {
 } from "@/components/kit/page-header";
 import { Section, SectionStack } from "@/components/kit/section";
 import { cn } from "@/lib/utils/tailwind";
-import { SKILLS_LIST_HREF } from "./skill-list-model";
 
 type SkillFiles = Parameters<typeof SkillContentEditor>[0]["files"];
 
@@ -48,7 +48,7 @@ export function ReadOnlySkillPage({
   return (
     <>
       <PageBar
-        back={{ label: "Skills", href: SKILLS_LIST_HREF }}
+        back={listBackLink("skills")}
         actions={
           <Menu>
             <MenuTrigger asChild>

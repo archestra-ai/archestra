@@ -366,6 +366,8 @@ const DYNAMIC_ROUTE_PERMISSION_NOTES = {
     "Requires `agent:read`; only internal agents visible to the caller are returned.",
   [RouteId.GetAgent]:
     "Checked dynamically based on the target agent's type. `profile` and `agent` require `agent:read`; `mcp_gateway` requires `mcpGateway:read`.",
+  [RouteId.UpdateMyListItem]:
+    "Requires read access to the object being added or removed.",
   [RouteId.PinAgent]:
     "Checked dynamically based on the target agent's type and the caller's visibility. `profile` and `agent` require `agent:read`; `mcp_gateway` requires `mcpGateway:read`.",
   [RouteId.CreateAgent]:

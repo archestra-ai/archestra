@@ -16354,6 +16354,10 @@ export type CreateA2aRemoteAgentData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -17972,6 +17976,10 @@ export type GetAgentCatalogData = {
          */
         owner?: Array<string>;
         /**
+         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         */
+        list?: 'mine' | 'others' | 'new' | 'reachable';
+        /**
          * When true, omit external A2A agents unless the caller can manage external-agent settings. Used to enumerate rows for bulk selection on the Agents page.
          */
         selectableOnly?: boolean;
@@ -18863,6 +18871,10 @@ export type CreateAgentData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         scope?: unknown;
         teams?: unknown;
@@ -22249,6 +22261,10 @@ export type CloneAgentData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         scope?: unknown;
         teams?: unknown;
@@ -33618,6 +33634,10 @@ export type CreateAppData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         name: string;
         slug?: string;
@@ -51907,6 +51927,10 @@ export type GetBootstrapResponses = {
             firstRunSetupCompletedAt: string | null;
             telemetryEnabled: boolean;
             theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+            designReset: {
+                design: 'new' | 'old';
+                at: string;
+            } | null;
             customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
             onlineMcpCatalogEnabled: boolean;
             defaultPersonalAgentAccessAllTools: boolean;
@@ -73168,6 +73192,10 @@ export type InstallCopilotGithubAppData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         replaceKeyId?: string;
         name?: string;
@@ -73287,6 +73315,10 @@ export type ConnectCopilotGithubAppCredentialData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         name?: string;
     };
@@ -73591,6 +73623,10 @@ export type ConnectExistingCopilotGithubAppData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         name?: string;
     };
@@ -104813,6 +104849,10 @@ export type CreateInternalMcpCatalogItemData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -105092,6 +105132,10 @@ export type SearchMcpRegistryData = {
          */
         owner?: Array<string>;
         /**
+         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         */
+        list?: 'mine' | 'others' | 'new' | 'reachable';
+        /**
          * Items in these environments. An empty list matches nothing; omit it for every environment.
          */
         environmentIds?: Array<string>;
@@ -105366,6 +105410,10 @@ export type SearchMcpRegistryIdsData = {
          * Keep only objects authored by one of these user IDs (comma-separated). Narrows the rows the caller can already read. Omit for no filtering.
          */
         owner?: Array<string>;
+        /**
+         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         */
+        list?: 'mine' | 'others' | 'new' | 'reachable';
         /**
          * Items in these environments. An empty list matches nothing; omit it for every environment.
          */
@@ -111711,6 +111759,10 @@ export type CreateKnowledgeBaseData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -113127,6 +113179,10 @@ export type CreateConnectorData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -117044,6 +117100,10 @@ export type UploadKnowledgeFileData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -117300,6 +117360,10 @@ export type PromoteAttachmentToKnowledgeFileData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         filename?: string;
         directoryId?: string | null;
@@ -121164,6 +121228,10 @@ export type CreateLlmProviderApiKeyData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -131667,6 +131735,10 @@ export type GetMyAiResponses = {
         reportedAt: string | null;
         servers: Array<{
             id: string;
+            registry: {
+                id: string;
+                inList: boolean;
+            } | null;
             name: string;
             transport: 'stdio' | 'http' | 'sse';
             sources: Array<{
@@ -131705,6 +131777,193 @@ export type GetMyAiResponses = {
 };
 
 export type GetMyAiResponse = GetMyAiResponses[keyof GetMyAiResponses];
+
+export type GetMyListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/my-list';
+};
+
+export type GetMyListErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetMyListError = GetMyListErrors[keyof GetMyListErrors];
+
+export type GetMyListResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        resource: 'agent' | 'externalAgent' | 'skill' | 'mcpRegistry';
+        id: string;
+        /**
+         * added: the caller added it. required: it is there for them and can't be removed. new: suggested to them, not in the list until they add it.
+         */
+        state: 'added' | 'required' | 'new';
+    }>;
+};
+
+export type GetMyListResponse = GetMyListResponses[keyof GetMyListResponses];
+
+export type UpdateMyListItemData = {
+    body: {
+        inList: boolean;
+    };
+    path: {
+        resource: 'agent' | 'externalAgent' | 'skill' | 'mcpRegistry';
+        id: string;
+    };
+    query?: never;
+    url: '/api/my-list/{resource}/{id}';
+};
+
+export type UpdateMyListItemErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type UpdateMyListItemError = UpdateMyListItemErrors[keyof UpdateMyListItemErrors];
+
+export type UpdateMyListItemResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        resource: 'agent' | 'externalAgent' | 'skill' | 'mcpRegistry';
+        id: string;
+        /**
+         * added: the caller added it. required: it is there for them and can't be removed. new: suggested to them, not in the list until they add it.
+         */
+        state: 'added' | 'required' | 'new';
+    }>;
+};
+
+export type UpdateMyListItemResponse = UpdateMyListItemResponses[keyof UpdateMyListItemResponses];
 
 export type OauthClientLabelKeysData = {
     body?: never;
@@ -132127,6 +132386,10 @@ export type CreateOauthClientData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -144424,6 +144687,10 @@ export type GetOrganizationResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -144811,6 +145078,10 @@ export type GetAppearanceSettingsResponse = GetAppearanceSettingsResponses[keyof
 
 export type UpdateAppearanceSettingsData = {
     body: {
+        /**
+         * Move everyone to the new or the old design once. People can switch again afterwards.
+         */
+        designForEveryone?: 'new' | 'old';
         theme?: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
         customFont?: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         logo?: string | null;
@@ -144928,6 +145199,10 @@ export type UpdateAppearanceSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145200,6 +145475,10 @@ export type UpdateSecuritySettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145460,6 +145739,10 @@ export type UpdateMcpSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145719,6 +146002,10 @@ export type UpdateSkillsSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -146403,6 +146690,10 @@ export type UpdateAgentSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -146686,6 +146977,10 @@ export type UpdateConnectionSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147009,6 +147304,10 @@ export type UpdateIntegrationSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147278,6 +147577,10 @@ export type UpdateDefaultEnvironmentResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147555,6 +147858,10 @@ export type UpdateKubernetesDefaultsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147827,6 +148134,10 @@ export type UpdateAuthSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148093,6 +148404,10 @@ export type UpdateKnowledgeSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148349,6 +148664,10 @@ export type DropEmbeddingConfigResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148967,6 +149286,10 @@ export type CompleteOnboardingResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -150610,6 +150933,10 @@ export type CreatePluginData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -150932,6 +151259,10 @@ export type ImportGithubPluginMarketplaceData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         syncInterval?: '15m' | '1h' | '1d' | null;
     };
@@ -151244,6 +151575,10 @@ export type ImportGithubPluginData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         approvedCommitSha: string;
         trackingRef?: string | null;
@@ -153596,6 +153931,10 @@ export type CreateProjectData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -155864,6 +156203,10 @@ export type CreateRuntimeCredentialData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -158512,6 +158855,10 @@ export type CreateServiceAccountData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -160630,6 +160977,10 @@ export type GetSkillsData = {
          * Keep only objects authored by one of these user IDs (comma-separated). Narrows the rows the caller can already read. Omit for no filtering.
          */
         owner?: Array<string>;
+        /**
+         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         */
+        list?: 'mine' | 'others' | 'new' | 'reachable';
         sortBy?: 'usageCount' | 'lastUsedAt' | 'name' | 'createdAt';
         sortDirection?: 'asc' | 'desc';
     };
@@ -160848,6 +161199,10 @@ export type CreateSkillData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -163285,6 +163640,10 @@ export type ImportGithubSkillsData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
         /**
          * Pull schedule for the imported skills. Every import is synced from the repo and read-only in the app until disconnected. Defaults to daily.
@@ -169661,6 +170020,10 @@ export type CreateVirtualApiKeyData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path?: never;
@@ -175566,7 +175929,13 @@ export type GetResourcePermissionsResponses = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
             name: string;
+            email?: string;
+            memberCount?: number;
         }>;
         inheritedGrants: Array<{
             subject: {
@@ -175589,6 +175958,10 @@ export type GetResourcePermissionsResponses = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
             name: string;
             sourceScope?: '*' | string;
         }>;
@@ -175642,6 +176015,10 @@ export type UpdateResourcePermissionsData = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
         }>;
     };
     path: {
@@ -175751,7 +176128,13 @@ export type UpdateResourcePermissionsResponses = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
             name: string;
+            email?: string;
+            memberCount?: number;
         }>;
         inheritedGrants: Array<{
             subject: {
@@ -175774,6 +176157,10 @@ export type UpdateResourcePermissionsResponses = {
                 id: '*';
             };
             actions: Array<'read' | 'use' | 'update' | 'delete' | 'manage-permissions' | 'configure-deployment-spec' | 'configure' | 'deploy-agent' | 'deploy-mcp-gateway' | 'deploy-mcp-registry' | 'deploy-skill' | 'deploy-app' | 'deploy-knowledge-source'>;
+            /**
+             * Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.
+             */
+            promotion?: 'suggested' | 'required';
             name: string;
             sourceScope?: '*' | string;
         }>;

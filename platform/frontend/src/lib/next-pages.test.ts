@@ -1,3 +1,4 @@
+import { DOCUMENT_BOOT_GLOBAL } from "@archestra/shared/document-boot";
 import { createMemoryRouter, type RouteObject } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 import { nextPages, sidebarPathname } from "./next-pages";
@@ -32,10 +33,9 @@ describe("redesigned pages under /next", () => {
     expect(where(router)).toBe("/next/agents");
   });
 
-  it("opens Settings on its Overview, which offers no old page", async () => {
+  it("opens Settings on its Overview", async () => {
     const router = await routerAt("/settings");
     expect(where(router)).toBe("/next/settings");
-    expect(nextPages.oldPageFor("/next/settings")).toBeNull();
     expect(sidebarPathname("/next/settings")).toBe("/settings");
   });
 
@@ -105,13 +105,50 @@ describe("redesigned pages under /next", () => {
     });
   });
 
-  it("links a /next page to its old page, and selects its sidebar item", () => {
-    nextPages.register(pages());
-    expect(nextPages.oldPageFor("/next/agents/7")).toBe("/agents/7");
-    expect(nextPages.oldPageFor("/next/llm/model-providers/models")).toBe(
-      "/llm/models",
-    );
-    expect(nextPages.oldPageFor("/next/only-new")).toBeNull();
+  describe("moving everyone to one design", () => {
+    const load = (
+      href: string,
+      designReset?: { design: "new" | "old"; at: string },
+    ) => {
+      window.history.replaceState(null, "", href);
+      Object.assign(window, {
+        [DOCUMENT_BOOT_GLOBAL]: designReset && {
+          shell: { bootstrap: { organization: { designReset } } },
+        },
+      });
+      // The `ui` choice is off the address before the router reads it.
+      return routerAt(new URL(href, "http://app").pathname);
+    };
+    const old = { design: "old", at: "2026-01-01T00:00:00.000Z" } as const;
+    const fresh = { design: "new", at: "2026-01-02T00:00:00.000Z" } as const;
+    afterEach(() => {
+      Reflect.deleteProperty(window, DOCUMENT_BOOT_GLOBAL);
+    });
+
+    it("is followed once, and a person's later choice stays", async () => {
+      expect(where(await load("/agents", old))).toBe("/agents");
+      expect(where(await load("/agents?ui=new", old))).toBe("/next/agents");
+      expect(where(await load("/agents", old))).toBe("/next/agents");
+    });
+
+    it("replaces an earlier choice each time it is done", async () => {
+      await load("/agents", old);
+      expect(where(await load("/agents", fresh))).toBe("/next/agents");
+      const again = { ...old, at: "2026-01-03T00:00:00.000Z" };
+      expect(where(await load("/agents", again))).toBe("/agents");
+    });
+
+    it("asks an open page to load again only when its design changes", async () => {
+      await load("/agents");
+      expect(nextPages.followReset(fresh)).toBe(false);
+      expect(nextPages.followReset(old)).toBe(true);
+      expect(nextPages.followReset(old)).toBe(false);
+      await load("/agents");
+      expect(nextPages.isOldDesign).toBe(true);
+    });
+  });
+
+  it("selects a /next page's sidebar item", () => {
     expect(sidebarPathname("/next/agents/7")).toBe("/agents/7");
     expect(sidebarPathname("/settings/teams")).toBe("/settings/teams");
   });

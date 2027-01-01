@@ -1,11 +1,17 @@
 "use client";
-import { Plus, Search, Settings, Wrench } from "lucide-react";
+import { ChevronLeft, Plus, Search } from "lucide-react";
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
-import { ConnectNavIcon } from "@/app/_parts/connect-nav-icon";
+import { DesignSwitchRow } from "@/app/_parts/design-switch-row";
+import {
+  chatNavItems,
+  hasOnlyChat,
+  mainNavGroups,
+  WORKSPACE_SETTINGS_ITEM,
+} from "@/app/_parts/main-nav";
 import { ShortcutHint } from "@/app/_parts/shortcut-hint";
 import {
-  areaForPath,
+  sidebarAreaFor,
   type SidebarArea,
   SidebarAreaMemory,
 } from "@/app/_parts/sidebar-areas";
@@ -18,8 +24,6 @@ import {
   SidebarUserRow,
 } from "@/app/_parts/sidebar-shared";
 import {
-  chatsNavItems,
-  contentNavGroups,
   isInsideLlmProxy,
   isNavItemPermitted,
   type NavGroup,
@@ -27,14 +31,12 @@ import {
 } from "@/app/_parts/studio-nav";
 import { AppLogo } from "@/components/app-logo";
 import {
-  NavAreaSwitch,
   NavLabel,
   NavList,
   NavPanel,
   NavProvider,
   NavRow as KitNavRow,
 } from "@/components/kit/nav";
-import { OnboardingDot } from "@/components/onboarding-dot";
 import { SidebarWarningsAccordion } from "@/components/sidebar-warnings-accordion";
 import {
   Sidebar,
@@ -59,10 +61,11 @@ import { cn } from "@/lib/utils/tailwind";
 import { useNavPermissionMap } from "./use-settings-area-access";
 
 /**
- * The app sidebar: the area switch at the top (New chat, Studio, Settings),
- * Connect under them, the current area's list in a panel in the page colour below, and
- * at the foot setup warnings and the user row. The URL decides the area, and each area
- * remembers its last page and where its list was scrolled.
+ * The app sidebar: the wordmark, one list of the product's pages, and at the
+ * foot All settings, setup warnings and the user row. Chat and All
+ * settings open over the page the reader is on: their own list takes this
+ * one's place, and its first row leads back to that page. A reader who has
+ * only chat always sees chat's list, with nothing to go back to.
  */
 export function AppSidebar() {
   const rawPathname = usePathname();
@@ -81,8 +84,9 @@ export function AppSidebar() {
 
   const memory = useSidebarAreaMemory();
   const search = searchParams.toString();
-  const area = useSidebarArea({
+  const routeArea = useSidebarArea({
     pathname,
+    searchParams,
     pageHref: `${rawPathname}${search ? `?${search}` : ""}`,
     memory,
   });
@@ -94,58 +98,32 @@ export function AppSidebar() {
   const unseenKeys = docsScreenshotMode
     ? NO_UNSEEN_KEYS
     : onboarding.unseenKeys;
-  const showStudioDot = !docsScreenshotMode && onboarding.showStudioDot;
 
-  // Connect is a top row, so it is visible from every area.
-  const chatItems = React.useMemo(
-    () =>
-      chatsNavItems.filter((item) => {
-        // Connect is a top row, not part of the chat list.
-        return item.url !== "/chat" && item.url !== CONNECT_HREF;
-      }),
-    [],
-  );
-
-  // Advertising a page this deployment turned off sends the reader looking for
-  // something that isn't there, so Plugins waits for the flag answer rather
-  // than appearing and then vanishing.
-  const studioGroups = React.useMemo(
+  const groups = React.useMemo(
     () =>
       permissionMap
-        ? contentNavGroups
+        ? mainNavGroups
             .map((group) => ({
               ...group,
               items: group.items
-                .filter((item) => isNavItemPermitted(item, permissionMap))
+                .filter((item) =>
+                  item.url === CONNECT_HREF
+                    ? showConnect
+                    : isNavItemPermitted(item, permissionMap),
+                )
                 .map((item) => withLandingUrl(item, permissionMap)),
             }))
             .filter((group) => group.items.length > 0)
         : [],
-    [permissionMap],
+    [permissionMap, showConnect],
   );
 
-  const showStudio = studioGroups.length > 0;
+  const onlyChat = permissionMap !== null && hasOnlyChat(groups);
+  const area = onlyChat && routeArea === "main" ? "chat" : routeArea;
   const showSettings = permissionMap?.["/settings"] === true;
-  // Like Settings: inside Studio its area row leads to the Overview; from
-  // elsewhere it reopens the last Studio page.
-  const studioHref =
-    area === "studio"
-      ? STUDIO_OVERVIEW_HREF
-      : (memory?.lastPage("studio") ?? STUDIO_OVERVIEW_HREF);
-  // Settings opens on its Overview until a settings page has been visited.
-  // Settings has no Overview row: inside Settings its area row leads to the
-  // Overview; from elsewhere it reopens the last settings page.
-  const settingsHref =
-    area === "settings"
-      ? "/settings"
-      : (memory?.lastPage("settings") ?? "/settings");
+  const firstPage = groups[0]?.items[0]?.url ?? NEW_CHAT_HREF;
 
   const { ref: scrollRef, edges } = useAreaScroll(area, memory);
-  // Connect is a top row with no list of its own: while it is open it takes
-  // the selection and the panel goes away.
-  const onConnect = pathname.startsWith(CONNECT_HREF);
-  const shownArea = area;
-
   return (
     <NavProvider
       collapsed={sidebarState === "collapsed" && !isMobile}
@@ -153,13 +131,11 @@ export function AppSidebar() {
       linkAs={SidebarPrefetchLink}
     >
       <Sidebar collapsible="icon">
-        {/* The wordmark and the area switch stay put; only the panel's list
-          scrolls. The panel starts 8px under the switch. */}
-        <SidebarHeader className="pt-3 pb-2 group-data-[collapsible=icon]:pt-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:gap-1">
-          {/* 12px above the wordmark. */}
-          <div className="group-data-[collapsible=icon]:hidden">
+        {/* The wordmark stays put; only the list scrolls. */}
+        <SidebarHeader className="pt-3 pb-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:pt-2">
+          <div className="px-2 group-data-[collapsible=icon]:hidden">
             <SidebarPrefetchLink href="/chat" className="block min-w-0">
-              <AppLogo compact />
+              <AppLogo size="wordmark" />
             </SidebarPrefetchLink>
           </div>
           <SidebarPrefetchLink
@@ -168,108 +144,115 @@ export function AppSidebar() {
           >
             <img src={appIconLogo} alt="Logo" className="size-7" />
           </SidebarPrefetchLink>
-          {isAuthenticated && permissionMap && (
-            <SidebarAreaRows
-              area={onConnect ? null : shownArea}
-              pathname={pathname}
-              showStudio={showStudio}
-              showSettings={showSettings}
-              studioHref={studioHref}
-              settingsHref={settingsHref}
-              studioDot={showStudioDot}
-              showConnect={showConnect}
-              connectDot={unseenKeys.has("nav:connect")}
-              onConnectVisit={() => markSeen("nav:connect")}
-            />
-          )}
         </SidebarHeader>
-        {/* The list scrolls inside the panel. A 16px fade at an edge says
-          there is more past it, so no row ends in a hard cut. */}
-        {onConnect ? (
-          // Keeps the footer at the bottom while the panel is gone.
-          <div className="flex-1" />
-        ) : (
-          <NavPanel
-            label={AREA_PANEL_LABELS[shownArea]}
-            step={AREA_ORDER.indexOf(shownArea)}
-            className="mx-2"
-          >
-            <ScrollFade edge="top" visible={edges.above} />
-            <SidebarContent ref={scrollRef}>
-              {isAuthenticated && permissionMap && (
-                <>
-                  {/* The rail's search. Expanded, search sits at the top of the
-                chat list. */}
-                  <SidebarGroup className="hidden p-0 group-data-[collapsible=icon]:flex">
+        {/* A 16px fade at an edge says there is more past it, so no row ends
+          in a hard cut. */}
+        <NavPanel
+          label={AREA_LABELS[area]}
+          step={AREA_ORDER.indexOf(area)}
+          plain
+          className="mx-2"
+        >
+          <ScrollFade edge="top" visible={edges.above} />
+          <SidebarContent ref={scrollRef}>
+            {isAuthenticated && permissionMap && (
+              <>
+                {/* The rail's search. Expanded, search sits at the top of the
+                  chat history. */}
+                <SidebarGroup className="hidden p-0 group-data-[collapsible=icon]:flex">
+                  <NavList>
+                    <KitNavRow
+                      icon={Search}
+                      label="Search chats"
+                      onClick={openConversationSearch}
+                    />
+                  </NavList>
+                </SidebarGroup>
+                {area === "settings" && (
+                  // One block: the list's own gap would add to the first label's.
+                  <div>
                     <NavList>
-                      <KitNavRow
-                        icon={Search}
-                        label="Search chats"
-                        onClick={openConversationSearch}
+                      <BackRow
+                        label={WORKSPACE_SETTINGS_ITEM.title}
+                        href={memory?.lastPage("main") ?? firstPage}
                       />
                     </NavList>
-                  </SidebarGroup>
-                  {shownArea === "chat" && (
-                    <SidebarGroup className="p-0">
-                      <NavList>
-                        {chatItems.length === 0 ? (
-                          <KitNavRow
-                            icon={Search}
-                            label="Search chats"
-                            onClick={openConversationSearch}
-                          />
-                        ) : (
-                          chatItems.map((item) => (
-                            <NavRow
-                              key={item.url}
-                              item={item}
-                              pathname={pathname}
-                              searchParams={searchParams}
-                              unseenDotKeys={unseenKeys}
-                              onDotItemVisit={markSeen}
-                            />
-                          ))
-                        )}
-                      </NavList>
-                      {/* Pinned chats and history, 16px under the rows above. */}
-                      <div className="mt-4 group-data-[collapsible=icon]:hidden">
-                        <ChatSidebarSection
-                          slots={15}
-                          flat
-                          fadeIn={chatListFadeIn}
-                          searchAction={<SearchChatsAction />}
-                        />
-                      </div>
-                    </SidebarGroup>
-                  )}
-                  {shownArea === "studio" && (
-                    <StudioList
-                      groups={studioGroups}
+                    <SidebarSettingsList
                       pathname={pathname}
-                      searchParams={searchParams}
-                      unseenDotKeys={unseenKeys}
-                      onDotItemVisit={markSeen}
+                      permissionMap={permissionMap}
+                      collapsed={sidebarState === "collapsed" && !isMobile}
                     />
-                  )}
-                  {shownArea === "settings" && (
-                    <SidebarSettingsList pathname={pathname} />
-                  )}
-                  <SidebarCommunityLinks className="mt-auto p-0 pt-4" />
-                </>
-              )}
-              {!isAuthenticated && <SidebarCommunityLinks className="p-0" />}
-            </SidebarContent>
-            <ScrollFade edge="bottom" visible={edges.below} />
-          </NavPanel>
-        )}
+                  </div>
+                )}
+                {area === "chat" && (
+                  <>
+                    <NavList aria-label="Chat">
+                      {!onlyChat && (
+                        <BackRow
+                          label="Chat"
+                          href={memory?.pageUnderChat() ?? firstPage}
+                        />
+                      )}
+                      <NewChatRow pathname={pathname} />
+                      {chatNavItems
+                        .filter((item) =>
+                          isNavItemPermitted(item, permissionMap),
+                        )
+                        .map((item) => (
+                          <NavRow
+                            key={item.url}
+                            item={item}
+                            pathname={pathname}
+                            searchParams={searchParams}
+                            unseenDotKeys={unseenKeys}
+                            onDotItemVisit={markSeen}
+                          />
+                        ))}
+                    </NavList>
+                    <div className="mt-2 group-data-[collapsible=icon]:hidden">
+                      <ChatSidebarSection
+                        slots={15}
+                        flat
+                        fadeIn={chatListFadeIn}
+                        searchAction={<SearchChatsAction />}
+                      />
+                    </div>
+                  </>
+                )}
+                {area === "main" && (
+                  <MainList
+                    groups={groups}
+                    pathname={pathname}
+                    searchParams={searchParams}
+                    unseenDotKeys={unseenKeys}
+                    onDotItemVisit={markSeen}
+                  />
+                )}
+              </>
+            )}
+            {!isAuthenticated && <SidebarCommunityLinks className="p-0" />}
+          </SidebarContent>
+          <ScrollFade edge="bottom" visible={edges.below} />
+        </NavPanel>
         <SidebarFooter>
-          {/* The studio list has its own Guardrails row, so the status row
-            stays out of it. */}
+          {/* The list has its own Guardrails row, so the status row shows only
+            where another list takes its place. */}
           {!docsScreenshotMode && (
-            <SidebarWarningsAccordion
-              showGuardrailsStatus={shownArea !== "studio"}
-            />
+            <SidebarWarningsAccordion showGuardrailsStatus={area !== "main"} />
           )}
+          {isAuthenticated && showSettings && area !== "settings" && (
+            <NavList aria-label={WORKSPACE_SETTINGS_ITEM.title}>
+              <KitNavRow
+                icon={WORKSPACE_SETTINGS_ITEM.icon}
+                label={WORKSPACE_SETTINGS_ITEM.title}
+                href="/settings"
+                opensList
+                // On a phone the sheet stays open to show the list.
+                keepOpen
+              />
+            </NavList>
+          )}
+          {isAuthenticated && <DesignSwitchRow />}
           {isAuthenticated && <SidebarUserRow />}
         </SidebarFooter>
       </Sidebar>
@@ -279,150 +262,54 @@ export function AppSidebar() {
 
 // === Internal helpers
 
-const STUDIO_OVERVIEW_HREF = "/studio";
-
 const CONNECT_HREF = "/connection";
 
-/** The areas top to bottom, as the switch shows them. */
-const AREA_ORDER: SidebarArea[] = ["chat", "studio", "settings"];
+/** Each list opens over the ones before it. */
+const AREA_ORDER: SidebarArea[] = ["main", "settings", "chat"];
 
-const AREA_PANEL_LABELS: Record<SidebarArea, string> = {
+const AREA_LABELS: Record<SidebarArea, string> = {
+  main: "Main",
   chat: "Chat",
-  studio: "Studio",
-  settings: "Workspace settings",
+  settings: "All settings",
 };
 
-/** An onboarding dot at a row's right end, or the rail icon's corner. */
-const ROW_DOT_CLASS =
-  "absolute inset-y-0 right-2 my-auto group-data-[collapsible=icon]:inset-y-auto group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:my-0 group-data-[collapsible=icon]:ring-2 group-data-[collapsible=icon]:ring-sidebar";
-
-/**
- * New chat, Studio, Settings and Connect. The first three switch the list in
- * the panel below; Connect is a page of its own. Exactly one is selected:
- * grey, strong and semibold. New chat is the chat
- * area's row, so it is selected anywhere in chat, and it always opens a new
- * chat. Up and down arrows move between them. Without Studio or Settings,
- * New chat stands alone.
- */
-function SidebarAreaRows({
-  area,
-  pathname,
-  showStudio,
-  showSettings,
-  studioHref,
-  settingsHref,
-  studioDot,
-  showConnect,
-  connectDot,
-  onConnectVisit,
-}: {
-  /** The current area; none while Connect is open. */
-  area: SidebarArea | null;
-  pathname: string;
-  showStudio: boolean;
-  showSettings: boolean;
-  studioHref: string;
-  settingsHref: string;
-  /** Some studio page is still unseen. */
-  studioDot: boolean;
-  /** The organization shows Connect and the reader may open it. */
-  showConnect: boolean;
-  /** Connect is still unseen. */
-  connectDot: boolean;
-  onConnectVisit: () => void;
-}) {
-  const onConnect = area === null;
-  const onEmptyChat = isEmptyNewChat(pathname);
-  const onKeyDown = (event: React.KeyboardEvent<HTMLUListElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>("[data-area-row]"),
-    );
-    const index = rows.indexOf(document.activeElement as HTMLElement);
-    if (index === -1) return;
-    event.preventDefault();
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    rows[(index + step + rows.length) % rows.length]?.focus();
-  };
+/** Names the list that is open, and closes it: back to the page under it. */
+function BackRow({ label, href }: { label: string; href: string }) {
   return (
-    // 24px under the tagline: the header's 8px gap plus 16px.
-    <NavAreaSwitch
-      onKeyDown={onKeyDown}
-      className="mt-4 group-data-[collapsible=icon]:mt-0"
-    >
-      <KitNavRow
-        icon={Plus}
-        label="New chat"
-        href={NEW_CHAT_HREF}
-        data-area-row
-        variant="area"
-        active={area === "chat"}
-        current="true"
-        hint={<ShortcutHint modifier="alt" letter={SHORTCUT_NEW_CHAT.label} />}
-        onClick={(event) => {
-          // On an empty chat already: that is the new chat, so stay in it
-          // rather than open another. A new-tab click still opens one.
-          if (onEmptyChat && isPlainClick(event)) event.preventDefault();
-        }}
-      />
-      {showStudio && (
-        <KitNavRow
-          icon={Wrench}
-          label="Studio"
-          href={studioHref}
-          data-area-row
-          variant="area"
-          active={area === "studio"}
-          current="true"
-          // On a phone the sheet stays open so the studio list shows.
-          keepOpen
-          adornment={
-            <OnboardingDot
-              visible={studioDot && area !== "studio"}
-              className={ROW_DOT_CLASS}
-            />
-          }
-        />
-      )}
-      {showSettings && (
-        <KitNavRow
-          icon={Settings}
-          label="Settings"
-          href={settingsHref}
-          data-area-row
-          variant="area"
-          active={area === "settings"}
-          current="true"
-          keepOpen
-        />
-      )}
-      {showConnect && (
-        <KitNavRow
-          icon={ConnectNavIcon}
-          label="Connect"
-          href={CONNECT_HREF}
-          data-area-row
-          variant="area"
-          active={onConnect}
-          current="page"
-          onClick={onConnectVisit}
-          adornment={
-            <OnboardingDot
-              visible={connectDot && !onConnect}
-              className={ROW_DOT_CLASS}
-            />
-          }
-        />
-      )}
-    </NavAreaSwitch>
+    <KitNavRow
+      icon={ChevronLeft}
+      label={label}
+      tooltip={`Close ${label}`}
+      href={href}
+      heading
+      keepOpen
+    />
+  );
+}
+
+function NewChatRow({ pathname }: { pathname: string }) {
+  const onEmptyChat = isEmptyNewChat(pathname);
+  return (
+    <KitNavRow
+      icon={Plus}
+      label="New chat"
+      href={NEW_CHAT_HREF}
+      active={onEmptyChat}
+      hint={<ShortcutHint modifier="alt" letter={SHORTCUT_NEW_CHAT.label} />}
+      onClick={(event) => {
+        // On an empty chat already: that is the new chat, so stay in it
+        // rather than open another. A new-tab click still opens one.
+        if (onEmptyChat && isPlainClick(event)) event.preventDefault();
+      }}
+    />
   );
 }
 
 /**
- * The studio's pages in labelled groups. LLM Proxy's own pages show under it
+ * The product's pages in labelled groups. LLM Proxy's own pages show under it
  * only while one of them is open.
  */
-function StudioList({
+function MainList({
   groups,
   pathname,
   searchParams,
@@ -444,7 +331,7 @@ function StudioList({
             <NavLabel first={index === 0}>{group.label}</NavLabel>
           )}
           <NavList
-            aria-label={group.label ?? "Studio"}
+            aria-label={group.label ?? "Main"}
             className={cn(
               !group.label && index > 0 && "mt-4",
               // The rail has no labels; a little space keeps groups apart.
@@ -472,7 +359,7 @@ function StudioList({
   );
 }
 
-/** A 16px fade from the panel's colour at an edge the list runs past. */
+/** A 16px fade from the sidebar's colour at an edge the list runs past. */
 function ScrollFade({
   edge,
   visible,
@@ -484,7 +371,7 @@ function ScrollFade({
     <div
       aria-hidden
       className={cn(
-        "pointer-events-none absolute inset-x-0 z-10 h-4 from-background to-transparent transition-opacity group-data-[collapsible=icon]:from-sidebar",
+        "pointer-events-none absolute inset-x-0 z-10 h-4 from-sidebar to-transparent transition-opacity",
         edge === "top" ? "top-0 bg-gradient-to-b" : "bottom-0 bg-gradient-to-t",
         visible ? "opacity-100" : "opacity-0",
       )}
@@ -499,23 +386,33 @@ function ScrollFade({
  */
 function useSidebarArea({
   pathname,
+  searchParams,
   pageHref,
   memory,
 }: {
   pathname: string;
+  searchParams: URLSearchParams;
   pageHref: string;
   memory: SidebarAreaMemory | null;
 }): SidebarArea {
-  const routeArea = areaForPath(pathname);
+  const routeArea = sidebarAreaFor({
+    pathname,
+    searchParams,
+    last: memory?.lastArea() ?? null,
+  });
   const [fallback, setFallback] = React.useState<SidebarArea>(
-    () => memory?.lastArea() ?? "chat",
+    () => memory?.lastArea() ?? "main",
   );
   React.useEffect(() => {
+    // `/` only forwards to the first page.
+    if (routeArea !== "chat" && pathname !== "/") {
+      memory?.rememberPageUnderChat(pageHref);
+    }
     if (!routeArea) return;
     memory?.rememberArea(routeArea);
     memory?.rememberPage(routeArea, pageHref);
     setFallback(routeArea);
-  }, [routeArea, pageHref, memory]);
+  }, [routeArea, pathname, pageHref, memory]);
   return routeArea ?? fallback;
 }
 

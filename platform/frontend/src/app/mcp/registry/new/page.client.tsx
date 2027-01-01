@@ -60,9 +60,15 @@ export default function NewMcpCatalogItemPage() {
  */
 export function NewMcpServerBody({
   basePath = "/mcp/registry",
+  source,
+  initialValues,
 }: {
   /** Where the registry's pages live: the old routes or /next. */
   basePath?: string;
+  /** Where the server comes from, when the reader chose that already. */
+  source?: "catalog" | "custom";
+  /** Fills the form in; keep it the same object between renders. */
+  initialValues?: McpCatalogFormValues;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -94,9 +100,9 @@ export function NewMcpServerBody({
   );
 
   const [step, setStep] = useState<SourceSubStep>(
-    cloneSourceId ? "configure" : "source",
+    cloneSourceId || source === "custom" ? "configure" : "source",
   );
-  const [browsingCatalog, setBrowsingCatalog] = useState(false);
+  const [browsingCatalog, setBrowsingCatalog] = useState(source === "catalog");
   const [prefilledValues, setPrefilledValues] = useState<
     McpCatalogFormValues | undefined
   >(undefined);
@@ -219,7 +225,7 @@ export function NewMcpServerBody({
                 mode="create"
                 wizardPanel
                 onSubmit={onSubmit}
-                formValues={prefilledValues ?? cloneValues}
+                formValues={prefilledValues ?? cloneValues ?? initialValues}
                 inheritSecretsFrom={inheritsSecrets ? cloneSource : undefined}
                 notice={
                   cloneSource ? (
@@ -239,7 +245,7 @@ export function NewMcpServerBody({
                 }
                 footer={({ hasBlockingErrors }) => (
                   <WizardFooter>
-                    {cloneSourceId || !catalogEnabled ? (
+                    {cloneSourceId || source === "custom" || !catalogEnabled ? (
                       <Button variant="outline" size="sm" type="button" asChild>
                         <Link href={basePath}>Cancel</Link>
                       </Button>
@@ -248,7 +254,10 @@ export function NewMcpServerBody({
                         variant="outline"
                         size="sm"
                         type="button"
-                        onClick={() => setStep("source")}
+                        onClick={() => {
+                          setBrowsingCatalog(source === "catalog");
+                          setStep("source");
+                        }}
                       >
                         <ArrowLeft className="h-4 w-4" />
                         Back

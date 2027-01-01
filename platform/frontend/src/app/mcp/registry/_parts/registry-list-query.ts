@@ -1,4 +1,5 @@
 import {
+  type MyListFilter,
   RESOURCE_ACCESS_RELATIONS,
   type ResourceAccessRelation,
 } from "@archestra/shared";
@@ -203,6 +204,8 @@ export function buildRegistryListQuery({
   };
   access: {
     access?: ResourceAccessRelation[];
+    /** The reader's own list, or what is suggested to them. */
+    list?: MyListFilter;
     sharedWith?: string[];
     owner?: string[];
   };
@@ -254,6 +257,7 @@ export function buildRegistryListQuery({
     ...(access.access && access.access.length < RESOURCE_ACCESS_RELATIONS.length
       ? { access: access.access }
       : {}),
+    ...(access.list ? { list: access.list } : {}),
     ...(access.sharedWith ? { sharedWith: access.sharedWith } : {}),
     ...(access.owner ? { owner: access.owner } : {}),
     ...(environmentNames.size > 0

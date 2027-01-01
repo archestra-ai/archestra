@@ -290,38 +290,32 @@ export default function NextModelPoolsPage() {
       <PageBar
         title="Model Pools"
         actions={
-          <>
-            {showCreate && <CreatePoolButton canCreate={canEdit} />}
-            <Menu>
-              <MenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  icon
-                  type="button"
-                  aria-label="More actions"
-                >
-                  <MoreHorizontal />
-                </Button>
-              </MenuTrigger>
-              <MenuContent align="end">
-                {DOCS_URL && (
-                  <MenuItem asChild>
-                    <a
-                      href={DOCS_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      How model pools work
-                    </a>
-                  </MenuItem>
-                )}
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                variant="ghost"
+                icon
+                type="button"
+                aria-label="More actions"
+              >
+                <MoreHorizontal />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              {DOCS_URL && (
                 <MenuItem asChild>
-                  <Link href="/llm/model-pools">Open the current page</Link>
+                  <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
+                    How model pools work
+                  </a>
                 </MenuItem>
-              </MenuContent>
-            </Menu>
-          </>
+              )}
+              <MenuItem asChild>
+                <Link href="/llm/model-pools">Open the current page</Link>
+              </MenuItem>
+            </MenuContent>
+          </Menu>
         }
+        primaryAction={showCreate && <CreatePoolButton canCreate={canEdit} />}
       />
 
       <div

@@ -9,6 +9,8 @@ import {
   ScrollRestoration,
   useRouteError,
 } from "react-router";
+import { DEPLOY_FOR_TEAM_ITEM, localNavGroups } from "@/app/_parts/main-nav";
+import { PlaceholderPage } from "@/app/_parts/placeholder-page";
 import { ThemeProvider } from "@/app/_parts/theme-provider";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
@@ -46,8 +48,8 @@ export async function createLocalRouter() {
 }
 
 /**
- * The routes of the local app: `/nocturne` and below, and `/connection`;
- * `/` opens Nocturne.
+ * The routes of the local app: `/nocturne` and below, `/connection`, and a
+ * placeholder for every other sidebar row; `/` opens Nocturne.
  */
 export function localRoutes(): RouteObject[] {
   const pages = pageRoutes({
@@ -71,6 +73,7 @@ export function localRoutes(): RouteObject[] {
           children: [
             { index: true, element: <Navigate to="/nocturne" replace /> },
             ...pages,
+            ...placeholderRoutes(),
             { path: "*", Component: LocalNotFound },
           ],
         },
@@ -95,6 +98,19 @@ export function LocalSignedOut() {
 }
 
 // === Internal helpers
+
+/** A page for each sidebar row that the local app has none for. */
+function placeholderRoutes(): RouteObject[] {
+  return [
+    ...localNavGroups.flatMap((group) => group.items),
+    DEPLOY_FOR_TEAM_ITEM,
+  ]
+    .filter((item) => item.url !== "/nocturne")
+    .map(({ url, title, icon }) => ({
+      path: url,
+      element: <PlaceholderPage title={title} icon={icon} />,
+    }));
+}
 
 function LocalRoot() {
   const [queryClient] = useState(

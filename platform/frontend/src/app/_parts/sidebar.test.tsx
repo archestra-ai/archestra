@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { AppSidebar } from "./sidebar";
 
-const state: { permissionMap: Record<string, boolean> | null } = {
-  permissionMap: null,
-};
+const state: {
+  permissionMap: Record<string, boolean> | null;
+  showConnect: boolean;
+} = { permissionMap: null, showConnect: true };
 
 vi.mock("@/lib/navigation");
 vi.mock("./use-settings-area-access", () => ({
@@ -24,11 +25,8 @@ vi.mock("@/lib/onboarding/use-nav-onboarding", () => ({
     showStudioDot: false,
   }),
 }));
-vi.mock("@/lib/github/github.query", () => ({
-  useGithubStars: () => ({ data: undefined }),
-}));
 vi.mock("@/lib/hooks/use-connect-navigation", () => ({
-  useConnectNavigation: () => ({ visible: true }),
+  useConnectNavigation: () => ({ visible: state.showConnect }),
 }));
 vi.mock("@/lib/hooks/use-app-name", () => ({
   useAppIconLogo: () => "/logo.svg",
@@ -69,6 +67,7 @@ vi.mock("@/components/mcp-registry-attention-badge", () => ({
 const ADMIN: Record<string, boolean> = {
   "/agents": true,
   "/skills": true,
+  "/openappa": true,
   "/llm/proxy": true,
   "/llm/proxy/virtual-keys": true,
   "/llm/model-pools": true,
@@ -78,8 +77,8 @@ const ADMIN: Record<string, boolean> = {
   "/settings/appearance": true,
 };
 
-/** Only chat: every studio page and the Settings area refused. */
-const CHAT_ONLY: Record<string, boolean> = new Proxy(
+/** Every page with a permission refused, Chat included. */
+const NOTHING: Record<string, boolean> = new Proxy(
   {},
   { get: (_target, key) => (typeof key === "string" ? false : undefined) },
 );
@@ -104,14 +103,25 @@ function renderAt(pathname: string) {
   };
 }
 
-const areaRow = (name: string) =>
-  within(screen.getByRole("navigation", { name: "Areas" })).getByRole("link", {
-    name: new RegExp(`^${name}`),
-  });
+/** The list's rows as a reader sees them, each group under its heading. */
+function shownList() {
+  const list = screen.getByRole("navigation", { name: "Main" });
+  return Array.from(list.querySelectorAll("h2, ul[aria-label] a"), (element) =>
+    element.tagName === "H2" ? `# ${element.textContent}` : element.textContent,
+  );
+}
+
+const currentRows = () =>
+  Array.from(document.querySelectorAll('[aria-current="page"]'), (row) =>
+    row.textContent?.trim(),
+  );
+
+const settingsRow = () => screen.queryByRole("link", { name: "All settings" });
 
 beforeEach(() => {
   window.sessionStorage.clear();
   state.permissionMap = ADMIN;
+  state.showConnect = true;
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams() as ReturnType<typeof useSearchParams>,
   );
@@ -122,93 +132,135 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useRouter>);
 });
 
-describe("AppSidebar areas", () => {
-  it.each([
-    ["/chat/abc", "chat", "Chat history"],
-    ["/agents/123", "studio", "Agents"],
-    ["/next/llm/proxy", "studio", "LLM Proxy"],
-    ["/settings/roles", "settings", "Settings pages"],
-  ])("opens %s in the %s area", (pathname, area, listText) => {
-    renderAt(pathname);
-    expect(screen.getAllByText(listText).length).toBeGreaterThan(0);
-    for (const [row, rowArea] of [
-      ["Studio", "studio"],
-      ["Settings", "settings"],
-    ]) {
-      if (rowArea === area) {
-        expect(areaRow(row)).toHaveAttribute("aria-current", "true");
-      } else {
-        expect(areaRow(row)).not.toHaveAttribute("aria-current");
-      }
-    }
-  });
-
-  it("returns each area to its last page", () => {
-    const view = renderAt("/agents/123");
-    view.navigate("/settings/roles");
-    view.navigate("/chat/abc");
-    expect(areaRow("Studio")).toHaveAttribute("href", "/agents/123");
-    expect(areaRow("Settings")).toHaveAttribute("href", "/settings/roles");
-  });
-
-  it("opens Settings on its Overview until a settings page was visited", () => {
+describe("AppSidebar", () => {
+  it("lists the product's pages in groups", () => {
     renderAt("/agents");
-    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
-  });
-
-  it("shows Connect with the area rows; open, it takes the selection and the list goes away", () => {
-    const view = renderAt("/agents");
-    expect(areaRow("Connect")).toHaveAttribute("href", "/connection");
-    expect(areaRow("Connect")).not.toHaveAttribute("aria-current");
-    view.navigate("/connection");
-    expect(areaRow("Connect")).toHaveAttribute("aria-current", "page");
-    expect(areaRow("Studio")).not.toHaveAttribute("aria-current");
-    expect(
-      screen.queryByRole("navigation", { name: "Studio" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: "Agents" }),
-    ).not.toBeInTheDocument();
+    expect(shownList()).toEqual([
+      "Dreamer",
+      "Hand-offs",
+      "Recurrent tasks",
+      "Token saving",
+      "Usage",
+      "Chat",
+      "# My assets",
+      "Agents",
+      "Skills & Prompts",
+      "MCPs",
+      "AGENTS.md",
+      "# Safety",
+      "Guardrails",
+      "# Connect",
+      "Devices",
+      "LLM Proxy",
+      "MCP Gateway",
+    ]);
+    expect(settingsRow()).toHaveAttribute("href", "/settings");
   });
 
   it.each([
-    ["/settings", "Settings"],
-    ["/studio", "Studio"],
-  ])(
-    "selects the area on its Overview without filling a row (%s)",
-    (pathname, row) => {
-      renderAt(pathname);
-      expect(areaRow(row)).toHaveAttribute("aria-current", "true");
-      expect(areaRow(row)).toHaveAttribute("data-variant", "area");
-      expect(
-        document.querySelectorAll('[data-variant="page"][data-active="true"]'),
-      ).toHaveLength(0);
-    },
-  );
-
-  it("leads Studio back to its Overview from inside Studio", () => {
-    renderAt("/agents/123");
-    expect(areaRow("Studio")).toHaveAttribute("href", "/studio");
+    ["/next/nocturne", "Dreamer"],
+    ["/next/hand-offs", "Hand-offs"],
+    ["/next/recurrent-tasks", "Recurrent tasks"],
+    ["/next/token-saving", "Token saving"],
+    ["/next/usage/spend", "Usage"],
+    ["/chat", "New chatAlt+N"],
+    ["/projects", "Projects"],
+    ["/agents/123", "Agents"],
+    ["/skills", "Skills & Prompts"],
+    ["/mcp/registry/1", "MCPs"],
+    ["/next/agents-md", "AGENTS.md"],
+    ["/openappa/policy", "Guardrails"],
+    ["/connection", "Devices"],
+    // Virtual keys live on the LLM Proxy page.
+    ["/llm/proxy/virtual-keys", "LLM Proxy"],
+    ["/mcp/gateways", "MCP Gateway"],
+  ])("on %s marks only %s", (pathname, row) => {
+    renderAt(pathname);
+    expect(currentRows()).toEqual([row]);
   });
 
-  it("leads back to the Overview from inside Settings", () => {
-    renderAt("/settings/roles");
-    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
+  it("opens chat's list over the page, and leads back to that exact page", () => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("search=bot") as ReturnType<typeof useSearchParams>,
+    );
+    const view = renderAt("/next/agents");
+    expect(screen.queryByText(/Chat history/)).toBeNull();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    view.navigate("/chat");
+    view.navigate("/chat/abc");
+    expect(screen.getByText(/Chat history/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
+    for (const name of [/^New chat/, /^Projects/, /^Apps/, /^Skills/]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
+    // A conversation is marked in the history.
+    expect(currentRows()).toEqual([]);
+    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+      "href",
+      "/next/agents?search=bot",
+    );
   });
 
-  it("keeps the last area on a page that belongs to none", () => {
+  it("leads back to settings, or a page outside every list, when chat was opened there", () => {
+    const view = renderAt("/settings/roles");
+    view.navigate("/chat");
+    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+      "href",
+      "/settings/roles",
+    );
+    view.navigate("/account");
+    view.navigate("/chat");
+    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+      "href",
+      "/account",
+    );
+  });
+
+  it("leads to the first page when chat was opened first", () => {
+    const view = renderAt("/");
+    view.navigate("/chat");
+    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+      "href",
+      "/nocturne",
+    );
+  });
+
+  it("gives a reader who has only chat its list everywhere, with no way out of it", () => {
+    state.permissionMap = NOTHING;
+    state.showConnect = false;
+    const view = renderAt("/chat");
+    expect(screen.queryByRole("link", { name: "Chat" })).toBeNull();
+    view.navigate("/nocturne");
+    expect(screen.getByRole("link", { name: /^New chat/ })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Hand-offs" })).toBeNull();
+    expect(settingsRow()).toBeNull();
+  });
+
+  it("reuses the empty chat instead of opening another", () => {
+    const view = renderAt("/chat");
+    const newChat = () => screen.getByRole("link", { name: /^New chat/ });
+    // Not followed: the click is cancelled on an empty chat.
+    expect(fireEvent.click(newChat())).toBe(false);
+    view.navigate("/chat/abc");
+    expect(fireEvent.click(newChat())).toBe(true);
+  });
+
+  it("puts the settings pages in the list's place, with a way back to the last page", () => {
+    const view = renderAt("/agents/123");
+    expect(settingsRow()).toHaveAttribute("href", "/settings");
+    view.navigate("/settings/roles");
+    expect(screen.getByText("Settings pages")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
+    // The one row of that name now closes the list.
+    expect(settingsRow()).toHaveAttribute("href", "/agents/123");
+  });
+
+  it("keeps the last list on a page that belongs to neither", () => {
     const view = renderAt("/settings/roles");
     view.navigate("/account");
     expect(screen.getByText("Settings pages")).toBeInTheDocument();
-  });
-
-  it("has no Virtual keys row; their pages select LLM Proxy", () => {
-    renderAt("/llm/proxy/virtual-keys");
-    expect(screen.queryByRole("link", { name: /^Virtual keys/ })).toBeNull();
-    expect(screen.getByRole("link", { name: "LLM Proxy" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
   });
 
   it("shows LLM Proxy's own pages only while one of them is open", () => {
@@ -222,109 +274,22 @@ describe("AppSidebar areas", () => {
     }
   });
 
-  it("hides Studio and Settings from a reader who may open neither", () => {
-    state.permissionMap = CHAT_ONLY;
-    renderAt("/chat");
-    const rows = screen.getByRole("navigation", { name: "Areas" });
-    // New chat and Connect.
-    expect(rows.querySelectorAll("[data-area-row]")).toHaveLength(2);
-    expect(areaRow("New chat")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Studio/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /^Settings/ })).toBeNull();
-  });
-
-  it("hides Settings from a reader without the Settings area", () => {
-    state.permissionMap = { ...ADMIN, "/settings": false };
+  it("drops what the reader may not open, and a group with its last row", () => {
+    state.permissionMap = {
+      ...ADMIN,
+      "/openappa": false,
+      "/settings": false,
+    };
     renderAt("/agents");
-    expect(areaRow("Studio")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Settings/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Safety" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Guardrails" })).toBeNull();
+    expect(settingsRow()).toBeNull();
   });
 
-  it("reuses the empty chat instead of opening another", () => {
-    const view = renderAt("/chat");
-    const newChat = areaRow("New chat");
-    expect(newChat).toHaveAttribute("aria-current", "true");
-    // Not followed: the click is cancelled on an empty chat.
-    expect(fireEvent.click(newChat)).toBe(false);
-
-    view.navigate("/chat/abc");
-    expect(areaRow("New chat")).toHaveAttribute("aria-current", "true");
-    expect(fireEvent.click(areaRow("New chat"))).toBe(true);
-  });
-
-  it.each([
-    ["/chat", "chat", null],
-    ["/chat/abc", "chat", null],
-    ["/projects", "chat", "Projects"],
-    ["/agents/123", "studio", "Agents"],
-    ["/studio", "studio", null],
-    ["/settings", "settings", null],
-    // The settings list is stubbed here; its own test covers its rows.
-    ["/settings/roles", "settings", null],
-    ["/connection", "connect", null],
-  ])(
-    "on %s selects one area and marks at most one page",
-    (pathname, area, page) => {
-      renderAt(pathname);
-      const areas = Array.from(
-        document.querySelectorAll('[data-variant="area"][data-active="true"]'),
-      );
-      expect(areas).toHaveLength(1);
-      expect(areas[0]).toHaveAccessibleName(
-        new RegExp(`^${AREA_ROW_NAMES[area]}`),
-      );
-      const pages = Array.from(
-        document.querySelectorAll('[data-variant="page"][data-active="true"]'),
-      );
-      expect(pages).toHaveLength(page ? 1 : 0);
-      if (page) {
-        expect(pages[0]).toHaveAccessibleName(new RegExp(`^${page}`));
-        expect(pages[0]).toHaveAttribute("aria-current", "page");
-      }
-    },
-  );
-
-  it.each([
-    ["/chat/abc", "Chat"],
-    ["/agents", "Studio"],
-    ["/settings/roles", "Workspace settings"],
-  ])("labels the panel on %s after its area", (pathname, label) => {
-    renderAt(pathname);
-    expect(screen.getByRole("navigation", { name: label })).toBeInTheDocument();
-  });
-
-  it("offers chat search on the history's first label, not on Projects", () => {
-    renderAt("/projects");
-    expect(
-      within(
-        screen
-          .getByRole("link", { name: /^Projects/ })
-          .closest("li") as HTMLElement,
-      ).queryByRole("button", { name: "Search chats" }),
-    ).toBeNull();
-    expect(screen.getByText("Search slot")).toBeInTheDocument();
-  });
-
-  it("moves between the area rows with the arrow keys", () => {
-    renderAt("/chat");
-    const newChat = areaRow("New chat");
-    newChat.focus();
-    fireEvent.keyDown(newChat, { key: "ArrowDown" });
-    expect(areaRow("Studio")).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
-    expect(areaRow("Settings")).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
-    expect(areaRow("Connect")).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
-    expect(newChat).toHaveFocus();
-    fireEvent.keyDown(newChat, { key: "ArrowUp" });
-    expect(areaRow("Connect")).toHaveFocus();
+  it("hides Devices where the organization hides its page", () => {
+    state.showConnect = false;
+    renderAt("/agents");
+    expect(screen.queryByRole("link", { name: "Devices" })).toBeNull();
+    expect(screen.getByRole("link", { name: "LLM Proxy" })).toBeVisible();
   });
 });
-
-const AREA_ROW_NAMES: Record<string, string> = {
-  chat: "New chat",
-  studio: "Studio",
-  settings: "Settings",
-  connect: "Connect",
-};

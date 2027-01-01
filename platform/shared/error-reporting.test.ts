@@ -146,7 +146,7 @@ describe("scrubErrorReportEvent", () => {
     });
   });
 
-  test("keeps a user's id and email address, and nothing else about them", () => {
+  test("keeps a user's id, email address and name, and nothing else about them", () => {
     expect(
       scrubErrorReportEvent({
         user: {
@@ -156,7 +156,11 @@ describe("scrubErrorReportEvent", () => {
           ip_address: "203.0.113.5",
         },
       }).user,
-    ).toEqual({ id: "user-1", email: "person@example.com" });
+    ).toEqual({
+      id: "user-1",
+      email: "person@example.com",
+      username: "Person",
+    });
     expect(
       scrubErrorReportEvent({ user: { ip_address: "203.0.113.5" } }).user,
     ).toEqual({});

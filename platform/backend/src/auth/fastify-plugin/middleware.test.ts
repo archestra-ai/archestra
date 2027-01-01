@@ -835,7 +835,7 @@ describe("Authnz", () => {
   });
 
   describe("setSentryUserContext", () => {
-    test("attributes errors to the user's id and email address, without name or IP", () => {
+    test("attributes errors to the user's id, email address and name", () => {
       authnz.setSentryUserContext({
         id: "user-123",
         email: "test@example.com",
@@ -845,6 +845,7 @@ describe("Authnz", () => {
       expect(Sentry.setUser).toHaveBeenCalledWith({
         id: "user-123",
         email: "test@example.com",
+        username: "Test User",
       });
     });
 

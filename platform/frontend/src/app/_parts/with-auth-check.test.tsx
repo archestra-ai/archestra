@@ -503,6 +503,7 @@ describe("WithAuthCheck", () => {
         expect(errorReporting.setUser).toHaveBeenCalledWith({
           id: "user123",
           email: "test@example.com",
+          username: "Test User",
         });
       });
     });

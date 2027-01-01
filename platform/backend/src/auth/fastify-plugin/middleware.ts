@@ -792,17 +792,19 @@ export class Authnz {
   };
 
   /**
-   * Attribute error reports to the signed-in user by id and email address,
-   * as product analytics identifies them. No name or IP goes with them.
+   * Attribute error reports to the signed-in user, by the id, email address
+   * and name product analytics identifies them by.
    */
   public setSentryUserContext = (user: {
     id: string;
     email?: string | null;
+    name?: string | null;
   }): void => {
     try {
       Sentry.setUser({
         id: user.id,
         ...(user.email ? { email: user.email } : {}),
+        ...(user.name ? { username: user.name } : {}),
       });
     } catch (_error) {
       // Silently fail if Sentry is not configured or there's an error

@@ -2512,6 +2512,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/registries/agents": { agent: ["read"] },
   "/registries/skills": { skill: ["read"] },
   "/registries/mcp": { mcpRegistry: ["read"] },
+  "/registries/projects": { project: ["read"] },
+  "/registries/apps": { app: ["read"] },
 
   // LLM
   "/llm/proxy": { llmProxy: ["read"] },

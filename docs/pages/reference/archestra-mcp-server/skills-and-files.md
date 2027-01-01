@@ -56,6 +56,7 @@ Required RBAC permission: [`skill:create`](/docs/reference/permissions#skill:cre
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `content` | `string` | Yes | A complete SKILL.md manifest: a YAML frontmatter block with `name` and `description` (and optional `license`, `compatibility`, `allowed-tools`, `agent`, `templated`, `metadata`), followed by the Markdown instruction body. Set `templated: true` to render the body through Handlebars (e.g. `{{user.name}}`) at activation. `allowed-tools` is a space-separated list of tools the skill is pre-approved to use. `agent` names an agent the skill runs in — when set, activating the skill delegates it to that agent instead of loading the instructions into the caller's context. |
 | `files` | `object[]` | No | Optional bundled resource files. Each is `{ path, content }` with text content; the path prefix classifies the file — `references/` for docs, `scripts/` for code, `assets/` for other files. |
 | `files[].path` | `string` | Yes | Resource path, e.g. references/API.md or scripts/run.py |
@@ -160,6 +161,7 @@ Required RBAC permission: [`plugin:create`](/docs/reference/permissions#plugin:c
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `displayName` | `string` | Yes | Human-readable plugin name. |
 | `description` | `string` | No | What the plugin does. |
 | `clientType` | `"claude-code" \| "claude-desktop" \| "copilot-cli" \| "codex" \| "cursor" \| "antigravity"` | Yes | The client the payload targets: claude-code, claude-desktop, codex, copilot-cli, cursor, or antigravity. |

@@ -376,13 +376,13 @@ export const KnowledgeSourceOutputSchema = z.object({
  * Where a record's edit page lives, per family. Every family used to be linked
  * as `/agents?edit=<id>`: a link only the internal-agent list could resolve, so
  * an MCP gateway sent the reader to a page that does not know the
- * id. Each family now has its own routed edit page.
+ * id. Each family now has its own page; an agent is edited on its own.
  */
 const EDIT_PATH_BUILDERS: Record<
   "agent" | "mcp_gateway",
   (id: string) => string
 > = {
-  agent: (id) => `/agents/${id}/edit`,
+  agent: (id) => `/agents/${id}`,
   mcp_gateway: (id) => `/mcp/gateways/${id}/edit`,
 };
 

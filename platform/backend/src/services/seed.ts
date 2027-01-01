@@ -2,6 +2,8 @@ import {
   ADMIN_ROLE_NAME,
   APP_RUNTIME_SYSTEM_PROMPT,
   APPA_KEEPER_AGENT_ICON,
+  ARCHESTRA_TOOL_SHORT_NAMES,
+  type ArchestraToolShortName,
   ARCHESTRA_MCP_CATALOG_ID,
   BUILT_IN_AGENT_DEFAULT_SYSTEM_PROMPTS,
   BUILT_IN_AGENT_IDS,
@@ -11,6 +13,7 @@ import {
   isSubscriptionCredential,
   OPENAPPA_CONFIG_SUGGESTED_PROMPTS,
   PLATFORM_ADMIN_ROLE_NAME,
+  PLATFORM_KEEPER_SUGGESTED_PROMPTS,
   PLAYWRIGHT_MCP_CATALOG_ID,
   PLAYWRIGHT_MCP_ICON,
   PLAYWRIGHT_MCP_SERVER_NAME,
@@ -129,6 +132,22 @@ export async function syncBuiltInAgents(
     archestraMcpBranding.syncFromOrganization(organization);
 
     const builtInAgents = [
+      {
+        builtInAgentId: BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+        name: archestraMcpBranding.brandBuiltInText(
+          BUILT_IN_AGENT_NAMES.PLATFORM_KEEPER,
+        ),
+        description:
+          "Sets things up for you: agents, skills, MCP servers, teams and settings",
+        systemPrompt: archestraMcpBranding.brandBuiltInText(
+          BUILT_IN_AGENT_DEFAULT_SYSTEM_PROMPTS[
+            BUILT_IN_AGENT_IDS.PLATFORM_KEEPER
+          ],
+        ),
+        builtInAgentConfig: {
+          name: BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+        } as const,
+      },
       {
         builtInAgentId: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
         name: BUILT_IN_AGENT_NAMES.OPENAPPA_CONFIG,
@@ -406,6 +425,50 @@ export async function seedArchestraCatalogAndTools(): Promise<void> {
     );
 }
 
+/**
+ * Gives each organization's platform keeper every built-in tool, including
+ * ones this release added, except those that publish guardrails: only APPA
+ * Keeper does that. Its tools act with the permissions of the person chatting,
+ * so everyone may use it until an admin changes its access.
+ *
+ * @public — startup reconciliation, exported for behavior tests.
+ */
+export async function syncPlatformKeeperCapabilities(): Promise<void> {
+  for (const organization of await getOrganizationsForBuiltInAgentSync()) {
+    const agent = await AgentModel.getBuiltInAgent(
+      BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
+      organization.id,
+    );
+    if (!agent) continue;
+
+    archestraMcpBranding.syncFromOrganization(
+      await OrganizationModel.getById(organization.id),
+    );
+    const toolIds = await ToolModel.findBuiltInToolIdsByNames(
+      ARCHESTRA_TOOL_SHORT_NAMES.filter(
+        (shortName) => !GUARDRAILS_PUBLISHING_TOOLS.has(shortName),
+      ).map((shortName) => archestraMcpBranding.getToolName(shortName)),
+    );
+
+    await withDbTransaction(async (tx) => {
+      await AgentModel.lockRowForUpdate(agent.id, tx);
+      await ensureBuiltInAgentPolicy({
+        organizationId: organization.id,
+        agentId: agent.id,
+        grants: PLATFORM_KEEPER_DEFAULT_GRANTS,
+        tx,
+      });
+      await replaceBuiltInAgentTools({ agentId: agent.id, toolIds, tx });
+      await syncBuiltInAgentPrompts({
+        agentId: agent.id,
+        prompts: PLATFORM_KEEPER_SUGGESTED_PROMPTS,
+        tx,
+      });
+    });
+    await AgentVersionModel.forkIfChangedBestEffort(agent.id);
+  }
+}
+
 /** @public — startup reconciliation, exported for behavior tests. */
 export async function syncOpenAppaConfigAgentCapabilities(): Promise<void> {
   const toolShortNames = [
@@ -497,49 +560,15 @@ export async function syncOpenAppaConfigAgentCapabilities(): Promise<void> {
 
     const agentId = await withDbTransaction(async (tx) => {
       await AgentModel.lockRowForUpdate(agent.id, tx);
-      const [policy] = await tx
-        .select({ scope: schema.resourcePermissionPoliciesTable.scope })
-        .from(schema.resourcePermissionPoliciesTable)
-        .where(
-          and(
-            eq(
-              schema.resourcePermissionPoliciesTable.organizationId,
-              organization.id,
-            ),
-            eq(schema.resourcePermissionPoliciesTable.resource, "agent"),
-            eq(schema.resourcePermissionPoliciesTable.scope, agent.id),
-          ),
-        );
-      if (!policy) {
-        await ResourcePermissionPolicyModel.createInitial({
-          tx,
-          organizationId: organization.id,
-          resource: "agent",
-          scope: agent.id,
-          authorId: null,
-          grants: APPA_KEEPER_DEFAULT_GRANTS,
-        });
-      }
+      await ensureBuiltInAgentPolicy({
+        organizationId: organization.id,
+        agentId: agent.id,
+        grants: APPA_KEEPER_DEFAULT_GRANTS,
+        tx,
+      });
       if (!enabled) return agent.id;
 
-      const currentTools = await tx
-        .select({ toolId: schema.agentToolsTable.toolId })
-        .from(schema.agentToolsTable)
-        .where(eq(schema.agentToolsTable.agentId, agent.id));
-      const intendedToolIds = new Set(toolIds);
-      if (
-        currentTools.length !== toolIds.length ||
-        currentTools.some(({ toolId }) => !intendedToolIds.has(toolId))
-      ) {
-        await tx
-          .delete(schema.agentToolsTable)
-          .where(eq(schema.agentToolsTable.agentId, agent.id));
-        if (toolIds.length > 0) {
-          await tx
-            .insert(schema.agentToolsTable)
-            .values(toolIds.map((toolId) => ({ agentId: agent.id, toolId })));
-        }
-      }
+      await replaceBuiltInAgentTools({ agentId: agent.id, toolIds, tx });
       if (liveGuide) {
         const snapshot = await AgentActivationSkillRuleModel.findPolicySnapshot(
           agent.id,
@@ -570,25 +599,115 @@ export async function syncOpenAppaConfigAgentCapabilities(): Promise<void> {
           });
         }
       }
-      const currentPrompts = await AgentSuggestedPromptModel.getForAgent(
-        agent.id,
+      await syncBuiltInAgentPrompts({
+        agentId: agent.id,
+        prompts: OPENAPPA_CONFIG_SUGGESTED_PROMPTS,
         tx,
-      );
-      if (
-        JSON.stringify(currentPrompts) !==
-        JSON.stringify(OPENAPPA_CONFIG_SUGGESTED_PROMPTS)
-      ) {
-        await AgentSuggestedPromptModel.syncForAgent({
-          agentId: agent.id,
-          prompts: [...OPENAPPA_CONFIG_SUGGESTED_PROMPTS],
-          tx,
-        });
-      }
+      });
       return agent.id;
     });
     await AgentVersionModel.forkIfChangedBestEffort(agentId);
   }
 }
+
+/** Sets the agent's starting access; one an admin has changed is kept. */
+async function ensureBuiltInAgentPolicy(params: {
+  organizationId: string;
+  agentId: string;
+  grants: ResourcePermissionGrant[];
+  tx: Transaction;
+}): Promise<void> {
+  const { organizationId, agentId, grants, tx } = params;
+  const table = schema.resourcePermissionPoliciesTable;
+  const [policy] = await tx
+    .select({ scope: table.scope })
+    .from(table)
+    .where(
+      and(
+        eq(table.organizationId, organizationId),
+        eq(table.resource, "agent"),
+        eq(table.scope, agentId),
+      ),
+    );
+  if (policy) return;
+  await ResourcePermissionPolicyModel.createInitial({
+    tx,
+    organizationId,
+    resource: "agent",
+    scope: agentId,
+    authorId: null,
+    grants,
+  });
+}
+
+/** Leaves the agent with exactly `toolIds`, writing only when they differ. */
+async function replaceBuiltInAgentTools(params: {
+  agentId: string;
+  toolIds: string[];
+  tx: Transaction;
+}): Promise<void> {
+  const { agentId, toolIds, tx } = params;
+  const currentTools = await tx
+    .select({ toolId: schema.agentToolsTable.toolId })
+    .from(schema.agentToolsTable)
+    .where(eq(schema.agentToolsTable.agentId, agentId));
+  const intendedToolIds = new Set(toolIds);
+  if (
+    currentTools.length === toolIds.length &&
+    currentTools.every(({ toolId }) => intendedToolIds.has(toolId))
+  )
+    return;
+  await tx
+    .delete(schema.agentToolsTable)
+    .where(eq(schema.agentToolsTable.agentId, agentId));
+  if (toolIds.length > 0) {
+    await tx
+      .insert(schema.agentToolsTable)
+      .values(toolIds.map((toolId) => ({ agentId, toolId })));
+  }
+}
+
+async function syncBuiltInAgentPrompts(params: {
+  agentId: string;
+  prompts: readonly { summaryTitle: string; prompt: string }[];
+  tx: Transaction;
+}): Promise<void> {
+  const { agentId, prompts, tx } = params;
+  const current = await AgentSuggestedPromptModel.getForAgent(agentId, tx);
+  if (JSON.stringify(current) === JSON.stringify(prompts)) return;
+  await AgentSuggestedPromptModel.syncForAgent({
+    agentId,
+    prompts: [...prompts],
+    tx,
+  });
+}
+
+/** Tools that change which guardrails apply, or the repository they live in. */
+const GUARDRAILS_PUBLISHING_TOOLS: ReadonlySet<ArchestraToolShortName> =
+  new Set([
+    "update_guardrails_policy",
+    "update_guardrails_validation",
+    "bind_guardrails_credential",
+    "create_guardrails_repository",
+    "connect_guardrails_repository",
+    "sync_guardrails_repository",
+    "propose_guardrails_server_rules_change",
+  ]);
+
+const PLATFORM_KEEPER_DEFAULT_GRANTS: ResourcePermissionGrant[] = [
+  {
+    subject: { type: "organization", id: "*" },
+    actions: resourcePermissionPresets.use.actions,
+  },
+  {
+    subject: { type: "role", id: ADMIN_ROLE_NAME },
+    actions: resourcePermissionPresets.manage.actions,
+  },
+  {
+    subject: { type: "role", id: PLATFORM_ADMIN_ROLE_NAME },
+    actions: resourcePermissionPresets.manage.actions,
+  },
+];
 
 const APPA_KEEPER_DEFAULT_GRANTS: ResourcePermissionGrant[] = [
   {
@@ -1231,6 +1350,7 @@ export async function seedRequiredStartingData(): Promise<void> {
   await syncBuiltInAgents();
   await seedArchestraCatalogAndTools();
   backfillOpenAppaToolsInBackground();
+  await syncPlatformKeeperCapabilities();
   await syncOpenAppaConfigAgentCapabilities();
   await enableSkillToolsForExistingOrgs();
   await seedPlaywrightCatalog();

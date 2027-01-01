@@ -44,6 +44,8 @@ export async function chatAgentVisibilityFor(params: {
         agent.agentType !== "agent" ||
         (agent.builtIn &&
           agent.builtInAgentConfig?.name !== BUILT_IN_AGENT_IDS.SRE &&
+          agent.builtInAgentConfig?.name !==
+            BUILT_IN_AGENT_IDS.PLATFORM_KEEPER &&
           (agent.builtInAgentConfig?.name !==
             BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG ||
             !enterpriseTier.isOpenappaActive()))

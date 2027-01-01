@@ -287,10 +287,10 @@ describe("agent tool execution", () => {
       "Successfully created agent",
     );
     expect((result.content[0] as any).text).toContain("New Test Agent");
-    // The reader gets the agent's own edit page, not a list that would have to
+    // The reader gets the agent's own page, not a list that would have to
     // resolve the id itself.
-    expect((result.content[0] as any).text).toContain(
-      `/agents/${extractCreatedId(result)}/edit`,
+    expect((result.content[0] as any).text).toMatch(
+      new RegExp(`/agents/${extractCreatedId(result)}(?![/\\w-])`),
     );
   });
 

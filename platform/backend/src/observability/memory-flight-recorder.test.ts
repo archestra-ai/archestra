@@ -55,6 +55,10 @@ describe("memoryFlightRecorder", () => {
       processStartedAt: "2025-12-31T08:00:00.000Z",
       heapLimitMib: 1228,
       containerLimitMib: 2048,
+      containerPeakMib: 2047,
+      containerOomKills: 0,
+      containerLimitHits: 12,
+      workload: ["tasks running=0"],
       recent: [],
       trend: [],
     };
@@ -62,7 +66,10 @@ describe("memoryFlightRecorder", () => {
       [RECORD_PATH]: JSON.stringify(previous),
       "/sys/fs/cgroup/memory.current": `${1500 * MIB}\n`,
       "/sys/fs/cgroup/memory.max": `${2048 * MIB}\n`,
-      "/sys/fs/cgroup/memory.stat": `anon ${1400 * MIB}\nfile ${80 * MIB}\n`,
+      "/sys/fs/cgroup/memory.peak": `${1800 * MIB}\n`,
+      "/sys/fs/cgroup/memory.stat": `anon ${1400 * MIB}\nfile ${80 * MIB}\nshmem ${5 * MIB}\nkernel ${20 * MIB}\n`,
+      "/sys/fs/cgroup/memory.events":
+        "low 0\nhigh 0\nmax 7\noom 1\noom_kill 1\n",
     });
 
     expect(await memoryFlightRecorder.start()).toEqual(previous);
@@ -70,12 +77,17 @@ describe("memoryFlightRecorder", () => {
     const record = lastWrittenRecord();
     expect(record.processStartedAt).toBe("2026-01-01T10:00:00.000Z");
     expect(record.containerLimitMib).toBe(2048);
+    expect(record.containerPeakMib).toBe(1800);
+    expect(record.containerOomKills).toBe(1);
+    expect(record.containerLimitHits).toBe(7);
     expect(record.recent).toHaveLength(1);
     expect(record.recent[0]).toMatchObject({
       at: "2026-01-01T10:00:00.000Z",
       containerUsedMib: 1500,
       containerAnonMib: 1400,
       containerFileMib: 80,
+      containerShmemMib: 5,
+      containerKernelMib: 20,
     });
     expect(record.recent[0].rssMib).toBeGreaterThan(0);
     // Write-then-rename keeps the file readable through a kill mid-write.
@@ -136,6 +148,25 @@ describe("memoryFlightRecorder", () => {
     ]);
   });
 
+  test("records what the registered sources say the process is doing", async () => {
+    primeFs({});
+    let inFlight = 2;
+    memoryFlightRecorder.registerWorkloadSource("requests", () => [
+      `requests in flight=${inFlight}`,
+    ]);
+    memoryFlightRecorder.registerWorkloadSource("broken", () => {
+      throw new Error("source failed");
+    });
+    await memoryFlightRecorder.start();
+    expect(lastWrittenRecord().workload).toEqual(["requests in flight=2"]);
+
+    inFlight = 9;
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    // The latest sample's, and a failing source costs only its own lines.
+    expect(lastWrittenRecord().workload).toEqual(["requests in flight=9"]);
+  });
+
   test("a second start changes nothing", async () => {
     primeFs({});
     await memoryFlightRecorder.start();
@@ -168,10 +199,15 @@ describe("describeMemorySample", () => {
       containerUsedMib: 2040,
       containerAnonMib: 1950,
       containerFileMib: 60,
+      containerShmemMib: 2,
+      containerKernelMib: 30,
+      loopDelayP99Ms: 12,
+      gcMs: 340,
+      gcCount: 15,
     };
 
     expect(describeMemorySample(sample)).toBe(
-      "2026-01-01T10:00:00.000Z rss=1900 heap=1100/1200 external=40 arrayBuffers=12 container=2040 anon=1950 file=60",
+      "2026-01-01T10:00:00.000Z rss=1900 heap=1100/1200 external=40 arrayBuffers=12 container=2040 anon=1950 file=60 shmem=2 kernel=30 loopDelayP99=12ms gc=340ms/15",
     );
     expect(
       describeMemorySample({
@@ -179,9 +215,11 @@ describe("describeMemorySample", () => {
         containerUsedMib: null,
         containerAnonMib: null,
         containerFileMib: null,
+        containerShmemMib: null,
+        containerKernelMib: null,
       }),
     ).toBe(
-      "2026-01-01T10:00:00.000Z rss=1900 heap=1100/1200 external=40 arrayBuffers=12",
+      "2026-01-01T10:00:00.000Z rss=1900 heap=1100/1200 external=40 arrayBuffers=12 loopDelayP99=12ms gc=340ms/15",
     );
   });
 });

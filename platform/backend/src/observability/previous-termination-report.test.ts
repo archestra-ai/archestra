@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import config from "@/config";
 import { reportAbnormalPreviousTermination } from "./previous-termination-report";
 
 vi.mock("@/logging");
@@ -26,6 +27,11 @@ vi.mock("./memory-flight-recorder", () => ({
   memoryFlightRecorder: { start: startRecorder },
   describeMemorySample: (sample: { at: string; rssMib: number }) =>
     `${sample.at} rss=${sample.rssMib}`,
+}));
+
+const instanceIdOrNull = vi.hoisted(() => vi.fn());
+vi.mock("./product-analytics", () => ({
+  productAnalytics: { instanceIdOrNull },
 }));
 
 const readNamespacedPod = vi.hoisted(() => vi.fn());
@@ -104,6 +110,7 @@ const LOST_CONTAINER = {
 function memoryRecord(params: {
   processStartedAt: string;
   lastSampleAt: string;
+  sample?: Record<string, number | undefined>;
 }) {
   const sample = {
     at: params.lastSampleAt,
@@ -115,11 +122,21 @@ function memoryRecord(params: {
     containerUsedMib: 2040,
     containerAnonMib: 1950,
     containerFileMib: 60,
+    containerShmemMib: 2,
+    containerKernelMib: 30,
+    loopDelayP99Ms: 12,
+    gcMs: 340,
+    gcCount: 15,
+    ...params.sample,
   };
   return {
     processStartedAt: params.processStartedAt,
     heapLimitMib: 1228,
     containerLimitMib: 2048,
+    containerPeakMib: 2047,
+    containerOomKills: 0,
+    containerLimitHits: 12,
+    workload: ["requests in flight=3: GET /api/agents x3"],
     recent: [sample],
     trend: [sample],
   };
@@ -132,6 +149,159 @@ describe("reportAbnormalPreviousTermination", () => {
     writeFileMock.mockResolvedValue(undefined);
     renameMock.mockResolvedValue(undefined);
     startRecorder.mockResolvedValue(null);
+    instanceIdOrNull.mockResolvedValue(null);
+  });
+
+  test.each([
+    {
+      kind: "js_heap",
+      why: "the heap was at its limit",
+      sample: { heapUsedMib: 1150, heapTotalMib: 1200, rssMib: 1400 },
+    },
+    {
+      kind: "other_process",
+      why: "the container held far more than this process",
+      sample: { rssMib: 600, heapTotalMib: 400, containerAnonMib: 1900 },
+    },
+    {
+      kind: "shared_memory",
+      why: "memory-backed files filled the limit",
+      sample: {
+        rssMib: 600,
+        heapTotalMib: 400,
+        containerAnonMib: 650,
+        containerShmemMib: 1300,
+      },
+    },
+    {
+      kind: "buffers",
+      why: "memory outside the heap was mostly Buffers",
+      sample: { rssMib: 1900, heapTotalMib: 500, externalMib: 1200 },
+    },
+    {
+      kind: "native",
+      why: "memory outside the heap was not JavaScript's",
+      sample: { rssMib: 1900, heapTotalMib: 500, externalMib: 40 },
+    },
+    {
+      kind: "page_cache",
+      why: "file cache filled the limit",
+      sample: {
+        rssMib: 600,
+        heapTotalMib: 400,
+        containerAnonMib: 650,
+        containerFileMib: 1300,
+      },
+    },
+    {
+      kind: "unknown",
+      why: "nothing stood out",
+      sample: { rssMib: 600, heapTotalMib: 400, containerAnonMib: 650 },
+    },
+  ])(
+    "groups a memory-limit kill as $kind when $why",
+    async ({ kind, sample }) => {
+      primeFs(null);
+      startRecorder.mockResolvedValue(
+        memoryRecord({
+          processStartedAt: "2026-01-01T10:00:02.000Z",
+          lastSampleAt: "2026-01-02T13:59:20.000Z",
+          sample: {
+            heapUsedMib: 300,
+            externalMib: 40,
+            containerFileMib: 60,
+            ...sample,
+          },
+        }),
+      );
+      readNamespacedPod.mockResolvedValue(
+        podWithLastState({
+          reason: "OOMKilled",
+          exitCode: 137,
+          containerID: "containerd://abc",
+          startedAt: "2026-01-01T10:00:00.000Z",
+          finishedAt: "2026-01-02T14:00:00.000Z",
+        }),
+      );
+
+      await reportAbnormalPreviousTermination();
+
+      const [, options] = captureExceptionSentry.mock.calls[0];
+      expect(options.tags.oom_kind).toBe(kind);
+      expect(options.fingerprint.at(-1)).toBe(kind);
+    },
+  );
+
+  test("names the installation, the pod's resources and what the process was doing", async () => {
+    primeFs(null);
+    instanceIdOrNull.mockResolvedValue("instance-1");
+    startRecorder.mockResolvedValue(
+      memoryRecord({
+        processStartedAt: "2026-01-01T10:00:02.000Z",
+        lastSampleAt: "2026-01-02T13:59:20.000Z",
+      }),
+    );
+    const pod = podWithLastState({
+      reason: "OOMKilled",
+      message: "Memory cgroup out of memory",
+      exitCode: 137,
+      containerID: "containerd://abc",
+      startedAt: "2026-01-01T10:00:00.000Z",
+      finishedAt: "2026-01-02T14:00:00.000Z",
+    });
+    readNamespacedPod.mockResolvedValue({
+      spec: {
+        containers: [
+          {
+            name: "archestra-platform",
+            resources: {
+              requests: { memory: "1Gi" },
+              limits: { memory: "2Gi" },
+            },
+          },
+        ],
+      },
+      status: { ...pod.status, qosClass: "Burstable" },
+    });
+
+    await reportAbnormalPreviousTermination();
+
+    const [, options] = captureExceptionSentry.mock.calls[0];
+    expect(options.user).toEqual({ id: "instance-1" });
+    expect(options.tags).toMatchObject({ qos_class: "Burstable" });
+    expect(options.extra).toMatchObject({
+      terminationMessage: "Memory cgroup out of memory",
+      memoryRequest: "1Gi",
+      memoryLimit: "2Gi",
+      qosClass: "Burstable",
+      containerPeakMib: 2047,
+      containerOomKills: 0,
+      containerLimitHits: 12,
+      workload: ["requests in flight=3: GET /api/agents x3"],
+    });
+  });
+
+  test("keeps a crash that was not a memory-limit kill out of the kinds", async () => {
+    primeFs(null);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "Error",
+        exitCode: 1,
+        containerID: "containerd://abc",
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    const [, options] = captureExceptionSentry.mock.calls[0];
+    expect(options.tags).not.toHaveProperty("oom_kind");
+    expect(options).not.toHaveProperty("user");
+    expect(options.fingerprint).toEqual([
+      "container-abnormal-termination",
+      "archestra-platform",
+      "Error",
+      config.processType,
+    ]);
   });
 
   test("attaches the memory history the killed process left behind", async () => {
@@ -236,11 +406,18 @@ describe("reportAbnormalPreviousTermination", () => {
       exit_code: "137",
     });
 
+    // No memory history was left behind, so the kind is not known.
     expect(options.fingerprint).toEqual([
       "container-abnormal-termination",
       "archestra-platform",
       "OOMKilled",
+      config.processType,
+      "unknown",
     ]);
+    expect(options.tags).toMatchObject({
+      process_type: config.processType,
+      oom_kind: "unknown",
+    });
 
     // Write-then-rename keeps the marker file crash-safe.
     expect(writeFileMock).toHaveBeenCalledWith(

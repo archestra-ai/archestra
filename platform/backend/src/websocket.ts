@@ -373,6 +373,11 @@ export class WebSocketService {
    * Serves WebSocket upgrades on every given HTTP server: the API server
    * and, while it exists, its deprecated second port.
    */
+  /** Connections this process holds open. */
+  openConnectionCount(): number {
+    return this.upgradedSockets.size;
+  }
+
   start(...httpServers: Server[]) {
     const { path } = config.websocket;
 

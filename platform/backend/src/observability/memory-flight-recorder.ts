@@ -1,6 +1,11 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {
+  type IntervalHistogram,
+  monitorEventLoopDelay,
+  PerformanceObserver,
+} from "node:perf_hooks";
 import v8 from "node:v8";
 import { z } from "zod";
 import logger from "@/logging";
@@ -18,13 +23,31 @@ import logger from "@/logging";
  * carries no memory history.
  *
  * Two histories are kept: the last few minutes in detail, which show a spike,
- * and one sample every half hour for a day, which shows a slow leak.
+ * and one sample every half hour for a day, which shows a slow leak. Beside
+ * them is what the process was doing at the last sample, as the other parts
+ * of the backend describe it (see `registerWorkloadSource`).
  *
- * Only sizes are recorded: no request, user or configuration content.
+ * Only sizes, counts and route patterns are recorded: no request, user or
+ * configuration content.
  */
 class MemoryFlightRecorder {
   private timer: NodeJS.Timeout | null = null;
   private record: MemoryFlightRecord | null = null;
+  private readonly workloadSources = new Map<string, () => string[]>();
+  private loopDelay: IntervalHistogram | null = null;
+  private gcObserver: PerformanceObserver | null = null;
+  private gcMs = 0;
+  private gcCount = 0;
+
+  /**
+   * Have a part of the backend describe its current work in each sample: a
+   * few short lines of counts and names, such as requests in flight by route.
+   * Registering a name again replaces it. The lines reach error reports, so
+   * they must hold no request, user or configuration content.
+   */
+  registerWorkloadSource(name: string, describe: () => string[]): void {
+    this.workloadSources.set(name, describe);
+  }
 
   /**
    * Start recording, and return what the previous process recorded (null when
@@ -37,11 +60,25 @@ class MemoryFlightRecorder {
     // Never keeps the process alive on its own.
     this.timer.unref();
 
+    this.loopDelay = monitorEventLoopDelay({ resolution: 20 });
+    this.loopDelay.enable();
+    this.gcObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        this.gcMs += entry.duration;
+        this.gcCount += 1;
+      }
+    });
+    this.gcObserver.observe({ entryTypes: ["gc"] });
+
     const previous = await readRecord();
     this.record = {
       processStartedAt: new Date().toISOString(),
       heapLimitMib: toMib(v8.getHeapStatistics().heap_size_limit),
       containerLimitMib: null,
+      containerPeakMib: null,
+      containerOomKills: null,
+      containerLimitHits: null,
+      workload: [],
       recent: [],
       trend: [],
     };
@@ -54,6 +91,33 @@ class MemoryFlightRecorder {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.record = null;
+    this.loopDelay?.disable();
+    this.loopDelay = null;
+    this.gcObserver?.disconnect();
+    this.gcObserver = null;
+    this.gcMs = 0;
+    this.gcCount = 0;
+  }
+
+  private describeWorkload(): string[] {
+    const lines: string[] = [];
+    for (const [name, describe] of this.workloadSources) {
+      try {
+        lines.push(...describe());
+      } catch (error) {
+        logger.debug({ err: error, name }, "Could not describe workload");
+      }
+    }
+    return lines.slice(0, MAX_WORKLOAD_LINES);
+  }
+
+  /** Since the previous sample; reading starts the next interval. */
+  private takeLoopDelayP99Ms(): number {
+    const histogram = this.loopDelay;
+    if (!histogram) return 0;
+    const p99 = histogram.percentile(99) / 1e6;
+    histogram.reset();
+    return Number.isFinite(p99) ? Math.round(p99) : 0;
   }
 
   private async sample(): Promise<void> {
@@ -73,8 +137,19 @@ class MemoryFlightRecorder {
         containerUsedMib: container.usedMib,
         containerAnonMib: container.anonMib,
         containerFileMib: container.fileMib,
+        containerShmemMib: container.shmemMib,
+        containerKernelMib: container.kernelMib,
+        loopDelayP99Ms: this.takeLoopDelayP99Ms(),
+        gcMs: Math.round(this.gcMs),
+        gcCount: this.gcCount,
       };
+      this.gcMs = 0;
+      this.gcCount = 0;
       record.containerLimitMib = container.limitMib;
+      record.containerPeakMib = container.peakMib;
+      record.containerOomKills = container.oomKills;
+      record.containerLimitHits = container.limitHits;
+      record.workload = this.describeWorkload();
 
       record.recent.push(sample);
       if (record.recent.length > RECENT_MAX_SAMPLES) record.recent.shift();
@@ -122,6 +197,16 @@ export function describeMemorySample(sample: MemorySample): string {
   if (sample.containerFileMib !== null) {
     parts.push(`file=${sample.containerFileMib}`);
   }
+  if (sample.containerShmemMib !== null) {
+    parts.push(`shmem=${sample.containerShmemMib}`);
+  }
+  if (sample.containerKernelMib !== null) {
+    parts.push(`kernel=${sample.containerKernelMib}`);
+  }
+  parts.push(
+    `loopDelayP99=${sample.loopDelayP99Ms}ms`,
+    `gc=${sample.gcMs}ms/${sample.gcCount}`,
+  );
   return parts.join(" ");
 }
 
@@ -137,17 +222,32 @@ const MemorySampleSchema = z.object({
   containerUsedMib: z.number().nullable(),
   containerAnonMib: z.number().nullable(),
   containerFileMib: z.number().nullable(),
+  /** Memory-backed files (tmpfs, shared memory): counted, never reclaimed. */
+  containerShmemMib: z.number().nullable(),
+  containerKernelMib: z.number().nullable(),
+  /** Event-loop delay and garbage collection since the previous sample. */
+  loopDelayP99Ms: z.number(),
+  gcMs: z.number(),
+  gcCount: z.number(),
 });
 
 const MemoryFlightRecordSchema = z.object({
   processStartedAt: z.string(),
   heapLimitMib: z.number(),
   containerLimitMib: z.number().nullable(),
+  /** The container's highest usage, which can fall between two samples. */
+  containerPeakMib: z.number().nullable(),
+  /** Processes the kernel killed in this container for its memory limit. */
+  containerOomKills: z.number().nullable(),
+  /** Times the container's usage reached its limit. */
+  containerLimitHits: z.number().nullable(),
+  /** What the process was doing at the last sample. */
+  workload: z.array(z.string()),
   recent: z.array(MemorySampleSchema),
   trend: z.array(MemorySampleSchema),
 });
 
-type MemorySample = z.infer<typeof MemorySampleSchema>;
+export type MemorySample = z.infer<typeof MemorySampleSchema>;
 export type MemoryFlightRecord = z.infer<typeof MemoryFlightRecordSchema>;
 
 const RECORD_PATH = path.join(os.tmpdir(), "archestra-memory-samples.json");
@@ -158,6 +258,8 @@ const RECENT_MAX_SAMPLES = 20;
 const TREND_INTERVAL_MS = 30 * 60_000;
 /** A day of half-hourly samples. */
 const TREND_MAX_SAMPLES = 48;
+/** Keeps a misbehaving source from filling the report. */
+const MAX_WORKLOAD_LINES = 40;
 
 /**
  * A control group without a memory limit reports "max" (v2) or a number near
@@ -179,40 +281,62 @@ async function readRecord(): Promise<MemoryFlightRecord | null> {
 /**
  * The container's memory as the kernel counts it against the limit, from
  * control group v2 or v1. `anon` is memory the processes allocated, `file` is
- * page cache, which the kernel gives back under pressure. Every field is null
- * where it cannot be read, as on a machine without control groups.
+ * page cache, which the kernel gives back under pressure, except its `shmem`
+ * part. Every field is null where it cannot be read, as on a machine without
+ * control groups.
  */
-async function readContainerMemory(): Promise<{
-  usedMib: number | null;
-  limitMib: number | null;
-  anonMib: number | null;
-  fileMib: number | null;
-}> {
-  const [usedV2, limitV2, statV2] = await Promise.all([
+async function readContainerMemory(): Promise<ContainerMemory> {
+  const [usedV2, limitV2, peakV2, statV2, eventsV2] = await Promise.all([
     readNumber("/sys/fs/cgroup/memory.current"),
     readNumber("/sys/fs/cgroup/memory.max"),
+    readNumber("/sys/fs/cgroup/memory.peak"),
     readStat("/sys/fs/cgroup/memory.stat"),
+    readStat("/sys/fs/cgroup/memory.events"),
   ]);
   if (usedV2 !== null) {
     return {
       usedMib: toMib(usedV2),
       limitMib: limitMib(limitV2),
+      peakMib: mibOrNull(peakV2),
       anonMib: mibOrNull(statV2.anon),
       fileMib: mibOrNull(statV2.file),
+      shmemMib: mibOrNull(statV2.shmem),
+      kernelMib: mibOrNull(statV2.kernel),
+      oomKills: eventsV2.oom_kill ?? null,
+      limitHits: eventsV2.max ?? null,
     };
   }
-  const [usedV1, limitV1, statV1] = await Promise.all([
+  const [usedV1, limitV1, peakV1, statV1, limitHitsV1] = await Promise.all([
     readNumber("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
     readNumber("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    readNumber("/sys/fs/cgroup/memory/memory.max_usage_in_bytes"),
     readStat("/sys/fs/cgroup/memory/memory.stat"),
+    readNumber("/sys/fs/cgroup/memory/memory.failcnt"),
   ]);
   return {
     usedMib: mibOrNull(usedV1),
     limitMib: limitMib(limitV1),
+    peakMib: mibOrNull(peakV1),
     anonMib: mibOrNull(statV1.rss),
     fileMib: mibOrNull(statV1.cache),
+    shmemMib: mibOrNull(statV1.shmem),
+    kernelMib: null,
+    oomKills: null,
+    limitHits: limitHitsV1,
   };
 }
+
+type ContainerMemory = {
+  usedMib: number | null;
+  limitMib: number | null;
+  peakMib: number | null;
+  anonMib: number | null;
+  fileMib: number | null;
+  shmemMib: number | null;
+  kernelMib: number | null;
+  oomKills: number | null;
+  limitHits: number | null;
+};
 
 async function readNumber(file: string): Promise<number | null> {
   try {
@@ -223,7 +347,7 @@ async function readNumber(file: string): Promise<number | null> {
   }
 }
 
-/** A `memory.stat` file: one "name value" pair per line. */
+/** A `memory.stat` or `memory.events` file: one "name value" pair per line. */
 async function readStat(file: string): Promise<Record<string, number>> {
   const stat: Record<string, number> = {};
   try {

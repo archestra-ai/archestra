@@ -8,8 +8,10 @@ import logger from "@/logging";
 import {
   describeMemorySample,
   type MemoryFlightRecord,
+  type MemorySample,
   memoryFlightRecorder,
 } from "./memory-flight-recorder";
+import { productAnalytics } from "./product-analytics";
 
 /**
  * Report this pod's previous container termination when it was abnormal.
@@ -38,6 +40,12 @@ import {
  *   (see `memoryFlightRecorder`), which this function also starts for the
  *   current process. Recording therefore runs exactly where a report can be
  *   made: in a Kubernetes pod, never in local development.
+ * - Memory-limit kills are grouped by process type and by what filled the
+ *   memory (see `oomKind`), so a heap leak in the web pods and native growth
+ *   in the workers are separate issues, not one that never resolves.
+ * - The report names the installation by its anonymous id, not a user: a
+ *   container's death belongs to no request, and the id tells one
+ *   installation that restarts all day from many that restarted once.
  *
  * Best-effort by design: outside Kubernetes the namespace file is absent and
  * this is a no-op; any failure is logged at debug level and never affects
@@ -67,6 +75,7 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
     });
 
     const alreadyReported = await readReportedMarkers();
+    const instanceId = await productAnalytics.instanceIdOrNull();
     const newlyReported: string[] = [];
 
     for (const status of pod.status?.containerStatuses ?? []) {
@@ -114,6 +123,10 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
         terminated.finishedAt,
       );
       const memory = memoryBeforeExit({ record: previousMemory, terminated });
+      const resources = pod.spec?.containers.find(
+        (container) => container.name === status.name,
+      )?.resources;
+      const isOom = reason === "OOMKilled";
 
       const context = {
         podName,
@@ -125,6 +138,10 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
         startedAt: terminated.startedAt,
         finishedAt: terminated.finishedAt,
         uptimeSeconds,
+        terminationMessage: terminated.message,
+        memoryRequest: resources?.requests?.memory,
+        memoryLimit: resources?.limits?.memory,
+        qosClass: pod.status?.qosClass,
         ...memory?.extra,
       };
 
@@ -133,20 +150,27 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
         "Previous container instance terminated abnormally",
       );
 
+      // Without a history there is nothing to tell the kinds apart by.
+      const kind = isOom ? (memory?.oomKind ?? "unknown") : null;
       const fingerprint = [
         "container-abnormal-termination",
         status.name,
         reason,
+        config.processType,
+        ...(kind ? [kind] : []),
       ];
 
       Sentry.captureException(error, {
-        level: reason === "OOMKilled" ? "fatal" : "error",
+        level: isOom ? "fatal" : "error",
         fingerprint,
+        ...(instanceId ? { user: { id: instanceId } } : {}),
         tags: {
           container: status.name,
           reason,
           exit_code: String(terminated.exitCode),
           process_type: config.processType,
+          ...(kind ? { oom_kind: kind } : {}),
+          ...(pod.status?.qosClass ? { qos_class: pod.status.qosClass } : {}),
           ...(uptimeSeconds !== null
             ? { uptime: uptimeBucket(uptimeSeconds) }
             : {}),
@@ -217,6 +241,7 @@ function memoryBeforeExit(params: {
 }): {
   tags: Record<string, string>;
   extra: Record<string, unknown>;
+  oomKind: string;
 } | null {
   const { record, terminated } = params;
   const lastSample = record?.recent.at(-1);
@@ -235,6 +260,7 @@ function memoryBeforeExit(params: {
   }
 
   return {
+    oomKind: oomKind({ record, lastSample }),
     tags: {
       heap_limit_mib: String(record.heapLimitMib),
       ...(record.containerLimitMib !== null
@@ -250,11 +276,79 @@ function memoryBeforeExit(params: {
         0,
         Math.round((containerFinished - lastSampled) / 1000),
       ),
+      containerPeakMib: record.containerPeakMib,
+      // More kills than this one means the kernel had already killed another
+      // process of the container, such as a child, without ending it.
+      containerOomKills: record.containerOomKills,
+      containerLimitHits: record.containerLimitHits,
+      workload: record.workload,
       memoryRecent: record.recent.map(describeMemorySample),
       memoryTrend: record.trend.map(describeMemorySample),
     },
   };
 }
+
+/**
+ * A first reading of what filled the container's memory, from the last
+ * sample before the exit. It sorts reports into issues and says where to look
+ * first; the samples themselves are the evidence.
+ *
+ * - `js_heap`: the JavaScript heap was at its own limit.
+ * - `other_process`: the container held far more allocated memory than this
+ *   process did, so something else in it grew.
+ * - `shared_memory`: memory-backed files (a tmpfs, shared memory), which count
+ *   against the limit and are never reclaimed.
+ * - `buffers`: memory outside the heap, mostly Buffers and ArrayBuffers, as
+ *   request and response bodies are.
+ * - `native`: memory outside the heap that JavaScript does not account for,
+ *   as native add-ons and the allocator hold.
+ * - `page_cache`: file cache, which the kernel normally gives back.
+ * - `unknown`: none of these stood out, or the container's figures could not
+ *   be read. The kill can also have come faster than a sample.
+ */
+function oomKind(params: {
+  record: MemoryFlightRecord;
+  lastSample: MemorySample;
+}): string {
+  const { record, lastSample: sample } = params;
+  if (sample.heapUsedMib >= HEAP_FULL_SHARE * record.heapLimitMib) {
+    return "js_heap";
+  }
+  const limit = record.containerLimitMib;
+  if (limit === null) return "unknown";
+
+  const large = LARGE_SHARE_OF_LIMIT * limit;
+  if (
+    sample.containerAnonMib !== null &&
+    sample.containerAnonMib - sample.rssMib >= large
+  ) {
+    return "other_process";
+  }
+  if (sample.containerShmemMib !== null && sample.containerShmemMib >= large) {
+    return "shared_memory";
+  }
+  const outsideHeap = sample.rssMib - sample.heapTotalMib;
+  if (outsideHeap >= large) {
+    // `external` already includes ArrayBuffers.
+    return sample.externalMib >= outsideHeap / 2 ? "buffers" : "native";
+  }
+  if (
+    sample.containerFileMib !== null &&
+    sample.containerFileMib - (sample.containerShmemMib ?? 0) >= large
+  ) {
+    return "page_cache";
+  }
+  return "unknown";
+}
+
+/** The heap counts as full from this share of its limit. */
+const HEAP_FULL_SHARE = 0.85;
+
+/**
+ * A share of the container's limit that no part but the heap should hold: the
+ * launcher leaves 40% of the limit for everything outside the heap.
+ */
+const LARGE_SHARE_OF_LIMIT = 0.3;
 
 function secondsBetween(
   start: Date | undefined,

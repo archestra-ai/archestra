@@ -160,6 +160,19 @@ class ProductAnalytics {
     }
   }
 
+  /**
+   * The installation's anonymous id, or null when it cannot be read. Error
+   * reports about the installation as a whole, rather than one user's
+   * request, carry it so that they can be counted per installation.
+   */
+  async instanceIdOrNull(): Promise<string | null> {
+    try {
+      return await this.getInstanceId();
+    } catch {
+      return null;
+    }
+  }
+
   private async getInstanceId(): Promise<string> {
     if (this.instanceId) return this.instanceId;
     if (!this.readInstanceId) {

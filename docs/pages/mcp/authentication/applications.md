@@ -39,7 +39,7 @@ A run keeps working after its access token expires. Archestra re-checks all thre
 An agent the client calls can also hand work to an Agent Runtime agent in the background. The same three things must be true of the agent that does the work, and Archestra re-checks them for that run too.
 
 - The client names the agent. A load-balanced pool of agents stays closed to it.
-- The agent that started the run can read, list, steer and cancel it with the run tools. It reaches only the runs this client started.
+- The agent that started the run can read, list, steer and cancel it with the run tools, and read, write and delete the files in its workspace, when those tools are among the agent's tools. It reaches only the runs this client started.
 - When the run ends, its result comes back as a new turn for the agent that started it, and that turn runs for the client too. The turn runs only while the access token the run began under is still valid; after that it fails without running. For a run that may outlast the token, read the run as a task of the agent doing the work; the [delegated runs extension](/docs/agents/triggers-and-channels/webhook-a2a#delegated-runs) lists its `taskId`.
 
 Authorization-code tokens acting for a signed-in person are not affected.

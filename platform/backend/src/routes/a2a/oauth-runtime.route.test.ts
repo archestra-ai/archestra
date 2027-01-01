@@ -1,12 +1,16 @@
 import {
   AGENT_TOOL_PREFIX,
+  ARCHESTRA_TOOL_PREFIX,
   OAUTH_CLIENT_REFERENCE_PREFIX,
   OAUTH_TOKEN_ID_PREFIX,
   slugify,
   TOOL_CANCEL_AGENT_RUN_FULL_NAME,
+  TOOL_DELETE_WORKSPACE_SHORT_NAME,
   TOOL_GET_AGENT_RUN_FULL_NAME,
   TOOL_LIST_AGENT_RUNS_FULL_NAME,
+  TOOL_READ_WORKSPACE_FILE_SHORT_NAME,
   TOOL_STEER_AGENT_RUN_FULL_NAME,
+  TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
 } from "@archestra/shared";
 import { afterEach, describe, vi } from "vitest";
 import { deliverDelegatedResultToA2AContext } from "@/agents/a2a/a2a-delegated-result-delivery";
@@ -797,6 +801,53 @@ for (const bound of [false, true]) {
             (run) => run.run_id,
           ),
         ).toEqual([own.id]);
+      });
+
+      test("the workspace tools reach only the workspaces of runs the application started", async ({
+        makeInternalAgent,
+        seedAndAssignArchestraTools,
+      }) => {
+        await grantAgentTo({ type: "oauthClient", id: applicationId });
+        const parent = await makeInternalAgent({
+          organizationId: agent.organizationId,
+        });
+        await seedAndAssignArchestraTools(parent.id);
+        const { context } = await delegatingTurn(parent);
+        const own = await seedRun(execution.clientId);
+        const other = await seedRun(null);
+        const calls = (runId: string) =>
+          [
+            [TOOL_READ_WORKSPACE_FILE_SHORT_NAME, { run_id: runId, path: "a" }],
+            [
+              TOOL_WRITE_WORKSPACE_FILE_SHORT_NAME,
+              { run_id: runId, path: "a", content: "x" },
+            ],
+            [
+              TOOL_DELETE_WORKSPACE_SHORT_NAME,
+              { run_id: runId, confirm_delete: true },
+            ],
+          ] as const;
+
+        for (const [tool, args] of calls(other.id)) {
+          const refused = await executeArchestraTool(
+            `${ARCHESTRA_TOOL_PREFIX}${tool}`,
+            args,
+            context,
+          );
+          expect(refused.isError).toBe(true);
+          expect(textOf(refused)).toContain("Run not found");
+        }
+        // Its own run gets past the application check: these seeded runs have
+        // no workspace, and that is what the tools then report.
+        for (const [tool, args] of calls(own.id)) {
+          const reached = await executeArchestraTool(
+            `${ARCHESTRA_TOOL_PREFIX}${tool}`,
+            args,
+            context,
+          );
+          expect(textOf(reached)).not.toContain("Run not found");
+          expect(textOf(reached)).not.toContain("OAuth application");
+        }
       });
 
       test("the run tools close again once the agent is taken back from the application", async ({

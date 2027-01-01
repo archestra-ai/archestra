@@ -1465,7 +1465,12 @@ const registry = defineArchestraTools([
     }),
     handler: async ({ args, context }) => {
       try {
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
+        const refusal = await oauthApplicationRunRefusal({
+          actor,
+          taskId: args.run_id,
+        });
+        if (refusal) return errorResult(refusal);
         const session = await AgentRunModel.findByTaskId(args.run_id);
         if (session?.agentId) {
           const targetAgent = await AgentModel.findById(session.agentId);
@@ -1509,7 +1514,7 @@ const registry = defineArchestraTools([
     handler: async ({ args, context }) => {
       let direct = false;
       try {
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
         const access = await protectedFileAccess({
           context,
           actor,
@@ -1631,7 +1636,7 @@ const registry = defineArchestraTools([
       }
       let direct = false;
       try {
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
         const access = await protectedFileAccess({
           context,
           actor,
@@ -1758,7 +1763,7 @@ const registry = defineArchestraTools([
       }
       let direct = false;
       try {
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
         const access = await protectedFileAccess({
           context,
           actor,
@@ -2512,7 +2517,7 @@ const registry = defineArchestraTools([
         );
       }
       try {
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
         const task = await requireAccessibleTask({
           taskId: args.task_id,
           actor,
@@ -2795,7 +2800,7 @@ const registry = defineArchestraTools([
         // Malformed arguments are refused before any run or Guardrails lookup.
         const input = runFileInput(args);
         if ("error" in input) return errorResult(input.error);
-        const actor = requireActor(context);
+        const actor = agentRunActor(context);
         const task = await requireAccessibleTask({
           taskId: args.task_id,
           actor,
@@ -3181,7 +3186,8 @@ export function requireActor(context: ArchestraContext): A2AActor {
 }
 
 /**
- * Who a run is started, read, steered or canceled as. A person or a service
+ * Who a run is started, read, steered or canceled as, and whose workspace
+ * files are read and written. A person or a service
  * account, as `requireActor` names them, and one more caller: an agent that
  * an OAuth application invoked over A2A. It acts as the service account the
  * application is bound to and carries the application, so a launch, the
@@ -3631,6 +3637,11 @@ async function protectedFileAccess(params: {
     }
   | { kind: "error"; result: ReturnType<typeof errorResult> }
 > {
+  const refusal = await oauthApplicationRunRefusal({
+    actor: params.actor,
+    taskId: params.taskId,
+  });
+  if (refusal) return { kind: "error", result: errorResult(refusal) };
   const session = await AgentRunModel.findByTaskId(params.taskId);
   if (session?.agentId) {
     const targetAgent = await AgentModel.findById(session.agentId);

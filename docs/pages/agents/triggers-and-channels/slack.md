@@ -98,7 +98,7 @@ To change this for one channel, edit the agent, open the channel's **Settings**,
 
 A message the channel's setting leaves out never reaches a model.
 
-The first reply in a channel thread includes a reminder of how to mute it.
+The first reply in a channel thread includes a reminder of how to mute it. Channels whose mode waits for a mention or a command each time leave the reminder out, since their threads have no auto-replies to mute.
 
 - **Mute:** reply `mute` or react `:mute:` or `:shushing_face:` to any message in the thread. This cancels the current answer and stops later auto-replies until you mention the bot again. Removing the reaction keeps the thread muted.
 - **Stop:** press it while the bot is working to cancel only the current answer. The bot can still answer later messages in that thread.

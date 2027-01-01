@@ -148,6 +148,7 @@ import {
   JIRA_THREAD_MUTE_HINT,
   SLACK_DEFAULT_CONNECTION_MODE,
   SLACK_RUNTIME_RUN_HINT,
+  SLACK_STOP_HINT,
   SLACK_THREAD_MUTE_HINT,
   THREAD_MUTE_HINT,
 } from "./constants";
@@ -546,7 +547,7 @@ export class ChatOpsManager {
           conversationUrl: includeAnchor ? conversationUrl : undefined,
           hint:
             nativeRuntimeReply && includeAnchor && !binding.isDm
-              ? this.threadMuteHint(provider)
+              ? this.threadMuteHint(provider, threadKeepsAnswering(binding))
               : undefined,
           conversationReference: params.conversationReference,
         });
@@ -3109,6 +3110,7 @@ export class ChatOpsManager {
         sendReply,
         result,
         session,
+        bindingId: binding.id,
         generatedImages: generatedImages.list(),
         savedFiles: generatedImages.listSavedFiles(),
         replyStream: replyStream.current,
@@ -3890,6 +3892,8 @@ export class ChatOpsManager {
     generatedImages?: GeneratedImage[];
     /** Files the run's tools saved, posted under the reply. */
     savedFiles?: SavedFileRef[];
+    /** The channel's binding, whose mode decides the first reply's hint. */
+    bindingId?: string;
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -3899,6 +3903,7 @@ export class ChatOpsManager {
       currentApprovalId,
       result,
       session,
+      bindingId,
       replyStream,
       reviewer,
       generatedImages = [],
@@ -3972,8 +3977,8 @@ export class ChatOpsManager {
           // only applies in channels, so the hint rides the bot's first reply.
           ...(session?.rolledOver
             ? { hint: CHATOPS_SESSION_ROLLOVER_HINT }
-            : (await this.shouldHintThreadMute(provider, message)) && {
-                hint: this.threadMuteHint(provider),
+            : {
+                hint: await this.firstReplyHint(provider, message, bindingId),
               }),
           conversationReference: message.metadata?.conversationReference,
         },
@@ -4137,11 +4142,38 @@ export class ChatOpsManager {
       });
   }
 
-  private threadMuteHint(provider: ChatOpsProvider): string {
+  /**
+   * Muting only means something where a thread keeps getting answers without
+   * a mention. A channel whose mode waits for a mention or a command each
+   * time drops that part: Slack keeps its Stop line, MS Teams shows nothing.
+   */
+  private threadMuteHint(
+    provider: ChatOpsProvider,
+    threadKeepsAnswering = true,
+  ): string | undefined {
     if (provider.providerId === "jira") return JIRA_THREAD_MUTE_HINT;
+    if (!threadKeepsAnswering) {
+      return provider.providerId === "slack" ? SLACK_STOP_HINT : undefined;
+    }
     return provider.providerId === "slack"
       ? SLACK_THREAD_MUTE_HINT
       : THREAD_MUTE_HINT;
+  }
+
+  /** The one-time hint under the bot's first reply in a channel thread. */
+  private async firstReplyHint(
+    provider: ChatOpsProvider,
+    message: IncomingChatMessage,
+    bindingId: string | undefined,
+  ): Promise<string | undefined> {
+    if (!(await this.shouldHintThreadMute(provider, message))) return undefined;
+    const binding = bindingId
+      ? await ChatOpsChannelBindingModel.findById(bindingId)
+      : null;
+    return this.threadMuteHint(
+      provider,
+      binding ? threadKeepsAnswering(binding) : true,
+    );
   }
 
   /**
@@ -4997,6 +5029,7 @@ export class ChatOpsManager {
         message: originalMessage,
         provider,
         sendReply: true,
+        bindingId: binding.id,
         currentApprovalId: decision.approvalId,
         result,
         reviewer: { userId: user.id, organizationId: binding.organizationId },
@@ -5670,4 +5703,17 @@ function processedMessageKey(
 /** How the agent shows an image where the provider renders reply images. */
 function replyImagesHint(whereShown: string): string {
   return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown} An image you or a subagent draws is posted under your reply by itself; do not link it.`;
+}
+
+/** Whether a thread in this channel keeps getting answers without a mention. */
+function threadKeepsAnswering(binding: {
+  isDm: boolean;
+  answerAllMessages: boolean;
+  participationMode: string;
+}): boolean {
+  return (
+    binding.isDm ||
+    binding.answerAllMessages ||
+    binding.participationMode === "thread"
+  );
 }

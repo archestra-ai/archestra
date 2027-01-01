@@ -94,7 +94,9 @@ export const THREAD_MUTE_HINT =
   'Reply "mute" or react 🔇 to any message in this thread to stop auto-replies; @mention me to resume';
 
 /** Slack's native Stop control cancels a turn without muting the thread. */
-export const SLACK_THREAD_MUTE_HINT = `Press Stop to cancel only the current answer. ${THREAD_MUTE_HINT}`;
+export const SLACK_STOP_HINT = "Press Stop to cancel only the current answer.";
+
+export const SLACK_THREAD_MUTE_HINT = `${SLACK_STOP_HINT} ${THREAD_MUTE_HINT}`;
 
 /**
  * The hint on a Slack Agent Runtime run's "I'm on it". A run can take hours, so

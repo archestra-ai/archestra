@@ -795,12 +795,12 @@ function McpRegistry() {
             {!myList.onRegistry && isRegistryAdmin && (
               <ManageAllLink href={myList.registry.href} />
             )}
-            <NewServerButton />
             {myList.onRegistry && (
               <ResourceListActions resource="mcpRegistry" />
             )}
           </>
         }
+        primaryAction={<NewServerButton />}
       />
 
       <div

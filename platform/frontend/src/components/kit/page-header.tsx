@@ -29,6 +29,7 @@ export function PageBar({
   back,
   tabs,
   actions,
+  primaryAction,
 }: {
   /** A top-level page's title. */
   title?: string;
@@ -36,7 +37,10 @@ export function PageBar({
   back?: { label: string; href: string };
   /** The page's other pages, as buttons after the title (`PageTabs`). */
   tabs?: PageTabsProps;
+  /** Everything but the primary button: links, Permissions, a ⋯ menu. */
   actions?: ReactNode;
+  /** The page's one primary button, always last, at the right edge. */
+  primaryAction?: ReactNode;
 }) {
   const backLink = useRef<HTMLAnchorElement>(null);
   const hasBack = !!back;
@@ -81,9 +85,10 @@ export function PageBar({
           )}
           {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
         </div>
-        {actions && (
+        {(actions || primaryAction) && (
           <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
             {actions}
+            {primaryAction}
           </div>
         )}
       </div>

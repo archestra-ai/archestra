@@ -51927,7 +51927,10 @@ export type GetBootstrapResponses = {
             firstRunSetupCompletedAt: string | null;
             telemetryEnabled: boolean;
             theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-            designMode: 'choice' | 'new' | 'old';
+            designReset: {
+                design: 'new' | 'old';
+                at: string;
+            } | null;
             customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
             onlineMcpCatalogEnabled: boolean;
             defaultPersonalAgentAccessAllTools: boolean;
@@ -144684,7 +144687,10 @@ export type GetOrganizationResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145072,7 +145078,10 @@ export type GetAppearanceSettingsResponse = GetAppearanceSettingsResponses[keyof
 
 export type UpdateAppearanceSettingsData = {
     body: {
-        designMode?: 'choice' | 'new' | 'old';
+        /**
+         * Move everyone to the new or the old design once. People can switch again afterwards.
+         */
+        designForEveryone?: 'new' | 'old';
         theme?: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
         customFont?: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         logo?: string | null;
@@ -145190,7 +145199,10 @@ export type UpdateAppearanceSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145463,7 +145475,10 @@ export type UpdateSecuritySettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145724,7 +145739,10 @@ export type UpdateMcpSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -145984,7 +146002,10 @@ export type UpdateSkillsSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -146669,7 +146690,10 @@ export type UpdateAgentSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -146953,7 +146977,10 @@ export type UpdateConnectionSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147277,7 +147304,10 @@ export type UpdateIntegrationSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147547,7 +147577,10 @@ export type UpdateDefaultEnvironmentResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -147825,7 +147858,10 @@ export type UpdateKubernetesDefaultsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148098,7 +148134,10 @@ export type UpdateAuthSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148365,7 +148404,10 @@ export type UpdateKnowledgeSettingsResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -148622,7 +148664,10 @@ export type DropEmbeddingConfigResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;
@@ -149241,7 +149286,10 @@ export type CompleteOnboardingResponses = {
         firstRunSetupCompletedAt: string | null;
         telemetryEnabled: boolean;
         theme: 'modern-minimal' | 'clean-slate' | 'mono' | 'twitter' | 'tangerine' | 'bubblegum' | 'caffeine' | 'amber-minimal' | 'cosmic-night' | 'doom-64' | 'mocha-mousse' | 'nature' | 'sunset-horizon' | 'neo-brutalism' | 'vercel' | 'claude' | 'vintage-paper' | 'boxy-minimalistic' | 'catppuccin' | 'solarized-dark' | 'gruvbox-dark' | 'dracula-dark' | 'monokai-dark' | 'moonlight-dark';
-        designMode: 'choice' | 'new' | 'old';
+        designReset: {
+            design: 'new' | 'old';
+            at: string;
+        } | null;
         customFont: 'lato' | 'inter' | 'open-sans' | 'roboto' | 'source-sans-pro' | 'jetbrains-mono';
         onlineMcpCatalogEnabled: boolean;
         defaultPersonalAgentAccessAllTools: boolean;

@@ -191779,13 +191779,26 @@
                             "moonlight-dark"
                           ]
                         },
-                        "designMode": {
-                          "type": "string",
-                          "enum": [
-                            "choice",
-                            "new",
-                            "old"
-                          ]
+                        "designReset": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "design": {
+                              "type": "string",
+                              "enum": [
+                                "new",
+                                "old"
+                              ]
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "design",
+                            "at"
+                          ],
+                          "additionalProperties": false
                         },
                         "customFont": {
                           "type": "string",
@@ -192567,7 +192580,7 @@
                         "firstRunSetupCompletedAt",
                         "telemetryEnabled",
                         "theme",
-                        "designMode",
+                        "designReset",
                         "customFont",
                         "onlineMcpCatalogEnabled",
                         "defaultPersonalAgentAccessAllTools",
@@ -561364,13 +561377,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -562152,7 +562178,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -563044,10 +563070,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "designMode": {
+                  "designForEveryone": {
+                    "description": "Move everyone to the new or the old design once. People can switch again afterwards.",
                     "type": "string",
                     "enum": [
-                      "choice",
                       "new",
                       "old"
                     ]
@@ -563295,13 +563321,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -564083,7 +564122,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -564933,13 +564972,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -565721,7 +565773,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -566168,13 +566220,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -566956,7 +567021,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -567400,13 +567465,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -568188,7 +568266,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -570122,13 +570200,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -570910,7 +571001,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -571489,13 +571580,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -572277,7 +572381,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -572930,13 +573034,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -573718,7 +573835,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -574231,13 +574348,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -575019,7 +575149,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -575494,13 +575624,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -576282,7 +576425,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -576764,13 +576907,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -577552,7 +577708,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -578041,13 +578197,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -578829,7 +578998,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -579255,13 +579424,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -580043,7 +580225,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -581673,13 +581855,26 @@
                         "moonlight-dark"
                       ]
                     },
-                    "designMode": {
-                      "type": "string",
-                      "enum": [
-                        "choice",
-                        "new",
-                        "old"
-                      ]
+                    "designReset": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "design": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "old"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "design",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     },
                     "customFont": {
                       "type": "string",
@@ -582461,7 +582656,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
-                    "designMode",
+                    "designReset",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",

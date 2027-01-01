@@ -105,42 +105,46 @@ describe("redesigned pages under /next", () => {
     });
   });
 
-  describe("one design for everyone", () => {
-    const load = (href: string, designMode?: "choice" | "new" | "old") => {
+  describe("moving everyone to one design", () => {
+    const load = (
+      href: string,
+      designReset?: { design: "new" | "old"; at: string },
+    ) => {
       window.history.replaceState(null, "", href);
       Object.assign(window, {
-        [DOCUMENT_BOOT_GLOBAL]: designMode && {
-          shell: { bootstrap: { organization: { designMode } } },
+        [DOCUMENT_BOOT_GLOBAL]: designReset && {
+          shell: { bootstrap: { organization: { designReset } } },
         },
       });
       // The `ui` choice is off the address before the router reads it.
       return routerAt(new URL(href, "http://app").pathname);
     };
+    const old = { design: "old", at: "2026-01-01T00:00:00.000Z" } as const;
+    const fresh = { design: "new", at: "2026-01-02T00:00:00.000Z" } as const;
     afterEach(() => {
       Reflect.deleteProperty(window, DOCUMENT_BOOT_GLOBAL);
     });
 
-    it("overrides a person's choice, and gives it back when people choose again", async () => {
-      expect(where(await load("/agents?ui=old", "choice"))).toBe("/agents");
-      expect(where(await load("/agents", "new"))).toBe("/next/agents");
-      expect(where(await load("/agents", "choice"))).toBe("/agents");
+    it("is followed once, and a person's later choice stays", async () => {
+      expect(where(await load("/agents", old))).toBe("/agents");
+      expect(where(await load("/agents?ui=new", old))).toBe("/next/agents");
+      expect(where(await load("/agents", old))).toBe("/next/agents");
     });
 
-    it("keeps the old design however a page is opened", async () => {
-      expect(where(await load("/agents?ui=new", "old"))).toBe("/agents");
-      expect(window.location.search).toBe("");
-      // The ignored choice is not kept either.
-      expect(where(await load("/agents", "choice"))).toBe("/next/agents");
+    it("replaces an earlier choice each time it is done", async () => {
+      await load("/agents", old);
+      expect(where(await load("/agents", fresh))).toBe("/next/agents");
+      const again = { ...old, at: "2026-01-03T00:00:00.000Z" };
+      expect(where(await load("/agents", again))).toBe("/agents");
     });
 
-    it("asks for one more load when the document came without the setting", async () => {
+    it("asks an open page to load again only when its design changes", async () => {
       await load("/agents");
-      expect(nextPages.isOldDesign).toBe(false);
-      expect(nextPages.needsReloadFor("old")).toBe(true);
+      expect(nextPages.followReset(fresh)).toBe(false);
+      expect(nextPages.followReset(old)).toBe(true);
+      expect(nextPages.followReset(old)).toBe(false);
       await load("/agents");
       expect(nextPages.isOldDesign).toBe(true);
-      expect(nextPages.needsReloadFor("old")).toBe(false);
-      expect(nextPages.needsReloadFor("choice")).toBe(true);
     });
   });
 

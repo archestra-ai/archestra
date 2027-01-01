@@ -5,7 +5,7 @@ import AuditLogModel from "@/models/audit-log";
 import OrganizationModel from "@/models/organization";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 
-describe("the organization's design mode", () => {
+describe("moving everyone to one design", () => {
   let app: FastifyInstanceWithZod;
   let organizationId: string;
 
@@ -26,20 +26,21 @@ describe("the organization's design mode", () => {
     await app.close();
   });
 
-  const patch = (designMode: string) =>
+  const patch = (designForEveryone: string) =>
     app.inject({
       method: "PATCH",
       url: "/api/organization/appearance-settings",
-      payload: { designMode },
+      payload: { designForEveryone },
     });
 
-  test("starts as each person's choice, and is set for everyone with an audit record", async () => {
+  test("records the design and when, anew each time, with an audit record", async () => {
     const before = await OrganizationModel.getById(organizationId);
-    expect(before?.designMode).toBe("choice");
+    expect(before?.designReset).toBeNull();
 
     const response = await patch("old");
     expect(response.statusCode).toBe(200);
-    expect(response.json().designMode).toBe("old");
+    const reset = response.json().designReset;
+    expect(reset).toEqual({ design: "old", at: expect.any(String) });
 
     const { data } = await AuditLogModel.findPaginated({
       organizationId,
@@ -48,12 +49,16 @@ describe("the organization's design mode", () => {
       offset: 0,
     });
     expect(data[0]).toMatchObject({
-      before: { designMode: "choice" },
-      after: { designMode: "old" },
+      before: { designReset: null },
+      after: { designReset: reset },
     });
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const again = (await patch("old")).json().designReset;
+    expect(again.at).not.toBe(reset.at);
   });
 
-  test("refuses an unknown mode", async () => {
+  test("refuses an unknown design", async () => {
     expect((await patch("sometimes")).statusCode).toBe(400);
   });
 });

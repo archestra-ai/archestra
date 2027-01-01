@@ -696,21 +696,19 @@ export default function NextAgentsPage() {
                 </Link>
               </Button>
             )}
-            {canCreate && (
-              <>
-                {!myList.onRegistry && (
-                  <Button variant="ghost" asChild>
-                    <Link href={draftChatHref("Create an agent that ")}>
-                      <MessageCircle />
-                      <span>Create in chat</span>
-                    </Link>
-                  </Button>
-                )}
-                <CreateAgentMenu onImport={() => setImportOpen(true)} />
-              </>
+            {canCreate && !myList.onRegistry && (
+              <Button variant="ghost" asChild>
+                <Link href={draftChatHref("Create an agent that ")}>
+                  <MessageCircle />
+                  <span>Create in chat</span>
+                </Link>
+              </Button>
             )}
             {myList.onRegistry && <ResourceListActions resource="agent" />}
           </>
+        }
+        primaryAction={
+          canCreate && <CreateAgentMenu onImport={() => setImportOpen(true)} />
         }
       />
       <div

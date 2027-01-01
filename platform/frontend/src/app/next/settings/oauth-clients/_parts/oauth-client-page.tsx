@@ -426,76 +426,78 @@ export function OAuthClientPage({
         tabs={tabs}
         actions={
           client && (
-            <>
-              {tab === "federated-credentials" && federationAvailable && (
+            <Menu>
+              <MenuTrigger asChild>
                 <Button
                   type="button"
-                  variant="primary"
-                  aria-disabled={!!refusal || undefined}
-                  onClick={() => {
-                    if (!refusal) setAddCredentialOpen(true);
-                  }}
+                  variant="ghost"
+                  icon
+                  aria-label="More actions"
                 >
-                  <Plus aria-hidden />
-                  Add credential
+                  <MoreHorizontal />
                 </Button>
-              )}
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    icon
-                    aria-label="More actions"
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent
-                  align="end"
-                  onCloseAutoFocus={(event) => {
-                    if (!renameRequested.current) return;
-                    renameRequested.current = false;
-                    event.preventDefault();
-                    nameInput.current?.focus();
-                    nameInput.current?.select();
-                  }}
-                >
-                  {tab === "overview" && (
-                    <MenuItem
-                      icon={<Pencil />}
-                      reason={refusal}
-                      onSelect={() => {
-                        renameRequested.current = true;
-                      }}
-                    >
-                      Rename
-                    </MenuItem>
-                  )}
+              </MenuTrigger>
+              <MenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  if (!renameRequested.current) return;
+                  renameRequested.current = false;
+                  event.preventDefault();
+                  nameInput.current?.focus();
+                  nameInput.current?.select();
+                }}
+              >
+                {tab === "overview" && (
                   <MenuItem
-                    icon={<RotateCw />}
+                    icon={<Pencil />}
                     reason={refusal}
-                    onSelect={() => setConfirmRotate(true)}
+                    onSelect={() => {
+                      renameRequested.current = true;
+                    }}
                   >
-                    Rotate secret
+                    Rename
                   </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    destructive
-                    icon={<Trash2 />}
-                    reason={
-                      lockedReason ??
-                      (canDelete === false
-                        ? "Your role can't delete this OAuth client"
-                        : null)
-                    }
-                    onSelect={() => setConfirmDelete(true)}
-                  >
-                    Delete
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-            </>
+                )}
+                <MenuItem
+                  icon={<RotateCw />}
+                  reason={refusal}
+                  onSelect={() => setConfirmRotate(true)}
+                >
+                  Rotate secret
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  destructive
+                  icon={<Trash2 />}
+                  reason={
+                    lockedReason ??
+                    (canDelete === false
+                      ? "Your role can't delete this OAuth client"
+                      : null)
+                  }
+                  onSelect={() => setConfirmDelete(true)}
+                >
+                  Delete
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )
+        }
+        primaryAction={
+          client &&
+          tab === "federated-credentials" &&
+          federationAvailable && (
+            <Button
+              type="button"
+              variant="primary"
+              aria-disabled={!!refusal || undefined}
+              onClick={() => {
+                if (!refusal) setAddCredentialOpen(true);
+              }}
+            >
+              <Plus aria-hidden />
+              Add credential
+            </Button>
           )
         }
       />

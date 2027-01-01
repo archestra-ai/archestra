@@ -28,7 +28,7 @@ import type {
   ConnectionBaseUrl,
   ConnectionClientFutureProviders,
   ConnectionClientProviderKeys,
-  DesignMode,
+  DesignReset,
   NetworkPolicy,
   OnboardingWizard,
   OrganizationChatLink,
@@ -73,13 +73,10 @@ const organizationsTable = pgTable("organization", {
   telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   theme: text("theme").$type<OrganizationTheme>().notNull().default("caffeine"),
   /**
-   * Which design the app shows; see `DesignModeSchema`. Temporary: drop it
-   * with the old design.
+   * When everyone was last moved to one design, and which; see
+   * `DesignResetSchema`. Temporary: drop it with the old design.
    */
-  designMode: text("design_mode")
-    .$type<DesignMode>()
-    .notNull()
-    .default("choice"),
+  designReset: jsonb("design_reset").$type<DesignReset>(),
   customFont: text("custom_font")
     .$type<OrganizationCustomFont>()
     .notNull()

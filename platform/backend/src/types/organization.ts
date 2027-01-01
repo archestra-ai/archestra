@@ -42,12 +42,19 @@ import { IacManagedLabelSchema } from "./label";
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
+const DesignSchema = z.enum(["new", "old"]);
+
 /**
- * Which design the app shows: each person's choice, which starts on the new
- * one, or one design for everyone. Temporary: it goes away with the old design.
+ * The last time an administrator moved everyone to one design. Each browser
+ * follows it once; people can switch again after that. Temporary: it goes
+ * away with the old design.
  */
-const DesignModeSchema = z.enum(["choice", "new", "old"]);
-export type DesignMode = z.infer<typeof DesignModeSchema>;
+const DesignResetSchema = z.object({
+  design: DesignSchema,
+  /** ISO time, which tells a browser a move it has not followed yet. */
+  at: z.string(),
+});
+export type DesignReset = z.infer<typeof DesignResetSchema>;
 
 const DATA_URI_PREFIX = "data:image/png;base64,";
 const GIF_DATA_URI_PREFIX = "data:image/gif;base64,";
@@ -384,7 +391,7 @@ const extendedFields = {
   appName: z.string().nullable(),
   ogDescription: z.string().nullable(),
   footerText: z.string().nullable(),
-  designMode: DesignModeSchema,
+  designReset: DesignResetSchema.nullable(),
   chatLinks: z.array(OrganizationChatLinkSchema).nullable(),
   onboardingWizard: OnboardingWizardSchema.nullable(),
   chatErrorSupportMessage: z.string().nullable(),
@@ -510,7 +517,9 @@ const AppNameSchema = z
   );
 
 export const UpdateAppearanceSettingsSchema = z.object({
-  designMode: DesignModeSchema.optional(),
+  designForEveryone: DesignSchema.optional().describe(
+    "Move everyone to the new or the old design once. People can switch again afterwards.",
+  ),
   theme: OrganizationThemeSchema.optional(),
   customFont: OrganizationCustomFontSchema.optional(),
   logo: Base64LogoSchema.optional(),

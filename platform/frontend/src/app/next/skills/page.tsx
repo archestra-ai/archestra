@@ -818,9 +818,9 @@ export default function NextSkillsPage() {
                 </Link>
               </Button>
             )}
-            {addSkill}
           </>
         }
+        primaryAction={addSkill}
       />
 
       <div

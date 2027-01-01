@@ -328,13 +328,9 @@ export default function NextOauthClientsPage() {
       <PageBar
         title="OAuth clients"
         actions={
-          canRead === true && (
-            <>
-              <ResourceListActions resource="oauthClient" />
-              {createButton}
-            </>
-          )
+          canRead === true && <ResourceListActions resource="oauthClient" />
         }
+        primaryAction={canRead === true && createButton}
       />
       <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>
         {!permissionsPending && canRead !== true ? (

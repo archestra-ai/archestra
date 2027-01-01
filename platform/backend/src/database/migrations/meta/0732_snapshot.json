@@ -1,5 +1,5 @@
 {
-  "id": "bf427631-140c-4fb3-b355-8115b75110da",
+  "id": "5f512c43-f7f2-4c78-ad82-febaa8677d38",
   "prevId": "7da01ca4-15ae-41e5-b370-976a502dcd54",
   "version": "7",
   "dialect": "postgresql",
@@ -28610,12 +28610,11 @@
           "notNull": true,
           "default": "'caffeine'"
         },
-        "design_mode": {
-          "name": "design_mode",
-          "type": "text",
+        "design_reset": {
+          "name": "design_reset",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'choice'"
+          "notNull": false
         },
         "custom_font": {
           "name": "custom_font",

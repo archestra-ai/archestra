@@ -82,18 +82,16 @@ export default function NextCredentialsSettingsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title="Credentials"
-        actions={
-          <>
-            <ResourceListActions resource="credential" />
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => setAdding(true)}
-            >
-              <Plus aria-hidden />
-              Add credential
-            </Button>
-          </>
+        actions={<ResourceListActions resource="credential" />}
+        primaryAction={
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => setAdding(true)}
+          >
+            <Plus aria-hidden />
+            Add credential
+          </Button>
         }
       />
       <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>

@@ -5,14 +5,14 @@ import { useEffect } from "react";
 import { Button } from "@/components/kit/button";
 import {
   Menu,
-  MenuCheckboxItem,
   MenuContent,
+  MenuItem,
   MenuLabel,
   MenuTrigger,
 } from "@/components/kit/menu";
 import { Switch } from "@/components/kit/switch";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { type DesignMode, nextPages } from "@/lib/next-pages";
+import { type Design, nextPages } from "@/lib/next-pages";
 import {
   useOrganization,
   useUpdateAppearanceSettings,
@@ -20,8 +20,8 @@ import {
 
 /**
  * New design, on or off, at the foot of both sidebars. Its menu lets an
- * administrator set one design for everyone; the others then have nothing to
- * switch and see no row. Temporary: it goes away with the old design.
+ * administrator move everyone to one design, once: each person can switch
+ * again after that. Temporary: it goes away with the old design.
  */
 export function DesignSwitchRow() {
   const { data: organization } = useOrganization();
@@ -32,12 +32,11 @@ export function DesignSwitchRow() {
     "Design updated",
     "Failed to update the design",
   );
-  const mode = organization?.designMode;
+  const reset = organization?.designReset;
   useEffect(() => {
-    if (mode && nextPages.needsReloadFor(mode)) loadOtherDesign();
-  }, [mode]);
+    if (reset && nextPages.followReset(reset)) loadOtherDesign();
+  }, [reset]);
 
-  if (!mode || (mode !== "choice" && !canManage)) return null;
   return (
     <div className="group/design flex h-8 items-center gap-2 px-2 text-sm text-sidebar-foreground group-data-[collapsible=icon]:hidden">
       <PanelsTopLeft aria-hidden className="size-4 shrink-0" />
@@ -59,17 +58,14 @@ export function DesignSwitchRow() {
           </MenuTrigger>
           <MenuContent align="end" side="top">
             <MenuLabel>For everyone</MenuLabel>
-            {MODES.map(({ value, label }) => (
-              <MenuCheckboxItem
+            {ACTIONS.map(({ value, label }) => (
+              <MenuItem
                 key={value}
-                checked={mode === value}
                 disabled={update.isPending}
-                onSelect={() => {
-                  if (mode !== value) update.mutate({ designMode: value });
-                }}
+                onSelect={() => update.mutate({ designForEveryone: value })}
               >
                 {label}
-              </MenuCheckboxItem>
+              </MenuItem>
             ))}
           </MenuContent>
         </Menu>
@@ -77,7 +73,6 @@ export function DesignSwitchRow() {
       <Switch
         id={SWITCH_ID}
         checked={!nextPages.isOldDesign}
-        disabled={mode !== "choice"}
         onCheckedChange={loadOtherDesign}
       />
     </div>
@@ -88,8 +83,7 @@ export function DesignSwitchRow() {
 
 const SWITCH_ID = "new-design";
 
-const MODES: { value: DesignMode; label: string }[] = [
-  { value: "choice", label: "Let people choose" },
+const ACTIONS: { value: Design; label: string }[] = [
   { value: "new", label: "Force on for all" },
   { value: "old", label: "Force off for all" },
 ];

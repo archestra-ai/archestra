@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { type DesignMode, nextPages } from "@/lib/next-pages";
+import { nextPages } from "@/lib/next-pages";
 import {
   useOrganization,
   useUpdateAppearanceSettings,
@@ -12,11 +12,13 @@ import { DesignSwitchRow } from "./design-switch-row";
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 
+const RESET = { design: "old", at: "2026-01-01T00:00:00.000Z" };
+
 const mutate = vi.fn();
 
-function renderRow({ mode, admin }: { mode: DesignMode; admin: boolean }) {
+function renderRow({ admin }: { admin: boolean }) {
   vi.mocked(useOrganization).mockReturnValue({
-    data: { designMode: mode },
+    data: { designReset: RESET },
   } as ReturnType<typeof useOrganization>);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: admin,
@@ -35,14 +37,14 @@ describe("DesignSwitchRow", () => {
       mutate,
       isPending: false,
     } as unknown as ReturnType<typeof useUpdateAppearanceSettings>);
-    vi.spyOn(nextPages, "needsReloadFor").mockReturnValue(false);
+    vi.spyOn(nextPages, "followReset").mockReturnValue(false);
   });
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   it("gives a member the switch alone, on in the new design", () => {
-    renderRow({ mode: "choice", admin: false });
+    renderRow({ admin: false });
     expect(theSwitch()).toBeChecked();
     expect(theSwitch()).toBeEnabled();
     expect(menuButton()).toBeNull();
@@ -50,30 +52,25 @@ describe("DesignSwitchRow", () => {
 
   it("is off in the old design", () => {
     vi.spyOn(nextPages, "isOldDesign", "get").mockReturnValue(true);
-    renderRow({ mode: "choice", admin: false });
+    renderRow({ admin: false });
     expect(theSwitch()).not.toBeChecked();
   });
 
-  it("shows a member nothing when one design is set for everyone", () => {
-    renderRow({ mode: "old", admin: false });
-    expect(theSwitch()).toBeNull();
-  });
-
-  it("lets an administrator set one design for everyone", async () => {
-    renderRow({ mode: "choice", admin: true });
+  it("lets an administrator move everyone to one design", async () => {
+    renderRow({ admin: true });
     await userEvent.click(menuButton() as HTMLElement);
     expect(
-      screen.getByRole("menuitemcheckbox", { name: "Let people choose" }),
-    ).toBeChecked();
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Force on for all", "Force off for all"]);
     await userEvent.click(
-      screen.getByRole("menuitemcheckbox", { name: "Force off for all" }),
+      screen.getByRole("menuitem", { name: "Force off for all" }),
     );
-    expect(mutate).toHaveBeenCalledWith({ designMode: "old" });
+    expect(mutate).toHaveBeenCalledWith({ designForEveryone: "old" });
   });
 
-  it("keeps an administrator's menu, and not the switch, while one design is set", () => {
-    renderRow({ mode: "new", admin: true });
-    expect(theSwitch()).toBeDisabled();
-    expect(menuButton()).toBeEnabled();
+  it("leaves everyone their own switch afterwards", () => {
+    renderRow({ admin: false });
+    expect(nextPages.followReset).toHaveBeenCalledWith(RESET);
+    expect(theSwitch()).toBeEnabled();
   });
 });

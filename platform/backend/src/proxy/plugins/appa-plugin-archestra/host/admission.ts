@@ -226,13 +226,15 @@ export async function admitOpenappaRequest(params: {
   // External clients still need platform authentication; a session ID or
   // user attribution header alone is not a credential.
   const isInternalRequest = params.inProcessRequest;
-  if (
-    appaActive &&
+  const unauthenticated =
     !isInternalRequest &&
     !authenticatedUserId &&
     !authenticatedApp &&
-    !virtualKeyId
-  ) {
+    !virtualKeyId;
+  // A passthrough key with no person behind it is the key of a service
+  // account's Agent Runtime run on a person's subscription. It is admitted
+  // below, and only as the run it is bound to.
+  if (appaActive && unauthenticated && !passthroughVirtualKeyId) {
     throw new ApiError(401, "OpenAPPA requires an authenticated proxy request");
   }
   // The person behind the request, when the platform authenticated one.
@@ -292,6 +294,9 @@ export async function admitOpenappaRequest(params: {
   }
   const runtimeIdentity =
     runtimeLookup.status === "bound" ? runtimeLookup.identity : null;
+  if (appaActive && unauthenticated && !runtimeIdentity) {
+    throw new ApiError(401, "OpenAPPA requires an authenticated proxy request");
+  }
   if (
     runtimeIdentity?.actorKind === "user" &&
     appaUserId &&

@@ -99,12 +99,14 @@ describe("getFrontendBrowserSentryOptions beforeSend", () => {
       user: {
         id: "u1",
         email: "someone@example.com",
+        username: "Someone",
         ip_address: "203.0.113.5",
       },
     });
     expect((sent as { user: object }).user).toEqual({
       id: "u1",
       email: "someone@example.com",
+      username: "Someone",
     });
   });
 });

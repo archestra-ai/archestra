@@ -121,17 +121,22 @@ export const WithAuthCheck: React.FC<
 
   const inProgress = isAuthInitializing;
 
-  // Attribute error reports to the signed-in user by id and email address,
-  // as product analytics identifies them.
+  // Attribute error reports to the signed-in user, by the id, email address
+  // and name product analytics identifies them by.
   const userId = session?.user?.id;
   const userEmail = session?.user?.email;
+  const userName = session?.user?.name;
   useEffect(() => {
     errorReporting.setUser(
       userId
-        ? { id: userId, ...(userEmail ? { email: userEmail } : {}) }
+        ? {
+            id: userId,
+            ...(userEmail ? { email: userEmail } : {}),
+            ...(userName ? { username: userName } : {}),
+          }
         : null,
     );
-  }, [userId, userEmail]);
+  }, [userId, userEmail, userName]);
 
   // Redirect to home if user is logged in and on auth page, or if user is not logged in and not on auth page
   useEffect(() => {

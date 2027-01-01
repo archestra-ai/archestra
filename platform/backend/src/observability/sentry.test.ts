@@ -91,7 +91,8 @@ describe("filterErrorEvent", () => {
       user: {
         id: "user-1",
         email: "person@example.com",
-        username: "private-name",
+        username: "Person",
+        ip_address: "203.0.113.5",
       },
     };
 
@@ -112,6 +113,7 @@ describe("filterErrorEvent", () => {
     expect(result?.user).toEqual({
       id: "user-1",
       email: "person@example.com",
+      username: "Person",
     });
     expect(JSON.stringify(result)).not.toContain("private-");
     expect(JSON.stringify(result)).not.toContain("Private conversation");

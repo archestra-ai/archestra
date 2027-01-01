@@ -22,6 +22,32 @@ async function waitForLock(queryPattern: string) {
   throw new Error(`Expected a waiting database operation: ${queryPattern}`);
 }
 
+// Matches the locks themselves, not the query text: pg_stat_activity cuts a
+// query at 1024 bytes, before the FOR UPDATE of a select listing every column.
+async function waitForModelRowLock(holderQueryPattern: string) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const result = await db.$client.query(
+      `SELECT 1 FROM pg_stat_activity waiter
+       JOIN pg_stat_activity holder
+         ON holder.pid = ANY(pg_blocking_pids(waiter.pid))
+       JOIN pg_locks model_lock ON model_lock.pid = waiter.pid
+       WHERE waiter.datname = current_database()
+         AND waiter.wait_event_type = 'Lock'
+         AND waiter.wait_event = 'transactionid'
+         AND holder.query ILIKE $1
+         AND model_lock.relation = 'models'::regclass
+         AND model_lock.mode = 'RowShareLock' AND model_lock.granted`,
+      [holderQueryPattern],
+    );
+    if (result.rowCount) return;
+    await delay(10);
+  }
+  throw new Error(
+    `Expected a model row lock wait behind: ${holderQueryPattern}`,
+  );
+}
+
 test(
   "model cleanup serializes with provider catalog refresh",
   {
@@ -188,7 +214,7 @@ test(
       await waitForLock('%insert into "conversations"%');
       removal = ModelModel.deleteUnused(model.id);
       void removal.catch(() => {});
-      await waitForLock("%models%for update%");
+      await waitForModelRowLock('%insert into "conversations"%');
       await gate.query("SELECT pg_advisory_unlock(2149, 2)");
       const results = await Promise.allSettled([creation, removal]);
       for (const result of results) {

@@ -70,6 +70,7 @@ import { verifyContentEncryptionKey } from "@/content-encryption/guard.ee";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { assertRetentionConfigLicensed } from "@/data-retention/license-gate.ee";
 import { initializeDatabase, isDatabaseHealthy } from "@/database";
+import { warnIfConnectionDemandExceedsServer } from "@/database/connection-capacity-check";
 import {
   createAgentToolsIndexes,
   createInteractionsIndexes,
@@ -929,6 +930,7 @@ const startWebServer = async () => {
 
     // Initialize database connection first
     await initializeDatabase();
+    void warnIfConnectionDemandExceedsServer();
 
     // Start the cache manager before seeding: seeding invalidates cached
     // entries, and against an unstarted manager those deletes are skipped.

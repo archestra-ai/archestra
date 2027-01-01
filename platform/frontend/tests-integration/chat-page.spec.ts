@@ -36,22 +36,16 @@ test("creates in an existing chat, leaving the message to finish", async ({
 }) => {
   await mockComposer(mswControl);
   await mockSentChat(mswControl);
-  await mswControl.use({
-    method: "get",
-    url: "/api/chat/conversations",
-    query: { search: "agent" },
-    body: [SENT_CHAT],
-  });
+  await mockChats(mswControl, [SENT_CHAT]);
   await page.goto("/next/agents");
   await page.getByRole("button", { name: "Add agent" }).click();
   await page
     .getByRole("menuitem", { name: "Create agent in existing chat" })
     .click();
   const list = page.getByRole("dialog", { name: "Choose a chat" });
-  const search = list.getByRole("searchbox", { name: "Search chats" });
-  await expect(search).toBeFocused();
   await expect(list.getByRole("link", { name: "New chat" })).toHaveCount(0);
-  await search.fill("agent");
+  // One chat needs no search.
+  await expect(list.getByRole("searchbox")).toHaveCount(0);
   await list.getByRole("link", { name: "New agent" }).click();
 
   await expect(page).toHaveURL(/\/chat\/1111[-\w]+\?from=/);
@@ -59,6 +53,57 @@ test("creates in an existing chat, leaving the message to finish", async ({
   await expect(page.getByRole("main").getByRole("textbox").first()).toHaveValue(
     "Create an agent that ",
   );
+});
+
+test("offers an existing chat only when there is one", async ({
+  page,
+  mswControl,
+}) => {
+  await mockComposer(mswControl);
+  await mockChats(mswControl, []);
+  const chats = page.waitForResponse(/chat\/conversations\?.*limit=250/);
+  await page.goto("/next/agents");
+  await chats;
+  await page.getByRole("button", { name: "Add agent" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Create agent in new chat" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Create agent in existing chat" }),
+  ).toHaveCount(0);
+});
+
+test("a prompt's button opens a new chat, past chats with other agents aside", async ({
+  page,
+  mswControl,
+}) => {
+  await mockComposer(mswControl, [APPA_KEEPER]);
+  await mockNoPolicy(mswControl);
+  await mockChats(mswControl, [SENT_CHAT]);
+  await page.goto("/next/openappa");
+  await page.getByRole("link", { name: "Create my policy" }).click();
+
+  await expect(page).toHaveURL(/\/chat[/?]/);
+  await expect(page.getByRole("dialog", { name: "Choose a chat" })).toHaveCount(
+    0,
+  );
+});
+
+test("a prompt's button offers the past chats with its agent", async ({
+  page,
+  mswControl,
+}) => {
+  await mockComposer(mswControl, [APPA_KEEPER]);
+  await mockNoPolicy(mswControl);
+  await mockChats(mswControl, [SENT_CHAT, KEEPER_CHAT]);
+  await page.goto("/next/openappa");
+  await page.getByRole("link", { name: "Create my policy" }).click();
+
+  const list = page.getByRole("dialog", { name: "Choose a chat" });
+  await expect(list.getByRole("link")).toHaveText([
+    "New chat",
+    KEEPER_CHAT.title,
+  ]);
 });
 
 test("keeps the way back to Guardrails from a chat that sends its own message, and remembers it", async ({
@@ -242,6 +287,45 @@ const SENT_CHAT = makeConversation({
   messageCount: 0,
 });
 
+const APPA_KEEPER = makeAgent({
+  id: "appa-keeper",
+  modelId: "model-1",
+  llmApiKeyId: KEY.id,
+  builtInAgentConfig: { name: "openappa-configuration-agent" },
+});
+
+const KEEPER_CHAT = makeConversation({
+  id: "22222222-2222-4222-8222-222222222222",
+  title: "Policy for support",
+  agentId: APPA_KEEPER.id,
+  messageCount: 0,
+});
+
+/** Guardrails before a policy is made. */
+async function mockNoPolicy(mswControl: MswControl) {
+  await mswControl.use({
+    method: "get",
+    url: "/api/guardrails-policy",
+    body: {
+      organizationId: "test-org",
+      revision: 0,
+      content: "",
+      contentHash: "",
+      updatedAt: null,
+      updatedBy: null,
+    },
+  });
+}
+
+/** The chats the reader has. */
+async function mockChats(mswControl: MswControl, chats: unknown[]) {
+  await mswControl.use({
+    method: "get",
+    url: "/api/chat/conversations",
+    body: chats,
+  });
+}
+
 /** The chat a sent message starts. */
 async function mockSentChat(mswControl: MswControl) {
   await mswControl.registerMany([
@@ -261,13 +345,20 @@ async function mockSentChat(mswControl: MswControl) {
 }
 
 /** What the new chat's composer needs to open: a key, an agent, a model. */
-async function mockComposer(mswControl: MswControl) {
+async function mockComposer(
+  mswControl: MswControl,
+  otherAgents: (typeof AGENT)[] = [],
+) {
   const key = KEY;
   const agent = AGENT;
   await mswControl.registerMany([
     { method: "get", url: "/api/llm-provider-api-keys", body: [key] },
     { method: "get", url: "/api/llm-provider-api-keys/available", body: [key] },
-    { method: "get", url: "/api/agents/chat-roster", body: [agent] },
+    {
+      method: "get",
+      url: "/api/agents/chat-roster",
+      body: [agent, ...otherAgents],
+    },
     { method: "get", url: `/api/agents/${agent.id}`, body: agent },
     {
       method: "get",

@@ -34,9 +34,9 @@ class ChatPickerState {
     return true;
   }
 
-  /** As `open`, or closes the list when it is already open at `anchor`. */
-  toggle(pick: { href: string; anchor: HTMLElement }): boolean {
-    if (this.pick?.anchor !== pick.anchor) return this.open(pick);
+  /** Closes the list if it is open at `anchor`, and says whether it was. */
+  closeAt(anchor: HTMLElement): boolean {
+    if (this.pick?.anchor !== anchor) return false;
     this.close();
     return true;
   }

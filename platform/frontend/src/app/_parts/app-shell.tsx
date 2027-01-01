@@ -34,7 +34,7 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
-import { chatPicker, useChatPick } from "@/lib/chat/chat-picker";
+import { useChatPick } from "@/lib/chat/chat-picker";
 import { useConfig } from "@/lib/config/config.query";
 import {
   ConnectivityProvider,
@@ -70,8 +70,8 @@ import {
   SidebarResizeHandle,
   useSidebarWidthState,
 } from "./sidebar-resize-handle";
-import { isPlainClick } from "./sidebar-rows";
 import { SiteAnnouncements } from "./site-announcements";
+import { useChatLinkPicker } from "./use-chat-link-picker";
 import { usePageReturnScroll } from "./use-page-return-scroll";
 
 interface AppShellProps {
@@ -156,6 +156,7 @@ function AppShellSurface({
     chatFramed || isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
+  const openChatPicker = useChatLinkPicker();
   const localView = useLocalAppView() && !nextPages.isOldDesign;
   const { data: appConfig } = useConfig();
   // Every signed-in user sees the active banner.
@@ -389,19 +390,6 @@ function AfterIdle({ children }: { children: React.ReactNode }) {
     };
   }, []);
   return ready ? <>{children}</> : null;
-}
-
-/**
- * A link on the page that starts a chat with a prompt asks which chat first.
- * A click for a new tab, and a menu's or the picker's own link, which already
- * says which, go where they lead.
- */
-function openChatPicker(event: React.MouseEvent) {
-  const anchor = (event.target as Element).closest("a");
-  const href = anchor?.getAttribute("href");
-  if (!anchor || !href || anchor.target || !isPlainClick(event)) return;
-  if (!event.currentTarget.contains(anchor)) return;
-  if (chatPicker.toggle({ href, anchor })) event.preventDefault();
 }
 
 function ChatPickerHost() {

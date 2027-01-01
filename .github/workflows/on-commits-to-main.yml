@@ -18,7 +18,8 @@ concurrency:
   group: staging-publish-${{ github.sha }}
   cancel-in-progress: false
 
-# A push without a queue receipt uses the manual recovery workflow.
+# A push without a queue receipt rebuilds its images here, from the layers of
+# the last queue build.
 # Verification errors stop publication and cannot request a rebuild.
 jobs:
   promote-staging-images:

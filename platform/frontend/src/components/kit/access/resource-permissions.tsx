@@ -539,7 +539,7 @@ function PermissionsEditor({
       />
     );
   }
-  const removeDisabled = !canManage || mutation.isPending;
+  const removeDisabled = mutation.isPending;
   const rows = pinOwnerFirst(fields, policy.ownerId).map(({ grant, index }) => {
     const isOwner =
       grant.subject.type === "user" && grant.subject.id === policy.ownerId;
@@ -661,11 +661,12 @@ function PermissionsEditor({
           </span>
         }
         trailing={
-          isOwner ? (
-            // The owner always keeps their grant: handing the object on is
-            // "Make owner" on another person's row. The same minimum width
-            // and inset as a level select, so "Full access" starts where
-            // "Can use" does.
+          isOwner || !canManage ? (
+            // Someone who can't change access reads it as plain text, not as a
+            // greyed-out control. The owner always keeps their grant: handing
+            // the object on is "Make owner" on another person's row. The same
+            // minimum width and inset as a level select, so "Full access"
+            // starts where "Can use" does.
             <span className="min-w-32 border border-transparent pr-8 pl-2 whitespace-nowrap text-muted-foreground">
               {level}
             </span>
@@ -677,8 +678,8 @@ function PermissionsEditor({
         description={
           isOwner ? "Owner, can't be removed" : recipientDetail(grant)
         }
-        holdRemove={isOwner}
-        onRemove={isOwner ? undefined : () => remove(index)}
+        holdRemove={isOwner && canManage}
+        onRemove={isOwner || !canManage ? undefined : () => remove(index)}
         removeLabel={`Remove direct access for ${grant.name}`}
         removeDisabled={removeDisabled}
       />

@@ -246,9 +246,11 @@ it("opens a linked read-only permissions dialog for the current resource and pre
   expect(
     within(dialog).queryByRole("button", { name: "Add access" }),
   ).not.toBeInTheDocument();
+  // The level is text, not a greyed-out control.
   expect(
-    within(dialog).getByRole("combobox", { name: "Permission for Support" }),
-  ).toBeDisabled();
+    within(dialog).queryByRole("combobox", { name: "Permission for Support" }),
+  ).not.toBeInTheDocument();
+  expect(within(dialog).getByText("Can read")).toBeVisible();
   await userEvent
     .setup()
     .click(within(dialog).getByRole("button", { name: "Done" }));

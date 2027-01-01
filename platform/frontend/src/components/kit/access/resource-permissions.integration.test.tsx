@@ -561,9 +561,10 @@ it("lets readers inspect grants without offering mutations", async () => {
       name: "You can't change permissions. Ask someone with full access to let you change permissions.",
     }),
   ).toBeInTheDocument();
+  // The level is text, not a greyed-out control.
   expect(
-    screen.getByRole("combobox", { name: "Permission for Build automation" }),
-  ).toBeDisabled();
+    screen.queryByRole("combobox", { name: "Permission for Build automation" }),
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Save" }),
   ).not.toBeInTheDocument();
@@ -597,6 +598,13 @@ it("a locked object offers no sharing even to someone who manages permissions", 
   ).toBeInTheDocument();
   expect(
     screen.queryByRole("combobox", { name: "Add access" }),
+  ).not.toBeInTheDocument();
+  // The levels read as text, with no greyed-out controls beside them.
+  expect(
+    screen.queryByRole("combobox", { name: /^Permission for/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /^Remove direct access/ }),
   ).not.toBeInTheDocument();
 });
 

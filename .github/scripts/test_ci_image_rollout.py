@@ -1,3 +1,4 @@
+import contextlib
 import datetime as dt
 import hashlib
 import importlib.util
@@ -388,6 +389,21 @@ class StagingImageHandoffTests(unittest.TestCase):
             self.assertEqual(staging.recent_cache(direct, lambda path: listing[:3]), "")
             self.assertEqual(staging.recent_cache(direct, lambda path: [{"sha": "main"}, *listing]), "")
             self.assertEqual(staging.recent_cache("main", lambda path: listing), "")
+
+    def test_queue_builds_and_rebuilds_on_main_resolve_a_cache(self):
+        cache = "sha256:" + "e" * 64
+        for event, expected in (("merge_group", cache), ("push", cache), ("workflow_dispatch", None)):
+            output = io.StringIO()
+            with self.subTest(event=event), mock.patch.dict(os.environ, {
+                "GITHUB_SHA": self.sha, "GITHUB_REPOSITORY": staging.REPOSITORY, "GITHUB_EVENT_NAME": event,
+                "PREVIOUS_SHA": "b" * 40, "PREVIOUS_DIGEST": "sha256:" + "c" * 64,
+            }), mock.patch.object(staging, "previous_assets", return_value="previous-assets-digest="), \
+                    mock.patch.object(staging, "previous_cache", return_value=""), \
+                    mock.patch.object(staging, "recent_cache", return_value=cache), \
+                    contextlib.redirect_stdout(output):
+                staging.main("previous-assets")
+                self.assertEqual(f"cache-digest={expected}" in output.getvalue(), expected is not None)
+                self.assertEqual("cache-digest" in output.getvalue(), expected is not None)
 
 
 class ImageReuseTests(unittest.TestCase):

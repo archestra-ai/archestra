@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.6.0-rc.15](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.14...platform-v1.6.0-rc.15) (2027-01-01)
+
+
+### Features
+
+* **a2a:** add orchestration extensions and MCP skill discovery parity ([#13162](https://github.com/archestra-ai/archestra/issues/13162)) ([ed674c6](https://github.com/archestra-ai/archestra/commit/ed674c6acbf7bbb873220157c1c97e72f6b1e20c))
+* **agent-runtime:** keep the prompt cache of Claude Code runs on an API key for one hour ([#13184](https://github.com/archestra-ai/archestra/issues/13184)) ([de00fb7](https://github.com/archestra-ai/archestra/commit/de00fb7c901e1925346c7b7ef435a845a9db2905))
+* **chat:** ask for a secret in a masked dialog the model never sees ([#13180](https://github.com/archestra-ai/archestra/issues/13180)) ([00f8f05](https://github.com/archestra-ai/archestra/commit/00f8f051f8e228bca8ea729d0b8fe90f2f2c9f70))
+* **llm-proxy:** answer exact repeats of a request from a response cache ([#13187](https://github.com/archestra-ai/archestra/issues/13187)) ([d749642](https://github.com/archestra-ai/archestra/commit/d74964232e8a2eb62f99e58e36fd5b87b2e535e6))
+* **llm-proxy:** govern provider batch APIs with limits and per-item usage ([#13181](https://github.com/archestra-ai/archestra/issues/13181)) ([a549c20](https://github.com/archestra-ai/archestra/commit/a549c2037ea3e81a75494020bbe2d94945a85f87))
+* **service-accounts:** lend the person's Claude subscription to an approved service account's runs ([#13190](https://github.com/archestra-ai/archestra/issues/13190)) ([527405b](https://github.com/archestra-ai/archestra/commit/527405bbcb222e043bce9d44612b3792139151c6))
+
+
+### Bug Fixes
+
+* **agents:** say a credential is already set up when its setup link is opened again ([#13177](https://github.com/archestra-ai/archestra/issues/13177)) ([963ffc2](https://github.com/archestra-ai/archestra/commit/963ffc2ed0c91c227154e70aaef232c123a1338b))
+* **chat:** remove the credential a cancelled secret request created ([#13183](https://github.com/archestra-ai/archestra/issues/13183)) ([9fcf5e4](https://github.com/archestra-ai/archestra/commit/9fcf5e4c97383fbc2d046b3e58219d66dc3360eb))
+* **frontend:** name a time range's year relative to the time it is described at ([#13214](https://github.com/archestra-ai/archestra/issues/13214)) ([89f116f](https://github.com/archestra-ai/archestra/commit/89f116fa5bee6d67131c2e5faff01c3d7db3eb3f))
+* **guardrails:** retry a slow decision when the policy changes under it ([#13165](https://github.com/archestra-ai/archestra/issues/13165)) ([08e32fc](https://github.com/archestra-ai/archestra/commit/08e32fc2d6d98ee78899059e613de189e9e287ca))
+* **llm-proxy:** fail over a model pool on a failure reported inside a Bedrock or Gemini stream ([#13176](https://github.com/archestra-ai/archestra/issues/13176)) ([5e72ddc](https://github.com/archestra-ai/archestra/commit/5e72ddc5da9ad9a3fac3be40338fa3396bd5ea4f))
+
+
+### Documentation
+
+* **mcp-server:** regroup the tool reference pages and stop a page repeating its title ([#13178](https://github.com/archestra-ai/archestra/issues/13178)) ([3f66d54](https://github.com/archestra-ai/archestra/commit/3f66d5426878db40cfdf08bddb96ac8390d59250))
+
+
+### Dependencies
+
+* bump the base-images group across 5 directories with 5 updates ([#13201](https://github.com/archestra-ai/archestra/issues/13201)) ([18ebe42](https://github.com/archestra-ai/archestra/commit/18ebe42a53afa8c776331a22996444368f0992c2))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#13196](https://github.com/archestra-ai/archestra/issues/13196)) ([58e10be](https://github.com/archestra-ai/archestra/commit/58e10bea1b168beaa8ab24b7d5fff9c004a6b400))
+
+
+### Miscellaneous Chores
+
+* update agent runtime CLIs ([#13167](https://github.com/archestra-ai/archestra/issues/13167)) ([31ce93d](https://github.com/archestra-ai/archestra/commit/31ce93d7606121f46fa3017086a2986e48727d7e))
+
 ## [1.6.0-rc.14](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.13...platform-v1.6.0-rc.14) (2026-12-31)
 
 

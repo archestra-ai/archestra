@@ -19,6 +19,13 @@ type A2ACompletionTarget = Extract<AgentRunCompletionTarget, { type: "a2a" }>;
  * reads. The follow-up gets the webhooks of the task it answers for, and
  * records which run it delivers.
  *
+ * A run delegated for an OAuth application is answered for that application:
+ * the follow-up carries it, so the turn reaches only what the application was
+ * given. The turn checks the application before it does anything, as every
+ * turn of an application does: when the application may no longer use the
+ * agent, or the token the run started under has expired or been revoked, the
+ * follow-up fails without running, and the caller reads the run's own task.
+ *
  * Safe to repeat: the follow-up's submission ID is derived from the run's
  * task, so a second delivery of the same result answers with the first
  * follow-up instead of starting another.
@@ -48,6 +55,20 @@ export async function deliverDelegatedResultToA2AContext(params: {
     return;
   }
 
+  const actor = contextOwner(owner, parentAgent.organizationId);
+  if (target.oauthExecution) {
+    if (
+      actor.kind !== "serviceAccount" ||
+      actor.id !== target.oauthExecution.serviceAccountId
+    ) {
+      throw new Error(
+        "A run delegated for an OAuth application reports to a context its service account does not own",
+      );
+    }
+    actor.oauthExecution = target.oauthExecution;
+    actor.oauthClientId = target.oauthExecution.clientId;
+  }
+
   // Seen only by a client still following the delegating turn. One that is
   // not hears the result itself, in the follow-up below.
   await a2aTaskRunService.appendActivity({
@@ -62,7 +83,7 @@ export async function deliverDelegatedResultToA2AContext(params: {
   });
 
   await startDetachedAgentTask({
-    actor: contextOwner(owner, parentAgent.organizationId),
+    actor,
     agentId: parentAgent.id,
     contextId: target.parentContextId,
     messageId: followUpMessageId(params.taskId),

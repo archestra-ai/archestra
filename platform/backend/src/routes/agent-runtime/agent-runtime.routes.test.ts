@@ -40,6 +40,10 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { projectService } from "@/services/project";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import {
+  approveDelegation,
+  setOnBehalfOf,
+} from "@/services/service-account-delegation";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { useMswServer } from "@/test/msw";
@@ -1059,6 +1063,69 @@ describe("Agent Runtime routes", () => {
         agentId: unattended.id,
         systemParams: expect.objectContaining({ runtimeMode: "one_shot" }),
       }),
+    );
+  });
+
+  test("starts a service account's run on the Claude subscription of the person it acts on behalf of", async ({
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    assert(agent.runtime);
+    const person = user;
+    const delegated = await makeAgent({
+      organizationId,
+      authorId: person.id,
+      agentType: "agent",
+      runtime: {
+        ...agent.runtime,
+        command: ["custom-claude-entrypoint"],
+        inferenceProtocol: "anthropic",
+        credentials: [],
+        claudeCode: { authentication: "subscription" },
+        accountLock: null,
+      },
+    });
+    const account = await makeServiceAccount(organizationId, {
+      role: "admin",
+    });
+    // Only the person is signed in to Claude Code; the account never can be.
+    const status = vi
+      .spyOn(claudeCodeAccountManager, "status")
+      .mockImplementation(async ({ userId }) => ({
+        state: userId === person.id ? "connected" : "disconnected",
+      }));
+    vi.mocked(startDetachedAgentTask).mockResolvedValue(
+      await createTask(delegated.id),
+    );
+    const caller = { userId: person.id, organizationId };
+    await setOnBehalfOf({
+      caller,
+      serviceAccountId: account.id,
+      input: { userId: person.id, agentIds: [delegated.id] },
+    });
+    user = { ...person, id: serviceAccountUserId(account.id) };
+    const start = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/agents/${delegated.id}/runs`,
+        payload: { message: "Resolve the conflict." },
+      });
+
+    // Proposed but not approved: the account has no person's subscription.
+    const refused = await start();
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().error.message).toContain("act on behalf of");
+
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    const started = await start();
+    expect(started.statusCode, started.body).toBe(200);
+    // The sign-in checked is the person's, not the account's.
+    expect(status).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: person.id }),
     );
   });
 

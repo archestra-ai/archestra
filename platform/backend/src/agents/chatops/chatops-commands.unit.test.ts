@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   buildChatOpsCommandBlock,
+  chatOpsCommandName,
   type ChatOpsSkillCommand,
   filterChatOpsCommands,
   describeCommandRefusal,
@@ -50,6 +51,17 @@ describe("parseChatOpsCommand", () => {
 
   test("a name longer than a command can be is not one", () => {
     expect(parseChatOpsCommand(`${"a".repeat(65)} now`)).toBeNull();
+  });
+});
+
+describe("chatOpsCommandName", () => {
+  test.each([
+    ["pr-review", "pr-review"],
+    ["Build App", "build-app"],
+    ["Archestra Platform Operations", "archestra-platform-operations"],
+    ["  What's new?  ", "what-s-new"],
+  ])("%j is typed as %s", (skillName, command) => {
+    expect(chatOpsCommandName(skillName)).toBe(command);
   });
 });
 

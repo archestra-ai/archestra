@@ -114,7 +114,7 @@ A team often asks the same agent for the same few things, and each one needs its
 @archestra_coding incident-investigation checkout-api production
 ```
 
-There is nothing to set up. Every skill the agent has is a command. Whatever follows the name goes to the skill as its input, and the agent sees the rest of the thread as usual.
+There is nothing to set up. Every skill the agent has is a command. A skill whose name has spaces is typed in kebab-case: "Build App" is `build-app`. Whatever follows the name goes to the skill as its input, and the agent sees the rest of the thread as usual.
 
 `@archestra_coding help` lists them. An agent with many skills shows the first 15; `@archestra_coding help deploy` narrows the list to the skills with "deploy" in their name or description.
 

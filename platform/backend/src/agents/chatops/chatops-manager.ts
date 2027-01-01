@@ -122,6 +122,7 @@ import {
   buildChatOpsCommandBlock,
   type ChatOpsSkillCommand,
   CHATOPS_HELP_COMMAND,
+  chatOpsCommandName,
   describeCommandRefusal,
   filterChatOpsCommands,
   formatChatOpsCommandHelp,
@@ -4629,8 +4630,11 @@ export class ChatOpsManager {
     ).flatMap((available) =>
       available.source === "native" ? [available.skill] : [],
     );
-    const commands = skills
-      .map((skill) => ({ name: skill.name, description: skill.description }))
+    const named = skills
+      .map((skill) => ({ skill, name: chatOpsCommandName(skill.name) }))
+      .filter((each) => each.name !== "");
+    const commands = named
+      .map(({ skill, name }) => ({ name, description: skill.description }))
       .sort((left, right) => left.name.localeCompare(right.name));
     // No skills here: `help` and everything else stay the agent's to answer.
     if (commands.length === 0 && !commandsOnly) return { kind: "none" };
@@ -4670,7 +4674,7 @@ export class ChatOpsManager {
       if (narrowed.length > 0) return reply(help(narrowed));
     }
     const matched = invocation
-      ? skills.find((skill) => skill.name.toLowerCase() === invocation.name)
+      ? named.find((each) => each.name === invocation.name)
       : undefined;
     if (!matched) {
       return commandsOnly
@@ -4679,7 +4683,7 @@ export class ChatOpsManager {
     }
 
     const activation = await activateSkillForUser({
-      skillId: matched.id,
+      skillId: matched.skill.id,
       organizationId: params.organizationId,
       userId: params.userId,
       agentId: params.agent.id,

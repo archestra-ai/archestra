@@ -205,6 +205,36 @@ describe.each(["slack", "ms-teams"] as const)(
       expect(channel.modelInput()).toContain("https://example.com/pull/4");
     });
 
+    test("a skill whose name has spaces is typed in kebab-case", async ({
+      makeUser,
+      makeOrganization,
+      makeMember,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    }) => {
+      const fixtures = {
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeTeam,
+        makeTeamMember,
+        makeInternalAgent,
+      };
+      const channel = await seedChannel(fixtures);
+      await seedSkill({
+        organizationId: channel.org.id,
+        name: "Build App",
+      });
+
+      await channel.say("build-app a tracker for incidents");
+
+      expect(channel.modelInput()).toContain(
+        "The sender ran the `build-app` command.",
+      );
+      expect(channel.modelInput()).toContain("Follow the Build App steps.");
+    });
+
     test("a first word that is no command here is an ordinary message", async ({
       makeUser,
       makeOrganization,

@@ -23,6 +23,19 @@ export interface ChatOpsSkillCommand {
 }
 
 /**
+ * The word that runs a skill: its name in lower-case kebab-case. Most skill
+ * names already are; a built-in one such as "Build App" becomes `build-app`,
+ * so every skill can be typed as one word.
+ */
+export function chatOpsCommandName(skillName: string): string {
+  return skillName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+/**
  * The command a message starts with, if it could be one: the first word, lower
  * case, with an optional leading "/", and the rest of the message as its input.
  * `text` has the bot mention already stripped.

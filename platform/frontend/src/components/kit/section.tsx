@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Card, FactCard } from "@/components/kit/card";
+import { STACKED_HOVER_BAND_CLASS } from "@/components/kit/hover-band";
 import { RowList, RowListAdd } from "@/components/kit/row-list";
+import { cn } from "@/lib/utils/tailwind";
 
 /**
  * One part of a record's page: its name, then a white card. A section most
@@ -9,7 +11,8 @@ import { RowList, RowListAdd } from "@/components/kit/row-list";
  * is its summary (`summary`), which brings its own button ("Edit"). Opened,
  * its content brings its own card (`Card`, or a component that draws one):
  * the section never adds one, so there is never a card inside a card. The
- * page reads as a column of blocks, 32px apart (`SectionStack`).
+ * page reads as a column of blocks, 32px apart (`SectionStack`), where the
+ * margins on both sides of a section show its controls too.
  */
 export function Section({
   title,
@@ -47,7 +50,10 @@ export function Section({
   children?: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="group/section space-y-3">
+    <section
+      aria-label={title}
+      className={cn("group/section space-y-3", STACKED_HOVER_BAND_CLASS)}
+    >
       <div className="min-w-0 space-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="text-base leading-6 font-medium text-strong">
@@ -85,5 +91,9 @@ export function Section({
 
 /** The column of sections on a record's page, 32px apart. */
 export function SectionStack({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-8">{children}</div>;
+  return (
+    <div data-kit data-slot="section-stack" className="flex flex-col gap-8">
+      {children}
+    </div>
+  );
 }

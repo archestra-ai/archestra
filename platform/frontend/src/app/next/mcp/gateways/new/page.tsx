@@ -92,7 +92,7 @@ export default function NextNewGatewayPage() {
           onSave={create}
         />
         <PageTitle title="New MCP gateway" />
-        <div className="pt-12">
+        <div className="pt-8">
           <Card>
             <AgentForm
               agentType="mcp_gateway"

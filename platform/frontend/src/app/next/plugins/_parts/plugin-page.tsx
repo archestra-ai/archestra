@@ -541,7 +541,7 @@ export function PluginPage({
           )}
         </div>
 
-        <div className="pt-12">
+        <div className="pt-8">
           <SectionStack>
             {plugin && isGithubPlugin && (
               <PluginGitSourceSection

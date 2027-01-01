@@ -189,7 +189,7 @@ function NewAgentFromSource({ source }: { source: string }) {
           onSave={create}
         />
         <PageTitle title="New agent" chips={<Chip>{sourceLabel}</Chip>} />
-        <div className="pt-12">
+        <div className="pt-8">
           <Card>
             <AgentForm
               agentType="agent"

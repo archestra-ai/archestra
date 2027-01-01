@@ -275,6 +275,8 @@ function AppShellSurface({
                 <div
                   className={cn(
                     "flex-1 flex flex-col",
+                    // The kit's hover bands run past the page's edges.
+                    "[.kit-palette_&]:overflow-x-clip",
                     isViewportLocked && "min-h-0",
                   )}
                 >

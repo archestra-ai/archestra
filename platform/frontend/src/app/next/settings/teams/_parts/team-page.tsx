@@ -415,7 +415,7 @@ export function TeamPage({ team }: { team?: Team }) {
         )}
 
         {tab === "overview" && (
-          <div className="pt-12 pb-16">
+          <div className="pt-8 pb-16">
             <SectionStack>
               <Section title="Description">
                 <Card>
@@ -571,7 +571,7 @@ export function TeamPage({ team }: { team?: Team }) {
         )}
 
         {team && tab === "members" && (
-          <div className="space-y-3 pt-12 pb-16">
+          <div className="space-y-3 pt-8 pb-16">
             <MembersTab
               team={team}
               changes={members}
@@ -592,7 +592,7 @@ export function TeamPage({ team }: { team?: Team }) {
             SPDX-SnippetCopyrightText: 2026 Archestra Inc.
             SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
         {team && tab === "team-sync" && (
-          <div className="pt-12 pb-16">
+          <div className="pt-8 pb-16">
             {syncAvailable ? (
               <TeamSyncTab team={team} readOnly={!editable} />
             ) : (

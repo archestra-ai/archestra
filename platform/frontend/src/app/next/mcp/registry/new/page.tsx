@@ -26,7 +26,7 @@ export default function NextNewMcpServerPage() {
       <PageBar back={{ label: "MCP Registry", href: REGISTRY_HREF }} />
       <div className={cn(WIDE_COLUMN_CLASS, "pt-8 pb-16")}>
         <PageTitle title="New MCP server" />
-        <div className="pt-12">
+        <div className="pt-8">
           <NewMcpServerBody basePath={REGISTRY_HREF} />
         </div>
       </div>

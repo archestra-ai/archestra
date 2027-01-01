@@ -438,7 +438,7 @@ export function RouterPage({
             onChooseModels={chooseModels}
           />
         ) : (
-          <div className="pt-12">
+          <div className="pt-8">
             <SectionStack>{sections(false)}</SectionStack>
           </div>
         )}
@@ -521,7 +521,7 @@ function SavedRouterBody({
   );
   return (
     <>
-      <div className="pt-12">
+      <div className="pt-8">
         {tab === "past-sessions" ? (
           <PastSessionsSection
             routingEnabled={router.enabled}

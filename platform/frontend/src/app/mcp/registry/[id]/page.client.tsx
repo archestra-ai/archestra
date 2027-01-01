@@ -4,6 +4,7 @@ import {
   E2eTestId,
   grantsAudience,
   isPlaywrightCatalogItem,
+  type Permissions,
 } from "@archestra/shared";
 import {
   Cable,
@@ -66,8 +67,9 @@ import {
   useUnsavedChangesGuard,
 } from "@/components/unsaved-changes-guard";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { formatMissingPermissions } from "@/lib/auth/auth.utils";
 import { useSavedBrowserLogins } from "@/lib/browser-storage-state.query";
-import { useEnterpriseFeature } from "@/lib/config/config.query";
+import { useEnterpriseFeature, useFeature } from "@/lib/config/config.query";
 import { typeRole } from "@/lib/design/type-scale";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -84,7 +86,10 @@ import {
 } from "@/lib/mcp/mcp-server.query";
 import { useMcpDeploymentPermission } from "@/lib/mcp/use-mcp-deployment-permission";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
-import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
+import {
+  useLocalMcpDisabledReason,
+  useOrchestrator,
+} from "@/lib/mcp/use-orchestrator";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useDefaultEnvironment,
@@ -108,7 +113,10 @@ import {
   getDeploymentLabel,
   getDeploymentStatusChipLabel,
 } from "../_parts/deployment-status";
-import type { DesktopMcpInstallState } from "../_parts/desktop-mcp-install";
+import {
+  type DesktopMcpInstallState,
+  desktopAddAction,
+} from "../_parts/desktop-mcp-install";
 import {
   DesktopMcpAddedStatus,
   DesktopMcpNoDeviceStatus,
@@ -120,6 +128,10 @@ import { getLocalInstallationCopy } from "../_parts/local-installation-copy";
 import { ManageUsersContent } from "../_parts/manage-users-dialog";
 import type { McpCatalogFormValues } from "../_parts/mcp-catalog-form.types";
 import { transformCatalogItemToFormValues } from "../_parts/mcp-catalog-form.utils";
+import {
+  installBlockedSummary,
+  useMcpInstallBlockers,
+} from "../_parts/mcp-credential-blockers";
 import { isMcpServerInstalledForViewer } from "../_parts/mcp-registry-visibility";
 import {
   MCP_ACCESS_SECTION_ID,
@@ -161,6 +173,7 @@ import { YamlConfigContent } from "../_parts/yaml-config-dialog";
 
 type DetailTab =
   | "overview"
+  | "tools"
   | "logins"
   | "usage"
   | "credentials"
@@ -270,6 +283,10 @@ export function McpCatalogItemPage({ id }: { id: string }) {
  * /next server page): the header's facts and actions as data, and the body,
  * which stays this page's own sections.
  */
+const INSTALL_PERMISSIONS: Permissions = {
+  mcpServerInstallation: ["create"],
+};
+
 export interface CatalogItemFrameParts {
   item: CatalogItem;
   isBeta: boolean;
@@ -279,6 +296,14 @@ export interface CatalogItemFrameParts {
   tabs: { id: string; label: string; count?: number; href: string }[];
   activeTab: string;
   chat: { busy: boolean; start: () => void } | null;
+  /** Installs it for the viewer, while nothing installed serves them. */
+  install: {
+    label: string;
+    busy: boolean;
+    /** Why it cannot be installed now. */
+    reason: string | null;
+    start: () => void;
+  } | null;
   /** Shown to editors; `lockedReason` set when it cannot be used. */
   edit: { lockedReason: string | null } | null;
   connectClient: boolean;
@@ -286,6 +311,29 @@ export interface CatalogItemFrameParts {
   restartPods: { pending: boolean; run: () => void } | null;
   clone: boolean;
   remove: { lockedReason: string | null; request: () => void } | null;
+  /** What the status chip reads; no issues while nothing is wrong. */
+  state: {
+    installed: boolean;
+    installing: boolean;
+    desktop: DesktopMcpInstallState | null;
+    issues: McpServerIssue[];
+    deployment: DeploymentStatusSummary | null;
+  };
+  /** The Overview as its separate pieces, for the frame to lay out. */
+  overview: {
+    spec: McpServerSpec;
+    /** What is wrong with the server, or null. */
+    issues: ReactNode;
+    /** Who it is connected or installed for, drawn with the kit. */
+    connections: { title: string; content: ReactNode } | null;
+    /** Whether "Who can use it" shows, and to whom. */
+    access: { memberView: boolean } | null;
+    /** The Playwright server's browsers, which stand in for installations. */
+    browsers: ReactNode;
+  };
+  /** Whether the viewer may open the Inspector to try a tool. */
+  inspectorHref: string | null;
+  /** The open tab's content (none on Overview and Tools) and the dialogs. */
   body: ReactNode;
 }
 
@@ -476,6 +524,8 @@ export function CatalogItemDetails({
   // Overview and Credentials/Installations share the unified main page. Only
   // secondary operational views remain in the tab strip.
   const tabIds: DetailTab[] = [
+    // The framed page lists the tools in a tab of their own.
+    ...(frame ? (["tools"] as const) : []),
     ...(showSavedLogins ? (["logins"] as const) : []),
     // A member's usage would list only their own agents.
     ...(isMemberView ? [] : (["usage"] as const)),
@@ -650,6 +700,46 @@ export function CatalogItemDetails({
     hasInstallation: isInstalledForViewer,
   });
 
+  // The next step for a server that does not serve the viewer yet, by the
+  // same rules as the registry row's Install.
+  const installBlockers = useMcpInstallBlockers(item);
+  const localMcpDisabledReason = useLocalMcpDisabledReason();
+  const isLocalMcpEnabled = useFeature("localMcpServers");
+  const { data: canInstall, missingPermissions: missingToInstall } =
+    useHasPermissions(INSTALL_PERMISSIONS);
+  const desktopAdd = desktopAddAction({
+    state: desktopState,
+    installedForViewer: isInstalledForViewer,
+  });
+  const offersInstall =
+    !isServersPending &&
+    showConnectionsTab &&
+    (variant === "desktop"
+      ? !!desktopAdd
+      : !isInstalledForViewer &&
+        // Its approval notice leads the page instead.
+        !(variant === "local" && item.imageApprovalRequired === true));
+  // Stops every installation of a self-hosted server, whoever it is for.
+  const runtimeReason =
+    variant !== "local"
+      ? null
+      : isLocalMcpEnabled === false
+        ? localMcpDisabledReason
+        : item.imageApprovalRequired === true
+          ? "The Docker image needs admin approval first"
+          : null;
+  const installReason =
+    variant === "desktop"
+      ? (desktopAdd?.disabledReason ?? null)
+      : (runtimeReason ??
+        (installBlockers.length > 0
+          ? installBlockedSummary(installBlockers)
+          : null));
+  const installRefusal =
+    canInstall === false
+      ? formatMissingPermissions(missingToInstall ?? INSTALL_PERMISSIONS)
+      : null;
+
   const rulesHref = useServerRulesHref(item);
   const serverRulesHref = canModify && variant !== "builtin" ? rulesHref : null;
 
@@ -672,6 +762,62 @@ export function CatalogItemDetails({
     document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" });
   }, [showAccessSection, showConnectionsTab, tabParam]);
 
+  const connectionsContent = (
+    <>
+      {reauthServer ? (
+        <InlineMcpReauthentication
+          item={item}
+          server={reauthServer}
+          onClose={closeReauthentication}
+          onCompleted={closeReauthentication}
+        />
+      ) : null}
+      {connectionsLayout === "pending" ? (
+        // Held until the sharing level is known, so a personal
+        // server does not flash the full tables first.
+        <Skeleton className="h-14 w-full rounded-lg" />
+      ) : (
+        <ManageUsersContent
+          variant={frame ? "kit" : "default"}
+          installReasons={{
+            personal: installReason ?? installRefusal,
+            shared: runtimeReason ?? installRefusal,
+          }}
+          // A desktop MCP server always names who has it: each
+          // install is the server running on one user's computer.
+          personalOnly={
+            connectionsLayout === "personal" && variant !== "desktop"
+          }
+          isActive
+          onClose={() => {}}
+          label={item.name}
+          catalogId={item.id}
+          toolsHref={tabHref("tools")}
+          // A desktop MCP server is installed by each user for
+          // their own computer: never for a team or the
+          // organization.
+          onAddPersonalConnection={() => install.addPersonalConnection(item)}
+          onAddSharedConnection={
+            variant === "desktop"
+              ? undefined
+              : (teamId) => install.addSharedConnection(item, teamId)
+          }
+          onAddOrgConnection={
+            variant === "desktop"
+              ? undefined
+              : () => install.addOrgConnection(item)
+          }
+          deploymentStatuses={deploymentStatuses}
+          hideHeader
+          bodyTestId={E2eTestId.McpServerSettingsConnectionsContent}
+          isInstalling={install.installingItemId === item.id}
+          onReauthenticate={selectReauthServer}
+          onOpenPodLogs={variant === "local" ? openPodLogs : undefined}
+        />
+      )}
+    </>
+  );
+
   const body = (
     <>
       <div className="space-y-4">
@@ -691,7 +837,7 @@ export function CatalogItemDetails({
           />
         )}
 
-        {effectiveTab === "overview" && (
+        {effectiveTab === "overview" && !frame && (
           <div className="space-y-8">
             <CardIssues
               item={item}
@@ -730,57 +876,7 @@ export function CatalogItemDetails({
                           : "The credentials this server is used with."
                   }
                 >
-                  {reauthServer ? (
-                    <InlineMcpReauthentication
-                      item={item}
-                      server={reauthServer}
-                      onClose={closeReauthentication}
-                      onCompleted={closeReauthentication}
-                    />
-                  ) : null}
-                  {connectionsLayout === "pending" ? (
-                    // Held until the sharing level is known, so a personal
-                    // server does not flash the full tables first.
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                  ) : (
-                    <ManageUsersContent
-                      // A desktop MCP server always names who has it: each
-                      // install is the server running on one user's computer.
-                      personalOnly={
-                        connectionsLayout === "personal" &&
-                        variant !== "desktop"
-                      }
-                      isActive
-                      onClose={() => {}}
-                      label={item.name}
-                      catalogId={item.id}
-                      // A desktop MCP server is installed by each user for
-                      // their own computer: never for a team or the
-                      // organization.
-                      onAddPersonalConnection={() =>
-                        install.addPersonalConnection(item)
-                      }
-                      onAddSharedConnection={
-                        variant === "desktop"
-                          ? undefined
-                          : (teamId) =>
-                              install.addSharedConnection(item, teamId)
-                      }
-                      onAddOrgConnection={
-                        variant === "desktop"
-                          ? undefined
-                          : () => install.addOrgConnection(item)
-                      }
-                      deploymentStatuses={deploymentStatuses}
-                      hideHeader
-                      bodyTestId={E2eTestId.McpServerSettingsConnectionsContent}
-                      isInstalling={install.installingItemId === item.id}
-                      onReauthenticate={selectReauthServer}
-                      onOpenPodLogs={
-                        variant === "local" ? openPodLogs : undefined
-                      }
-                    />
-                  )}
+                  {connectionsContent}
                 </SettingsSection>
               )}
               {showAccessSection && (
@@ -862,6 +958,12 @@ export function CatalogItemDetails({
       description: item.description ?? null,
       tabs: [
         { id: "overview", label: "Overview", href: tabHref("overview") },
+        {
+          id: "tools",
+          label: "Tools",
+          count: item.toolCount ?? 0,
+          href: tabHref("tools"),
+        },
         ...(tabIds.includes("logins")
           ? [
               {
@@ -901,6 +1003,14 @@ export function CatalogItemDetails({
       chat: showChatButton
         ? { busy: isChatCreating, start: () => startChat(item) }
         : null,
+      install: offersInstall
+        ? {
+            label: variant === "desktop" ? DESKTOP_MCP_COPY.add : "Install",
+            busy: install.installingItemId === item.id,
+            reason: installReason ?? installRefusal,
+            start: () => install.addPersonalConnection(item),
+          }
+        : null,
       edit:
         canModify && effectiveTab !== "yaml"
           ? { lockedReason: lockedReason ?? null }
@@ -921,6 +1031,32 @@ export function CatalogItemDetails({
               request: () => setDeleteRequested(true),
             }
           : null,
+      state: {
+        installed: isInstalledForViewer,
+        installing: install.installingItemId === item.id,
+        desktop: desktopState,
+        issues: itemIssues,
+        deployment: deploymentSummary,
+      },
+      overview: {
+        spec,
+        issues:
+          itemIssues.length > 0 ? (
+            <CardIssues
+              item={item}
+              issues={itemIssues}
+              servers={allServersForCatalog}
+            />
+          ) : null,
+        connections: showConnectionsTab
+          ? { title: connectionsTitle, content: connectionsContent }
+          : null,
+        access: showAccessSection ? { memberView: isMemberView } : null,
+        browsers: isPlaywright ? (
+          <PlaywrightEnvironmentBrowsersSection />
+        ) : null,
+      },
+      inspectorHref: tabIds.includes("inspector") ? tabHref("inspector") : null,
       body,
     });
   }
@@ -1190,7 +1326,10 @@ function useMcpServerSpec({
       serverType === "local"
         ? values.multitenant
           ? { label: "Multi-tenant", detail: "One shared deployment" }
-          : { label: "Single-tenant", detail: "One per installation" }
+          : {
+              label: "Single-tenant",
+              detail: "A dedicated deployment per installation",
+            }
         : undefined,
     dockerImage:
       serverType === "local" ? (local?.dockerImage ?? undefined) : undefined,
@@ -1207,6 +1346,13 @@ function useMcpServerSpec({
         ? (item.desktopConfig?.url ?? undefined)
         : undefined,
     auth: AUTH_METHOD_LABEL[values.authMethod],
+    signIn:
+      values.authMethod !== "none"
+        ? AUTH_METHOD_LABEL[values.authMethod]
+        : serverType === "remote" ||
+            (serverType === "local" && values.multitenant)
+          ? "No authentication required"
+          : null,
     createdBy: item.createdBy ?? null,
     toolCount: item.toolCount ?? 0,
     interactiveTools: !!item.providesUi,

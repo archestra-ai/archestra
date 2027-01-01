@@ -434,7 +434,7 @@ export function AgentPage({
             <AgentRuns agentId={agent.id} />
           </div>
         ) : (
-          <div className="pt-12">
+          <div className="pt-8">
             <SectionStack>
               {!isBuiltIn && !isGone && (
                 <GiveItWorkSection

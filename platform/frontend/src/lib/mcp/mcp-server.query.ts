@@ -612,7 +612,12 @@ export function useDeleteMcpServer() {
  * every query that renders tool lists or counts, since the shared catalog
  * rows may have changed for all installs of the same server.
  */
-export function useReloadMcpServerTools() {
+/** `quiet` leaves the outcome to the caller, which shows it in place. */
+export function useReloadMcpServerTools({
+  quiet = false,
+}: {
+  quiet?: boolean;
+} = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: {
@@ -624,7 +629,7 @@ export function useReloadMcpServerTools() {
         path: { id: data.id },
       });
       if (error) {
-        handleApiError(error);
+        if (!quiet) handleApiError(error);
         throw new Error(getApiErrorMessage(error));
       }
       return result;
@@ -651,6 +656,7 @@ export function useReloadMcpServerTools() {
           queryKey: ["mcp-catalog", catalogId, "tools"],
         });
       }
+      if (quiet) return;
       const target = name ?? "server";
       const changed =
         (result?.created ?? 0) +
@@ -663,6 +669,7 @@ export function useReloadMcpServerTools() {
       );
     },
     onError: (_error, variables) => {
+      if (quiet) return;
       toast.error(`Failed to refresh ${variables.name ?? "server"} tools`);
     },
     // A sync can change the tools' prefix, which is what the policy's rules

@@ -75,7 +75,7 @@ export function ReadOnlySkillPage({
       />
       <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
         <PageTitle title={name} chips={chips} />
-        <div className="pt-12">
+        <div className="pt-8">
           <SectionStack>
             {notice}
             <Section title="Description">

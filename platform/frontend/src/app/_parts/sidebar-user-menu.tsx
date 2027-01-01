@@ -6,7 +6,6 @@ import {
   LogOut,
   Monitor,
   Moon,
-  PanelsTopLeft,
   Settings,
   Sun,
 } from "lucide-react";
@@ -14,7 +13,6 @@ import { useTheme } from "next-themes";
 import Link from "@/components/link";
 import { OnboardingDot } from "@/components/onboarding-dot";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -23,7 +21,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/auth/auth.query";
-import { nextPages } from "@/lib/next-pages";
 import {
   DELEGATIONS_SECTION_ID,
   useDelegationsAwaitingYou,
@@ -135,25 +132,6 @@ export function SidebarUserMenu() {
             <ChartNoAxesColumn className="size-4" />
             My Usage
           </Link>
-        </DropdownMenuItem>
-        {/* A full page load: the browser asks first when a page has unsaved
-            changes, and the sidebar and pages change together. */}
-        <DropdownMenuItem
-          onSelect={() =>
-            window.location.assign(nextPages.otherDesignHref(window.location))
-          }
-        >
-          <PanelsTopLeft className="size-4" />
-          <span>
-            {nextPages.isOldDesign
-              ? "Switch to new design"
-              : "Switch to old design"}
-          </span>
-          {nextPages.isOldDesign && (
-            <Badge size="xs" variant="secondary" className="ml-auto">
-              Alpha
-            </Badge>
-          )}
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/auth/sign-out">

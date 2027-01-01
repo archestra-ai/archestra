@@ -5125,6 +5125,13 @@
       "when": 1798828796957,
       "tag": "0731_my_list_items",
       "breakpoints": true
+    },
+    {
+      "idx": 732,
+      "version": "7",
+      "when": 1798830920039,
+      "tag": "0732_design_mode",
+      "breakpoints": true
     }
   ]
 }

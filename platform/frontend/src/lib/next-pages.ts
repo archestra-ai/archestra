@@ -5,17 +5,18 @@ import {
   redirect,
   type ShouldRevalidateFunctionArgs,
 } from "react-router";
+import { readDocumentBoot } from "@/lib/document-boot";
 
 /**
  * The redesigned pages under `/next` are the default. A page that has one
  * sends its old URL there, so the sidebar and every old link land on the new
- * page; `?old` on the old URL opens the old page instead (the "Old page"
- * button).
+ * page; `?old` on the old URL opens the old page instead.
  *
- * "Switch to old design" in the user menu turns the whole app back: old
+ * New design, at the foot of the sidebar, turns the whole app back: old
  * pages, old sidebar. The choice travels as `?ui=old` / `?ui=new` on a full
  * page load, is stored for the browser, and holds until the next load, so the
- * sidebar and the pages never disagree.
+ * sidebar and the pages never disagree. An organization can set one design for
+ * everyone (`designMode`); a person's own choice is then kept but not used.
  *
  * A browser that stored `archestra-old-pages` = `1` keeps the old pages but
  * the new sidebar: the e2e suite, written against that mix, does.
@@ -30,12 +31,24 @@ class NextPages {
   }
 
   /**
+   * Whether the page must load again to show the design `mode` asks for: an
+   * administrator changed it, or this document came without the
+   * organization's settings. Remembers the mode for that load.
+   */
+  needsReloadFor(mode: DesignMode): boolean {
+    if (!storeDesignMode(mode)) return false;
+    return isOldIn(mode) !== this.oldDesign;
+  }
+
+  /**
    * Remembers the app's page routes, and makes every old page that has a
    * `/next` version redirect there. Call once, before the router is created.
    */
   register(pages: RouteObject[]) {
     this.pages = pages;
-    this.oldDesign = readDesignChoice();
+    const mode = readDesignMode();
+    const choseOld = readDesignChoice({ store: mode === "choice" });
+    this.oldDesign = mode === "choice" ? choseOld : mode === "old";
     const routes = pageRoutesOf(pages);
     const nextPaths = routes
       .map((route) => `/${route.path ?? ""}`)
@@ -73,13 +86,6 @@ class NextPages {
     if (isNextPath(pathname)) return null;
     const next = `${NEXT}${pathname === "/" ? "" : pathname}`;
     return this.isPage(next) ? next : null;
-  }
-
-  /** The old page for a `/next` page's path, if one still exists. */
-  oldPageFor(pathname: string): string | null {
-    if (NO_OLD_PAGE.includes(pathname)) return null;
-    const old = oldPathOf(pathname);
-    return old && this.isPage(old) ? old : null;
   }
 
   /**
@@ -120,8 +126,7 @@ class NextPages {
 
 export const nextPages = new NextPages();
 
-/** The query parameter that opens an old page without the redirect. */
-export const OLD_PAGE_PARAM = "old";
+export type DesignMode = "choice" | "new" | "old";
 
 /**
  * The path the sidebar highlights for `pathname`: a `/next` page counts as
@@ -135,26 +140,26 @@ export function sidebarPathname(pathname: string): string {
 
 const NEXT = "/next";
 
+/** The query parameter that opens an old page without the redirect. */
+const OLD_PAGE_PARAM = "old";
+
 /** Old pages whose `/next` page lives under another path: [old, next]. */
 const MOVED: Array<[string, string]> = [
   ["/llm/models", "/next/llm/model-providers/models"],
 ];
 
-const NEW_SERVICE_ACCOUNT = "/next/settings/service-accounts/new";
-
 /**
- * `/next` pages whose old path only forwarded somewhere else (`/settings`
- * opened the first settings tab), or only matches an old record page by
- * its shape (a service account was created in a dialog, so
- * `/settings/service-accounts/new` would open an account called "new"):
- * there is no old page to offer.
+ * Its old path would open an account called "new": a service account was
+ * created in a dialog on the list.
  */
-const NO_OLD_PAGE = ["/next/settings", "/next/studio", NEW_SERVICE_ACCOUNT];
+const NEW_SERVICE_ACCOUNT = "/next/settings/service-accounts/new";
 
 /** Chooses the design on a page load: `old` or `new`. */
 const DESIGN_PARAM = "ui";
 
 const DESIGN_STORAGE_KEY = "archestra-design";
+
+const DESIGN_MODE_STORAGE_KEY = "archestra-design-mode";
 
 const OLD_PAGES_STORAGE_KEY = "archestra-old-pages";
 
@@ -200,9 +205,9 @@ function parentOf(pathname: string) {
 
 /**
  * The design for this page load: the URL's choice, which is stored and taken
- * off the address, else the stored one.
+ * off the address, else the stored one. Without `store` it is only taken off.
  */
-function readDesignChoice(): boolean {
+function readDesignChoice({ store }: { store: boolean }): boolean {
   const url = new URL(window.location.href);
   const choice = url.searchParams.get(DESIGN_PARAM);
   const chosen = choice === "old" || choice === "new";
@@ -210,6 +215,7 @@ function readDesignChoice(): boolean {
     url.searchParams.delete(DESIGN_PARAM);
     window.history.replaceState(window.history.state, "", url);
   }
+  if (!store) return false;
   try {
     if (choice === "old") {
       window.localStorage.setItem(DESIGN_STORAGE_KEY, "old");
@@ -223,6 +229,41 @@ function readDesignChoice(): boolean {
     // Storage blocked: the choice holds for this page load only.
   }
   return choice === "old";
+}
+
+/**
+ * The organization's design mode: from the document, else the one last seen in
+ * this browser (a document can be sent without the organization's settings).
+ */
+function readDesignMode(): DesignMode {
+  const mode = readDocumentBoot().shell?.bootstrap.organization?.designMode;
+  if (mode) {
+    storeDesignMode(mode);
+    return mode;
+  }
+  try {
+    const stored = window.localStorage.getItem(DESIGN_MODE_STORAGE_KEY);
+    return stored === "old" || stored === "new" ? stored : "choice";
+  } catch {
+    return "choice";
+  }
+}
+
+/** False when the browser blocks storage, so nobody reloads in a loop. */
+function storeDesignMode(mode: DesignMode): boolean {
+  try {
+    if (mode === "choice")
+      window.localStorage.removeItem(DESIGN_MODE_STORAGE_KEY);
+    else window.localStorage.setItem(DESIGN_MODE_STORAGE_KEY, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isOldIn(mode: DesignMode): boolean {
+  if (mode !== "choice") return mode === "old";
+  return window.localStorage.getItem(DESIGN_STORAGE_KEY) === "old";
 }
 
 function prefersOldPages() {

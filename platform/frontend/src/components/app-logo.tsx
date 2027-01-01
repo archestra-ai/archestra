@@ -13,10 +13,9 @@ const APP_DISPLAY_NAME = "Archestra.AI";
 const DEFAULT_APP_WORDMARK = "/logo.svg";
 
 export function AppLogo({
-  compact = false,
+  size = "default",
 }: {
-  /** The sidebar's: a 20px wordmark on the left edge, without the tagline. */
-  compact?: boolean;
+  size?: LogoSize;
 } = {}) {
   const appName = useAppName();
   const { logo, logoDark, isLoadingAppearance } = useOrgTheme() ?? {};
@@ -24,7 +23,7 @@ export function AppLogo({
   const effectiveLogo = resolvedTheme === "dark" && logoDark ? logoDark : logo;
 
   if (isLoadingAppearance) {
-    return <div className={compact ? "h-5" : "h-[47px]"} aria-hidden="true" />;
+    return <div className={LOADING_HEIGHT[size]} aria-hidden="true" />;
   }
 
   if (effectiveLogo) {
@@ -55,7 +54,7 @@ export function AppLogo({
     );
   }
 
-  return <DefaultAppLogo compact={compact} />;
+  return <DefaultAppLogo size={size} />;
 }
 
 /**
@@ -63,24 +62,26 @@ export function AppLogo({
  * which has no organization to ask for one.
  */
 export function DefaultAppLogo({
-  compact = false,
+  size = "default",
 }: {
-  compact?: boolean;
+  size?: LogoSize;
 } = {}) {
   return (
-    <div className={cn("flex flex-col gap-1", !compact && "items-center")}>
+    <div
+      className={cn(
+        "flex flex-col gap-1",
+        size !== "wordmark" && "items-center",
+      )}
+    >
       {/* The wordmark is drawn in near-black, so invert it for dark mode. */}
       <Image
         src={DEFAULT_APP_WORDMARK}
         alt={APP_DISPLAY_NAME}
         width={138}
         height={24}
-        className={cn(
-          "w-auto shrink-0 dark:invert",
-          compact ? "h-5 self-start" : "h-6",
-        )}
+        className={cn("w-auto shrink-0 dark:invert", WORDMARK_CLASS[size])}
       />
-      {!compact && (
+      {size !== "wordmark" && (
         <p className="text-xs leading-4 text-muted-foreground">
           Secure AI Platform
         </p>
@@ -88,3 +89,23 @@ export function DefaultAppLogo({
     </div>
   );
 }
+
+// === Internal helpers
+
+/**
+ * "compact" is the old design's sidebar: a 16px wordmark over the tagline.
+ * "wordmark" is the sidebar's: 20px on the left edge, without the tagline.
+ */
+type LogoSize = "default" | "compact" | "wordmark";
+
+const WORDMARK_CLASS: Record<LogoSize, string> = {
+  default: "h-6",
+  compact: "h-4",
+  wordmark: "h-5 self-start",
+};
+
+const LOADING_HEIGHT: Record<LogoSize, string> = {
+  default: "h-[47px]",
+  compact: "h-9",
+  wordmark: "h-5",
+};

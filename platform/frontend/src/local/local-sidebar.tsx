@@ -38,7 +38,7 @@ export function LocalSidebar() {
             href="/nocturne"
             className="block min-w-0 px-2 group-data-[collapsible=icon]:hidden"
           >
-            <DefaultAppLogo compact />
+            <DefaultAppLogo size="wordmark" />
           </Link>
           <Link
             href="/nocturne"

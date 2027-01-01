@@ -21,6 +21,7 @@ export function makeOrganization(
     onboardingSurveyCompletedAt: null,
     firstRunSetupCompletedAt: null,
     telemetryEnabled: true,
+    designMode: "choice",
     theme: "modern-minimal",
     customFont: "inter",
     onlineMcpCatalogEnabled: true,

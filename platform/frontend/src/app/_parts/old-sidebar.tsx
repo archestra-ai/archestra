@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
+import { DesignSwitchRow } from "@/app/_parts/design-switch-row";
 import { ShortcutHint } from "@/app/_parts/shortcut-hint";
 import { SidebarPrefetchLink } from "@/app/_parts/sidebar-rows";
 import {
@@ -66,7 +67,7 @@ import { cn } from "@/lib/utils/tailwind";
 import { useNavPermissionMap } from "./use-settings-area-access";
 
 /**
- * The sidebar of the old design ("Switch to old design" in the user menu): an
+ * The sidebar of the old design (New design turned off at its foot): an
  * AI/Studio switch over one list. Its rows come from the same `studio-nav`
  * lists as the current sidebar's, so a new page shows in both.
  */
@@ -118,7 +119,7 @@ export function OldAppSidebar() {
             (4px here plus the header's 8px gap). */}
         <div className="pb-1 group-data-[collapsible=icon]:hidden">
           <SidebarPrefetchLink href="/chat" className="block min-w-0">
-            <AppLogo compact />
+            <AppLogo size="compact" />
           </SidebarPrefetchLink>
         </div>
         <SidebarPrefetchLink
@@ -204,6 +205,7 @@ export function OldAppSidebar() {
             showGuardrailsStatus={sidebarMode !== "studio"}
           />
         )}
+        {isAuthenticated && <DesignSwitchRow />}
         {isAuthenticated && <SidebarUserRow />}
       </SidebarFooter>
     </Sidebar>

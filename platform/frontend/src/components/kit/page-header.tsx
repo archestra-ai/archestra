@@ -2,13 +2,10 @@
 
 import { ChevronLeft } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef } from "react";
-import { Button } from "@/components/kit/button";
 import { HOVER_BAND_CLASS } from "@/components/kit/hover-band";
 import { PageTabs, type PageTabsProps } from "@/components/kit/tabs";
 import Link from "@/components/link";
 import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
-import { usePathname } from "@/lib/navigation";
-import { nextPages, OLD_PAGE_PARAM } from "@/lib/next-pages";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -25,9 +22,7 @@ export const PAGE_COLUMN_CLASS = cn(PAGE_COLUMN_X_CLASS, "py-12");
  * from each edge: on a top-level page its title, on a page below another a
  * back link to that page; the page's actions on the right. No breadcrumb.
  * Esc follows the back link, unless the key belongs to something else: a
- * field being typed in, or an open dialog, menu or picker. A page whose old
- * version still exists has a quiet "Old page" link to it, before the page's own buttons
- * so they stay where they are.
+ * field being typed in, or an open dialog, menu or picker.
  */
 export function PageBar({
   title,
@@ -45,7 +40,6 @@ export function PageBar({
 }) {
   const backLink = useRef<HTMLAnchorElement>(null);
   const hasBack = !!back;
-  const oldPage = nextPages.oldPageFor(usePathname());
   useEffect(() => {
     if (!hasBack) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -87,13 +81,8 @@ export function PageBar({
           )}
           {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
         </div>
-        {(actions || oldPage) && (
+        {actions && (
           <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-            {oldPage && (
-              <Button variant="ghost" size="sm" asChild>
-                <Link href={`${oldPage}?${OLD_PAGE_PARAM}`}>Old page</Link>
-              </Button>
-            )}
             {actions}
           </div>
         )}

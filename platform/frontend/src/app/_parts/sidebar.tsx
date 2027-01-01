@@ -2,6 +2,7 @@
 import { ChevronLeft, Plus, Search } from "lucide-react";
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
+import { DesignSwitchRow } from "@/app/_parts/design-switch-row";
 import {
   chatNavItems,
   hasOnlyChat,
@@ -134,7 +135,7 @@ export function AppSidebar() {
         <SidebarHeader className="pt-3 pb-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:pt-2">
           <div className="px-2 group-data-[collapsible=icon]:hidden">
             <SidebarPrefetchLink href="/chat" className="block min-w-0">
-              <AppLogo compact />
+              <AppLogo size="wordmark" />
             </SidebarPrefetchLink>
           </div>
           <SidebarPrefetchLink
@@ -251,6 +252,7 @@ export function AppSidebar() {
               />
             </NavList>
           )}
+          {isAuthenticated && <DesignSwitchRow />}
           {isAuthenticated && <SidebarUserRow />}
         </SidebarFooter>
       </Sidebar>

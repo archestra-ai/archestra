@@ -42,6 +42,13 @@ import { IacManagedLabelSchema } from "./label";
 import { LimitCleanupIntervalSchema } from "./limit";
 import { RetiredSharingUpdateFieldSchema } from "./visibility";
 
+/**
+ * Which design the app shows: each person's choice, which starts on the new
+ * one, or one design for everyone. Temporary: it goes away with the old design.
+ */
+const DesignModeSchema = z.enum(["choice", "new", "old"]);
+export type DesignMode = z.infer<typeof DesignModeSchema>;
+
 const DATA_URI_PREFIX = "data:image/png;base64,";
 const GIF_DATA_URI_PREFIX = "data:image/gif;base64,";
 const SVG_DATA_URI_PREFIX = "data:image/svg+xml;base64,";
@@ -377,6 +384,7 @@ const extendedFields = {
   appName: z.string().nullable(),
   ogDescription: z.string().nullable(),
   footerText: z.string().nullable(),
+  designMode: DesignModeSchema,
   chatLinks: z.array(OrganizationChatLinkSchema).nullable(),
   onboardingWizard: OnboardingWizardSchema.nullable(),
   chatErrorSupportMessage: z.string().nullable(),
@@ -502,6 +510,7 @@ const AppNameSchema = z
   );
 
 export const UpdateAppearanceSettingsSchema = z.object({
+  designMode: DesignModeSchema.optional(),
   theme: OrganizationThemeSchema.optional(),
   customFont: OrganizationCustomFontSchema.optional(),
   logo: Base64LogoSchema.optional(),

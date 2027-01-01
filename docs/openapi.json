@@ -191779,6 +191779,14 @@
                             "moonlight-dark"
                           ]
                         },
+                        "designMode": {
+                          "type": "string",
+                          "enum": [
+                            "choice",
+                            "new",
+                            "old"
+                          ]
+                        },
                         "customFont": {
                           "type": "string",
                           "enum": [
@@ -192559,6 +192567,7 @@
                         "firstRunSetupCompletedAt",
                         "telemetryEnabled",
                         "theme",
+                        "designMode",
                         "customFont",
                         "onlineMcpCatalogEnabled",
                         "defaultPersonalAgentAccessAllTools",
@@ -561355,6 +561364,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -562135,6 +562152,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -563026,6 +563044,14 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "designMode": {
+                    "type": "string",
+                    "enum": [
+                      "choice",
+                      "new",
+                      "old"
+                    ]
+                  },
                   "theme": {
                     "type": "string",
                     "enum": [
@@ -563267,6 +563293,14 @@
                         "dracula-dark",
                         "monokai-dark",
                         "moonlight-dark"
+                      ]
+                    },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
                       ]
                     },
                     "customFont": {
@@ -564049,6 +564083,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -564898,6 +564933,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -565678,6 +565721,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -566124,6 +566168,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -566904,6 +566956,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -567347,6 +567400,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -568127,6 +568188,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -570060,6 +570122,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -570840,6 +570910,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -571418,6 +571489,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -572198,6 +572277,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -572850,6 +572930,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -573630,6 +573718,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -574142,6 +574231,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -574922,6 +575019,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -575396,6 +575494,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -576176,6 +576282,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -576657,6 +576764,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -577437,6 +577552,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -577925,6 +578041,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -578705,6 +578829,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -579130,6 +579255,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -579910,6 +580043,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",
@@ -581539,6 +581673,14 @@
                         "moonlight-dark"
                       ]
                     },
+                    "designMode": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "new",
+                        "old"
+                      ]
+                    },
                     "customFont": {
                       "type": "string",
                       "enum": [
@@ -582319,6 +582461,7 @@
                     "firstRunSetupCompletedAt",
                     "telemetryEnabled",
                     "theme",
+                    "designMode",
                     "customFont",
                     "onlineMcpCatalogEnabled",
                     "defaultPersonalAgentAccessAllTools",

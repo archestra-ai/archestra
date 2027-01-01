@@ -40,6 +40,9 @@ export function PostHogProviderWrapper({
     // The same switch decides whether errors go to Archestra's Sentry.
     if (!isPublicConfigLoading && publicConfig) {
       errorReporting.setAnalyticsEnabled(Boolean(analytics?.enabled));
+      if (analytics?.instanceId) {
+        errorReporting.setTag("instance_id", analytics.instanceId);
+      }
     }
 
     if (

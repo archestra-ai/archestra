@@ -146,7 +146,7 @@ describe("scrubErrorReportEvent", () => {
     });
   });
 
-  test("keeps only an opaque user id", () => {
+  test("keeps a user's id and email address, and nothing else about them", () => {
     expect(
       scrubErrorReportEvent({
         user: {
@@ -156,7 +156,10 @@ describe("scrubErrorReportEvent", () => {
           ip_address: "203.0.113.5",
         },
       }).user,
-    ).toEqual({ id: "user-1" });
+    ).toEqual({ id: "user-1", email: "person@example.com" });
+    expect(
+      scrubErrorReportEvent({ user: { ip_address: "203.0.113.5" } }).user,
+    ).toEqual({});
   });
 
   test("redacts credentials, emails, URL queries and query parameters in exception messages", () => {

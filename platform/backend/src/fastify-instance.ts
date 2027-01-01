@@ -16,6 +16,7 @@ import {
   shouldRenderBrowserApiDocument,
 } from "@/middleware/browser-api-document";
 import OrganizationModel from "@/models/organization";
+import { tagErrorReports } from "@/observability/error-report-context";
 import {
   applyAzureProxyDeployment,
   prepareAzureProxyIngress,
@@ -72,6 +73,8 @@ export const createFastifyInstance = () => {
       prepareAzureProxyIngress(request);
       a2aOAuthExecutionReference(request);
       incomingRequestAbortTracker.observe(request.raw);
+      // The id request logs carry, so a report leads to its log lines.
+      tagErrorReports({ request_id: request.id });
       done();
     })
     .addHook("preValidation", async (request) => {

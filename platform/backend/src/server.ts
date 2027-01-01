@@ -106,6 +106,7 @@ import InteractionSessionHeadModel from "@/models/interaction-session-head";
 import OrganizationModel from "@/models/organization";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
+import { tagErrorReportsWithDeployment } from "@/observability/error-report-context";
 import { memoryFlightRecorder } from "@/observability/memory-flight-recorder";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
@@ -872,10 +873,15 @@ const startMcpServerRuntime = async (
 };
 
 /**
- * What every backend process can say about its work in the memory history it
- * keeps (see `memoryFlightRecorder`). Requests and tasks register themselves.
+ * What every backend process adds to its error reports: the installation and
+ * deployment they come from, and what the process can say about its work in
+ * the memory history it keeps (see `memoryFlightRecorder`). Requests and
+ * tasks register themselves there.
  */
-function registerProcessWorkloadSources(): void {
+function startProcessDiagnostics(): void {
+  void productAnalytics
+    .instanceIdOrNull()
+    .then((instanceId) => tagErrorReportsWithDeployment({ instanceId }));
   memoryFlightRecorder.registerWorkloadSource("database", () => {
     const pool = getPoolStats();
     return pool
@@ -1309,7 +1315,7 @@ const startWebServer = async () => {
 
     // If the previous container instance died abnormally (e.g. OOMKilled),
     // it could not report its own death — surface it now. Fire-and-forget.
-    registerProcessWorkloadSources();
+    startProcessDiagnostics();
     memoryFlightRecorder.registerWorkloadSource("websockets", () => [
       `websockets open=${websocketService.openConnectionCount()}`,
     ]);
@@ -1707,7 +1713,7 @@ const startWorker = async () => {
 
     // A worker killed for its memory limit is as silent as a web pod: report
     // it from the worker that replaces it.
-    registerProcessWorkloadSources();
+    startProcessDiagnostics();
     void reportAbnormalPreviousTermination();
 
     let shuttingDown = false;

@@ -30,4 +30,4 @@ Under the hood, connecting an agent:
 - Installs [skills](/docs/agents/skills) from your catalog.
 - Sets its system prompt. This is especially useful when you want to nudge agents to use particular skills or MCP servers.
 
-If you want to castomise the page look, admins do it under **Settings → Connect Page**.
+If you want to customise the page look, admins do it under **Settings → Connect Page**.

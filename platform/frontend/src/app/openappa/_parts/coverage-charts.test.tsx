@@ -18,6 +18,7 @@ import { resolveOpenAppaLaunchPrompt } from "@/lib/openappa-chat-prompts";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { RulesCard } from "./coverage-charts";
 
+vi.mock("@/lib/navigation");
 vi.mock("sonner");
 
 const origin = "http://localhost:9000";

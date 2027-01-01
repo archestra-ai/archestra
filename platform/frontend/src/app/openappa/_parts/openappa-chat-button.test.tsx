@@ -20,6 +20,7 @@ import { makeAgent } from "@/mocks/data/agents";
 import { makeSession, makeUserPermissions } from "@/mocks/data/auth";
 import { OpenAppaChatButton } from "./openappa-chat-button";
 
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/clients/auth/auth-client");
 
 const api = "http://localhost:9000";

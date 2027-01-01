@@ -25,6 +25,7 @@ import type { PolicyTestRun } from "@/lib/openappa-policy-tests.query";
 import { formatDate } from "@/lib/utils/date-time";
 import { OverviewStatusCards } from "./overview-status-cards";
 
+vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("sonner");

@@ -144,10 +144,10 @@ test("one visit loads a conversation and its files once, and switching re-reads 
   );
 
   requests.reset();
-  await page.getByRole("button", { name: "Past chats" }).click();
+  await page.getByRole("heading", { level: 1 }).getByRole("button").click();
   await page.getByRole("link", { name: "Load probe B" }).first().click();
   await expect(page.getByText("Hello from Load probe B")).toBeVisible();
-  await page.getByRole("button", { name: "Past chats" }).click();
+  await page.getByRole("heading", { level: 1 }).getByRole("button").click();
   await page.getByRole("link", { name: "Load probe A" }).first().click();
   await expect(page.getByText("Hello from Load probe A")).toBeVisible();
   await page.waitForTimeout(1500);
@@ -162,7 +162,8 @@ test("one visit loads a conversation and its files once, and switching re-reads 
     0,
   );
   expect(requests.count("GET /api/organization")).toBe(0);
-  expect(requests.count("GET /api/chat/conversations")).toBe(0);
+  // Opening the list of chats reads the list again, once for both visits.
+  expect(requests.count("GET /api/chat/conversations")).toBeLessThanOrEqual(1);
 });
 
 test("a cold new-chat load renders its shell on the server and repeats no lookup", async ({

@@ -23,7 +23,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `SaveBar` | `save-bar.tsx` | Sticky bar for unsaved changes, or Cancel and Create on a New page; Enter saves |
 | `UnsavedPageGuard` | `unsaved-page-guard.tsx` | "Leave without saving?" on in-app navigation |
 | `SetupSteps` | `setup-steps.tsx` | "Complete setup": the golden path's open steps, first one primary; replaces the empty state |
-| `PageTabs` | `tabs.tsx` | A page's tabs and sub-pages as plain words on the left, the current one on a grey fill, of `PageBar` (`tabs` prop); first is always Overview; links with `href` |
+| `PageTabs` | `tabs.tsx` | A page's tabs and sub-pages as plain words on the left, the current one on a grey fill, of `PageBar` (`tabs` prop); first is always Overview (chat puts its name there, `lead`); links with `href` |
 | `TitleInput` `prefix`, `mono` | `page-header.tsx` | Fixed text before an editable name ("auto:") |
 
 ## Content
@@ -52,6 +52,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
 | `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |
 | `TileGrid`, `Tile` | `tile.tsx` | Equal compact cards in a grid (pinned items, ways to give an agent work): chips at rest, actions on hover |
+| `SmallTileGrid`, `SmallTile` | `tile.tsx` | Small upright cards for things known by their icon (pinned apps and projects); the whole card opens it |
 
 ## Controls
 

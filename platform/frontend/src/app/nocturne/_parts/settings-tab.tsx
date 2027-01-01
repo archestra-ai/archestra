@@ -8,8 +8,10 @@ import {
   type PutNocturneSettingsBody,
   PutNocturneSettingsBodySchema,
 } from "@archestra/shared/nocturne";
+import { Settings } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
+import { EmptyCard } from "@/components/kit/empty-card";
 import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
@@ -28,6 +30,7 @@ import {
 } from "@/lib/github/github-credentials.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useLocalAppView } from "@/lib/local-app-view";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
@@ -49,7 +52,19 @@ import {
  */
 export function SettingsTab() {
   // The local app has no organization, LLM keys or GitHub: its own form.
-  return useLocalMode() ? <LocalSettingsTab /> : <OrganizationSettingsTab />;
+  const local = useLocalMode();
+  const isView = useLocalAppView();
+  if (!local) return <OrganizationSettingsTab />;
+  // Saving the local app's settings here would change the organization's.
+  if (isView)
+    return (
+      <EmptyCard
+        icon={Settings}
+        title="Settings open in the local app"
+        description="This view only shows how the local app looks."
+      />
+    );
+  return <LocalSettingsTab />;
 }
 
 // === internal ===

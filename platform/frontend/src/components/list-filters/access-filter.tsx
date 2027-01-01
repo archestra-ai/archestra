@@ -29,12 +29,17 @@ export function useAccessFilterCategories({
   resource,
   onChange,
   visible = true,
+  defaultAccess,
 }: {
   resource: ScopedResource;
   onChange: (updates: Record<AccessParam, string | null>) => void;
   visible?: boolean;
+  /** What shows while the URL names no access. */
+  defaultAccess?: ResourceAccessRelation[];
 }): FilterCategory[] {
-  const { access, sharedWith, owner } = useResourceAccessParam();
+  const { access, sharedWith, owner } = useResourceAccessParam({
+    defaultAccess,
+  });
   const { data: readsEveryObject } = useHasPermissions(
     { [resource]: ["read"] } as Permissions,
     "*",
@@ -49,7 +54,7 @@ export function useAccessFilterCategories({
   const adminAccess = isOn("others");
   const update = (changes: Partial<Record<AccessParam, string | null>>) =>
     onChange({
-      access: serializeAccess(access),
+      access: serializeAccess(access, defaultAccess),
       sharedWith: sharedWith?.length ? sharedWith.join(",") : null,
       owner: owner?.length ? owner.join(",") : null,
       ...changes,
@@ -79,7 +84,7 @@ export function useAccessFilterCategories({
       summary: summarizeSelection(
         options.filter(isOn).map((id) => ACCESS_OPTIONS[id].label),
       ),
-      active: serializeAccess(access) !== null,
+      active: serializeAccess(access, defaultAccess) !== null,
       visible,
       onClear: () => onChange({ access: null, sharedWith: null, owner: null }),
       panel: (
@@ -97,7 +102,7 @@ export function useAccessFilterCategories({
             if (next.length === 0) return;
             const keepsAdmin = next.includes("others");
             update({
-              access: serializeAccess(next),
+              access: serializeAccess(next, defaultAccess),
               // Shown only with Admin access: never left filtering while hidden.
               ...(keepsAdmin ? {} : { sharedWith: null, owner: null }),
             });

@@ -11,7 +11,6 @@ import {
   ChartColumn,
   History,
   Info,
-  MessageCircle,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -22,6 +21,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AddButton } from "@/app/next/_parts/add-button";
 import {
   type MyListView,
   useDefaultAccess,
@@ -91,7 +91,6 @@ import {
   formatPermissionConstraint,
   holdsItemGrant,
 } from "@/lib/auth/auth.utils";
-import { draftChatHref } from "@/lib/chat/chat-launch";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
 import {
   useSkillLabelKeys,
@@ -786,12 +785,15 @@ export default function NextSkillsPage() {
           <span>Add skill</span>
         </Button>
       ) : (
-        <Button variant="primary" asChild>
-          <Link href="/next/skills/new">
-            <Plus />
-            <span>Add skill</span>
-          </Link>
-        </Button>
+        <AddButton
+          href="/next/skills/new"
+          noun="skill"
+          draft={
+            canCreate === true && !myList.onRegistry
+              ? "Create a skill that "
+              : undefined
+          }
+        />
       )}
     </Tooltip>
   );
@@ -810,14 +812,6 @@ export default function NextSkillsPage() {
               </Button>
             )}
             {myList.onRegistry && <ResourceListActions resource="skill" />}
-            {canCreate === true && !myList.onRegistry && (
-              <Button variant="ghost" asChild>
-                <Link href={draftChatHref("Create a skill that ")}>
-                  <MessageCircle />
-                  <span>Create in chat</span>
-                </Link>
-              </Button>
-            )}
           </>
         }
         primaryAction={addSkill}
@@ -1029,7 +1023,10 @@ export default function NextSkillsPage() {
                         </div>
                       </Th>
                       <Th className={cn("w-[184px]", COLUMN.source)}>Source</Th>
-                      <Th align="end" className={cn("w-[88px]", COLUMN.files)}>
+                      <Th
+                        align="end"
+                        className={cn("w-[88px]", COLUMN.files(myList.view))}
+                      >
                         Files
                       </Th>
                       <Th
@@ -1216,7 +1213,9 @@ export default function NextSkillsPage() {
  * sideways.
  */
 const COLUMN = {
-  files: "hidden @[46rem]:table-cell",
+  // Beside the registry's wide actions it waits, so the name keeps 240px.
+  files: (view: MyListView) =>
+    view === "all" ? "hidden @4xl:table-cell" : "hidden @[46rem]:table-cell",
   source: "hidden @2xl:table-cell",
   uses: "hidden @sm:table-cell",
 };
@@ -1442,7 +1441,10 @@ function SkillRow({
           </span>
         )}
       </Td>
-      <Td align="end" className={cn("text-muted-foreground", COLUMN.files)}>
+      <Td
+        align="end"
+        className={cn("text-muted-foreground", COLUMN.files(listView))}
+      >
         <span className="whitespace-nowrap">
           {files} {files === 1 ? "file" : "files"}
         </span>

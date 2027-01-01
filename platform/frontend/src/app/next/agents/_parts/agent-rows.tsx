@@ -71,11 +71,13 @@ export type ExternalRowData = Extract<
 
 /**
  * Columns leave as the table's card narrows, least useful first, so the
- * table never scrolls sideways and Name keeps about 200px.
+ * table never scrolls sideways and Name keeps at least 240px. Beside the
+ * registry's wide actions, Subagents waits for a card wider than the page's.
  */
 export const COLUMN = {
   tools: "hidden @lg:table-cell",
-  subagents: "hidden @xl:table-cell",
+  subagents: (view: MyListView) =>
+    view === "all" ? "hidden @4xl:table-cell" : "hidden @xl:table-cell",
   lastUsed: "hidden @2xl:table-cell",
   provider: "hidden @[46rem]:table-cell",
   environment: "hidden @4xl:table-cell",
@@ -165,7 +167,9 @@ export function AgentTableRow({
         : owner.kind === "deleted"
           ? "Owner unavailable"
           : null;
-  const secondLine = [ownerLine, agent.description].filter(Boolean).join(", ");
+  const secondLine = [agent.builtIn ? "Built-in" : ownerLine, agent.description]
+    .filter(Boolean)
+    .join(", ");
   const runtime = runtimeLabel(agent.runtime);
   return (
     <Tr
@@ -206,7 +210,6 @@ export function AgentTableRow({
               {!deleted && (
                 <MyListChip item={agentListItem(agent)} view={listView} />
               )}
-              {agent.builtIn && <Chip className="shrink-0">Built-in</Chip>}
               {runtime && (
                 <Chip className="hidden shrink-0 @md:inline-flex">
                   {runtime}
@@ -237,7 +240,7 @@ export function AgentTableRow({
           {agent.accessAllTools ? "All" : agent.toolsCount}
         </span>
       </Td>
-      <Td className={COLUMN.subagents}>
+      <Td className={COLUMN.subagents(listView)}>
         <span className="text-muted-foreground tabular-nums">
           {agent.accessAllSubagents ? "All" : agent.subagentsCount}
         </span>
@@ -620,7 +623,7 @@ export function ExternalTableRow({
         </div>
       </Td>
       <Td className={COLUMN.tools} />
-      <Td className={COLUMN.subagents} />
+      <Td className={COLUMN.subagents(listView)} />
       <Td className={COLUMN.lastUsed}>
         <span className="block truncate whitespace-nowrap text-muted-foreground">
           {formatRelativeTimeFromNow(agent.lastUsedAt ?? null, {

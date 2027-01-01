@@ -3,9 +3,13 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authClient } from "@/lib/clients/auth/auth-client";
+import { localAppView } from "@/lib/local-app-view";
+import { useRouter } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import { SidebarUserMenu } from "./sidebar-user-menu";
 
 vi.mock("@/lib/clients/auth/auth-client");
+vi.mock("@/lib/navigation");
 
 const { mockUseTheme } = vi.hoisted(() => ({
   mockUseTheme: vi.fn(),
@@ -42,6 +46,9 @@ function mockSignedInSession() {
 describe("SidebarUserMenu", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useRouter).mockReturnValue({
+      push: vi.fn(),
+    } as unknown as ReturnType<typeof useRouter>);
     mockUseTheme.mockReturnValue({ theme: "system", setTheme: vi.fn() });
   });
 
@@ -118,6 +125,42 @@ describe("SidebarUserMenu", () => {
     expect(
       usage.compareDocumentPosition(signOut) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("turns the local app's view on and off, in the new design", async () => {
+    // The menu's exit leaves the page inert for a moment in jsdom.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const push = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<
+      typeof useRouter
+    >);
+    mockSignedInSession();
+    renderMenu();
+    const trigger = await screen.findByRole("button", { name: /Ada Lovelace/ });
+    const item = () =>
+      screen.getByRole("menuitemcheckbox", { name: "Local app view" });
+
+    await user.click(trigger);
+    expect(item()).not.toBeChecked();
+    await user.click(item());
+    expect(localAppView.snapshot()).toBe(true);
+    expect(push).toHaveBeenCalledWith("/nocturne");
+    await user.click(trigger);
+    expect(item()).toBeChecked();
+    await user.click(item());
+    expect(localAppView.snapshot()).toBe(false);
+  });
+
+  it("has no local app's view in the old design", async () => {
+    const old = vi.spyOn(nextPages, "isOldDesign", "get").mockReturnValue(true);
+    mockSignedInSession();
+    renderMenu();
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Ada Lovelace/ }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Sign Out" })).toBeVisible();
+    expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+    old.mockRestore();
   });
 
   it("switches the theme via the theme mode buttons", async () => {

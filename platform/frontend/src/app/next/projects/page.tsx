@@ -10,15 +10,15 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
+import { ChatListBar, useChatList, YOURS } from "@/app/next/_parts/chat-list";
 import { useRowSelection } from "@/app/next/knowledge/_parts/use-row-selection";
 import { BulkResourceAccessDialog } from "@/components/bulk-resource-access-dialog";
-import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
 import { FilterBar } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
-import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
+import { PAGE_COLUMN_CLASS } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
 import { Skeleton } from "@/components/kit/skeleton";
@@ -84,7 +84,10 @@ import {
 } from "./_parts/project-rows";
 import { ProjectTiles } from "./_parts/project-tiles";
 
-/** /next: the reader's projects, pinned ones as tiles and the rest in a table. */
+/**
+ * The reader's projects in chat, every project in All settings (`useChatList`):
+ * pinned ones as tiles and the rest in a table.
+ */
 export default function NextProjectsPage() {
   return (
     <ErrorBoundary>
@@ -106,24 +109,26 @@ function ProjectsList() {
     setPagination,
   } = useDataTableQueryParams();
 
+  const { showsAll, defaultAccess } = useChatList("projects");
+
   // ===== Filters, from the URL =====
   const search = searchParams.get("search") || "";
   const labels = searchParams.get("labels") || undefined;
   // The trash. The backend serves it to overseers of every project only, and
   // serves it whole: search, access and labels don't apply there.
-  const deletedView = searchParams.get("status") === "deleted";
+  const deletedView = showsAll && searchParams.get("status") === "deleted";
   const { hasActiveScopeFilters, scope, access, sharedWith, owner } =
-    useScopeFilterParams();
+    useScopeFilterParams({ defaultAccess });
   const filters = {
     scope,
-    access,
-    sharedWith,
-    owner,
+    access: showsAll ? access : YOURS,
+    sharedWith: showsAll ? sharedWith : undefined,
+    owner: showsAll ? owner : undefined,
     search: search || undefined,
     labels,
   };
   const filtered = Boolean(
-    search || labels || hasActiveScopeFilters || deletedView,
+    search || labels || (showsAll && hasActiveScopeFilters) || deletedView,
   );
   const clearFilters = () =>
     setFilters({
@@ -140,6 +145,8 @@ function ProjectsList() {
   // filters; the table pages through the rest. The trash has no tiles.
   const pinned = useProjects({
     ...filters,
+    // A pin makes a project theirs, whoever it is open to.
+    access: showsAll ? access : defaultAccess,
     pinned: true,
     limit: PINNED_LIMIT,
     offset: 0,
@@ -259,7 +266,8 @@ function ProjectsList() {
   // ===== Filter categories =====
   const accessCategories = useAccessFilterCategories({
     resource: "project",
-    visible: !deletedView,
+    defaultAccess,
+    visible: showsAll && !deletedView,
     onChange: (updates) => setFilters(updates),
   });
   const labelsCategory = {
@@ -271,7 +279,7 @@ function ProjectsList() {
     }),
     visible: !deletedView,
   };
-  const statusCategory = useStatusFilterCategory({
+  const deletedCategory = useStatusFilterCategory({
     value: deletedView ? "deleted" : "active",
     deletePermission: { project: ["update"] },
     deletePermissionScope: "*",
@@ -280,15 +288,19 @@ function ProjectsList() {
       setFilters({ status: next === "deleted" ? "deleted" : null });
     },
   });
+  const statusCategory = {
+    ...deletedCategory,
+    visible: showsAll && deletedCategory.visible,
+  };
 
   // ===== Render =====
   const createButton = apiKeys.hasAnyApiKey && (
     <CreateButton canCreate={canCreate} onClick={() => setCreating(true)} />
   );
   const pageBar = (
-    <PageBar
-      title="Projects"
-      actions={<ResourceListActions resource="project" />}
+    <ChatListBar
+      list="projects"
+      showsAll={showsAll}
       primaryAction={!noApiKey && createButton}
     />
   );
@@ -434,7 +446,13 @@ function ProjectsList() {
 
           {tableShown && (
             <section
-              aria-label={deletedView ? "Deleted projects" : "All projects"}
+              aria-label={
+                deletedView
+                  ? "Deleted projects"
+                  : showsAll
+                    ? "All projects"
+                    : "Your projects"
+              }
             >
               <TableCard>
                 {(loading || rows.length > 0) && (

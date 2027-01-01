@@ -15,7 +15,9 @@ for (const theme of ["light", "dark"]) {
       body: { items: [] },
     });
     await page.goto("/chat");
-    const projects = page.getByRole("link", { name: /Projects/ });
+    const projects = page
+      .getByRole("navigation", { name: "Chat", exact: true })
+      .getByRole("link", { name: /Projects/ });
     const dot = projects.getByTestId("onboarding-dot");
     await expect(dot).toBeVisible();
     await expect(projects).toHaveAccessibleName(/new items available/);

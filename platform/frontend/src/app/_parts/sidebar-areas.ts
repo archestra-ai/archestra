@@ -20,6 +20,11 @@ export function areaForPath(
   return null;
 }
 
+/** Chat's tabs that list projects and apps. */
+export function isChatList(pathname: string): boolean {
+  return pathname === "/projects" || pathname === "/apps";
+}
+
 /**
  * The list to show on a page: a record opened from a registry stays in
  * All settings, where its way back leads.
@@ -124,6 +129,7 @@ const SETTINGS_PREFIXES = [
   "/llm/logs",
   "/mcp/logs",
   "/consults",
+  "/usage",
 ];
 
 const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms"];
@@ -134,7 +140,6 @@ const MAIN_PREFIXES = [
   "/hand-offs",
   "/recurrent-tasks",
   "/token-saving",
-  "/agents-md",
   "/studio",
   "/agents",
   "/a2a",
@@ -143,7 +148,6 @@ const MAIN_PREFIXES = [
   "/mcp",
   "/openappa",
   "/llm",
-  "/usage",
   "/nocturne",
 ];
 

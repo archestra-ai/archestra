@@ -1,6 +1,9 @@
 "use client";
 import type { ReactNode } from "react";
+import { ChatBackPill } from "@/components/chat/chat-back-pill";
+import { ChatSwitcher } from "@/components/chat/chat-switcher";
 import Link from "@/components/link";
+import { nextPages } from "@/lib/next-pages";
 
 type AgentRunHeaderProps = {
   title: string;
@@ -21,6 +24,7 @@ export function AgentRunHeader({
 }: AgentRunHeaderProps) {
   return (
     <header className="flex shrink-0 items-center gap-3 border-b px-3 py-2 sm:px-4">
+      {!nextPages.isOldDesign && <ChatBackPill />}
       <Link
         href={agentHref}
         aria-label={`View Agent ${agentName}`}
@@ -33,12 +37,18 @@ export function AgentRunHeader({
           badge, followed by the agent. When the run started lives in the
           actions menu. */}
       <div className="min-w-0 flex-1">
-        <h1
-          className="min-w-0 truncate text-sm font-medium leading-5"
-          title={title}
-        >
-          {title}
-        </h1>
+        {nextPages.isOldDesign ? (
+          <h1
+            className="min-w-0 truncate text-sm font-medium leading-5"
+            title={title}
+          >
+            {title}
+          </h1>
+        ) : (
+          <div className="-ml-2.5 flex">
+            <ChatSwitcher title={title} />
+          </div>
+        )}
         <p className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
           <span className="inline-flex shrink-0 [&_span]:text-xs">
             {status}

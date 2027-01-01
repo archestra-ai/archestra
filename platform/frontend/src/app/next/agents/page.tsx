@@ -5,15 +5,7 @@ import {
   hasIacManagedLabel,
   MAX_BULK_IDS,
 } from "@archestra/shared";
-import {
-  Bot,
-  ChevronDown,
-  MessageCircle,
-  Network,
-  Plus,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { Bot, Network, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -25,6 +17,7 @@ import {
   pinsForViewer,
 } from "@/app/agents/catalog-queries";
 import { resolveCatalogEnvironmentLabel } from "@/app/mcp/registry/_parts/catalog-environment-label";
+import { AddButton } from "@/app/next/_parts/add-button";
 import { useDefaultAccess, useMyList } from "@/app/next/_parts/my-list";
 import {
   MY_LIST_ACTIONS_WIDTH,
@@ -48,12 +41,7 @@ import {
   summarizeSelection,
 } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "@/components/kit/menu";
+import { MenuItem } from "@/components/kit/menu";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
@@ -115,7 +103,6 @@ import {
   reportBulkOutcome,
   runBulkAction,
 } from "@/lib/bulk-action";
-import { draftChatHref } from "@/lib/chat/chat-launch";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
@@ -696,19 +683,26 @@ export default function NextAgentsPage() {
                 </Link>
               </Button>
             )}
-            {canCreate && !myList.onRegistry && (
-              <Button variant="ghost" asChild>
-                <Link href={draftChatHref("Create an agent that ")}>
-                  <MessageCircle />
-                  <span>Create in chat</span>
-                </Link>
-              </Button>
-            )}
             {myList.onRegistry && <ResourceListActions resource="agent" />}
           </>
         }
         primaryAction={
-          canCreate && <CreateAgentMenu onImport={() => setImportOpen(true)} />
+          canCreate && (
+            <AddButton
+              href={NEW_AGENT_HREF}
+              noun="agent"
+              draft={myList.onRegistry ? undefined : "Create an agent that "}
+            >
+              <MenuItem icon={<Upload />} onSelect={() => setImportOpen(true)}>
+                Import agent
+              </MenuItem>
+              <MenuItem icon={<Network />} asChild>
+                <Link href={a2aRemoteAgentNewHref()}>
+                  Connect an external agent
+                </Link>
+              </MenuItem>
+            </AddButton>
+          )
         }
       />
       <div
@@ -863,13 +857,16 @@ export default function NextAgentsPage() {
                         Tools
                       </Th>
                       <Th
-                        className={cn("w-[104px]", COLUMN.subagents)}
+                        className={cn(
+                          "w-[104px]",
+                          COLUMN.subagents(myList.view),
+                        )}
                         sort={sort("subagentsCount")}
                       >
                         Subagents
                       </Th>
                       <Th
-                        className={cn("w-[120px]", COLUMN.lastUsed)}
+                        className={cn("w-[128px]", COLUMN.lastUsed)}
                         sort={sort("lastUsedAt")}
                       >
                         Last used
@@ -884,7 +881,7 @@ export default function NextAgentsPage() {
                       )}
                       <Th
                         className={cn(
-                          "w-[120px] pr-4",
+                          "w-[116px] pr-4 @lg:w-[120px]",
                           MY_LIST_ACTIONS_WIDTH[myList.view],
                         )}
                       >
@@ -1073,42 +1070,6 @@ export default function NextAgentsPage() {
 
 /** What only the registry lists: others' agents, built-in and deleted ones. */
 const REGISTRY_PARAMS = ["scope", "builtIn", "status"];
-
-/** Add agent, with Import and Connect an external agent beside it. */
-function CreateAgentMenu({ onImport }: { onImport: () => void }) {
-  return (
-    <div className="flex">
-      <Button variant="primary" className="rounded-r-none" asChild>
-        <Link href={NEW_AGENT_HREF}>
-          <Plus />
-          <span>Add agent</span>
-        </Link>
-      </Button>
-      <Menu>
-        <MenuTrigger asChild>
-          <Button
-            variant="primary"
-            icon
-            aria-label="More ways to add an agent"
-            className="rounded-l-none border-l border-l-primary-foreground/20"
-          >
-            <ChevronDown />
-          </Button>
-        </MenuTrigger>
-        <MenuContent align="end" className="w-64">
-          <MenuItem icon={<Upload />} onSelect={onImport}>
-            Import agent
-          </MenuItem>
-          <MenuItem icon={<Network />} asChild>
-            <Link href={a2aRemoteAgentNewHref()}>
-              Connect an external agent
-            </Link>
-          </MenuItem>
-        </MenuContent>
-      </Menu>
-    </div>
-  );
-}
 
 /** The list's query without its page, for the stepper's memory. */
 function withoutPage<T extends { limit?: number; offset?: number }>(

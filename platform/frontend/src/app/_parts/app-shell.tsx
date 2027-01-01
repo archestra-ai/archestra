@@ -34,6 +34,7 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
+import { chatPicker, useChatPick } from "@/lib/chat/chat-picker";
 import { useConfig } from "@/lib/config/config.query";
 import {
   ConnectivityProvider,
@@ -42,8 +43,13 @@ import {
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useIsAppLoading } from "@/lib/hooks/use-is-app-loading";
 import { useSidebarOpenState } from "@/lib/hooks/use-sidebar-open";
-import { usePathname, useScrollToTopOnNavigation } from "@/lib/navigation";
-import { nextPages } from "@/lib/next-pages";
+import { useLocalAppView } from "@/lib/local-app-view";
+import {
+  usePathname,
+  useSearchParams,
+  useScrollToTopOnNavigation,
+} from "@/lib/navigation";
+import { nextPages, sidebarPathname } from "@/lib/next-pages";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 import { useOrganization } from "@/lib/organization.query";
@@ -52,18 +58,21 @@ import { useActiveSiteNotification } from "@/lib/site-notification.query";
 import { lazyComponent } from "@/lib/utils/preloadable-lazy";
 import { cn } from "@/lib/utils/tailwind";
 import { AuthSurfaceFrame } from "./auth-surface-frame";
-import { ChatFrame, ChatPane } from "./chat-pane";
-import { useChatPlacement } from "./chat-placement";
+import { ChatFrame } from "./chat-frame";
+import { LocalAppViewPage, LocalAppViewSidebar } from "./local-app-view";
 import { MaintenanceModeOverlay } from "./maintenance-mode-overlay";
 import { McpDeploymentStatusFeed } from "./mcp-deployment-status-feed";
 import { NotKitMarker } from "./not-kit-marker";
 import { OldAppSidebar } from "./old-sidebar";
 import { AppSidebar } from "./sidebar";
+import { areaForPath, isChatList } from "./sidebar-areas";
 import {
   SidebarResizeHandle,
   useSidebarWidthState,
 } from "./sidebar-resize-handle";
+import { isPlainClick } from "./sidebar-rows";
 import { SiteAnnouncements } from "./site-announcements";
+import { usePageReturnScroll } from "./use-page-return-scroll";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -132,12 +141,22 @@ function AppShellSurface({
   const isProjectDetail = /^\/projects\/[^/]+/.test(pathname);
   // The policy workspace fills the viewport like an editor, with no version line.
   const isPolicySource = pathname === POLICY_WORKSPACE_PATH;
-  const { placement, open: chatOpen, pane: chatPane } = useChatPlacement();
-  const chatAsPage = placement !== null && chatOpen && chatPane === null;
+  // Projects and apps open in chat too; the old design has its own sidebar.
+  // Its lists are ordinary pages that scroll.
+  const chatFramed =
+    !nextPages.isOldDesign &&
+    areaForPath(sidebarPathname(pathname)) === "chat" &&
+    !isChatList(sidebarPathname(pathname));
+  usePageReturnScroll({
+    selector: "[data-page-scroll-container]",
+    href: `${pathname}?${useSearchParams()}`,
+    onChat: chatFramed,
+  });
   const isViewportLocked =
-    chatAsPage || isChat || isProjectDetail || isPolicySource;
+    chatFramed || isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
+  const localView = useLocalAppView() && !nextPages.isOldDesign;
   const { data: appConfig } = useConfig();
   // Every signed-in user sees the active banner.
   // The banner waits for the page's first data (see useShellReady).
@@ -243,6 +262,9 @@ function AppShellSurface({
           <main
             id={MAIN_CONTENT_ID}
             tabIndex={-1}
+            onClickCapture={
+              nextPages.isOldDesign || chatFramed ? undefined : openChatPicker
+            }
             className="h-app-viewport w-full flex flex-col bg-background min-w-0 relative overflow-y-auto md:overflow-clip focus:outline-none"
           >
             <div className="shrink-0">
@@ -271,10 +293,13 @@ function AppShellSurface({
                   the page. */}
               <SiteAnnouncementHost
                 announcements={
-                  <SiteAnnouncements
-                    notification={notification}
-                    version={appConfig?.version}
-                  />
+                  // The local app has none.
+                  localView ? null : (
+                    <SiteAnnouncements
+                      notification={notification}
+                      version={appConfig?.version}
+                    />
+                  )
                 }
               >
                 <div
@@ -285,7 +310,13 @@ function AppShellSurface({
                     isViewportLocked && "min-h-0",
                   )}
                 >
-                  {chatAsPage ? <ChatFrame>{children}</ChatFrame> : children}
+                  {chatFramed ? (
+                    <ChatFrame>{children}</ChatFrame>
+                  ) : localView ? (
+                    <LocalAppViewPage>{children}</LocalAppViewPage>
+                  ) : (
+                    children
+                  )}
                 </div>
               </SiteAnnouncementHost>
               {/* The new-chat screen shows its own version line under the
@@ -296,6 +327,7 @@ function AppShellSurface({
                   moving the centred composer. */}
               {/* The policy editor takes the whole height, so it has none. */}
               {pathname !== "/chat" &&
+                !localView &&
                 !conversationIdOfPath(pathname) &&
                 !isPolicySource && (
                   <div
@@ -308,8 +340,8 @@ function AppShellSurface({
                   </div>
                 )}
             </div>
+            <ChatPickerHost />
           </main>
-          <ChatPane />
           <ConversationSearchProvider />
           <AfterIdle>
             <FirstRunSetupDialog />
@@ -335,11 +367,13 @@ function DeferredSidebar({ defer }: { defer: boolean }) {
   // with the page, as before: deferring it there buys nothing and moves its
   // mount into the moment someone starts using the page.
   const [mounted, setMounted] = useState(!defer);
+  const localView = useLocalAppView();
   useEffect(() => {
     afterNextPaint(() => startTransition(() => setMounted(true)));
   }, []);
   if (!mounted) return <SidebarPlaceholder collapsible="icon" />;
-  return nextPages.isOldDesign ? <OldAppSidebar /> : <AppSidebar />;
+  if (nextPages.isOldDesign) return <OldAppSidebar />;
+  return localView ? <LocalAppViewSidebar /> : <AppSidebar />;
 }
 
 /** Renders its children from the first idle callback after the app is interactive. */
@@ -356,6 +390,27 @@ function AfterIdle({ children }: { children: React.ReactNode }) {
   }, []);
   return ready ? <>{children}</> : null;
 }
+
+/**
+ * A link on the page that starts a chat with a prompt asks which chat first.
+ * A click for a new tab, and a menu's or the picker's own link, which already
+ * says which, go where they lead.
+ */
+function openChatPicker(event: React.MouseEvent) {
+  const anchor = (event.target as Element).closest("a");
+  const href = anchor?.getAttribute("href");
+  if (!anchor || !href || anchor.target || !isPlainClick(event)) return;
+  if (!event.currentTarget.contains(anchor)) return;
+  if (chatPicker.toggle({ href, anchor })) event.preventDefault();
+}
+
+function ChatPickerHost() {
+  return useChatPick() ? <ChatPicker /> : null;
+}
+
+const ChatPicker = lazyComponent(() =>
+  import("@/components/chat/chat-picker").then((m) => m.ChatPicker),
+);
 
 const FirstRunSetupDialog = lazyComponent(() =>
   import("@/components/first-run-setup-dialog").then(

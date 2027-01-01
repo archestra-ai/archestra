@@ -15,7 +15,11 @@ import {
   type SidebarArea,
   SidebarAreaMemory,
 } from "@/app/_parts/sidebar-areas";
-import { NavRow, SidebarPrefetchLink } from "@/app/_parts/sidebar-rows";
+import {
+  isPlainClick,
+  NavRow,
+  SidebarPrefetchLink,
+} from "@/app/_parts/sidebar-rows";
 import { SidebarSettingsList } from "@/app/_parts/sidebar-settings-list";
 import {
   openConversationSearch,
@@ -27,6 +31,7 @@ import {
   isInsideLlmProxy,
   isNavItemPermitted,
   type NavGroup,
+  type NavItem,
   withLandingUrl,
 } from "@/app/_parts/studio-nav";
 import { AppLogo } from "@/components/app-logo";
@@ -58,7 +63,6 @@ import { sidebarPathname } from "@/lib/next-pages";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { cn } from "@/lib/utils/tailwind";
-import { RouteScope, useChatPlacement } from "./chat-placement";
 import { useNavPermissionMap } from "./use-settings-area-access";
 
 /**
@@ -110,7 +114,8 @@ export function AppSidebar() {
                 .filter((item) =>
                   item.url === CONNECT_HREF
                     ? showConnect
-                    : isNavItemPermitted(item, permissionMap),
+                    : isNavItemPermitted(item, permissionMap) &&
+                      !(isUsage(item.url) && permissionMap["/settings"]),
                 )
                 .map((item) => withLandingUrl(item, permissionMap)),
             }))
@@ -120,11 +125,13 @@ export function AppSidebar() {
   );
 
   const onlyChat = permissionMap !== null && hasOnlyChat(groups);
-  const { placement } = useChatPlacement();
-  // Chat that opens with the page has a bar of its own, so the list stays.
-  const routeList = placement && routeArea === "chat" ? "main" : routeArea;
-  const area = onlyChat && routeList === "main" ? "chat" : routeList;
+  // Chat is a page of the main list; its own list is for a reader who has
+  // nothing else.
   const showSettings = permissionMap?.["/settings"] === true;
+  const inSettings =
+    routeArea === "settings" &&
+    (showSettings || permissionMap === null || !isUsage(pathname));
+  const area = inSettings ? "settings" : onlyChat ? "chat" : "main";
   const firstPage = groups[0]?.items[0]?.url ?? NEW_CHAT_HREF;
 
   const { ref: scrollRef, edges } = useAreaScroll(area, memory);
@@ -191,12 +198,6 @@ export function AppSidebar() {
                 {area === "chat" && (
                   <>
                     <NavList aria-label="Chat">
-                      {!onlyChat && (
-                        <BackRow
-                          label="Chat"
-                          href={memory?.pageUnderChat() ?? firstPage}
-                        />
-                      )}
                       <NewChatRow pathname={pathname} />
                       {chatNavItems
                         .filter((item) =>
@@ -226,6 +227,11 @@ export function AppSidebar() {
                 {area === "main" && (
                   <MainList
                     groups={groups}
+                    pageUnderChat={
+                      routeArea === "chat"
+                        ? (memory?.pageUnderChat() ?? null)
+                        : null
+                    }
                     pathname={pathname}
                     searchParams={searchParams}
                     unseenDotKeys={unseenKeys}
@@ -269,7 +275,7 @@ export function AppSidebar() {
 const CONNECT_HREF = "/connection";
 
 /** Each list opens over the ones before it. */
-const AREA_ORDER: SidebarArea[] = ["main", "settings", "chat"];
+const AREA_ORDER: SidebarArea[] = ["main", "chat", "settings"];
 
 const AREA_LABELS: Record<SidebarArea, string> = {
   main: "Main",
@@ -315,20 +321,21 @@ function NewChatRow({ pathname }: { pathname: string }) {
  */
 function MainList({
   groups,
+  pageUnderChat,
   pathname,
   searchParams,
   unseenDotKeys,
   onDotItemVisit,
 }: {
   groups: NavGroup[];
+  /** On a chat page, the page the reader came from, with its filters. */
+  pageUnderChat: string | null;
   pathname: string;
   searchParams: URLSearchParams;
   unseenDotKeys: Set<NavDotKey>;
   onDotItemVisit: (key: NavDotKey) => void;
 }) {
   const insideLlmProxy = isInsideLlmProxy(pathname);
-  const chat = useChatPlacement();
-  const pinsFadeIn = useOnce();
   return (
     <SidebarGroup className="p-0">
       {groups.map((group, index) => (
@@ -346,50 +353,37 @@ function MainList({
           >
             {group.items
               .filter((item) => !item.nested || insideLlmProxy)
-              .map((item) =>
-                item.url === NEW_CHAT_HREF && chat.placement ? (
-                  <KitNavRow
-                    key={item.url}
-                    icon={item.icon}
-                    label={item.title}
-                    href={chat.chatHref}
-                    active={chat.open && chat.pane === null}
-                    onClick={(event) => {
-                      // The row that opened the chat closes it too.
-                      if (!chat.open || !chat.pane || !isPlainClick(event)) {
-                        return;
-                      }
-                      event.preventDefault();
-                      chat.close();
-                    }}
-                  />
-                ) : (
-                  <NavRow
-                    key={item.url}
-                    item={item}
-                    nested={item.nested}
-                    pathname={pathname}
-                    searchParams={searchParams}
-                    unseenDotKeys={unseenDotKeys}
-                    onDotItemVisit={onDotItemVisit}
-                    trailing={item.countBadge}
-                  />
-                ),
-              )}
+              .map((item) => (
+                <NavRow
+                  key={item.url}
+                  item={returningTo(item, pageUnderChat)}
+                  nested={item.nested}
+                  pathname={pathname}
+                  searchParams={searchParams}
+                  unseenDotKeys={unseenDotKeys}
+                  onDotItemVisit={onDotItemVisit}
+                  trailing={item.countBadge}
+                />
+              ))}
           </NavList>
-          {group.items.some((item) => item.url === NEW_CHAT_HREF) &&
-            chat.chatRoute &&
-            chat.placement && (
-              <RouteScope route={chat.chatRoute}>
-                <div className="group-data-[collapsible=icon]:hidden">
-                  <ChatSidebarSection show="pinned" flat fadeIn={pinsFadeIn} />
-                </div>
-              </RouteScope>
-            )}
         </React.Fragment>
       ))}
     </SidebarGroup>
   );
+}
+
+/** In All settings; a row of the main list for a reader without them. */
+function isUsage(pathname: string): boolean {
+  return pathname === "/usage" || pathname.startsWith("/usage/");
+}
+
+/** The row of the page the reader left for chat leads back to it as it was. */
+function returningTo(item: NavItem, pageUnderChat: string | null): NavItem {
+  if (!pageUnderChat) return item;
+  const [pathname] = pageUnderChat.split("?");
+  return sidebarPathname(pathname) === item.url
+    ? { ...item, url: pageUnderChat }
+    : item;
 }
 
 /** A 16px fade from the sidebar's colour at an edge the list runs past. */
@@ -516,15 +510,5 @@ function useAreaScroll(area: SidebarArea, memory: SidebarAreaMemory | null) {
 }
 
 const NO_OVERFLOW = { above: false, below: false };
-
-function isPlainClick(event: React.MouseEvent) {
-  return (
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey
-  );
-}
 
 const NO_UNSEEN_KEYS: Set<NavDotKey> = new Set();

@@ -542,35 +542,6 @@ describe("ChatSidebarSection", () => {
     mockChatState.sessionStatusById = {};
   });
 
-  it("shows the pinned apart from the recent, five at first", () => {
-    mockConversations = [
-      ...Array.from({ length: 7 }, (_, i) =>
-        makeConv(`pin-${i}`, `Pinned ${i}`, { pinnedAt: daysAgo(i + 1) }),
-      ),
-      makeConv("recent", "Recent chat"),
-    ];
-    const { unmount } = render(
-      <ChatSidebarSection show="pinned" fadeIn={fadeIn} />,
-    );
-    const pinned = screen.getByRole("region", { name: "Pinned" });
-    expect(within(pinned).getByText("Pinned 4")).toBeInTheDocument();
-    expect(within(pinned).queryByText("Pinned 5")).not.toBeInTheDocument();
-    expect(screen.queryByText("Recent chat")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Show 2 more"));
-    expect(screen.getByText("Pinned 6")).toBeInTheDocument();
-    unmount();
-
-    render(<ChatSidebarSection show="recent" fadeIn={fadeIn} />);
-    expect(screen.getByText("Recent chat")).toBeInTheDocument();
-    expect(screen.queryByText("Pinned 0")).not.toBeInTheDocument();
-  });
-
-  it("has no Pinned section when nothing is pinned", () => {
-    mockConversations = [makeConv("recent", "Recent chat")];
-    render(<ChatSidebarSection show="pinned" fadeIn={fadeIn} />);
-    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
-  });
-
   it("keeps project actions in the picker without a separate create action", () => {
     mockConversations = [
       { ...makeConv("chat-1", "Project planning"), origin: "user" },

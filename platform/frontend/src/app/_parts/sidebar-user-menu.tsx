@@ -4,12 +4,14 @@ import {
   ChartNoAxesColumn,
   ChevronsUpDown,
   LogOut,
+  Laptop,
   Monitor,
   Moon,
   Settings,
   Sun,
 } from "lucide-react";
 import { useTheme } from "next-themes";
+import { Switch } from "@/components/kit/switch";
 import Link from "@/components/link";
 import { OnboardingDot } from "@/components/onboarding-dot";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -21,6 +23,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/auth/auth.query";
+import { localAppView, useLocalAppView } from "@/lib/local-app-view";
+import { useRouter } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import {
   DELEGATIONS_SECTION_ID,
   useDelegationsAwaitingYou,
@@ -133,6 +138,7 @@ export function SidebarUserMenu() {
             My Usage
           </Link>
         </DropdownMenuItem>
+        {!nextPages.isOldDesign && <LocalAppViewItem />}
         <DropdownMenuItem asChild>
           <Link href="/auth/sign-out">
             <LogOut className="size-4" />
@@ -141,6 +147,29 @@ export function SidebarUserMenu() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Shows the app as it looks when a person runs it on their own computer. */
+function LocalAppViewItem() {
+  const on = useLocalAppView();
+  const router = useRouter();
+  return (
+    <DropdownMenuItem
+      role="menuitemcheckbox"
+      aria-checked={on}
+      onSelect={() => {
+        localAppView.set(!on);
+        // The local app opens on Nocturne, and lacks most other pages.
+        if (!on) router.push("/nocturne");
+      }}
+    >
+      <Laptop className="size-4" />
+      <span className="flex-1">Local app view</span>
+      <span aria-hidden inert className="flex">
+        <Switch checked={on} tabIndex={-1} />
+      </span>
+    </DropdownMenuItem>
   );
 }
 

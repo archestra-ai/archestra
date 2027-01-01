@@ -21,12 +21,10 @@ const MAIN_NAV = [
   "Hand-offs",
   "Recurrent tasks",
   "Token saving",
-  "Usage",
   "Chat",
   "Agents",
   "Skills & Prompts",
   "MCPs",
-  "AGENTS.md",
   "Guardrails",
   "Devices",
   "LLM Proxy",
@@ -100,12 +98,7 @@ test.describe("sidebar navigation", () => {
     page,
   }) => {
     await page.goto("/agents");
-    for (const name of [
-      "Hand-offs",
-      "Recurrent tasks",
-      "Token saving",
-      "AGENTS.md",
-    ]) {
+    for (const name of ["Hand-offs", "Recurrent tasks", "Token saving"]) {
       await mainNav(page).getByRole("link", { name, exact: true }).click();
       await expect(
         page.getByRole("heading", { level: 1, name, exact: true }),

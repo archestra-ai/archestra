@@ -526,6 +526,7 @@ export const handlers: HttpHandler[] = [
   }),
   ...getJson("/api/chat/agents/:agentId/mcp-tools", []),
   ...getJson("/api/projects", paginated([], { limit: 20 })),
+  ...getJson("/api/projects/labels/keys", []),
   // The agents table asks each row's schedules; none by default. The
   // schedule review mode registers its own list above.
   ...getJson("/api/schedule-triggers", paginated([], { limit: 25 })),

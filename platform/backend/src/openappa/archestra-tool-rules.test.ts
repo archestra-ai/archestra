@@ -44,9 +44,6 @@ const UNNAMED: ArchestraToolShortName[] = [
   "app_data_list",
   "app_data_delete",
   "llm_complete",
-  // Not ruled yet: the pinned archestra battery predates this tool. It
-  // belongs with `update_default_environment` there (trusted, internal).
-  "update_kubernetes_defaults",
 ];
 
 const ORGANIZATION_GRANT = {

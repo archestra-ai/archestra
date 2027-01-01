@@ -124,6 +124,17 @@ const modelsTable = pgTable(
       ReasoningEffortLevel[]
     >(),
 
+    /**
+     * The reasoning effort levels an administrator keeps out of pickers: the
+     * chat composer does not offer them and the model catalogues leave them
+     * out of the visible levels. Null or empty hides none. Like `ignored`,
+     * this is about what is presented: the LLM proxy still serves a request
+     * that names a hidden level.
+     */
+    hiddenReasoningEfforts: jsonb("hidden_reasoning_efforts").$type<
+      ReasoningEffortLevel[]
+    >(),
+
     /** Price per token for prompt/input (in dollars) */
     promptPricePerToken: numeric("prompt_price_per_token", {
       precision: 20,

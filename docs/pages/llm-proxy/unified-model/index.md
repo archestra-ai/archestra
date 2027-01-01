@@ -75,6 +75,8 @@ Sign in with a [standard virtual key](/docs/llm-proxy/authentication#standard-vi
     "supports_vision": true,
     "supports_reasoning_effort": true,
     "supported_reasoning_efforts": ["low", "medium", "high"],
+    "visible_reasoning_efforts": ["medium", "high"],
+    "default_reasoning_effort": "medium",
     "supported_endpoints": ["/chat/completions", "/responses"]
   }
 }
@@ -82,6 +84,8 @@ Sign in with a [standard virtual key](/docs/llm-proxy/authentication#standard-vi
 
 - **Limits:** `context_length` and `max_output_tokens` are the model's limits, with any override an administrator set on **Models**. `null` means unknown.
 - **`supported_reasoning_efforts`:** the `reasoning_effort` values this API accepts for the model. The provider's own list is used when it publishes one (GitHub Copilot, a ChatGPT subscription, a LiteLLM gateway). Otherwise the list holds the levels Archestra knows are safe, and the provider may accept more. `[]` means send none; `null` means unknown.
+- **`visible_reasoning_efforts`:** the supported levels without those an administrator hid on **Models**. Offer these to people. A request that names a hidden level is still served.
+- **`default_reasoning_effort`:** the level an administrator set for requests that send none. `null` means the provider's own default applies.
 - **`supported_endpoints`:** the endpoints on this page that serve the model. Send a Responses-only model to `/responses`.
 
 Model pools and auto routers carry no `capabilities`, because their members can differ. The same fields, in camel case, are in `capabilities` on [`GET /api/llm-models/available`](/docs/reference/api/llm-proxy#tag/llm-models/GET/api/llm-models/available), which any member's API key can read.

@@ -45,6 +45,7 @@ const MOCK_MODEL = {
   supportsReasoningEffort: null,
   supportedEndpoints: null,
   supportedReasoningEfforts: null,
+  hiddenReasoningEfforts: null,
   promptPricePerToken: null,
   completionPricePerToken: null,
   cacheReadPricePerToken: null,

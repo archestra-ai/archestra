@@ -58,6 +58,7 @@ const {
       capabilities: {
         contextLength: 128_000,
         supportsReasoningEffort: true,
+        hiddenReasoningEfforts: [] as string[],
         supportsToolCalling: true,
         inputModalities: ["text", "image"],
         pricePerMillionInput: "3",
@@ -682,6 +683,54 @@ describe("ChatSetupMenu", () => {
     expect(
       screen.getAllByRole("radiogroup", { name: "Reasoning effort" }),
     ).toHaveLength(1);
+  });
+
+  it("leaves out the reasoning depths an administrator hid for the model", async () => {
+    const curated = (dbId: string, hiddenReasoningEfforts: string[]) => ({
+      dbId,
+      id: dbId,
+      provider: "vllm" as const,
+      displayName: dbId,
+      isBest: false,
+      isFree: false,
+      requiresUserConnection: false,
+      isConnected: true,
+      capabilities: {
+        contextLength: 128_000,
+        supportsReasoningEffort: true,
+        hiddenReasoningEfforts,
+        supportsToolCalling: true,
+        inputModalities: ["text"],
+        pricePerMillionInput: "3",
+        pricePerMillionOutput: "15",
+      },
+    });
+    models.push(
+      curated("model-medium-only", ["low", "high"]),
+      curated("model-auto-only", ["low", "medium", "high"]),
+    );
+    try {
+      const user = userEvent.setup();
+      const props = menuProps({ selectedModel: "model-medium-only" });
+      const { rerender } = render(<ChatSetupMenu {...props} />);
+      // Low is hidden, so the step after Auto is Med.
+      await user.click(screen.getByRole("radio", { name: "Reasoning: Auto" }));
+      expect(props.onThinkingEffortChange).toHaveBeenCalledWith("medium");
+
+      // A chat already on a level hidden since keeps showing it.
+      rerender(<ChatSetupMenu {...props} thinkingEffort="high" />);
+      expect(
+        screen.getByRole("radio", { name: "Reasoning: High" }),
+      ).toBeInTheDocument();
+
+      // Every depth hidden leaves only Auto, so there is nothing to choose.
+      rerender(<ChatSetupMenu {...props} selectedModel="model-auto-only" />);
+      expect(
+        screen.queryByRole("radiogroup", { name: "Reasoning effort" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      models.splice(-2);
+    }
   });
 
   it("names the trio an auto organization default runs on, for an agent on the default", () => {

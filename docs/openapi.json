@@ -194613,6 +194613,50 @@
                                   ]
                                 }
                               },
+                              "visibleReasoningEfforts": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "minimal",
+                                    "low",
+                                    "medium",
+                                    "high",
+                                    "xhigh",
+                                    "max"
+                                  ]
+                                }
+                              },
+                              "hiddenReasoningEfforts": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "minimal",
+                                    "low",
+                                    "medium",
+                                    "high",
+                                    "xhigh",
+                                    "max"
+                                  ]
+                                }
+                              },
+                              "defaultReasoningEffort": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "minimal",
+                                  "low",
+                                  "medium",
+                                  "high",
+                                  "xhigh",
+                                  "max"
+                                ]
+                              },
                               "recommendedForAgents": {
                                 "nullable": true,
                                 "type": "boolean"
@@ -194738,6 +194782,9 @@
                               "supportsReasoningEffort",
                               "outputLength",
                               "supportedReasoningEfforts",
+                              "visibleReasoningEfforts",
+                              "hiddenReasoningEfforts",
+                              "defaultReasoningEffort",
                               "recommendedForAgents",
                               "pricePerMillionInput",
                               "pricePerMillionOutput",
@@ -196078,6 +196125,50 @@
                                       ]
                                     }
                                   },
+                                  "visibleReasoningEfforts": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "minimal",
+                                        "low",
+                                        "medium",
+                                        "high",
+                                        "xhigh",
+                                        "max"
+                                      ]
+                                    }
+                                  },
+                                  "hiddenReasoningEfforts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "minimal",
+                                        "low",
+                                        "medium",
+                                        "high",
+                                        "xhigh",
+                                        "max"
+                                      ]
+                                    }
+                                  },
+                                  "defaultReasoningEffort": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "minimal",
+                                      "low",
+                                      "medium",
+                                      "high",
+                                      "xhigh",
+                                      "max"
+                                    ]
+                                  },
                                   "recommendedForAgents": {
                                     "nullable": true,
                                     "type": "boolean"
@@ -196203,6 +196294,9 @@
                                   "supportsReasoningEffort",
                                   "outputLength",
                                   "supportedReasoningEfforts",
+                                  "visibleReasoningEfforts",
+                                  "hiddenReasoningEfforts",
+                                  "defaultReasoningEffort",
                                   "recommendedForAgents",
                                   "pricePerMillionInput",
                                   "pricePerMillionOutput",
@@ -198199,6 +198293,50 @@
                                       ]
                                     }
                                   },
+                                  "visibleReasoningEfforts": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "minimal",
+                                        "low",
+                                        "medium",
+                                        "high",
+                                        "xhigh",
+                                        "max"
+                                      ]
+                                    }
+                                  },
+                                  "hiddenReasoningEfforts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "minimal",
+                                        "low",
+                                        "medium",
+                                        "high",
+                                        "xhigh",
+                                        "max"
+                                      ]
+                                    }
+                                  },
+                                  "defaultReasoningEffort": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "minimal",
+                                      "low",
+                                      "medium",
+                                      "high",
+                                      "xhigh",
+                                      "max"
+                                    ]
+                                  },
                                   "recommendedForAgents": {
                                     "nullable": true,
                                     "type": "boolean"
@@ -198324,6 +198462,9 @@
                                   "supportsReasoningEffort",
                                   "outputLength",
                                   "supportedReasoningEfforts",
+                                  "visibleReasoningEfforts",
+                                  "hiddenReasoningEfforts",
+                                  "defaultReasoningEffort",
                                   "recommendedForAgents",
                                   "pricePerMillionInput",
                                   "pricePerMillionOutput",
@@ -199664,6 +199805,50 @@
                                           ]
                                         }
                                       },
+                                      "visibleReasoningEfforts": {
+                                        "nullable": true,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "enum": [
+                                            "none",
+                                            "minimal",
+                                            "low",
+                                            "medium",
+                                            "high",
+                                            "xhigh",
+                                            "max"
+                                          ]
+                                        }
+                                      },
+                                      "hiddenReasoningEfforts": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "enum": [
+                                            "none",
+                                            "minimal",
+                                            "low",
+                                            "medium",
+                                            "high",
+                                            "xhigh",
+                                            "max"
+                                          ]
+                                        }
+                                      },
+                                      "defaultReasoningEffort": {
+                                        "nullable": true,
+                                        "type": "string",
+                                        "enum": [
+                                          "none",
+                                          "minimal",
+                                          "low",
+                                          "medium",
+                                          "high",
+                                          "xhigh",
+                                          "max"
+                                        ]
+                                      },
                                       "recommendedForAgents": {
                                         "nullable": true,
                                         "type": "boolean"
@@ -199789,6 +199974,9 @@
                                       "supportsReasoningEffort",
                                       "outputLength",
                                       "supportedReasoningEfforts",
+                                      "visibleReasoningEfforts",
+                                      "hiddenReasoningEfforts",
+                                      "defaultReasoningEffort",
                                       "recommendedForAgents",
                                       "pricePerMillionInput",
                                       "pricePerMillionOutput",
@@ -469447,6 +469635,50 @@
                               ]
                             }
                           },
+                          "visibleReasoningEfforts": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "minimal",
+                                "low",
+                                "medium",
+                                "high",
+                                "xhigh",
+                                "max"
+                              ]
+                            }
+                          },
+                          "hiddenReasoningEfforts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "minimal",
+                                "low",
+                                "medium",
+                                "high",
+                                "xhigh",
+                                "max"
+                              ]
+                            }
+                          },
+                          "defaultReasoningEffort": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "minimal",
+                              "low",
+                              "medium",
+                              "high",
+                              "xhigh",
+                              "max"
+                            ]
+                          },
                           "recommendedForAgents": {
                             "nullable": true,
                             "type": "boolean"
@@ -469572,6 +469804,9 @@
                           "supportsReasoningEffort",
                           "outputLength",
                           "supportedReasoningEfforts",
+                          "visibleReasoningEfforts",
+                          "hiddenReasoningEfforts",
+                          "defaultReasoningEffort",
                           "recommendedForAgents",
                           "pricePerMillionInput",
                           "pricePerMillionOutput",
@@ -470424,6 +470659,22 @@
                           ]
                         }
                       },
+                      "hiddenReasoningEfforts": {
+                        "nullable": true,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "minimal",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ]
+                        }
+                      },
                       "promptPricePerToken": {
                         "nullable": true,
                         "type": "string"
@@ -470882,6 +471133,7 @@
                       "supportsReasoningEffort",
                       "supportedEndpoints",
                       "supportedReasoningEfforts",
+                      "hiddenReasoningEfforts",
                       "promptPricePerToken",
                       "completionPricePerToken",
                       "cacheReadPricePerToken",
@@ -472557,6 +472809,22 @@
                       }
                     }
                   },
+                  "hiddenReasoningEfforts": {
+                    "nullable": true,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                      ]
+                    }
+                  },
                   "teamIds": {
                     "not": {}
                   },
@@ -472753,6 +473021,22 @@
                       ]
                     },
                     "supportedReasoningEfforts": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "minimal",
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    },
+                    "hiddenReasoningEfforts": {
                       "nullable": true,
                       "type": "array",
                       "items": {
@@ -472979,6 +473263,7 @@
                     "supportsReasoningEffort",
                     "supportedEndpoints",
                     "supportedReasoningEfforts",
+                    "hiddenReasoningEfforts",
                     "promptPricePerToken",
                     "completionPricePerToken",
                     "cacheReadPricePerToken",
@@ -506621,6 +506906,35 @@
                                   ]
                                 }
                               },
+                              "visible_reasoning_efforts": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "minimal",
+                                    "low",
+                                    "medium",
+                                    "high",
+                                    "xhigh",
+                                    "max"
+                                  ]
+                                }
+                              },
+                              "default_reasoning_effort": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "minimal",
+                                  "low",
+                                  "medium",
+                                  "high",
+                                  "xhigh",
+                                  "max"
+                                ]
+                              },
                               "supported_endpoints": {
                                 "type": "array",
                                 "items": {
@@ -506642,6 +506956,8 @@
                               "supports_vision",
                               "supports_reasoning_effort",
                               "supported_reasoning_efforts",
+                              "visible_reasoning_efforts",
+                              "default_reasoning_effort",
                               "supported_endpoints"
                             ],
                             "additionalProperties": false
@@ -507024,6 +507340,35 @@
                                   ]
                                 }
                               },
+                              "visible_reasoning_efforts": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "minimal",
+                                    "low",
+                                    "medium",
+                                    "high",
+                                    "xhigh",
+                                    "max"
+                                  ]
+                                }
+                              },
+                              "default_reasoning_effort": {
+                                "nullable": true,
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "minimal",
+                                  "low",
+                                  "medium",
+                                  "high",
+                                  "xhigh",
+                                  "max"
+                                ]
+                              },
                               "supported_endpoints": {
                                 "type": "array",
                                 "items": {
@@ -507045,6 +507390,8 @@
                               "supports_vision",
                               "supports_reasoning_effort",
                               "supported_reasoning_efforts",
+                              "visible_reasoning_efforts",
+                              "default_reasoning_effort",
                               "supported_endpoints"
                             ],
                             "additionalProperties": false

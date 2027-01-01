@@ -5111,6 +5111,13 @@
       "when": 1798723313183,
       "tag": "0729_huge_the_hunter",
       "breakpoints": true
+    },
+    {
+      "idx": 730,
+      "version": "7",
+      "when": 1798744601891,
+      "tag": "0730_foamy_sasquatch",
+      "breakpoints": true
     }
   ]
 }

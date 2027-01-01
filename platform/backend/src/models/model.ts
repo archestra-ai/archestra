@@ -12,6 +12,7 @@ import {
   type SupportedProviderEndpoint,
   stripClaudeContextVariantSuffix,
   THINKING_EFFORTS,
+  toReasoningEffortLevels,
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import {
@@ -977,6 +978,7 @@ class ModelModel {
         model.customContextLength,
         model.customOutputLength,
         model.configuredParameters,
+        model.hiddenReasoningEfforts,
         model.inputModalities,
         model.outputModalities,
         model.embeddingDimensions,
@@ -1184,6 +1186,13 @@ class ModelModel {
     }
     if (data.configuredParameters !== undefined) {
       set.configuredParameters = data.configuredParameters;
+    }
+    if (data.hiddenReasoningEfforts !== undefined) {
+      // No hidden level is stored as null, so "nothing configured" has one
+      // spelling.
+      set.hiddenReasoningEfforts = data.hiddenReasoningEfforts?.length
+        ? toReasoningEffortLevels(data.hiddenReasoningEfforts)
+        : null;
     }
     if (data.customContextLength !== undefined) {
       set.customContextLength = data.customContextLength;
@@ -1796,6 +1805,9 @@ class ModelModel {
         supportsReasoningEffort: null,
         supportedEndpoints: null,
         supportedReasoningEfforts: null,
+        visibleReasoningEfforts: null,
+        hiddenReasoningEfforts: [],
+        defaultReasoningEffort: null,
         recommendedForAgents: null,
         pricePerMillionInput: null,
         pricePerMillionOutput: null,
@@ -1810,6 +1822,7 @@ class ModelModel {
 
     const pricing = ModelModel.getEffectivePricing(model);
     const supportedReasoningEfforts = resolveSupportedReasoningEfforts(model);
+    const hiddenReasoningEfforts = model.hiddenReasoningEfforts ?? [];
 
     return {
       contextLength: ModelModel.resolveEffectiveContextLength(model),
@@ -1841,6 +1854,13 @@ class ModelModel {
         : model.supportsReasoningEffort,
       supportedEndpoints: resolveSupportedEndpoints(model),
       supportedReasoningEfforts,
+      visibleReasoningEfforts:
+        supportedReasoningEfforts?.filter(
+          (level) => !hiddenReasoningEfforts.includes(level),
+        ) ?? null,
+      hiddenReasoningEfforts,
+      defaultReasoningEffort:
+        model.configuredParameters?.reasoning_effort ?? null,
       recommendedForAgents,
       pricePerMillionInput: pricing.pricePerMillionInput,
       pricePerMillionOutput: pricing.pricePerMillionOutput,
@@ -1982,6 +2002,7 @@ class ModelModel {
       // "who set num_predict: 1 on a globally shared model row, and when" would
       // be unanswerable. `contextLength` below only reflects `num_ctx`.
       configuredParameters: row.configuredParameters ?? null,
+      hiddenReasoningEfforts: caps.hiddenReasoningEfforts,
       contextLength: caps.contextLength,
       // Both limits are the *resolved* numbers, so an override shows up here as
       // the value it actually changes. Without `outputLength` a save that only

@@ -75,6 +75,25 @@ export const REASONING_OPTIONS: {
 ];
 
 /**
+ * The depths the composer offers for a model: every one except those an
+ * administrator hid for it. Auto always stays, since it sends no level. The
+ * chat's current depth stays too when it has since been hidden, so the control
+ * shows what the next turn sends until the user moves off it.
+ */
+export function visibleReasoningOptions(params: {
+  hidden: readonly string[];
+  current: ThinkingEffortSetting;
+}) {
+  const { hidden, current } = params;
+  return REASONING_OPTIONS.filter(
+    (option) =>
+      option.value === null ||
+      option.value === current ||
+      !hidden.includes(option.value),
+  );
+}
+
+/**
  * Lists and actions behind the composer's setup menu. Selection semantics
  * match the standalone pickers: agents grouped like the agent picker, models
  * per provider in display order, chat-capable keys minus other users'
@@ -442,12 +461,15 @@ export function useChatSetupOptions(params: {
     selectKey,
     // reasoning
     supportsReasoning,
+    hiddenReasoningEfforts:
+      activeModel?.capabilities?.hiddenReasoningEfforts ?? NO_HIDDEN_EFFORTS,
   };
 }
 
 // ============================================================================
 
 const NO_POOLS: never[] = [];
+const NO_HIDDEN_EFFORTS: never[] = [];
 const NO_AUTO_ROUTERS: never[] = [];
 
 function keyScopeLabel(key: LlmProviderApiKey) {

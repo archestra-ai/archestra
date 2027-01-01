@@ -999,13 +999,17 @@
     "definitionHash": "ad1763694f6532152a648e559944764acfdf40e6768f9dde839acdf5f72c4c69",
     "searchText": "change knowledge base settings, embedding model, reranker, OCR model, provider keys, sync schedules, configure retrieval search"
   },
+  "update_kubernetes_defaults": {
+    "definitionHash": "4ecf2044347924040c3fc967a982afedccdd6512360e8e70be4021fb98d60242",
+    "searchText": "set organization Kubernetes defaults, default namespace and node pool for agent runs, node pool for privileged runs, default namespace and node pool for self-hosted MCP servers, schedule workloads on dedicated nodes, gVisor sandboxed nodes, restart MCP servers"
+  },
   "update_limit": {
     "definitionHash": "2398afc83c255442cea94796fb559eda45228e58ddcd0638a8a2ad17f297ee59",
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
   },
   "update_llm_model": {
-    "definitionHash": "71397b2646e3a2415eab46bcf4d1e62b12cc7a70d427449e4dc49b2290ab8b2e",
-    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, default reasoning effort thinking level for requests that set none, Ollama generation parameters temperature top_p top_k seed stop, hide model, labels"
+    "definitionHash": "a49940b59364d4e5e67336710e2d281c54312f31ef9ba144d1b7f705d6530079",
+    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, default reasoning effort thinking level for requests that set none, hide reasoning effort levels from pickers, Ollama generation parameters temperature top_p top_k seed stop, hide model, labels"
   },
   "update_llm_provider_key": {
     "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",
@@ -1070,10 +1074,6 @@
   "update_workload_identity_provider": {
     "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",
     "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
-  },
-  "update_kubernetes_defaults": {
-    "definitionHash": "4ecf2044347924040c3fc967a982afedccdd6512360e8e70be4021fb98d60242",
-    "searchText": "set organization Kubernetes defaults, default namespace and node pool for agent runs, node pool for privileged runs, default namespace and node pool for self-hosted MCP servers, schedule workloads on dedicated nodes, gVisor sandboxed nodes, restart MCP servers"
   },
   "upload_file": {
     "definitionHash": "a0311407e2462f33b4d8bba6c21235e7dfa46aae807b45be95f42e1c9cec5a8a",

@@ -13,7 +13,7 @@ tocTitle: false
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, default reasoning effort (configuredParameters.reasoning_effort, sent when a request sets none), ot... | None |
+| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, default reasoning effort (configuredParameters.reasoning_effort, sent when a request sets none), th... | None |
 | [`delete_llm_model`](#delete_llm_model) | Remove an unconfigured model entry that proxy requests discovered. | [`llmModel:update`](/docs/reference/permissions#llmModel:update) |
 | [`list_llm_provider_keys`](#list_llm_provider_keys) | List the LLM provider API keys you can see: the credentials the LLM proxy, agents and virtual keys call providers with. | None |
 | [`get_llm_provider_key`](#get_llm_provider_key) | Read one LLM provider API key you can see. | None |
@@ -64,6 +64,7 @@ Required RBAC permission: None
 | `changes.configuredParameters.num_ctx` | `integer` | No |  |
 | `changes.configuredParameters.num_predict` | `integer` | No |  |
 | `changes.configuredParameters.reasoning_effort` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | No |  |
+| `changes.hiddenReasoningEfforts` | `string[] \| null` | No |  |
 | `changes.teamIds` | `any` | No |  |
 | `changes.labels` | `object[]` | No |  |
 | `changes.labels[].key` | `string` | Yes |  |

@@ -83,14 +83,49 @@ export async function updateLlmModel(params: {
       `Generation parameters other than reasoning_effort are only supported for Ollama (Native) models, not "${existing.provider}"`,
     );
   }
-  if (reasoningEffort !== undefined) {
+  const hiddenEfforts = body.hiddenReasoningEfforts ?? [];
+  if (reasoningEffort !== undefined || hiddenEfforts.length > 0) {
     const levels = await resolveDefaultReasoningEffortLevels(existing);
-    if (!levels.includes(reasoningEffort)) {
+    if (reasoningEffort !== undefined && !levels.includes(reasoningEffort)) {
       throw new ApiError(
         400,
         levels.length === 0
           ? `"${existing.modelId}" takes no reasoning effort, so it cannot have a default one`
           : `The default reasoning effort for "${existing.modelId}" must be one of: ${levels.join(", ")}`,
+      );
+    }
+    const unknownEfforts = hiddenEfforts.filter(
+      (level) => !levels.includes(level),
+    );
+    if (unknownEfforts.length > 0) {
+      throw new ApiError(
+        400,
+        levels.length === 0
+          ? `"${existing.modelId}" takes no reasoning effort, so it has no levels to hide`
+          : `"${existing.modelId}" does not take the reasoning effort ${unknownEfforts.join(", ")}. Levels that can be hidden: ${levels.join(", ")}`,
+      );
+    }
+  }
+
+  // Checked against the post-patch state: hiding the level that is already
+  // the default is the same contradiction as making a hidden level the
+  // default, and only one of the two arrives in a given request.
+  if (
+    body.configuredParameters !== undefined ||
+    body.hiddenReasoningEfforts !== undefined
+  ) {
+    const defaultEffort =
+      body.configuredParameters !== undefined
+        ? reasoningEffort
+        : existing.configuredParameters?.reasoning_effort;
+    const hidden =
+      body.hiddenReasoningEfforts !== undefined
+        ? hiddenEfforts
+        : (existing.hiddenReasoningEfforts ?? []);
+    if (defaultEffort !== undefined && hidden.includes(defaultEffort)) {
+      throw new ApiError(
+        400,
+        `The default reasoning effort for "${existing.modelId}" is ${defaultEffort}, which is hidden. Show that level or choose another default.`,
       );
     }
   }

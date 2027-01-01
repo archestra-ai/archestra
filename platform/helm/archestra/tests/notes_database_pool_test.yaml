@@ -75,3 +75,36 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: Database connection pool warning
+
+  - it: states the peak demand when no connection budget is set
+    set:
+      archestra.worker.enabled: true
+      archestra.worker.replicaCount: 1
+    asserts:
+      - matchRegexRaw:
+          pattern: "\nDatabase connection capacity:\n  archestra.database.connectionBudget is not set"
+      - matchRegexRaw:
+          pattern: "up to 74 connections \\(50 query, 10 cache,\n  2 listeners, 12 Guardrails\\). At the peak of 6 backend pods during a rollout\n  that is 444 connections."
+      - matchRegexRaw:
+          pattern: "  - Set archestra.database.connectionBudget below max_connections.\n  - Raise PostgreSQL max_connections.\n"
+
+  - it: counts an explicit pool size when no connection budget is set
+    set:
+      archestra.database.poolMax: 20
+    asserts:
+      - matchRegexRaw:
+          pattern: "up to 44 connections \\(20 query, 10 cache,\n  2 listeners, 12 Guardrails\\). At the peak of 3 backend pods during a rollout\n  that is 132 connections."
+
+  - it: says nothing about unbudgeted capacity once a budget is set
+    set:
+      archestra.database.connectionBudget: 87
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection capacity
+
+  - it: says nothing about unbudgeted capacity when env supplies the pool size
+    set:
+      archestra.env.ARCHESTRA_DATABASE_POOL_MAX: "17"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Database connection capacity

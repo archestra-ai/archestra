@@ -274,6 +274,8 @@ describe("a2a v2 extensions", () => {
     const totals = {
       llmRequests: 0,
       inputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
       outputTokens: 0,
       costUsd: 0,
       toolCalls: 0,
@@ -294,6 +296,95 @@ describe("a2a v2 extensions", () => {
     );
   });
 
+  test("the usage extension counts cache reads and writes apart from uncached input, per agent", async ({
+    makeInternalAgent,
+    makeInteraction,
+  }) => {
+    const { taskId } = await streamOneRun();
+    const parent = await A2ATaskModel.findById(taskId);
+    if (!parent) throw new Error("expected the parent task");
+    const researcher = await makeInternalAgent({ name: "Researcher" });
+    const child = await A2ATaskModel.create({
+      contextId: parent.contextId,
+      agentId: researcher.id,
+      state: "TASK_STATE_COMPLETED",
+      parentTaskId: parent.id,
+    });
+    // The root agent: one request that wrote the cache, one that read it.
+    await makeInteraction(agentId, {
+      runId: taskId,
+      inputTokens: 40,
+      cacheWriteTokens: 2000,
+      cacheWrite1hTokens: 500,
+      outputTokens: 10,
+      cost: "0.01",
+    });
+    await makeInteraction(agentId, {
+      runId: taskId,
+      inputTokens: 25,
+      cacheReadTokens: 2000,
+      outputTokens: 30,
+      cost: "0.002",
+    });
+    // An attempt a pool retried elsewhere is not a request of the task.
+    await makeInteraction(agentId, {
+      runId: taskId,
+      inputTokens: 900,
+      cacheReadTokens: 900,
+      cacheWriteTokens: 900,
+      attemptOutcome: "failed_over",
+    });
+    // The delegate's run, which reports no cache use at all.
+    await makeInteraction(researcher.id, {
+      runId: child.id,
+      inputTokens: 7,
+      outputTokens: 3,
+      cost: "0.0005",
+    });
+
+    const fetched = (
+      await call(
+        "GetTask",
+        { id: taskId },
+        { "a2a-extensions": A2A_USAGE_EXTENSION_URI },
+      )
+    ).json();
+    const usage = fetched.result.metadata[A2A_USAGE_EXTENSION_URI];
+    expect(usage).toMatchObject({
+      llmRequests: 3,
+      inputTokens: 72,
+      cacheReadTokens: 2000,
+      // Every cache write, whatever its lifetime: the 1h ones are part of it.
+      cacheWriteTokens: 2000,
+      outputTokens: 43,
+      complete: true,
+    });
+    expect(usage.costUsd).toBeCloseTo(0.0125, 10);
+    expect(usage.byAgent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          agentId,
+          role: "root",
+          llmRequests: 2,
+          inputTokens: 65,
+          cacheReadTokens: 2000,
+          cacheWriteTokens: 2000,
+          outputTokens: 40,
+        }),
+        expect.objectContaining({
+          agentId: researcher.id,
+          role: "delegate",
+          llmRequests: 1,
+          inputTokens: 7,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 3,
+        }),
+      ]),
+    );
+    expect(usage.byAgent).toHaveLength(2);
+  });
+
   test("a reply with no task carries usage in the message", async () => {
     mockExecutorWithToolCall("done");
     const sent = (
@@ -305,6 +396,58 @@ describe("a2a v2 extensions", () => {
     ).json();
     expect(sent.result.message.metadata[A2A_USAGE_EXTENSION_URI]).toMatchObject(
       { llmRequests: 0, complete: true },
+    );
+  });
+
+  test("a reply with no task counts the cache use of its own turn", async ({
+    makeInteraction,
+  }) => {
+    const message = userMessage("quick question");
+    mockExecuteA2AMessage.mockImplementation(async () => {
+      // What the model call of this turn records, under the caller's message ID.
+      await makeInteraction(agentId, {
+        runId: message.messageId,
+        inputTokens: 12,
+        cacheReadTokens: 300,
+        cacheWriteTokens: 80,
+        outputTokens: 5,
+        cost: "0.001",
+      });
+      const messageId = crypto.randomUUID();
+      return {
+        messageId,
+        text: "done",
+        finishReason: "stop",
+        responseUiMessage: {
+          id: messageId,
+          role: "assistant",
+          parts: [{ type: "text", text: "done" }],
+        },
+      };
+    });
+    const sent = (
+      await call(
+        "SendMessage",
+        { message },
+        { "a2a-extensions": A2A_USAGE_EXTENSION_URI },
+      )
+    ).json();
+    expect(sent.result.message.metadata[A2A_USAGE_EXTENSION_URI]).toMatchObject(
+      {
+        llmRequests: 1,
+        inputTokens: 12,
+        cacheReadTokens: 300,
+        cacheWriteTokens: 80,
+        outputTokens: 5,
+        byAgent: [
+          {
+            role: "root",
+            inputTokens: 12,
+            cacheReadTokens: 300,
+            cacheWriteTokens: 80,
+          },
+        ],
+      },
     );
   });
 

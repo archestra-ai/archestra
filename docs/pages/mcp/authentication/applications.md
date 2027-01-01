@@ -36,7 +36,13 @@ A client-credentials client can run a dedicated [Agent Runtime](/docs/agents/run
 
 A run keeps working after its access token expires. Archestra re-checks all three about every 30 seconds. When one stops holding, the run is canceled and a session kept for follow-ups is suspended.
 
-Client-credentials tokens still cannot use Agent Runtime tools or delegate to an Agent Runtime agent. Authorization-code tokens acting for a signed-in person are not affected.
+An agent the client calls can also hand work to an Agent Runtime agent in the background. The same three things must be true of the agent that does the work, and Archestra re-checks them for that run too.
+
+- The client names the agent. A load-balanced pool of agents stays closed to it.
+- The agent that started the run can read, list, steer and cancel it with the run tools. It reaches only the runs this client started.
+- When the run ends, its result comes back as a new turn for the agent that started it, and that turn runs for the client too. The turn runs only while the access token the run began under is still valid; after that it fails without running. For a run that may outlast the token, read the run as a task of the agent doing the work; the [delegated runs extension](/docs/agents/triggers-and-channels/webhook-a2a#delegated-runs) lists its `taskId`.
+
+Authorization-code tokens acting for a signed-in person are not affected.
 
 The client's allowed agents and gateways still limit OAuth access, and the service account must also have permission to use each resource. Disabling the account stops its OAuth requests; changing the binding revokes issued OAuth tokens. In the edit dialog, the selector is under **Access**.
 

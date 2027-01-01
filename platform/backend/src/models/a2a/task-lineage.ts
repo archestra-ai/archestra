@@ -26,7 +26,12 @@ export interface A2ATaskAgentUsage {
   agentId: string | null;
   agentName: string | null;
   llmRequests: number;
+  /** Prompt tokens charged at the full input rate: cache reads and writes are not in it. */
   inputTokens: number;
+  /** Prompt tokens a provider served from its cache. */
+  cacheReadTokens: number;
+  /** Prompt tokens a provider stored in its cache, whatever their lifetime. */
+  cacheWriteTokens: number;
   outputTokens: number;
   costUsd: number;
   toolCalls: number;
@@ -123,6 +128,8 @@ class A2ATaskLineageModel {
       agent_name: string | null;
       llm_requests: string;
       input_tokens: string;
+      cache_read_tokens: string;
+      cache_write_tokens: string;
       output_tokens: string;
       cost_usd: string;
       tool_calls: string;
@@ -132,6 +139,8 @@ class A2ATaskLineageModel {
         SELECT tree.root_id, i.profile_id AS agent_id,
                COUNT(*) AS llm_requests,
                COALESCE(SUM(i.input_tokens), 0) AS input_tokens,
+               COALESCE(SUM(i.cache_read_tokens), 0) AS cache_read_tokens,
+               COALESCE(SUM(i.cache_write_tokens), 0) AS cache_write_tokens,
                COALESCE(SUM(i.output_tokens), 0) AS output_tokens,
                COALESCE(SUM(i.cost), 0) AS cost_usd
         FROM tree
@@ -160,6 +169,8 @@ class A2ATaskLineageModel {
              a.name AS agent_name,
              COALESCE(llm.llm_requests, 0) AS llm_requests,
              COALESCE(llm.input_tokens, 0) AS input_tokens,
+             COALESCE(llm.cache_read_tokens, 0) AS cache_read_tokens,
+             COALESCE(llm.cache_write_tokens, 0) AS cache_write_tokens,
              COALESCE(llm.output_tokens, 0) AS output_tokens,
              COALESCE(llm.cost_usd, 0) AS cost_usd,
              COALESCE(tools.tool_calls, 0) AS tool_calls
@@ -177,6 +188,8 @@ class A2ATaskLineageModel {
       agentName: row.agent_name,
       llmRequests: Number(row.llm_requests),
       inputTokens: Number(row.input_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      cacheWriteTokens: Number(row.cache_write_tokens),
       outputTokens: Number(row.output_tokens),
       costUsd: Number(row.cost_usd),
       toolCalls: Number(row.tool_calls),
@@ -196,6 +209,8 @@ class A2ATaskLineageModel {
     const result = await db.execute<{
       llm_requests: string;
       input_tokens: string;
+      cache_read_tokens: string;
+      cache_write_tokens: string;
       output_tokens: string;
       cost_usd: string;
       tool_calls: string;
@@ -211,6 +226,16 @@ class A2ATaskLineageModel {
             AND i.profile_id = ${params.agentId}
             AND i.created_at >= ${params.since}
             AND i.attempt_outcome IS DISTINCT FROM 'failed_over') AS input_tokens,
+        (SELECT COALESCE(SUM(i.cache_read_tokens), 0) FROM ${schema.interactionsTable} i
+          WHERE i.run_id = ${params.messageId}
+            AND i.profile_id = ${params.agentId}
+            AND i.created_at >= ${params.since}
+            AND i.attempt_outcome IS DISTINCT FROM 'failed_over') AS cache_read_tokens,
+        (SELECT COALESCE(SUM(i.cache_write_tokens), 0) FROM ${schema.interactionsTable} i
+          WHERE i.run_id = ${params.messageId}
+            AND i.profile_id = ${params.agentId}
+            AND i.created_at >= ${params.since}
+            AND i.attempt_outcome IS DISTINCT FROM 'failed_over') AS cache_write_tokens,
         (SELECT COALESCE(SUM(i.output_tokens), 0) FROM ${schema.interactionsTable} i
           WHERE i.run_id = ${params.messageId}
             AND i.profile_id = ${params.agentId}
@@ -230,6 +255,8 @@ class A2ATaskLineageModel {
     return {
       llmRequests: Number(row.llm_requests),
       inputTokens: Number(row.input_tokens),
+      cacheReadTokens: Number(row.cache_read_tokens),
+      cacheWriteTokens: Number(row.cache_write_tokens),
       outputTokens: Number(row.output_tokens),
       costUsd: Number(row.cost_usd),
       toolCalls: Number(row.tool_calls),

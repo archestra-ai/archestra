@@ -186,13 +186,11 @@ When Kubernetes supplies the limit at pod startup, reserve its supported maximum
 {{- end -}}
 
 {{/*
-Divide the connection budget across web and worker rollout pods. Each pod
-reserves its Guardrails pool, ten cache connections and two notification listeners. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
-Returns the split as JSON (budget, peakPods, connectionsPerPod, cache,
-listeners, guardrails, reserved, poolMax) so the pool env var and NOTES.txt
-read the same numbers.
+Most web and worker pods that can hold database connections at once: each
+Deployment's target replicas, surge, and one terminating old revision. HPA
+maxReplicas is the web ceiling.
 */}}
-{{- define "archestra-platform.databaseBudgetSplit" -}}
+{{- define "archestra-platform.peakBackendPods" -}}
 {{- $webReplicas := int .Values.archestra.replicaCount -}}
 {{- if .Values.archestra.horizontalPodAutoscaler.enabled -}}
   {{- $webReplicas = int .Values.archestra.horizontalPodAutoscaler.maxReplicas -}}
@@ -202,7 +200,18 @@ read the same numbers.
   {{- $workerPods := int (include "archestra-platform.rolloutPodCount" (dict "replicas" .Values.archestra.worker.replicaCount "strategy" .Values.archestra.worker.deploymentStrategy)) -}}
   {{- $peakPods = add $peakPods $workerPods -}}
 {{- end -}}
-{{- $peakPods = max 1 $peakPods -}}
+{{- max 1 $peakPods -}}
+{{- end }}
+
+{{/*
+Divide the connection budget across web and worker rollout pods. Each pod
+reserves its Guardrails pool, ten cache connections and two notification listeners. HPA maxReplicas is the web ceiling. Overlapping rollouts need extra headroom.
+Returns the split as JSON (budget, peakPods, connectionsPerPod, cache,
+listeners, guardrails, reserved, poolMax) so the pool env var and NOTES.txt
+read the same numbers.
+*/}}
+{{- define "archestra-platform.databaseBudgetSplit" -}}
+{{- $peakPods := int (include "archestra-platform.peakBackendPods" .) -}}
 {{- $budget := int .Values.archestra.database.connectionBudget -}}
 {{- $connectionsPerPod := div $budget $peakPods -}}
 {{- $cache := 10 -}}
@@ -397,6 +406,12 @@ producing a duplicate env entry.
 {{- if and (not $databasePoolProvided) $databasePoolConfigured }}
 - name: ARCHESTRA_DATABASE_POOL_MAX
   value: {{ include "archestra-platform.databasePoolMax" . | quote }}
+{{- end }}
+{{/* Lets each pod compare the deployment's peak connection demand with the
+     server's max_connections at startup, which Helm cannot read. */}}
+{{- if not (hasKey $explicitEnvNames "ARCHESTRA_DATABASE_PEAK_BACKEND_PODS") }}
+- name: ARCHESTRA_DATABASE_PEAK_BACKEND_PODS
+  value: {{ include "archestra-platform.peakBackendPods" . | quote }}
 {{- end }}
 {{/*
 When both external_database_url is null and postgresql.enabled is false,

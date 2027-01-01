@@ -726,6 +726,8 @@ class A2ATaskModel {
     currentTurnsOnly?: boolean;
     /** Only tasks of this organization's agents. */
     organizationId?: string;
+    /** Only Agent Runtime runs this OAuth application started. */
+    oauthClientId?: string;
   }): Promise<{ tasks: A2ATask[]; totalSize: number }> {
     const orderingTimestamp = schema.a2aTasksTable.stateChangedAt;
 
@@ -761,6 +763,13 @@ class A2ATaskModel {
               ON ${schema.agentWorkspacesTable.workloadName} = ${schema.agentRunsTable.workloadName}
             WHERE ${schema.agentRunsTable.taskId} = ${schema.a2aTasksTable.id}
               AND ${schema.agentWorkspacesTable.lastTaskId} IS DISTINCT FROM ${schema.a2aTasksTable.id}
+          )`
+        : undefined,
+      params.oauthClientId
+        ? sql`EXISTS (
+            SELECT 1 FROM ${schema.agentRunsTable}
+            WHERE ${schema.agentRunsTable.taskId} = ${schema.a2aTasksTable.id}
+              AND ${schema.agentRunsTable.oauthClientId} = ${params.oauthClientId}
           )`
         : undefined,
     );

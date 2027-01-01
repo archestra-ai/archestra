@@ -571,10 +571,15 @@ export async function handleDelegation(
       },
       "Starting background task from agent delegation",
     );
+    // An OAuth application is given agents one by one and never a pool, so
+    // its run goes to the agent the model named even when the caller balances
+    // its other delegations.
+    const pinTarget =
+      !loadBalancingEnabled ||
+      targetIsLoadBalancedRouter ||
+      Boolean(tokenAuth?.oauthExecution);
     return startDelegatedTask({
-      ...(loadBalancingEnabled && !targetIsLoadBalancedRouter
-        ? {}
-        : { agentId: target.id }),
+      ...(pinTarget ? { agentId: target.id } : {}),
       message,
       context: context.agent
         ? context
@@ -1123,13 +1128,14 @@ const EMPTY_ROUTER_POOL_METADATA: RouterPoolMetadata = {
 };
 
 /**
- * Agent Runtime launches require a real user or service-account actor and are
- * disallowed for OAuth applications. Callers without a runtime-capable actor
- * (`"system"` sentinel turns, org/team gateway tokens without `userId`, and
- * OAuth application tokens) cannot launch runtime pools via `startDelegatedTask`,
- * so load-balanced router targets (`hasRuntime === false`) must stay on
- * synchronous in-process delegation (`executeA2AMessage`) and must not be
- * advertised as background runtime routers.
+ * Launching through a runtime pool requires a real user or service-account
+ * actor. Callers without one (`"system"` sentinel turns, org/team gateway
+ * tokens without `userId`) and OAuth applications, which are given Agent
+ * Runtime agents one by one and never a pool, cannot launch runtime pools via
+ * `startDelegatedTask`, so load-balanced router targets (`hasRuntime ===
+ * false`) must stay on synchronous in-process delegation
+ * (`executeA2AMessage`) and must not be advertised as background runtime
+ * routers.
  */
 function hasRuntimeCapableDelegationActor(params: {
   realUserId?: string;

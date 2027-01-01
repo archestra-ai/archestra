@@ -104,6 +104,8 @@ export async function readA2ATaskUsage(
     const counters = {
       llmRequests: row.llmRequests,
       inputTokens: row.inputTokens,
+      cacheReadTokens: row.cacheReadTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
       outputTokens: row.outputTokens,
       costUsd: row.costUsd,
       toolCalls: row.toolCalls,
@@ -126,7 +128,13 @@ export async function readA2ATaskUsage(
 
 interface UsageCounters {
   llmRequests: number;
+  /**
+   * Prompt tokens charged at the full input rate. Cache reads and writes are
+   * counted apart, so the three add up to the prompt the models read.
+   */
   inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   outputTokens: number;
   costUsd: number;
   toolCalls: number;
@@ -148,6 +156,8 @@ interface A2ATaskUsage extends UsageCounters {
 const COUNTER_KEYS = [
   "llmRequests",
   "inputTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
   "outputTokens",
   "costUsd",
   "toolCalls",
@@ -156,6 +166,8 @@ const COUNTER_KEYS = [
 const ZERO_USAGE: UsageCounters = {
   llmRequests: 0,
   inputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
   outputTokens: 0,
   costUsd: 0,
   toolCalls: 0,

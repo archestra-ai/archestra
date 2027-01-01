@@ -40,7 +40,7 @@ Send a bearer token in the `Authorization` header of every request. A2A takes th
 
 For OAuth, request `scope=a2a` when obtaining the token. Other enabled capabilities can share the same client credentials.
 
-Client-credentials tokens can invoke in-process agents. They can start or continue dedicated Agent Runtime runs only when the OAuth client is bound to a service account and the agent's permissions name the client; see [Agent Runtime access](/docs/mcp/authentication/applications#agent-runtime-access). A service-account API key or a user authorization-code token is a different credential, subject to that account's agent, runtime and model access.
+Client-credentials tokens can invoke in-process agents. They can start or continue dedicated Agent Runtime runs only when the OAuth client is bound to a service account and the agent's permissions name the client; see [Agent Runtime access](/docs/mcp/authentication/applications#agent-runtime-access). The same rule lets an in-process agent the client called hand work to such an agent in the background. A service-account API key or a user authorization-code token is a different credential, subject to that account's agent, runtime and model access.
 
 Use a service account API key for automations. Legacy team and organization tokens run as their migrated service account, with the same sandbox behavior as other service-account keys.
 
@@ -290,17 +290,19 @@ Each extension's data sits in `metadata` under its own URI.
 ```json
 "metadata": {
   "https://archestra.ai/a2a/extensions/usage/v1": {
-    "llmRequests": 3, "inputTokens": 5589, "outputTokens": 158, "costUsd": 0.00093315, "toolCalls": 1,
+    "llmRequests": 3, "inputTokens": 1493, "cacheReadTokens": 4096, "cacheWriteTokens": 0, "outputTokens": 158, "costUsd": 0.00093315, "toolCalls": 1,
     "complete": true,
     "byAgent": [
-      { "agentId": "...", "agentName": "Orchestrator", "role": "root", "llmRequests": 2, "inputTokens": 5571, "outputTokens": 148, "costUsd": 0.00092445, "toolCalls": 1 },
-      { "agentId": "...", "agentName": "Researcher", "role": "delegate", "llmRequests": 1, "inputTokens": 18, "outputTokens": 10, "costUsd": 0.0000087, "toolCalls": 0 }
+      { "agentId": "...", "agentName": "Orchestrator", "role": "root", "llmRequests": 2, "inputTokens": 1475, "cacheReadTokens": 4096, "cacheWriteTokens": 0, "outputTokens": 148, "costUsd": 0.00092445, "toolCalls": 1 },
+      { "agentId": "...", "agentName": "Researcher", "role": "delegate", "llmRequests": 1, "inputTokens": 18, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 10, "costUsd": 0.0000087, "toolCalls": 0 }
     ]
   }
 }
 ```
 
 The totals cover the task and every run it handed to another agent, so the agent you called carries the cost of the work it started. `byAgent` splits them: `root` is the agent you called, `delegate` did work it handed on. `complete` is `false` while any of that work is still running. Read the task again later for the final numbers.
+
+`inputTokens` counts only the prompt tokens charged at the full input rate. Tokens a provider served from its prompt cache are in `cacheReadTokens`, and tokens it stored there are in `cacheWriteTokens`, so the three add up to the prompt the models read. `costUsd` already prices each at its own rate.
 
 Usage is on every task you fetch, on the last event of a stream, and on a reply that comes back as a message with no task.
 
@@ -326,6 +328,8 @@ A background run usually finishes after the agent has answered you. When it does
 ```json
 "followUpOf": { "taskId": "<child task>", "delegatedByTaskId": "<the task that started it>" }
 ```
+
+A run started for an [OAuth client that signs in as itself](/docs/mcp/authentication/applications#agent-runtime-access) reports back the same way, and the follow-up runs for that client. It runs only while the access token the run began under is still valid and the client may still use the agent. Otherwise the follow-up fails without running, and you read the run's own task for its result.
 
 ### Activity
 

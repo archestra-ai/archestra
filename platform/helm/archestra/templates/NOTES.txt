@@ -70,6 +70,32 @@ Using internal PostgreSQL database:
 {{- end }}
 
 {{- /*
+  Without a connection budget nothing ties the pods' pools to the server's
+  max_connections, so state the peak demand. A pool size supplied through
+  env is not readable here and is left to the operator.
+*/}}
+{{- if and (eq (toString .Values.archestra.database.connectionBudget) "<nil>") (ne (include "archestra-platform.databasePoolProvided" . | trim) "true") }}
+{{- $unbudgetedPods := int (include "archestra-platform.peakBackendPods" .) }}
+{{- $unbudgetedQuery := 50 }}
+{{- if ne (toString .Values.archestra.database.poolMax) "<nil>" }}
+{{- $unbudgetedQuery = int (include "archestra-platform.databasePoolMax" .) }}
+{{- end }}
+{{- $unbudgetedGuardrails := int (include "archestra-platform.guardrailsPoolReserve" .) }}
+{{- $unbudgetedPerPod := add $unbudgetedQuery 12 $unbudgetedGuardrails }}
+
+Database connection capacity:
+  archestra.database.connectionBudget is not set, so the chart does not size
+  the pods' connection pools to your database.
+  Each backend pod can open up to {{ $unbudgetedPerPod }} connections ({{ $unbudgetedQuery }} query, 10 cache,
+  2 listeners, {{ $unbudgetedGuardrails }} Guardrails). At the peak of {{ $unbudgetedPods }} backend pods during a rollout
+  that is {{ mul $unbudgetedPerPod $unbudgetedPods }} connections.
+  If PostgreSQL max_connections is lower, the server refuses connections under
+  load and requests fail. Do one of these:
+  - Set archestra.database.connectionBudget below max_connections.
+  - Raise PostgreSQL max_connections.
+{{- end }}
+
+{{- /*
   Warn, without failing the render, when the connection budget leaves each
   backend pod a query pool too small for readiness probes and ordinary load.
   An explicit poolMax or an ARCHESTRA_DATABASE_POOL_MAX from env is the

@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Loader2 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogStickyFooter } from "@/components/ui/dialog";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -77,87 +77,13 @@ export function ReinstallConfirmBar({
       window.removeEventListener("keydown", handler, { capture: true });
   }, [isSubmitting, onCancel, onConfirm]);
 
-  const isPlural = !isMultitenant && affectedServerCount > 1;
-  const installNoun = `install${isPlural ? "s" : ""}`;
-
-  // Same per-character sanitization as ToolModel.slugifyName's prefix, so
-  // the copy shows the exact prefix the renamed tools will carry.
-  const toolPrefix = newName
-    ?.toLowerCase()
-    .replace(/\s+/g, "_")
-    .replace(/[^a-z0-9_-]/g, "");
-
-  const title =
-    mode === "rename"
-      ? "Rename server — connected MCP clients must reload"
-      : mode === "manual"
-        ? isMultitenant
-          ? "Save change — shared deployment will need a Reinstall"
-          : `Save change — ${affectedServerCount} ${installNoun} will need a Reinstall`
-        : isMultitenant
-          ? "Restart the shared deployment now?"
-          : `Restart ${affectedServerCount} ${installNoun} now?`;
-
-  const confirmLabel =
-    mode === "rename"
-      ? "Save and rename"
-      : mode === "manual"
-        ? "Save change"
-        : "Save and restart";
-
-  const clientReloadWarning = (
-    <>
-      Connected MCP clients must reload their tool list, or calls using the old
-      tool names will fail.
-    </>
-  );
-
-  const body =
-    mode === "rename" ? (
-      <>
-        Tools become <strong>{toolPrefix || "the new name"}__…</strong>{" "}
-        immediately; no server restarts. {clientReloadWarning}
-      </>
-    ) : mode === "manual" ? (
-      // Manual mode covers both a plain runtime-config edit on a
-      // single-tenant server and a change that needs a new value, so the
-      // copy must not assume there is a value to provide.
-      isMultitenant ? (
-        <>
-          The deployment keeps running on the old config until someone clicks{" "}
-          <strong>Reinstall</strong>, which asks for any new values the change
-          needs.
-        </>
-      ) : (
-        <>
-          The {installNoun} {isPlural ? "keep" : "keeps"} running on the old
-          config until someone clicks <strong>Reinstall</strong>
-          {isPlural ? <span>{" on each"}</span> : null}
-          <span>{", which asks for any new values the change needs."}</span>
-        </>
-      )
-    ) : (
-      <>
-        {isPlural ? "Each will" : "It'll"} briefly go offline, then come back on
-        the new config. You don't need to do anything else.
-      </>
-    );
-
-  // A rename composed with a manual/auto cascade still renames every tool.
-  const renameNote =
-    renamed && mode !== "rename" ? (
-      <>
-        {" "}
-        Tools are also renamed
-        {toolPrefix ? (
-          <>
-            {" "}
-            to <strong>{toolPrefix}__…</strong>
-          </>
-        ) : null}
-        . {clientReloadWarning}
-      </>
-    ) : null;
+  const { title, body, confirmLabel } = describeReinstall({
+    mode,
+    renamed,
+    newName,
+    isMultitenant,
+    affectedServerCount,
+  });
 
   // The ref sits on the notice: it is the part of the bar that must be read
   // before confirming, and `WizardFooter` does not forward a ref.
@@ -165,10 +91,7 @@ export function ReinstallConfirmBar({
     <InlineNotice ref={barRef} variant="warning">
       <AlertTriangle />
       <span className="font-medium">{title}</span>
-      <InlineNoticeText>
-        {body}
-        {renameNote}
-      </InlineNoticeText>
+      <InlineNoticeText>{body}</InlineNoticeText>
     </InlineNotice>
   );
 
@@ -221,4 +144,112 @@ export function ReinstallConfirmBar({
       </div>
     </DialogStickyFooter>
   );
+}
+
+/** What saving will do to the installed servers, in words, for any layout. */
+export function describeReinstall({
+  mode,
+  renamed = false,
+  newName,
+  isMultitenant = false,
+  affectedServerCount,
+}: {
+  mode: "manual" | "auto" | "rename";
+  renamed?: boolean;
+  newName?: string;
+  isMultitenant?: boolean;
+  affectedServerCount: number;
+}): { title: string; body: ReactNode; confirmLabel: string } {
+  const isPlural = !isMultitenant && affectedServerCount > 1;
+  const installNoun = `install${isPlural ? "s" : ""}`;
+
+  // Same per-character sanitization as ToolModel.slugifyName's prefix, so
+  // the copy shows the exact prefix the renamed tools will carry.
+  const toolPrefix = newName
+    ?.toLowerCase()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_-]/g, "");
+
+  const title =
+    mode === "rename"
+      ? "Rename server — connected MCP clients must reload"
+      : mode === "manual"
+        ? isMultitenant
+          ? "Save change — shared deployment will need a Reinstall"
+          : `Save change — ${affectedServerCount} ${installNoun} will need a Reinstall`
+        : isMultitenant
+          ? "Restart the shared deployment now?"
+          : `Restart ${affectedServerCount} ${installNoun} now?`;
+
+  const confirmLabel =
+    mode === "rename"
+      ? "Save and rename"
+      : mode === "manual"
+        ? "Save change"
+        : "Save and restart";
+
+  const clientReloadWarning = (
+    <>
+      Connected MCP clients must reload their tool list, or calls using the old
+      tool names will fail.
+    </>
+  );
+
+  const consequence =
+    mode === "rename" ? (
+      <>
+        Tools become <strong>{toolPrefix || "the new name"}__…</strong>{" "}
+        immediately; no server restarts. {clientReloadWarning}
+      </>
+    ) : mode === "manual" ? (
+      // Manual mode covers both a plain runtime-config edit on a
+      // single-tenant server and a change that needs a new value, so the
+      // copy must not assume there is a value to provide.
+      isMultitenant ? (
+        <>
+          The deployment keeps running on the old config until someone clicks{" "}
+          <strong>Reinstall</strong>, which asks for any new values the change
+          needs.
+        </>
+      ) : (
+        <>
+          The {installNoun} {isPlural ? "keep" : "keeps"} running on the old
+          config until someone clicks <strong>Reinstall</strong>
+          {isPlural ? <span>{" on each"}</span> : null}
+          <span>{", which asks for any new values the change needs."}</span>
+        </>
+      )
+    ) : (
+      <>
+        {isPlural ? "Each will" : "It'll"} briefly go offline, then come back on
+        the new config. You don't need to do anything else.
+      </>
+    );
+
+  // A rename composed with a manual/auto cascade still renames every tool.
+  const renameNote =
+    renamed && mode !== "rename" ? (
+      <>
+        {" "}
+        Tools are also renamed
+        {toolPrefix ? (
+          <>
+            {" "}
+            to <strong>{toolPrefix}__…</strong>
+          </>
+        ) : null}
+        . {clientReloadWarning}
+      </>
+    ) : null;
+
+  return {
+    title,
+    body: (
+      <>
+        {consequence}
+        {renameNote}
+      </>
+    ),
+    confirmLabel,
+  };
 }

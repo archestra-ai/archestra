@@ -583,7 +583,7 @@ function CopyButton({ value }: { value: string }) {
 }
 
 /** Shell-quote an argument only when it needs it, preferring double quotes. */
-function quoteArg(arg: string) {
+export function quoteArg(arg: string) {
   if (!/[\s'"$`\\]/.test(arg)) return arg;
   if (!/["$`\\]/.test(arg)) return `"${arg}"`;
   return `'${arg.replaceAll("'", "'\\''")}'`;

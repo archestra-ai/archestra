@@ -14,6 +14,7 @@ import {
 import { format } from "date-fns/format";
 import {
   AlertTriangle,
+  Bot,
   Building2,
   Check,
   ChevronsUpDown,
@@ -30,6 +31,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import { ROW_SELECT_CLASS, RowListItem } from "@/components/kit/row-list";
+import { Select as KitSelect } from "@/components/kit/select";
 import {
   type TableRowAction,
   TableRowActions,
@@ -81,7 +84,11 @@ import { useDesktopComputer } from "@/lib/desktop-device.query";
 import { DESKTOP_MCP_COPY, desktopMcpCommandOf } from "@/lib/mcp/desktop-mcp";
 import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
-import { useDeleteMcpServer, useMcpServers } from "@/lib/mcp/mcp-server.query";
+import {
+  useDeleteMcpServer,
+  useMcpServers,
+  useReinstallMcpServer,
+} from "@/lib/mcp/mcp-server.query";
 import { useCanReauthenticate } from "@/lib/mcp/use-can-reauthenticate";
 import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
 import { useRouter } from "@/lib/navigation";
@@ -91,6 +98,7 @@ import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { AddServiceAccountDialog } from "./add-service-account-dialog";
 import {
+  type BulkRemoveConnection,
   BulkRemoveConnectionsDialog,
   type BulkRemoveCopy,
 } from "./bulk-remove-connections-dialog";
@@ -102,6 +110,7 @@ import {
   matchesConnectionFilter,
   matchesConnectionSearch,
 } from "./connection-filters";
+import { type ConnectionListRow, ConnectionsList } from "./connections-list";
 import {
   type DeploymentState,
   DeploymentStatusDot,
@@ -118,6 +127,7 @@ import { DesktopMcpInstallDialog } from "./desktop-mcp-install-dialog";
 import { getLocalInstallationCopy } from "./local-installation-copy";
 import { usesInstallations } from "./mcp-server-type";
 import { personalConnectionsCopy } from "./personal-connections-copy";
+import { TestConnectionLogs } from "./test-connection-logs";
 import { UninstallServerDialog } from "./uninstall-server-dialog";
 
 type InstalledServer = archestraApiTypes.GetMcpServersResponses["200"][number];
@@ -193,6 +203,10 @@ interface ManageUsersContentProps {
    * tables. The caller decides, because it needs the item's grants.
    */
   personalOnly?: boolean;
+  /** Why it can't be installed now, for the viewer or for others (kit). */
+  installReasons?: { personal: string | null; shared: string | null };
+  /** `kit`: the /next server page's list, drawn with the kit. */
+  variant?: "default" | "kit";
 }
 
 export function ManageUsersContent({
@@ -210,6 +224,8 @@ export function ManageUsersContent({
   isInstalling = false,
   onReauthenticate,
   personalOnly = false,
+  installReasons,
+  variant = "default",
 }: ManageUsersContentProps) {
   const router = useRouter();
   // This catalog item's installs, narrowed on the server, and the item itself
@@ -321,6 +337,11 @@ export function ManageUsersContent({
   };
 
   const deleteMcpServerMutation = useDeleteMcpServer();
+  const reinstallMutation = useReinstallMcpServer();
+  const [bulkRemoval, setBulkRemoval] = useState<{
+    connections: BulkRemoveConnection[];
+    onDone: () => void;
+  } | null>(null);
   // The viewer's own desktop MCP installation whose arguments are edited,
   // then the one the Connect dialog follows after a save.
   const [argumentsTarget, setArgumentsTarget] = useState<ServerEntry | null>(
@@ -518,6 +539,185 @@ export function ManageUsersContent({
       : null,
   };
 
+  /** The same connections as plain rows, for the kit's list. */
+  const kitRow = ({ server, isYou }: ConnectionRow): ConnectionListRow => {
+    const owner = getCredentialOwnerName(server);
+    const scope = resolveServerScope(server);
+    const deployment = deploymentStatuses[server.id];
+    const needsSignIn = Boolean(server.oauthRefreshError);
+    const installStatus = server.localInstallationStatus;
+    const failed = installStatus === "error";
+    const ownPersonal =
+      scope === "personal" && server.ownerId === currentUserId;
+    const isInfrastructureVisible = !isMemberView || isYou;
+    return {
+      id: server.id,
+      owner,
+      isYou,
+      scope,
+      addedAt: server.createdAt,
+      createdBy: scope === "personal" ? null : (server.ownerEmail ?? null),
+      needsSignIn,
+      deviceState: isDesktopMcp
+        ? desktopRowState({
+            isYou,
+            ready:
+              installStatus === "success" &&
+              !(
+                isYou &&
+                (viewerHasComputer === false ||
+                  viewerHasComputer === "checking")
+              ),
+            viewerDeviceName,
+          })
+        : null,
+      status: failed
+        ? { label: "Connection failed", tone: "destructive" }
+        : isDesktopMcp
+          ? null
+          : installStatus === "pending"
+            ? {
+                label: isLocalServer ? "Starting…" : "Connecting…",
+                tone: "info",
+              }
+            : installStatus === "discovering-tools"
+              ? { label: "Reading tools…", tone: "info" }
+              : isLocalServer && deployment && isInfrastructureVisible
+                ? deploymentChip(
+                    resolveDeploymentState(deployment, canonicalStateByPod),
+                  )
+                : null,
+      problem: failed ? (
+        <div className="flex flex-col gap-3">
+          <p className="wrap-anywhere whitespace-pre-wrap">
+            {server.localInstallationError ?? "Installation failed"}
+          </p>
+          {isLocalServer && isInfrastructureVisible && (
+            <TestConnectionLogs
+              serverId={server.id}
+              serverName={server.name}
+              status={deployment}
+            />
+          )}
+        </div>
+      ) : null,
+      fix: needsSignIn
+        ? {
+            label: "Reconnect",
+            run: () => handleReauthenticate(server),
+            disabledReason: canReauthenticate(server)
+              ? undefined
+              : getReauthTooltip(server),
+          }
+        : failed && ownPersonal
+          ? {
+              label: reinstallMutation.isPending ? "Retrying…" : "Retry",
+              // Retry reconnects with what the connection already holds.
+              // OAuth signs in again, which renews what it holds.
+              run: () => {
+                if (catalogItem?.oauthConfig && onAddPersonalConnection) {
+                  onAddPersonalConnection();
+                  return;
+                }
+                reinstallMutation.mutate({ id: server.id, name: server.name });
+              },
+            }
+          : isDesktopMcp && isYou && installStatus === "pending"
+            ? {
+                label: "Show progress",
+                run: () => setFollowServerId(server.id),
+              }
+            : null,
+      logs:
+        deployment?.podName && onOpenPodLogs && isInfrastructureVisible
+          ? {
+              podName: deployment.podName,
+              open: () => onOpenPodLogs(server.id),
+            }
+          : null,
+      editArguments:
+        isYou && editDesktopArguments
+          ? () => editDesktopArguments(server)
+          : null,
+      remove: canRevoke(server)
+        ? {
+            label: isDesktopMcp
+              ? isYou
+                ? DESKTOP_MCP_COPY.remove
+                : DESKTOP_MCP_COPY.removeTheirs
+              : isLocalServer
+                ? "Uninstall"
+                : "Revoke",
+            run: () =>
+              // The one row of a personal server asks first, as it did.
+              personalOnly
+                ? setUninstallTarget(server)
+                : void handleRevoke(server),
+          }
+        : null,
+    };
+  };
+
+  const kitList = () => {
+    const ownOnly = personalOnly || ownDesktopRowOnly;
+    const rows = ownOnly
+      ? personalRows.filter((row) => row.isYou)
+      : [...(isMemberView ? [] : serviceAccountRows), ...personalRows];
+    return (
+      <ConnectionsList
+        noun={personalCopy.noun}
+        rows={rows.map(kitRow)}
+        leading={
+          !personalOnly &&
+          !isMemberView &&
+          catalogItem?.serverType === "remote" ? (
+            <AgentAccountRow item={catalogItem} connections={allServers} />
+          ) : undefined
+        }
+        adds={[
+          ...(canAddPersonal && !desktopNotSetUp
+            ? [
+                {
+                  label: personalCopy.add,
+                  reason: installReasons?.personal,
+                  run: () => onAddPersonalConnection?.(),
+                },
+              ]
+            : []),
+          ...(showSharedGroup && canAddServiceAccount && !personalOnly
+            ? [
+                {
+                  label: isLocalServer
+                    ? "Install for a team or everyone"
+                    : "Add a service account",
+                  description: isLocalServer
+                    ? undefined
+                    : "Shared with a team or the organization",
+                  reason: installReasons?.shared,
+                  run: () => setServiceAccountDialogOpen(true),
+                },
+              ]
+            : []),
+        ]}
+        adding={isInstalling ? personalCopy.adding : null}
+        emptyText={personalCopy.emptyText}
+        busy={deleteMcpServerMutation.isPending}
+        selectable={!isDesktopMcp && !ownOnly}
+        bulkLabel={isLocalServer ? "Uninstall" : "Revoke"}
+        onBulkRemove={(chosen, onDone) =>
+          setBulkRemoval({
+            connections: chosen.map((row) => ({
+              id: row.id,
+              label: row.owner,
+              shared: row.scope !== "personal",
+            })),
+            onDone,
+          })
+        }
+      />
+    );
+  };
+
   return (
     <>
       {!hideHeader && (
@@ -533,150 +733,172 @@ export function ManageUsersContent({
         </DialogHeader>
       )}
 
-      <div
-        className={hideHeader ? "space-y-6" : "space-y-6 pb-4"}
-        data-testid={bodyTestId}
-      >
-        {personalOnly ? (
-          <OwnConnectionRow
-            server={split.myPersonalServer}
-            isLocalServer={hasInstallations}
-            deploymentState={(() => {
-              const status =
-                split.myPersonalServer &&
-                deploymentStatuses[split.myPersonalServer.id];
-              return status
-                ? resolveDeploymentState(status, canonicalStateByPod)
-                : null;
-            })()}
-            installAction={
-              onAddPersonalConnection ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isInstalling}
-                  onClick={() => onAddPersonalConnection()}
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{personalAddLabel}</span>
-                </Button>
-              ) : null
-            }
-            canReauthenticate={canReauthenticate}
-            getReauthTooltip={getReauthTooltip}
-            onReauthenticate={handleReauthenticate}
-            onUninstall={setUninstallTarget}
-            isDeleting={deleteMcpServerMutation.isPending}
-          />
-        ) : null}
-
-        {!personalOnly &&
-          !isMemberView &&
-          catalogItem?.serverType === "remote" && (
-            <AgentConnectionsSection
-              item={catalogItem}
-              connections={allServers}
-            />
-          )}
-
-        {ownDesktopRowOnly && catalogItem ? (
-          <OwnDesktopComputerRow
-            line={ownDesktopComputerLine({
-              name: catalogItem.name,
-              installation: split.myPersonalServer
-                ? {
-                    ready:
-                      split.myPersonalServer.localInstallationStatus ===
-                      "success",
-                  }
-                : null,
-              canAdd: !desktopNotSetUp,
-              viewerDeviceName,
-              hasComputer: viewerHasComputer,
-            })}
-            onAdd={
-              canAddPersonal
-                ? () => {
-                    onClose();
-                    onAddPersonalConnection?.();
-                  }
-                : undefined
-            }
-            onRemove={() => {
-              if (split.myPersonalServer) {
-                setUninstallTarget(split.myPersonalServer);
+      {variant === "kit" ? (
+        <div data-testid={bodyTestId}>{kitList()}</div>
+      ) : (
+        <div
+          className={hideHeader ? "space-y-6" : "space-y-6 pb-4"}
+          data-testid={bodyTestId}
+        >
+          {personalOnly ? (
+            <OwnConnectionRow
+              server={split.myPersonalServer}
+              isLocalServer={hasInstallations}
+              deploymentState={(() => {
+                const status =
+                  split.myPersonalServer &&
+                  deploymentStatuses[split.myPersonalServer.id];
+                return status
+                  ? resolveDeploymentState(status, canonicalStateByPod)
+                  : null;
+              })()}
+              installAction={
+                onAddPersonalConnection ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isInstalling}
+                    onClick={() => onAddPersonalConnection()}
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{personalAddLabel}</span>
+                  </Button>
+                ) : null
               }
-            }}
-            onEditArguments={
-              editDesktopArguments && split.myPersonalServer
-                ? () => setArgumentsTarget(split.myPersonalServer ?? null)
-                : undefined
-            }
-            isAdding={isInstalling}
-            isRemoving={deleteMcpServerMutation.isPending}
-          />
-        ) : null}
+              canReauthenticate={canReauthenticate}
+              getReauthTooltip={getReauthTooltip}
+              onReauthenticate={handleReauthenticate}
+              onUninstall={setUninstallTarget}
+              isDeleting={deleteMcpServerMutation.isPending}
+            />
+          ) : null}
 
-        {showConnectionsTable && (
-          <ConnectionsTable
-            noun={personalCopy.noun}
-            personal={
-              showPersonalGroup
-                ? {
-                    title: personalCopy.title,
-                    description: personalCopy.description,
-                    emptyText: personalCopy.emptyText,
-                    rows: personalRows,
-                    testId: E2eTestId.ManageCredentialsDialogTable,
-                    add:
-                      canAddPersonal && !desktopNotSetUp ? (
+          {!personalOnly &&
+            !isMemberView &&
+            catalogItem?.serverType === "remote" && (
+              <AgentConnectionsSection
+                item={catalogItem}
+                connections={allServers}
+              />
+            )}
+
+          {ownDesktopRowOnly && catalogItem ? (
+            <OwnDesktopComputerRow
+              line={ownDesktopComputerLine({
+                name: catalogItem.name,
+                installation: split.myPersonalServer
+                  ? {
+                      ready:
+                        split.myPersonalServer.localInstallationStatus ===
+                        "success",
+                    }
+                  : null,
+                canAdd: !desktopNotSetUp,
+                viewerDeviceName,
+                hasComputer: viewerHasComputer,
+              })}
+              onAdd={
+                canAddPersonal
+                  ? () => {
+                      onClose();
+                      onAddPersonalConnection?.();
+                    }
+                  : undefined
+              }
+              onRemove={() => {
+                if (split.myPersonalServer) {
+                  setUninstallTarget(split.myPersonalServer);
+                }
+              }}
+              onEditArguments={
+                editDesktopArguments && split.myPersonalServer
+                  ? () => setArgumentsTarget(split.myPersonalServer ?? null)
+                  : undefined
+              }
+              isAdding={isInstalling}
+              isRemoving={deleteMcpServerMutation.isPending}
+            />
+          ) : null}
+
+          {showConnectionsTable && (
+            <ConnectionsTable
+              noun={personalCopy.noun}
+              personal={
+                showPersonalGroup
+                  ? {
+                      title: personalCopy.title,
+                      description: personalCopy.description,
+                      emptyText: personalCopy.emptyText,
+                      rows: personalRows,
+                      testId: E2eTestId.ManageCredentialsDialogTable,
+                      add:
+                        canAddPersonal && !desktopNotSetUp ? (
+                          <GroupAddButton
+                            disabled={isInstalling}
+                            onClick={() => {
+                              onClose();
+                              onAddPersonalConnection?.();
+                            }}
+                          >
+                            {personalAddLabel}
+                          </GroupAddButton>
+                        ) : null,
+                    }
+                  : null
+              }
+              shared={
+                showSharedGroup
+                  ? {
+                      title: isLocalServer
+                        ? "Shared installations"
+                        : "Service accounts",
+                      description: isLocalServer
+                        ? installationCopy.shared
+                        : "Static credentials intentionally shared with a team or organization.",
+                      emptyText: isLocalServer
+                        ? "No shared installations yet."
+                        : "No service accounts yet.",
+                      rows: serviceAccountRows,
+                      testId: E2eTestId.ManageServiceAccountsTable,
+                      add: canAddServiceAccount ? (
                         <GroupAddButton
                           disabled={isInstalling}
-                          onClick={() => {
-                            onClose();
-                            onAddPersonalConnection?.();
-                          }}
+                          testId={
+                            E2eTestId.ManageCredentialsAddServiceAccountButton
+                          }
+                          onClick={() => setServiceAccountDialogOpen(true)}
                         >
-                          {personalAddLabel}
+                          {isLocalServer
+                            ? "Add shared installation"
+                            : "Add service account"}
                         </GroupAddButton>
                       ) : null,
-                  }
-                : null
-            }
-            shared={
-              showSharedGroup
-                ? {
-                    title: isLocalServer
-                      ? "Shared installations"
-                      : "Service accounts",
-                    description: isLocalServer
-                      ? installationCopy.shared
-                      : "Static credentials intentionally shared with a team or organization.",
-                    emptyText: isLocalServer
-                      ? "No shared installations yet."
-                      : "No service accounts yet.",
-                    rows: serviceAccountRows,
-                    testId: E2eTestId.ManageServiceAccountsTable,
-                    add: canAddServiceAccount ? (
-                      <GroupAddButton
-                        disabled={isInstalling}
-                        testId={
-                          E2eTestId.ManageCredentialsAddServiceAccountButton
-                        }
-                        onClick={() => setServiceAccountDialogOpen(true)}
-                      >
-                        {isLocalServer
-                          ? "Add shared installation"
-                          : "Add service account"}
-                      </GroupAddButton>
-                    ) : null,
-                  }
-                : null
-            }
-            {...rowProps}
-          />
-        )}
-      </div>
+                    }
+                  : null
+              }
+              {...rowProps}
+            />
+          )}
+        </div>
+      )}
+
+      {bulkRemoval && (
+        <BulkRemoveConnectionsDialog
+          open
+          onClose={() => setBulkRemoval(null)}
+          connections={bulkRemoval.connections}
+          copy={{
+            ...(personalCopy.noun === "installation"
+              ? UNINSTALL_COPY
+              : REVOKE_COPY),
+            noun: personalCopy.noun,
+          }}
+          onRemoved={() => {
+            bulkRemoval.onDone();
+            setBulkRemoval(null);
+          }}
+        />
+      )}
 
       <AddServiceAccountDialog
         open={serviceAccountDialogOpen}
@@ -1893,30 +2115,20 @@ function AgentConnectionsSection({
   >;
   connections: NonNullable<ReturnType<typeof useMcpServers>["data"]>;
 }) {
-  const { canModify } = useCanModifyCatalogItem(item);
-  const updateMutation = useUpdateInternalMcpCatalogItem();
+  const {
+    canModify,
+    isSaving,
+    teamAccounts,
+    orgAccounts,
+    pinnedId,
+    pinned,
+    pinUnresolved,
+    choose: save,
+  } = useAgentAccount({ item, connections });
   const [open, setOpen] = useState(false);
-  const teamAccounts = connections.filter(
-    (connection) => resolveServerScope(connection) === "team",
-  );
-  const orgAccounts = connections.filter(
-    (connection) => resolveServerScope(connection) === "org",
-  );
-  const pinnedId = item.dynamicConnectionMcpServerId ?? null;
-  const pinned = pinnedId
-    ? [...teamAccounts, ...orgAccounts].find(
-        (connection) => connection.id === pinnedId,
-      )
-    : undefined;
-  const pinUnresolved = Boolean(pinnedId) && !pinned;
-
   const choose = (value: string | null) => {
     setOpen(false);
-    if (value === pinnedId) return;
-    updateMutation.mutate({
-      id: item.id,
-      data: { dynamicConnectionMcpServerId: value },
-    });
+    save(value);
   };
 
   return (
@@ -1949,7 +2161,7 @@ function AgentConnectionsSection({
               role="combobox"
               aria-expanded={open}
               aria-label="Account agents connect with"
-              disabled={!canModify || updateMutation.isPending}
+              disabled={!canModify || isSaving}
               className={cn(
                 "w-full shrink-0 justify-between gap-2 font-normal @lg:w-64",
                 pinUnresolved &&
@@ -2060,6 +2272,129 @@ function AgentConnectionsSection({
       ) : null}
     </div>
   );
+}
+
+/** Which account agents sign in as, and the choices for it. */
+function useAgentAccount({
+  item,
+  connections,
+}: Parameters<typeof AgentConnectionsSection>[0]) {
+  const { canModify } = useCanModifyCatalogItem(item);
+  const updateMutation = useUpdateInternalMcpCatalogItem();
+  const teamAccounts = connections.filter(
+    (connection) => resolveServerScope(connection) === "team",
+  );
+  const orgAccounts = connections.filter(
+    (connection) => resolveServerScope(connection) === "org",
+  );
+  const pinnedId = item.dynamicConnectionMcpServerId ?? null;
+  const pinned = pinnedId
+    ? [...teamAccounts, ...orgAccounts].find(
+        (connection) => connection.id === pinnedId,
+      )
+    : undefined;
+  const pinUnresolved = Boolean(pinnedId) && !pinned;
+
+  const choose = (value: string | null) => {
+    if (value === pinnedId) return;
+    updateMutation.mutate({
+      id: item.id,
+      data: { dynamicConnectionMcpServerId: value },
+    });
+  };
+
+  return {
+    canModify,
+    isSaving: updateMutation.isPending,
+    teamAccounts,
+    orgAccounts,
+    pinnedId,
+    pinned,
+    pinUnresolved,
+    choose,
+  };
+}
+
+/**
+ * The same choice as a row of the kit's list. With no shared account there is
+ * nothing to choose, so the row is not there.
+ */
+function AgentAccountRow(props: Parameters<typeof useAgentAccount>[0]) {
+  const {
+    canModify,
+    isSaving,
+    teamAccounts,
+    orgAccounts,
+    pinnedId,
+    pinUnresolved,
+    choose,
+  } = useAgentAccount(props);
+  const accounts = [...teamAccounts, ...orgAccounts];
+  if (accounts.length === 0 && !pinnedId) return null;
+  return (
+    <RowListItem
+      wrap
+      icon={<Bot aria-hidden />}
+      title="Agents sign in as"
+      description={
+        pinUnresolved ? (
+          <span className="text-warning">
+            The chosen account was removed. Each person&apos;s own is used.
+          </span>
+        ) : undefined
+      }
+      trailing={
+        <KitSelect
+          // Reads as its value until pointed at, like the access levels.
+          className={cn(
+            "w-auto max-w-full min-w-32 border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent",
+            ROW_SELECT_CLASS,
+          )}
+          aria-label="Account agents sign in as"
+          disabled={!canModify || isSaving}
+          value={pinUnresolved ? null : (pinnedId ?? OWN_ACCOUNT)}
+          placeholder="Removed account"
+          onValueChange={(value) =>
+            choose(value === OWN_ACCOUNT ? null : value)
+          }
+          options={[
+            {
+              value: OWN_ACCOUNT,
+              label: "Each person's own account",
+              description: "Falls back to a team or organization account",
+            },
+            ...accounts.map((connection) => ({
+              value: connection.id,
+              label: connectionAccountLabel(connection),
+              group:
+                resolveServerScope(connection) === "team"
+                  ? "Teams"
+                  : "Organization",
+              badge: connection.oauthRefreshError
+                ? "Sign-in expired"
+                : undefined,
+            })),
+          ]}
+        />
+      }
+    />
+  );
+}
+
+const OWN_ACCOUNT = "__caller__";
+
+function deploymentChip(state: DeploymentState) {
+  const tone = (
+    {
+      running: "success",
+      pending: "warning",
+      failed: "destructive",
+      degraded: "warning",
+      hibernated: "neutral",
+      waking: "info",
+    } as const
+  )[state];
+  return { label: getDeploymentLabel(state), tone };
 }
 
 function connectionAccountLabel(connection: ServerEntry) {

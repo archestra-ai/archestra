@@ -7,9 +7,6 @@ import { DialogFooter, DialogStickyFooter } from "@/components/ui/dialog";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
-  CATALOG_NAME_CONFLICT_CODE,
-  getCatalogMutationErrorCode,
-  REMOTE_SERVER_URL_NOT_ALLOWED_CODE,
   useApproveCatalogItemImage,
   useUpdateInternalMcpCatalogItem,
 } from "@/lib/mcp/internal-mcp-catalog.query";
@@ -18,9 +15,9 @@ import {
   useCanChangeCatalogRuntime,
   useCanModifyCatalogItem,
 } from "./catalog-edit-access";
+import { catalogUpdateBody, showCatalogSaveError } from "./catalog-item-save";
 import { McpCatalogForm } from "./mcp-catalog-form";
 import type { McpCatalogFormValues } from "./mcp-catalog-form.types";
-import { transformFormToApiData } from "./mcp-catalog-form.utils";
 
 interface EditCatalogDialogProps {
   item: archestraApiTypes.GetInternalMcpCatalogResponses["200"][number] | null;
@@ -126,20 +123,7 @@ export function EditCatalogContent({
     values: McpCatalogFormValues,
     form: UseFormReturn<McpCatalogFormValues>,
   ) => {
-    const { multitenant: _multitenant, ...updateData } = transformFormToApiData(
-      values,
-      item.authFields,
-    );
-    // Someone who may not change what the server runs sends its details
-    // alone, so nothing the form fills in reads as a change to the rest.
-    const data = detailsOnly
-      ? {
-          name: updateData.name,
-          description: updateData.description,
-          icon: updateData.icon,
-          labels: updateData.labels,
-        }
-      : updateData;
+    const data = catalogUpdateBody({ values, item, detailsOnly });
 
     // Callback form so the dialog only closes on success; on a validation
     // error it stays open for correction.
@@ -153,32 +137,7 @@ export function EditCatalogContent({
           }
         },
         onError: (error) => {
-          // Network-policy rejections point at the Server URL — show them
-          // inline on that field rather than as a toast.
-          if (
-            getCatalogMutationErrorCode(error) ===
-            REMOTE_SERVER_URL_NOT_ALLOWED_CODE
-          ) {
-            form.setError("serverUrl", {
-              type: "server",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "Server URL is not allowed by the environment's network policy.",
-            });
-          }
-          // Rename 409s point at the Name field — same inline treatment.
-          if (
-            getCatalogMutationErrorCode(error) === CATALOG_NAME_CONFLICT_CODE
-          ) {
-            form.setError("name", {
-              type: "server",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "An MCP server with this name already exists in this environment. Rename it first.",
-            });
-          }
+          showCatalogSaveError(error, form);
         },
       },
     );

@@ -69,6 +69,39 @@ Using internal PostgreSQL database:
   Username: {{ .Values.postgresql.auth.username }}
 {{- end }}
 
+{{- /*
+  Without a connection budget nothing ties the pods' pools to the server's
+  max_connections, so state the peak demand. A pool size supplied through
+  env is not readable here and is left to the operator.
+*/}}
+{{- if and (eq (toString .Values.archestra.database.connectionBudget) "<nil>") (ne (include "archestra-platform.databasePoolFromEnv" . | trim) "true") }}
+{{- $unbudgetedPods := int (include "archestra-platform.peakBackendPods" .) }}
+{{- $unbudgetedQuery := 50 }}
+{{- if ne (toString .Values.archestra.database.poolMax) "<nil>" }}
+{{- $unbudgetedQuery = int (include "archestra-platform.databasePoolMax" .) }}
+{{- end }}
+{{- /* The backend's Guardrails pool: 4 unless a literal 1..64 override is set. */}}
+{{- $unbudgetedGuardrails := 4 }}
+{{- if hasKey .Values.archestra.env "ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS" }}
+{{- $guardrailsOverride := atoi (regexFind "^[0-9]+$" (index .Values.archestra.env "ARCHESTRA_OPENAPPA_POSTGRES_MAX_CONNECTIONS" | toString | trim)) }}
+{{- if and (ge $guardrailsOverride 1) (le $guardrailsOverride 64) }}
+{{- $unbudgetedGuardrails = $guardrailsOverride }}
+{{- end }}
+{{- end }}
+{{- $unbudgetedPerPod := add $unbudgetedQuery 12 $unbudgetedGuardrails }}
+
+Database connection capacity:
+  archestra.database.connectionBudget is not set, so the chart does not size
+  the pods' connection pools to your database.
+  Each backend pod can open up to {{ $unbudgetedPerPod }} connections ({{ $unbudgetedQuery }} query, 10 cache,
+  2 listeners, {{ $unbudgetedGuardrails }} Guardrails). At the peak of {{ $unbudgetedPods }} backend pods during a rollout
+  that is {{ mul $unbudgetedPerPod $unbudgetedPods }} connections.
+  If PostgreSQL max_connections is lower, the server refuses connections under
+  load and requests fail. Do one of these:
+  - Set archestra.database.connectionBudget below max_connections.
+  - Raise PostgreSQL max_connections.
+{{- end }}
+
 {{- if not .Values.archestra.authSecret.existingSecretName }}
 
 Authentication and encryption keys:

@@ -52,6 +52,30 @@ tests:
             name: ARCHESTRA_DATABASE_POOL_MAX
             value: "21"
 
+  - it: tells each pod the deployment's peak backend pod count
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_PEAK_BACKEND_PODS
+            value: "6"
+
+  - it: counts HPA maxReplicas and surge in the peak backend pod count
+    documentIndex: 1
+    set:
+      archestra.replicaCount: 4
+      archestra.horizontalPodAutoscaler.enabled: true
+      archestra.horizontalPodAutoscaler.maxReplicas: 5
+      archestra.deploymentStrategy.rollingUpdate.maxSurge: 50%
+      archestra.worker.replicaCount: 3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_DATABASE_PEAK_BACKEND_PODS
+            value: "20"
+
   - it: preserves a declared bulk database pool override
     documentIndex: 1
     set:

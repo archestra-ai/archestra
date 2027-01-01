@@ -2,7 +2,12 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname } from "@/lib/navigation";
-import { isNotKitPage, NotKitMarker, oldPartsIn } from "./not-kit-marker";
+import {
+  isNotKitPage,
+  NotKitMarker,
+  oldPartsIn,
+  ownLooksIn,
+} from "./not-kit-marker";
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/config/config.query", () => ({ useFeature: vi.fn() }));
@@ -64,6 +69,22 @@ describe("oldPartsIn", () => {
     expect(oldPartsIn(root).map((element) => element.id)).toEqual([
       "old",
       "plain",
+    ]);
+  });
+});
+
+describe("ownLooksIn", () => {
+  it("finds what the page styles, nested too, and its box only on kit ones", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <div data-slot="sidebar"><span class="not-kit-look"></span></div>
+      <div class="not-kit-look" id="box"><p class="not-kit-look" id="text"></p></div>
+      <div class="not-kit-box"></div>
+      <table><thead><tr><th data-kit class="not-kit-box" id="head"></th></tr></thead></table>`;
+    expect(ownLooksIn(root).map((element) => element.id)).toEqual([
+      "box",
+      "text",
+      "head",
     ]);
   });
 });

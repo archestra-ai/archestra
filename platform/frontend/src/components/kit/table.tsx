@@ -85,6 +85,8 @@ function TableHeader({
   return (
     <thead>
       <tr
+        data-kit
+        data-slot="table-header"
         className={cn(
           "text-left text-muted-foreground [&>th:first-child]:rounded-tl-lg [&>th:last-child]:rounded-tr-lg",
           className,
@@ -124,6 +126,8 @@ function Th({
   const direction = sort?.direction ?? null;
   return (
     <th
+      data-kit
+      data-slot="table-head"
       scope="col"
       aria-sort={
         direction === "asc"

@@ -21,6 +21,13 @@ vi.mock("node:fs/promises", () => ({
   rename: renameMock,
 }));
 
+const startRecorder = vi.hoisted(() => vi.fn());
+vi.mock("./memory-flight-recorder", () => ({
+  memoryFlightRecorder: { start: startRecorder },
+  describeMemorySample: (sample: { at: string; rssMib: number }) =>
+    `${sample.at} rss=${sample.rssMib}`,
+}));
+
 const readNamespacedPod = vi.hoisted(() => vi.fn());
 const loadFromCluster = vi.hoisted(() => vi.fn());
 vi.mock("@kubernetes/client-node", () => ({
@@ -94,12 +101,111 @@ const LOST_CONTAINER = {
   finishedAt: null,
 };
 
+function memoryRecord(params: {
+  processStartedAt: string;
+  lastSampleAt: string;
+}) {
+  const sample = {
+    at: params.lastSampleAt,
+    rssMib: 1900,
+    heapUsedMib: 1100,
+    heapTotalMib: 1200,
+    externalMib: 40,
+    arrayBuffersMib: 12,
+    containerUsedMib: 2040,
+    containerAnonMib: 1950,
+    containerFileMib: 60,
+  };
+  return {
+    processStartedAt: params.processStartedAt,
+    heapLimitMib: 1228,
+    containerLimitMib: 2048,
+    recent: [sample],
+    trend: [sample],
+  };
+}
+
 describe("reportAbnormalPreviousTermination", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     writeFileMock.mockResolvedValue(undefined);
     renameMock.mockResolvedValue(undefined);
+    startRecorder.mockResolvedValue(null);
+  });
+
+  test("attaches the memory history the killed process left behind", async () => {
+    primeFs(null);
+    startRecorder.mockResolvedValue(
+      memoryRecord({
+        processStartedAt: "2026-01-01T10:00:02.000Z",
+        lastSampleAt: "2026-01-02T13:59:20.000Z",
+      }),
+    );
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "OOMKilled",
+        exitCode: 137,
+        containerID: "containerd://abc",
+        startedAt: "2026-01-01T10:00:00.000Z",
+        finishedAt: "2026-01-02T14:00:00.000Z",
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    const [, options] = captureExceptionSentry.mock.calls[0];
+    expect(options.tags).toMatchObject({
+      uptime: "24h_or_more",
+      heap_limit_mib: "1228",
+      memory_limit_mib: "2048",
+    });
+    expect(options.extra).toMatchObject({
+      uptimeSeconds: 28 * 60 * 60,
+      heapLimitMib: 1228,
+      containerLimitMib: 2048,
+      secondsFromLastSampleToExit: 40,
+      memoryRecent: ["2026-01-02T13:59:20.000Z rss=1900"],
+      memoryTrend: ["2026-01-02T13:59:20.000Z rss=1900"],
+    });
+  });
+
+  test("leaves out a memory history recorded outside the terminated container's run", async () => {
+    primeFs(null);
+    // Recorded by a process that started after the container had ended: the
+    // supervisor restarted the backend since, and this is that process's file.
+    startRecorder.mockResolvedValue(
+      memoryRecord({
+        processStartedAt: "2026-01-02T14:05:00.000Z",
+        lastSampleAt: "2026-01-02T14:30:00.000Z",
+      }),
+    );
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "OOMKilled",
+        exitCode: 137,
+        containerID: "containerd://abc",
+        startedAt: "2026-01-01T10:00:00.000Z",
+        finishedAt: "2026-01-02T14:00:00.000Z",
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    const [, options] = captureExceptionSentry.mock.calls[0];
+    expect(options.tags).not.toHaveProperty("heap_limit_mib");
+    expect(options.extra).not.toHaveProperty("memoryRecent");
+    expect(options.tags).toMatchObject({ uptime: "24h_or_more" });
+  });
+
+  test("does not record memory outside Kubernetes", async () => {
+    readFileMock.mockRejectedValue(
+      Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(startRecorder).not.toHaveBeenCalled();
   });
 
   test("reports an OOMKilled previous container as fatal and records a marker", async () => {

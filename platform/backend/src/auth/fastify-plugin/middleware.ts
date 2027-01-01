@@ -14,6 +14,7 @@ import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { OrganizationModel, SessionModel, UserModel } from "@/models";
+import { tagErrorReports } from "@/observability/error-report-context";
 import { getPublicRequestOrigin } from "@/routes/request-origin";
 import {
   AGENT_WORKSPACE_TRANSFER_PREFIX,
@@ -125,6 +126,11 @@ export class Authnz {
 
     // Set Sentry user context after successful authentication
     this.setSentryUserContext(request.user);
+    tagErrorReports({
+      organization_id: request.organizationId,
+      user_role: request.user.role,
+      auth_method: request.authMethod,
+    });
 
     logger.trace(
       {
@@ -786,12 +792,20 @@ export class Authnz {
   };
 
   /**
-   * Attribute error reports to the signed-in user by opaque id only. Error
-   * reports can leave the deployment, so no email, name or IP goes with them.
+   * Attribute error reports to the signed-in user, by the id, email address
+   * and name product analytics identifies them by.
    */
-  public setSentryUserContext = (user: { id: string }): void => {
+  public setSentryUserContext = (user: {
+    id: string;
+    email?: string | null;
+    name?: string | null;
+  }): void => {
     try {
-      Sentry.setUser({ id: user.id });
+      Sentry.setUser({
+        id: user.id,
+        ...(user.email ? { email: user.email } : {}),
+        ...(user.name ? { username: user.name } : {}),
+      });
     } catch (_error) {
       // Silently fail if Sentry is not configured or there's an error
       // We don't want authentication to fail due to Sentry issues

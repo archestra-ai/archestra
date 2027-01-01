@@ -98,6 +98,11 @@ class ErrorReporting {
     this.run((sentry) => sentry.captureException(error, context));
   }
 
+  /** A tag on every report from here on, such as the installation's id. */
+  setTag(name: string, value: string): void {
+    this.run((sentry) => sentry.setTag(name, value), `setTag:${name}`);
+  }
+
   setUser(user: SentryUser): void {
     // Only the latest identity matters; drop earlier ones still waiting.
     this.run((sentry) => sentry.setUser(user), "setUser");

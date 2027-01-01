@@ -69,7 +69,11 @@ import { verifyEncryptedChatConfig } from "@/content-encryption/encrypted-chat-e
 import { verifyContentEncryptionKey } from "@/content-encryption/guard.ee";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { assertRetentionConfigLicensed } from "@/data-retention/license-gate.ee";
-import { initializeDatabase, isDatabaseHealthy } from "@/database";
+import {
+  getPoolStats,
+  initializeDatabase,
+  isDatabaseHealthy,
+} from "@/database";
 import { warnIfConnectionDemandExceedsServer } from "@/database/connection-capacity-check";
 import {
   createAgentToolsIndexes,
@@ -102,9 +106,12 @@ import InteractionSessionHeadModel from "@/models/interaction-session-head";
 import OrganizationModel from "@/models/organization";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { initializeObservabilityMetrics } from "@/observability";
+import { tagErrorReportsWithDeployment } from "@/observability/error-report-context";
+import { memoryFlightRecorder } from "@/observability/memory-flight-recorder";
 import { activeUsersMetricCollector } from "@/observability/metrics/active-users";
 import { reportAbnormalPreviousTermination } from "@/observability/previous-termination-report";
 import { productAnalytics } from "@/observability/product-analytics";
+import { registerRequestTracking } from "@/observability/request-tracker";
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, self-guards on the license flag
 import { rumExporter } from "@/observability/rum/exporter.ee";
 import { createCachedOpenApiRouteHandler } from "@/openapi/cached-openapi-route";
@@ -865,11 +872,32 @@ const startMcpServerRuntime = async (
   }
 };
 
+/**
+ * What every backend process adds to its error reports: the installation and
+ * deployment they come from, and what the process can say about its work in
+ * the memory history it keeps (see `memoryFlightRecorder`). Requests and
+ * tasks register themselves there.
+ */
+function startProcessDiagnostics(): void {
+  void productAnalytics
+    .instanceIdOrNull()
+    .then((instanceId) => tagErrorReportsWithDeployment({ instanceId }));
+  memoryFlightRecorder.registerWorkloadSource("database", () => {
+    const pool = getPoolStats();
+    return pool
+      ? [
+          `database pool: open=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount} max=${pool.maxSize}`,
+        ]
+      : [];
+  });
+}
+
 const startWebServer = async () => {
   const fastify = createFastifyInstance();
   const startupHealth = createStartupHealthServer();
 
   registerRequestLogging(fastify);
+  registerRequestTracking(fastify);
 
   /**
    * Setup Sentry error handler for Fastify
@@ -1287,6 +1315,10 @@ const startWebServer = async () => {
 
     // If the previous container instance died abnormally (e.g. OOMKilled),
     // it could not report its own death — surface it now. Fire-and-forget.
+    startProcessDiagnostics();
+    memoryFlightRecorder.registerWorkloadSource("websockets", () => [
+      `websockets open=${websocketService.openConnectionCount()}`,
+    ]);
     void reportAbnormalPreviousTermination();
 
     // Optional dedicated listener aliasing the MS Teams webhook on its own
@@ -1637,6 +1669,7 @@ const startWorker = async () => {
     // These routes handle their own auth (Bearer tokens / API keys) and are
     // not reachable from outside the pod — the K8s Service only targets platform pods.
     const healthServer = createFastifyInstance();
+    registerRequestTracking(healthServer);
 
     healthServer.get("/health", async () => ({ status: "ok" }));
     healthServer.get("/ready", async (_request, reply) => {
@@ -1677,6 +1710,11 @@ const startWorker = async () => {
     logger.info(
       `Worker server started on port ${port} with ${labelKeys.length} agent label keys`,
     );
+
+    // A worker killed for its memory limit is as silent as a web pod: report
+    // it from the worker that replaces it.
+    startProcessDiagnostics();
+    void reportAbnormalPreviousTermination();
 
     let shuttingDown = false;
     const gracefulShutdown = async (signal: string) => {

@@ -8,6 +8,7 @@ import {
   SESSION_ID_KEY,
 } from "@/observability/request-context";
 import type { AgentType } from "@/types";
+import { tagErrorReports } from "../error-report-context";
 import {
   ATTR_ARCHESTRA_AGENT_TYPE,
   ATTR_GENAI_AGENT_ID,
@@ -85,6 +86,10 @@ export async function startActiveMcpSpan<T>(params: {
     !params.suppressContent &&
     resolveLogContentMode() === "full";
 
+  tagErrorReports({
+    mcp_server: params.mcpServerName,
+    session_id: params.sessionId,
+  });
   // Inject session ID into context so it's available to the pino mixin for log correlation
   let ctx = sessionContext(context.active(), params.sessionId);
   if (params.sessionId) {

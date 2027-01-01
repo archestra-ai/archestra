@@ -10,6 +10,7 @@
 
 import client from "prom-client";
 import logger from "@/logging";
+import { memoryFlightRecorder } from "@/observability/memory-flight-recorder";
 
 let taskQueueEnqueuedTotal: client.Counter<string>;
 let taskQueueCompletedTotal: client.Counter<string>;
@@ -95,6 +96,9 @@ export function reportTaskDead(taskType: string): void {
 }
 
 export function reportActiveTaskChange(taskType: string, delta: 1 | -1): void {
+  const running = (runningTasks.get(taskType) ?? 0) + delta;
+  if (running > 0) runningTasks.set(taskType, running);
+  else runningTasks.delete(taskType);
   if (!taskQueueActiveTasks) return;
   taskQueueActiveTasks.inc({ task_type: taskType }, delta);
 }
@@ -103,3 +107,22 @@ export function reportStuckTasksReset(count: number): void {
   if (!taskQueueStuckResetsTotal || count <= 0) return;
   taskQueueStuckResetsTotal.inc(count);
 }
+
+/**
+ * The tasks this process is running, by type. Kept beside the gauge because
+ * the memory history of a killed process needs it where metrics are off.
+ */
+const runningTasks = new Map<string, number>();
+
+memoryFlightRecorder.registerWorkloadSource("tasks", () => {
+  let total = 0;
+  for (const count of runningTasks.values()) total += count;
+  const byType = [...runningTasks.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([taskType, count]) => `${taskType} x${count}`);
+  return [
+    byType.length > 0
+      ? `tasks running=${total}: ${byType.join(", ")}`
+      : "tasks running=0",
+  ];
+});

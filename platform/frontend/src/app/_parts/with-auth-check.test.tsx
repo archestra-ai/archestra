@@ -502,12 +502,10 @@ describe("WithAuthCheck", () => {
       await waitFor(() => {
         expect(errorReporting.setUser).toHaveBeenCalledWith({
           id: "user123",
+          email: "test@example.com",
+          username: "Test User",
         });
       });
-      // Reports can leave the deployment; no email or name goes with them.
-      expect(
-        JSON.stringify(vi.mocked(errorReporting.setUser).mock.calls),
-      ).not.toContain("test@example.com");
     });
 
     it("should clear Sentry user context when user is not authenticated", async () => {

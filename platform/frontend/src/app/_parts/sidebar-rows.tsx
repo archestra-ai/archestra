@@ -10,6 +10,7 @@ import { NavRow as KitNavRow } from "@/components/kit/nav";
 import { OnboardingDot } from "@/components/onboarding-dot";
 import { prefetchApps } from "@/lib/app.query";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
+import { cn } from "@/lib/utils/tailwind";
 
 /**
  * A nav item from `studio-nav` as a kit `NavRow`: active state from the
@@ -38,6 +39,7 @@ export function NavRow({
     | "badgeTooltip"
     | "dotKey"
     | "tooltipLabel"
+    | "opensList"
   >;
   pathname: string;
   searchParams: URLSearchParams;
@@ -64,6 +66,7 @@ export function NavRow({
       data-testid={item.testId}
       active={active}
       nested={nested}
+      opensList={item.opensList}
       note={note ?? (item.beta ? (item.badgeLabel ?? "New") : undefined)}
       noteTooltip={item.beta ? item.badgeTooltip : undefined}
       trailing={trailing}
@@ -74,10 +77,14 @@ export function NavRow({
         item.dotKey ? (
           <OnboardingDot
             visible={dotVisible}
-            // Expanded rows align with their label and clear count badges.
+            // Expanded rows align with their label and clear count badges
+            // and "Beta".
             // Collapsed rows pin the nudge to the icon's upper-right corner;
             // inset positioning keeps it stable during the scale animation.
-            className="absolute inset-y-0 right-2 my-auto group-has-data-[sidebar=menu-action]/menu-item:right-8 group-data-[collapsible=icon]:inset-y-auto group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:my-0 group-data-[collapsible=icon]:ring-2 group-data-[collapsible=icon]:ring-sidebar"
+            className={cn(
+              "absolute inset-y-0 my-auto group-has-data-[sidebar=menu-action]/menu-item:right-8 group-data-[collapsible=icon]:inset-y-auto group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:my-0 group-data-[collapsible=icon]:ring-2 group-data-[collapsible=icon]:ring-sidebar",
+              item.beta ? "right-10" : "right-2",
+            )}
           />
         ) : undefined
       }

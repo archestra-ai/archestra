@@ -79,15 +79,17 @@ for (const open of [false, true]) {
 
     await page.goto("/agents");
     await expect(
-      page.getByRole("link", { name: "Skills", exact: true }),
+      page.getByRole("link", { name: "Skills & Prompts", exact: true }),
     ).toBeVisible();
     await assertFrames();
     await page.reload();
     await expect(
-      page.getByRole("link", { name: "Skills", exact: true }),
+      page.getByRole("link", { name: "Skills & Prompts", exact: true }),
     ).toBeVisible();
     await assertFrames();
-    await page.getByRole("link", { name: "Skills", exact: true }).click();
+    await page
+      .getByRole("link", { name: "Skills & Prompts", exact: true })
+      .click();
     await expect(page).toHaveURL(/\/skills$/);
     await assertFrames();
     await page.goBack();

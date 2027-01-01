@@ -42,6 +42,7 @@ import {
   type McpCatalogFormState,
   useMcpCatalogForm,
 } from "@/app/mcp/registry/_parts/use-mcp-catalog-form";
+import { listBackLink } from "@/app/next/_parts/my-list";
 import { AgentIconPicker } from "@/components/agent-icon-picker";
 import { ProfileLabels } from "@/components/agent-labels";
 import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
@@ -129,7 +130,7 @@ export default function NextMcpServerPage() {
   }
   return (
     <>
-      <PageBar back={{ label: "MCP Registry", href: REGISTRY_HREF }} />
+      <PageBar back={listBackLink("mcp")} />
       <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
         {isPending || leaving ? (
           <div className="flex flex-col gap-4" aria-busy>
@@ -285,7 +286,7 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
   return (
     <FormProvider {...form}>
       <PageBar
-        back={{ label: "MCP Registry", href: REGISTRY_HREF }}
+        back={listBackLink("mcp")}
         tabs={{
           "aria-label": "MCP server",
           value: parts.activeTab,

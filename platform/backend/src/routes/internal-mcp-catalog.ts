@@ -4,8 +4,8 @@ import {
   createMcpServerAlertFingerprint,
   createPaginatedResponseSchema,
   isBuiltInCatalogId,
-  isPermissionActionGranted,
   MAX_BULK_IDS,
+  MyListQuerySchema,
   mcpRuntimeAlertSource,
   PaginationQuerySchema,
   type Permissions,
@@ -30,7 +30,7 @@ import {
   isMcpInstallationAdmin,
   withCatalogTeamFkErrorMapped,
 } from "@/auth/mcp-catalog-permissions";
-import { RequestLookups } from "@/auth/request-lookups";
+import type { RequestLookups } from "@/auth/request-lookups";
 import { userHasPermission } from "@/auth/utils";
 import config from "@/config";
 // SPDX-SnippetBegin
@@ -68,7 +68,6 @@ import type { RegistryInstallRow } from "@/models/mcp-server";
 import { resourceAccessSelection } from "@/models/resource-permission-subject";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { toMcpOperationApiError } from "@/routes/mcp-operation-error";
-import { isPredefinedAdmin } from "@/services/agent-tool-assignment";
 import { CredentialAccess } from "@/services/credential-access";
 import { preflightMcpCredentials } from "@/services/credentials";
 import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
@@ -100,6 +99,7 @@ import {
   computeRegistryAttentionTiers,
   loadRegistryIssueIndex,
 } from "@/services/mcp-registry-attention";
+import { registryViewerOptions } from "@/services/mcp-registry-viewer";
 import { reinstallMultitenantCatalog } from "@/services/mcp-reinstall";
 import { decorateMcpServerListEntries } from "@/services/mcp-server-list";
 import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
@@ -207,6 +207,7 @@ const McpRegistryQueryBodySchema = createSortingQuerySchema(
   access: ResourceAccessQuerySchema,
   sharedWith: ResourceSharedWithQuerySchema,
   owner: ResourceOwnerQuerySchema,
+  list: MyListQuerySchema,
   environmentIds: z
     .array(z.string().uuid())
     .max(500)
@@ -2382,53 +2383,21 @@ async function resolveRegistryQuery(
       `At most ${MAX_REGISTRY_QUERY_IDS} catalog ids across catalogIds and rankTiers`,
     );
   }
-  const userId = request.user.id;
-  const organizationId = request.organizationId;
-  // Every check below, and the model and decoration reads after it, resolve
-  // the same caller: memoize membership, teams, roles and grants for this
-  // request instead of reading them once per check.
-  const lookups = new RequestLookups();
-  const caller = { userId, organizationId };
-  const [isAdmin, predefinedAdmin, permissions] = await Promise.all([
-    isMcpInstallationAdmin({ ...caller, lookups }),
-    isPredefinedAdmin({ ...caller, lookups }),
-    lookups.permissions(caller),
-  ]);
-  const canReadRegistry = isPermissionActionGranted({
-    resource: "mcpRegistry",
-    grantedActions: permissions.mcpRegistry ?? [],
-    requiredAction: "read",
-  });
-  // GET /api/mcp_server's permission: without it the caller sees no installs,
-  // so nothing derived from them either.
-  const canReadInstalls = isPermissionActionGranted({
-    resource: "mcpServerInstallation",
-    grantedActions: permissions.mcpServerInstallation ?? [],
-    requiredAction: "read",
+  const { lookups, permissions, options } = await registryViewerOptions({
+    userId: request.user.id,
+    organizationId: request.organizationId,
   });
   return {
     lookups,
     permissions,
     options: {
-      lookups,
-      expandSecrets: false,
-      userId,
-      isAdmin,
-      organizationId,
+      ...options,
       access: resourceAccessSelection({
         access: body.access,
         sharedWith: body.sharedWith,
         owner: body.owner,
+        list: body.list,
       }),
-      readGrantContext: canReadRegistry
-        ? undefined
-        : { userId, organizationId },
-      installViewer: {
-        userId,
-        isMcpServerAdmin: isAdmin,
-        isPredefinedAdmin: predefinedAdmin,
-        canReadInstalls,
-      },
     },
     filters: {
       search: body.search,

@@ -54,6 +54,19 @@ const GETS: Record<string, string> = {
   "/api/nocturne/models": "models",
 };
 
+/** The sidebar's rows, top to bottom, that open a placeholder. */
+const PLACEHOLDERS = [
+  "Hand-offs",
+  "Recurrent tasks",
+  "Token saving",
+  "Agents",
+  "Skills & Prompts",
+  "MCPs",
+  "AGENTS.md",
+  "Guardrails",
+  "Deploy for my team",
+];
+
 /** Every request the page made, as `METHOD path`. */
 let requests: string[] = [];
 
@@ -156,11 +169,11 @@ describe("the local app", () => {
     const pages = within(sidebar)
       .getAllByRole("link")
       .filter((link) => link.closest("[data-sidebar=menu-button]"))
-      .map((link) => [link.textContent, link.getAttribute("data-active")]);
-    expect(pages).toEqual([
-      ["Nocturne", "true"],
-      ["Connect", "false"],
-    ]);
+      .map((link) => link.textContent);
+    expect(pages).toEqual(["Dreamer", ...PLACEHOLDERS]);
+    expect(
+      within(sidebar).getByRole("link", { name: "Dreamer" }),
+    ).toHaveAttribute("aria-current", "page");
     // Its address, which opens it in the browser with a sign-in of its own.
     server.use(
       http.post(`${API_ORIGIN}/api/local/browser-link`, () =>
@@ -217,11 +230,23 @@ describe("the local app", () => {
     expect(within(table).getByText("Codex CLI")).toBeInTheDocument();
     expect(within(table).queryByText("Last active")).toBeNull();
     expect(screen.queryByText(/download/i)).toBeNull();
-    expect(screen.getByRole("link", { name: "Connect" })).toHaveAttribute(
-      "data-active",
-      "true",
-    );
     expect(requests).toEqual(["GET /api/connected-clients"]);
+  });
+
+  it("opens a placeholder for each row it has no page for", async () => {
+    renderAt("/nocturne");
+    for (const name of PLACEHOLDERS) {
+      const row = await screen.findByRole("link", { name });
+      await act(async () => row.click());
+      expect(
+        await screen.findByRole("heading", { level: 1, name }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Coming soon")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    }
   });
 
   it("signs out when the server refuses the session", async () => {

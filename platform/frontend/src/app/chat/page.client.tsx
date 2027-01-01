@@ -120,6 +120,7 @@ import {
   drainAppDiagnostics,
 } from "@/lib/chat/app-diagnostics-store";
 import { autoModelChoice, autoRouterIdOfChoice } from "@/lib/chat/auto-model";
+import { CHAT_DRAFT_PARAM } from "@/lib/chat/chat-launch";
 import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
 import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
 import { useForkConversation } from "@/lib/chat/chat-share.query";
@@ -346,6 +347,14 @@ export function ChatPageContent({
   // Composer prefill from a Skill deep link; handed to the composer once and
   // cleared via onPrefillApplied.
   const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
+  // `?draft=` (`draftChatHref`): text a page wrote for the reader to finish.
+  // One-shot like the params above, so a reload does not overwrite their edits.
+  const urlDraft = searchParams.get(CHAT_DRAFT_PARAM);
+  useEffect(() => {
+    if (!urlDraft) return;
+    setComposerPrefill(urlDraft);
+    clearDraftQueryParam({ pathname, router, searchParams });
+  }, [urlDraft, pathname, router, searchParams]);
   const [hoveredSuggestionPrompt, setHoveredSuggestionPrompt] = useState<
     string | null
   >(null);
@@ -4303,6 +4312,19 @@ function clearUserPromptQueryParam(params: {
   // The attachments marker is one-shot too: drop it once consumed so a remount
   // can't re-trigger a drain (which would now find an empty store).
   nextSearchParams.delete("attachments");
+  const nextUrl = nextSearchParams.toString()
+    ? `${params.pathname}?${nextSearchParams.toString()}`
+    : params.pathname;
+  params.router.replace(nextUrl);
+}
+
+function clearDraftQueryParam(params: {
+  pathname: string;
+  router: ReturnType<typeof useRouter>;
+  searchParams: URLSearchParams;
+}) {
+  const nextSearchParams = new URLSearchParams(params.searchParams.toString());
+  nextSearchParams.delete(CHAT_DRAFT_PARAM);
   const nextUrl = nextSearchParams.toString()
     ? `${params.pathname}?${nextSearchParams.toString()}`
     : params.pathname;

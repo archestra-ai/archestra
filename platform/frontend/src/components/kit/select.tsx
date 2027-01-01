@@ -3,7 +3,13 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { cva } from "class-variance-authority";
 import { Command as CommandPrimitive } from "cmdk";
-import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SearchIcon,
+} from "lucide-react";
 import * as React from "react";
 
 import { matchesSearchTokens } from "@/lib/search-tokens";
@@ -33,8 +39,22 @@ type SelectAction = {
   description?: string;
   icon?: React.ReactNode;
   disabled?: boolean;
-  onSelect: () => void;
-};
+} & (
+  | { onSelect: () => void; step?: undefined }
+  | {
+      /**
+       * A second choice of its own. It takes the list's place, under its
+       * title and a way back, until one is picked.
+       */
+      step: {
+        title: string;
+        options: SelectOption[];
+        value: string;
+        onValueChange: (value: string) => void;
+      };
+      onSelect?: undefined;
+    }
+);
 
 type SelectBaseProps = {
   options: SelectOption[];
@@ -64,7 +84,8 @@ type SelectBaseProps = {
   allowCustom?: boolean;
   /**
    * One command under the options, behind a rule ("Make owner"). Picking it
-   * runs `onSelect`, closes the list and leaves the value as it is.
+   * runs `onSelect`, closes the list and leaves the value as it is. With a
+   * `step` instead, it opens a second choice in the list's place ("Promote").
    */
   action?: SelectAction;
   /**
@@ -106,6 +127,10 @@ const CUSTOM_PREFIX = "\u0000custom:";
 
 /** The action row's cmdk value, apart from any option's value. */
 const ACTION_VALUE = "\u0000action";
+
+/** The step's way back, and its options, apart from the list's own. */
+const BACK_VALUE = "\u0000back";
+const STEP_PREFIX = "\u0000step:";
 
 /**
  * The kit's one select: a 32px field that opens a list of options, with an
@@ -150,6 +175,8 @@ function Select(props: SelectProps) {
   const [open, setOpenState] = React.useState(false);
   const [search, setSearch] = React.useState("");
   const listRef = React.useRef<HTMLDivElement>(null);
+  const [stepOpen, setStepOpen] = React.useState(false);
+  const step = stepOpen ? action?.step : undefined;
   // The highlighted option (cmdk's "value"), held here for typeahead.
   const [active, setActive] = React.useState("");
   const typeahead = React.useRef({ text: "", at: 0 });
@@ -167,7 +194,10 @@ function Select(props: SelectProps) {
 
   const setOpen = (next: boolean) => {
     // Open on the current choice rather than the first row.
-    if (next) setActive(selected[0] ?? "");
+    if (next) {
+      setActive(selected[0] ?? "");
+      setStepOpen(false);
+    }
     setOpenState(next);
     onOpenChange?.(next);
     if (!next && search) changeSearch("");
@@ -189,6 +219,28 @@ function Select(props: SelectProps) {
             ...(option.keywords ?? []),
           ]),
         );
+
+  const openStep = () => {
+    if (!action?.step) return;
+    setActive(`${STEP_PREFIX}${action.step.value}`);
+    setStepOpen(true);
+  };
+  const closeStep = () => {
+    setActive(ACTION_VALUE);
+    setStepOpen(false);
+  };
+  const pickAction = () => {
+    if (action?.step) {
+      openStep();
+      return;
+    }
+    setOpen(false);
+    action?.onSelect?.();
+  };
+  const pickStep = (value: string) => {
+    setOpen(false);
+    action?.step?.onValueChange(value);
+  };
 
   const pick = (value: string) => {
     if (props.multiple) {
@@ -320,6 +372,22 @@ function Select(props: SelectProps) {
                 readOnly={!showSearch}
                 placeholder={showSearch ? searchPlaceholder : undefined}
                 onKeyDown={(event) => {
+                  if (step) {
+                    if (event.key === "ArrowLeft") {
+                      event.preventDefault();
+                      closeStep();
+                    } else if (event.key === " ") {
+                      event.preventDefault();
+                      if (active === BACK_VALUE) closeStep();
+                      else pickStep(active.slice(STEP_PREFIX.length));
+                    }
+                    return;
+                  }
+                  if (active === ACTION_VALUE && event.key === "ArrowRight") {
+                    event.preventDefault();
+                    openStep();
+                    return;
+                  }
                   if (showSearch) return;
                   const next = keyWithoutSearch(
                     event,
@@ -341,7 +409,53 @@ function Select(props: SelectProps) {
               aria-multiselectable={props.multiple || undefined}
               className="max-h-[min(300px,calc(var(--radix-popover-content-available-height)-48px))] overflow-x-hidden overflow-y-auto p-1"
             >
-              {loading ? (
+              {step ? (
+                <>
+                  <CommandPrimitive.Item
+                    data-kit
+                    data-slot="select-back"
+                    value={BACK_VALUE}
+                    onSelect={closeStep}
+                    className={cn(selectOptionVariants(), "font-medium")}
+                  >
+                    <ChevronLeftIcon aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">
+                      {step.title}
+                    </span>
+                    <span className="sr-only">Back</span>
+                  </CommandPrimitive.Item>
+                  <CommandPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />
+                  {step.options.map((option) => (
+                    <CommandPrimitive.Item
+                      key={option.value}
+                      data-kit
+                      data-slot="select-option"
+                      value={`${STEP_PREFIX}${option.value}`}
+                      disabled={option.disabled}
+                      onSelect={() => pickStep(option.value)}
+                      className={selectOptionVariants()}
+                    >
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{option.label}</span>
+                        {option.description && (
+                          <span className="text-xs text-pretty text-muted-foreground">
+                            {option.description}
+                          </span>
+                        )}
+                      </span>
+                      <CheckIcon
+                        aria-hidden
+                        className={cn(
+                          "size-4",
+                          step.value === option.value
+                            ? "opacity-100"
+                            : "opacity-0",
+                        )}
+                      />
+                    </CommandPrimitive.Item>
+                  ))}
+                </>
+              ) : loading ? (
                 <CommandPrimitive.Loading className="py-6 text-center text-sm text-muted-foreground">
                   Loading…
                 </CommandPrimitive.Loading>
@@ -350,7 +464,7 @@ function Select(props: SelectProps) {
                   {emptyMessage}
                 </CommandPrimitive.Empty>
               )}
-              {offerCustom && (
+              {!step && offerCustom && (
                 <CommandPrimitive.Item
                   data-kit
                   data-slot="select-custom"
@@ -361,7 +475,8 @@ function Select(props: SelectProps) {
                   <span className="min-w-0 flex-1 truncate">Use "{typed}"</span>
                 </CommandPrimitive.Item>
               )}
-              {!loading &&
+              {!step &&
+                !loading &&
                 groupOptions(shown).map(({ heading, options: groupItems }) => (
                   <CommandPrimitive.Group
                     key={heading ?? groupItems[0]?.value}
@@ -416,7 +531,7 @@ function Select(props: SelectProps) {
                     })}
                   </CommandPrimitive.Group>
                 ))}
-              {action && !loading && (
+              {!step && action && !loading && (
                 <>
                   <CommandPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />
                   <CommandPrimitive.Item
@@ -424,10 +539,7 @@ function Select(props: SelectProps) {
                     data-slot="select-action"
                     value={ACTION_VALUE}
                     disabled={action.disabled}
-                    onSelect={() => {
-                      setOpen(false);
-                      action.onSelect();
-                    }}
+                    onSelect={pickAction}
                     className={selectOptionVariants()}
                   >
                     {action.icon && (
@@ -448,6 +560,7 @@ function Select(props: SelectProps) {
                         </span>
                       )}
                     </span>
+                    {action.step && <ChevronRightIcon aria-hidden />}
                   </CommandPrimitive.Item>
                 </>
               )}

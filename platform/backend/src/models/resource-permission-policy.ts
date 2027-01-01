@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
+  DEFAULT_RESOURCE_ACCESS_RELATIONS,
   grantsAudience,
   isResourcePermissionPreset,
   ManagedResourceSchema,
+  type MyListFilter,
+  type MyListResource,
+  MyListResourceSchema,
   type PermissionSubject,
   RESOURCE_ACCESS_RELATIONS,
   type ResourceAccessRelation,
   type ResourcePermissionAction,
   type ResourcePermissionGrant,
   type ResourcePermissionScope,
+  type ResourcePromotion,
+  ResourcePromotionSchema,
   resourcePermissionPresets,
   type ScopedResource,
   topResourcePermissionPreset,
@@ -22,6 +28,7 @@ import {
   and,
   eq,
   inArray,
+  ne,
   or,
   type SQL,
   type SQLWrapper,
@@ -836,6 +843,7 @@ export default class ResourcePermissionPolicyModel {
    * - `ownerIds`: the object's owner is one of them.
    * - `sharedWith`: the object's own policy grants read to one of them, see
    *   {@link grantsReadToAnySubject}.
+   * - `list`: by the caller's own list, see {@link myListCondition}.
    *
    * Undefined when nothing filters.
    *
@@ -859,10 +867,14 @@ export default class ResourcePermissionPolicyModel {
     relations?: ResourceAccessRelation[];
     sharedWith?: PermissionSubject[];
     ownerIds?: string[];
+    list?: MyListFilter;
+    /** MCP servers: an install the caller can use, their own or a shared one. */
+    installedForCaller?: SQL;
   }): SQL<boolean> | undefined {
     const conditions: SQL<boolean>[] = [];
     const relations = relationCondition(params);
     if (relations) conditions.push(relations);
+    if (params.list) conditions.push(myListCondition(params, params.list));
     if (params.ownerIds?.length)
       conditions.push(
         sql<boolean>`coalesce(${inArray(sql`${params.ownerColumn}::text`, params.ownerIds)}, false)`,
@@ -876,6 +888,14 @@ export default class ResourcePermissionPolicyModel {
       );
     if (conditions.length === 0) return undefined;
     return sql<boolean>`(${sql.join(conditions, sql` AND `)})`;
+  }
+
+  /** The registry entries the person has an MCP server installed from. */
+  static async findInstalledCatalogIds(userId: string): Promise<string[]> {
+    const { rows } = await db.execute<{ id: string }>(
+      sql`SELECT DISTINCT installed.id FROM (${installedCatalogIds(userId)}) AS installed(id)`,
+    );
+    return rows.map(({ id }) => id);
   }
 
   /**
@@ -1294,6 +1314,49 @@ export default class ResourcePermissionPolicyModel {
   }
 
   /**
+   * The listed kinds of object promoted to one of `subjects`, with the
+   * strongest level that reaches them: required wins over suggested.
+   */
+  static async findPromotions(params: {
+    organizationId: string;
+    subjects: PermissionSubject[];
+  }): Promise<
+    { resource: MyListResource; id: string; promotion: ResourcePromotion }[]
+  > {
+    const table = schema.resourcePermissionPoliciesTable;
+    const patterns = ResourcePromotionSchema.options.flatMap((promotion) =>
+      promotionPatterns(params.subjects, promotion),
+    );
+    if (patterns.length === 0) return [];
+    const policies = await db
+      .select({
+        resource: table.resource,
+        id: table.scope,
+        grants: table.grants,
+      })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          inArray(table.resource, MyListResourceSchema.options),
+          ne(table.scope, "*"),
+          sql`${table.grants} @> ANY(ARRAY[${sql.join(patterns, sql`, `)}]::jsonb[])`,
+        ),
+      );
+    const reaches = new Set(
+      params.subjects.map((subject) => `${subject.type}:${subject.id}`),
+    );
+    return policies.flatMap(({ resource, id, grants }) => {
+      const levels = grants
+        .filter(({ subject }) => reaches.has(`${subject.type}:${subject.id}`))
+        .map(({ promotion }) => promotion);
+      const promotion = levels.includes("required") ? "required" : "suggested";
+      const listed = MyListResourceSchema.safeParse(resource);
+      return listed.success ? [{ resource: listed.data, id, promotion }] : [];
+    });
+  }
+
+  /**
    * Give another subject the actions of one subject's direct grant, unioned
    * with any actions the recipient already holds. The source keeps its grant.
    * Ownership transfer uses this so the new owner gets the creator grant and
@@ -1394,7 +1457,11 @@ export default class ResourcePermissionPolicyModel {
         .set({
           grants: [
             ...policy.grants.filter((grant) => !sameSubject(grant)),
-            { subject: params.subject, actions },
+            {
+              ...policy.grants.find(sameSubject),
+              subject: params.subject,
+              actions,
+            },
           ],
           revision: policy.revision + 1,
           updatedAt: new Date(),
@@ -1624,6 +1691,96 @@ function relationCondition(params: {
   };
   const kept = [...selected].map((relation) => byRelation[relation]);
   return sql<boolean>`(${sql.join(kept, sql` OR `)})`;
+}
+
+/**
+ * Whether a row is in the caller's own list, out of it, or new to them. In:
+ * they made it, added it, or a team of theirs or everyone is required to have
+ * it. New: suggested the same way, and they neither added nor dismissed it.
+ * An MCP server is also in while it is installed for them, and dismissing one
+ * means nothing: they uninstall it.
+ */
+function myListCondition(
+  params: {
+    organizationId: string | SQLWrapper;
+    resource: ScopedResource;
+    scopeColumn: SQLWrapper;
+    ownerColumn: SQLWrapper;
+    userId: string;
+    subjects: PermissionSubject[];
+    intrinsicOrgAudience?: SQL;
+    installedForCaller?: SQL;
+  },
+  list: MyListFilter,
+): SQL<boolean> {
+  const isMcpServer = params.resource === "mcpRegistry";
+  const chosen = (state: "added" | "dismissed") =>
+    sql<boolean>`(${params.organizationId}, ${params.scopeColumn}::text) IN (
+      SELECT my_item.organization_id, my_item.resource_id
+      FROM my_list_items my_item
+      WHERE my_item.user_id = ${params.userId}
+        AND my_item.resource = ${params.resource}
+        AND my_item.state = ${state}
+    )`;
+  const promoted = (promotion: ResourcePromotion) => {
+    const patterns = promotionPatterns(params.subjects, promotion);
+    if (patterns.length === 0) return sql<boolean>`false`;
+    return sql<boolean>`(${params.organizationId}, ${params.scopeColumn}::text) IN (
+      SELECT promoted_policy.organization_id, promoted_policy.scope
+      FROM resource_permission_policies promoted_policy
+      WHERE promoted_policy.resource = ${params.resource}
+        AND promoted_policy.scope <> '*'
+        AND promoted_policy.grants @> ANY(ARRAY[${sql.join(patterns, sql`, `)}]::jsonb[])
+    )`;
+  };
+  const installed = isMcpServer
+    ? sql<boolean>`(${params.scopeColumn}::text IN (${installedCatalogIds(params.userId)}) OR ${params.installedForCaller ?? sql`false`})`
+    : sql<boolean>`false`;
+  const inList = sql<boolean>`(
+    coalesce(${params.ownerColumn}::text = ${params.userId}, false)
+    OR ${chosen("added")}
+    OR ${installed}
+    OR ${promoted("required")}
+  )`;
+  if (list === "mine") return inList;
+  if (list === "others") return sql<boolean>`NOT ${inList}`;
+  if (list === "reachable") {
+    const shared = relationCondition({
+      ...params,
+      relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+    });
+    return sql<boolean>`(${inList} OR ${shared ?? sql`true`})`;
+  }
+  const dismissed = isMcpServer ? sql<boolean>`false` : chosen("dismissed");
+  return sql<boolean>`(${promoted("suggested")} AND NOT ${dismissed} AND NOT ${inList})`;
+}
+
+/**
+ * The registry entries a person has an MCP server installed from. An install
+ * in one environment counts for the entry its hidden variant belongs to.
+ */
+function installedCatalogIds(userId: string): SQL {
+  return sql`SELECT coalesce(my_install_entry.parent_catalog_item_id, my_install_entry.id)::text
+      FROM mcp_server my_install
+      JOIN internal_mcp_catalog my_install_entry ON my_install_entry.id = my_install.catalog_id
+      WHERE my_install.owner_id = ${userId}
+        AND my_install.replica_of_id IS NULL
+        AND my_install.deleted_at IS NULL`;
+}
+
+/** Containment patterns for a promoted grant that reaches one of `subjects`. */
+function promotionPatterns(
+  subjects: PermissionSubject[],
+  promotion: ResourcePromotion,
+): SQL[] {
+  return subjects
+    .filter(
+      (subject) => subject.type === "team" || subject.type === "organization",
+    )
+    .map(
+      (subject) =>
+        sql`${JSON.stringify([{ subject, actions: ["read"], promotion }])}`,
+    );
 }
 
 function sharedWithCallerCondition(params: {

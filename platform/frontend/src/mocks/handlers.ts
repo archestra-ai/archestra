@@ -503,6 +503,8 @@ export const handlers: HttpHandler[] = [
   // Onboarding nudges: everything already seen / nothing eligible, so neither
   // the red dots nor the feedback dialog interfere with other tests.
   ...getJson("/api/onboarding/first-run-setup", { show: false }),
+  ...getJson("/api/my-list", []),
+  ...getJson("/api/my-ai", { computer: null, servers: [], skills: [] }),
   ...getJson("/api/onboarding/seen-nav-items", {
     items: [
       "nav:projects",

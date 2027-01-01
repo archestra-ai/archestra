@@ -7484,7 +7484,7 @@ function agentAccessCondition(params: {
   principals: GrantPrincipal[];
   selection: ResourceAccessSelection;
 }): SQL | undefined {
-  const { relations, sharedWith, ownerIds } = params.selection;
+  const { relations, sharedWith, ownerIds, list } = params.selection;
   const table = schema.agentsTable;
   const subjects = params.principals.flatMap((principal) => principal.subjects);
   const byResource = (resource: "agent" | "mcpGateway") =>
@@ -7503,7 +7503,8 @@ function agentAccessCondition(params: {
     (!relations?.length || relations.includes("org")) &&
     (!sharedWith?.length ||
       sharedWith.some((subject) => subject.type === "organization")) &&
-    !ownerIds?.length;
+    !ownerIds?.length &&
+    (!list || list === "others");
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

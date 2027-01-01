@@ -1150,6 +1150,9 @@ export const requiredEndpointPermissionsMap: Partial<
   // Resource actions and delegation authority are checked against the target.
   [RouteId.SearchInitialPermissionSubjects]: {},
   [RouteId.GetScopedCapabilities]: {},
+  // The caller's own list. Adding needs read on the object, checked in the handler.
+  [RouteId.GetMyList]: {},
+  [RouteId.UpdateMyListItem]: {},
   [RouteId.GetResourcePermissions]: {},
   [RouteId.SearchResourcePermissionSubjects]: {},
   [RouteId.UpdateResourcePermissions]: {},
@@ -2504,6 +2507,11 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/apps/[id]": { app: ["read"] },
   "/apps/[id]/run": { app: ["read"] },
   "/apps/server/[mcpServerId]/run": { app: ["read"] },
+
+  // Registries: the whole lists, inside All settings
+  "/registries/agents": { agent: ["read"] },
+  "/registries/skills": { skill: ["read"] },
+  "/registries/mcp": { mcpRegistry: ["read"] },
 
   // LLM
   "/llm/proxy": { llmProxy: ["read"] },

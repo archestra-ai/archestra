@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { Crown } from "lucide-react";
+import type { ResourcePromotion } from "@archestra/shared";
+import { Crown, Megaphone } from "lucide-react";
 import {
   type PermissionLevelOption,
   permissionLevelIcon,
@@ -16,7 +17,7 @@ import { cn } from "@/lib/utils/tailwind";
  * Each level lists what it allows under its name. `custom` names a set of
  * actions no level matches, listed but not choosable, with the actions
  * spelled out under it. `action` is one command under the levels, such as
- * "Make owner".
+ * "Make owner"; `promotion` opens the choice to suggest or require it.
  */
 export function AccessLevelSelect({
   value,
@@ -26,6 +27,7 @@ export function AccessLevelSelect({
   disabled,
   custom,
   action,
+  promotion,
 }: {
   value: string;
   options: PermissionLevelOption[];
@@ -38,6 +40,14 @@ export function AccessLevelSelect({
     description: string;
     disabled?: boolean;
     onSelect: () => void;
+  };
+  /** Whether the recipients are suggested or required to have the object. */
+  promotion?: {
+    recipient: string;
+    value: ResourcePromotion | undefined;
+    /** The levels the viewer may not raise it to. */
+    disabled: readonly ResourcePromotion[];
+    onChange: (value: ResourcePromotion | undefined) => void;
   };
 }) {
   const selected = options.find((option) => option.value === value);
@@ -76,7 +86,33 @@ export function AccessLevelSelect({
           : []),
       ]}
       searchable={false}
-      action={action && { ...action, icon: <Crown /> }}
+      action={
+        promotion
+          ? {
+              label: "Promote",
+              icon: <Megaphone />,
+              step: {
+                title: `Promote to ${promotion.recipient}`,
+                value: promotion.value ?? NOT_PROMOTED,
+                options: PROMOTION_OPTIONS.map((option) =>
+                  promotion.disabled.some((level) => level === option.value)
+                    ? {
+                        ...option,
+                        disabled: true,
+                        description: "Needs Full access to all of them",
+                      }
+                    : option,
+                ),
+                onValueChange: (next) =>
+                  promotion.onChange(
+                    next === "suggested" || next === "required"
+                      ? next
+                      : undefined,
+                  ),
+              },
+            }
+          : action && { ...action, icon: <Crown /> }
+      }
       className={cn(
         "w-auto max-w-full min-w-32 border-transparent bg-transparent px-2 shadow-none hover:bg-muted dark:bg-transparent",
         ROW_SELECT_CLASS,
@@ -84,3 +120,25 @@ export function AccessLevelSelect({
     />
   );
 }
+
+// ===
+
+const NOT_PROMOTED = "none";
+
+const PROMOTION_OPTIONS = [
+  {
+    value: NOT_PROMOTED,
+    label: "Don't promote",
+    description: "They find it in the registry",
+  },
+  {
+    value: "suggested",
+    label: "Suggest",
+    description: "Shows as new, they add or dismiss it",
+  },
+  {
+    value: "required",
+    label: "Require",
+    description: "Added for them, they can't remove it",
+  },
+];

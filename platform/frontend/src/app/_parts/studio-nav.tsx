@@ -96,6 +96,8 @@ export interface NavItem {
    * (`isInsideLlmProxy`). The search palette still lists it as a page.
    */
   nested?: boolean;
+  /** Opens a list of its own in place of the sidebar's. */
+  opensList?: boolean;
 }
 
 export interface NavGroup {
@@ -331,7 +333,7 @@ export const contentNavGroups: NavGroup[] = [
 ];
 
 /**
- * Workspace settings as one destination, for the search palette. The sidebar
+ * All settings as one destination, for the search palette. The sidebar
  * has its own Settings row, which lists the settings pages themselves.
  */
 export const settingsNavItem: NavItem = {

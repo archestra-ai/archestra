@@ -15,7 +15,7 @@ const DEFAULT_APP_WORDMARK = "/logo.svg";
 export function AppLogo({
   compact = false,
 }: {
-  /** The sidebar's size: a 16px wordmark, so it sits on the type scale. */
+  /** The sidebar's: a 20px wordmark on the left edge, without the tagline. */
   compact?: boolean;
 } = {}) {
   const appName = useAppName();
@@ -24,7 +24,7 @@ export function AppLogo({
   const effectiveLogo = resolvedTheme === "dark" && logoDark ? logoDark : logo;
 
   if (isLoadingAppearance) {
-    return <div className={compact ? "h-9" : "h-[47px]"} aria-hidden="true" />;
+    return <div className={compact ? "h-5" : "h-[47px]"} aria-hidden="true" />;
   }
 
   if (effectiveLogo) {
@@ -68,18 +68,23 @@ export function DefaultAppLogo({
   compact?: boolean;
 } = {}) {
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className={cn("flex flex-col gap-1", !compact && "items-center")}>
       {/* The wordmark is drawn in near-black, so invert it for dark mode. */}
       <Image
         src={DEFAULT_APP_WORDMARK}
         alt={APP_DISPLAY_NAME}
         width={138}
         height={24}
-        className={cn("w-auto shrink-0 dark:invert", compact ? "h-4" : "h-6")}
+        className={cn(
+          "w-auto shrink-0 dark:invert",
+          compact ? "h-5 self-start" : "h-6",
+        )}
       />
-      <p className="text-xs leading-4 text-muted-foreground">
-        Secure AI Platform
-      </p>
+      {!compact && (
+        <p className="text-xs leading-4 text-muted-foreground">
+          Secure AI Platform
+        </p>
+      )}
     </div>
   );
 }

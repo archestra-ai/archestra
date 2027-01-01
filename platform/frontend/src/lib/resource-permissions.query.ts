@@ -114,6 +114,7 @@ export function useUpdateResourcePermissions(
           queryKey: authQueryKeys.scopedCapabilities(),
         }),
         client.invalidateQueries({ queryKey: ["skills"] }),
+        client.invalidateQueries({ queryKey: ["my-list"] }),
         client.invalidateQueries({ queryKey: ["apps"] }),
         client.invalidateQueries({ queryKey: ["agents"] }),
         client.invalidateQueries({ queryKey: ["conversation"] }),
@@ -160,10 +161,13 @@ export function useAddBulkResourceAccess(resource: ScopedResource) {
             });
           throwOnApiError(error, { toastOnError: false });
           if (!policy) throw new Error("Permissions response is missing");
-          const merged = policy.grants.map(({ subject, actions }) => ({
-            subject,
-            actions: [...actions],
-          }));
+          const merged = policy.grants.map(
+            ({ subject, actions, promotion }): ResourcePermissionGrant => ({
+              subject,
+              actions: [...actions],
+              ...(promotion && { promotion }),
+            }),
+          );
           for (const grant of grants) {
             const existing = merged.find(
               (entry) =>

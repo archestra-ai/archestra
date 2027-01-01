@@ -223,7 +223,7 @@ it("leaves out the who-can-use-it line where the surface asks", async () => {
 
   const { unmount } = renderWith(false);
   expect(
-    await screen.findByRole("heading", { name: "Who can use it" }),
+    await screen.findByRole("heading", { name: "Visibility and Promotion" }),
   ).toBeInTheDocument();
   unmount();
 
@@ -234,7 +234,9 @@ it("leaves out the who-can-use-it line where the surface asks", async () => {
       name: "Remove direct access for Build automation",
     }),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Who can use it" })).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "Visibility and Promotion" }),
+  ).toBeNull();
   expect(screen.queryByTestId("audience-chip")).toBeNull();
 });
 
@@ -741,6 +743,7 @@ it("lets someone who cannot make an entry org-wide lower an everyone grant, but 
   expect(offered).toEqual([
     expect.stringMatching(/^Can read/),
     expect.stringMatching(/^Can use/),
+    "Promote",
   ]);
   await user.click(screen.getByRole("option", { name: /^Can read/ }));
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -750,6 +753,49 @@ it("lets someone who cannot make an entry org-wide lower an everyone grant, but 
       grants: [
         { subject: { type: "organization", id: "*" }, actions: ["read"] },
       ],
+    }),
+  );
+});
+
+it("promotes to a team from the level menu, and keeps it when the level changes", async () => {
+  Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
+  Element.prototype.scrollIntoView = vi.fn();
+  const subject = { type: "team" as const, id: "payments" };
+  policy.grants = [
+    {
+      subject,
+      name: "Payments team",
+      actions: ["read", "use"],
+      memberCount: 24,
+    },
+  ];
+  let saved: unknown;
+  server.use(
+    http.put(endpoint, async ({ request }) => {
+      saved = await request.json();
+      return HttpResponse.json(policy);
+    }),
+  );
+  const user = userEvent.setup();
+  renderEditor();
+  const level = () =>
+    screen.findByRole("combobox", { name: "Permission for Payments team" });
+  await user.click(await level());
+  expect(screen.getByText("24 people")).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "Promote" }));
+  expect(screen.getByText("Promote to Payments team")).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /^Can read/ })).toBeNull();
+  await user.click(screen.getByRole("option", { name: /^Require/ }));
+  expect(screen.getByText("Required")).toBeInTheDocument();
+
+  // Reopening starts at the levels again, not inside the promotion.
+  await user.click(await level());
+  await user.click(await screen.findByRole("option", { name: /^Can read/ }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(saved).toEqual({
+      revision: 1,
+      grants: [{ subject, actions: ["read"], promotion: "required" }],
     }),
   );
 });

@@ -11,6 +11,7 @@ import {
   ChartColumn,
   History,
   Info,
+  MessageCircle,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -21,6 +22,20 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MyListView,
+  useDefaultAccess,
+  useMyList,
+} from "@/app/next/_parts/my-list";
+import {
+  MY_LIST_ACTIONS_WIDTH,
+  MyListActions,
+  MyListChip,
+  MyListMenuItem,
+  MyListNotice,
+  type MyListRowItem,
+  NothingNew,
+} from "@/app/next/_parts/my-list-row";
 import { SkillVersionHistoryDialog } from "@/app/skills/_parts/skill-version-history-dialog";
 import { useSingleFlight } from "@/app/skills/_parts/use-single-flight";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
@@ -76,6 +91,7 @@ import {
   formatPermissionConstraint,
   holdsItemGrant,
 } from "@/lib/auth/auth.utils";
+import { draftChatHref } from "@/lib/chat/chat-launch";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
 import {
   useSkillLabelKeys,
@@ -153,6 +169,8 @@ export default function NextSkillsPage() {
     setPagination,
   } = useDataTableQueryParams();
 
+  const myList = useMyList("skills", { registryParams: REGISTRY_PARAMS });
+
   // ===== What the URL asks for =====
   const search = searchParams.get("search") || "";
   const sourceRepo = searchParams.get("sourceRepo") || "";
@@ -164,7 +182,8 @@ export default function NextSkillsPage() {
     searchParams.get("sortBy") === "name" ? "name" : "usageCount";
   const sortDirection =
     searchParams.get("sortDirection") === "asc" ? "asc" : "desc";
-  const scopeFilter = useScopeFilterParams();
+  const defaultAccess = useDefaultAccess("skills");
+  const scopeFilter = useScopeFilterParams({ defaultAccess });
   const accessRelations = scopeFilter.access ?? [];
 
   // The deleted view answers only to someone who manages every skill; a
@@ -213,11 +232,13 @@ export default function NextSkillsPage() {
         kindParam === "plugin"
       ? kindParam
       : "all";
-  const kind: SkillKind = isDeletedView
-    ? "standalone"
-    : requestedKind === "plugin" && !pluginSkillsEnabled
-      ? "all"
-      : requestedKind;
+  // A server's or a plugin's skills come with it: nobody lists them.
+  const kind: SkillKind =
+    isDeletedView || !myList.onRegistry
+      ? "standalone"
+      : requestedKind === "plugin" && !pluginSkillsEnabled
+        ? "all"
+        : requestedKind;
   const showStandalone = kind === "all" || kind === "standalone";
   const showMcp =
     !isDeletedView &&
@@ -246,7 +267,8 @@ export default function NextSkillsPage() {
     authorIds: scopeFilter.authorIds,
     excludeAuthorIds: scopeFilter.excludeAuthorIds,
     excludeOtherPersonalSkills: scopeFilter.excludeOtherPersonal,
-    access: scopeFilter.access,
+    access: myList.onRegistry ? scopeFilter.access : undefined,
+    list: myList.list,
     sharedWith: scopeFilter.sharedWith,
     owner: scopeFilter.owner,
     status: isDeletedView ? ("deleted" as const) : undefined,
@@ -255,7 +277,10 @@ export default function NextSkillsPage() {
   } as const;
   const paged = useSkillsPaginated(
     { limit: pageSize, offset: pageIndex * pageSize, ...listFilters },
-    { enabled: pagedOnServer && !isDeletedViewUndecided, toastOnError: false },
+    {
+      enabled: pagedOnServer && !isDeletedViewUndecided && !myList.redirecting,
+      toastOnError: false,
+    },
   );
   const whole = useSkillsList(listFilters, {
     enabled:
@@ -349,7 +374,7 @@ export default function NextSkillsPage() {
     !!labels ||
     scopeFilter.hasActiveScopeFilters ||
     isDeletedView ||
-    kind !== "all";
+    (myList.onRegistry && kind !== "all");
   const firstLoad = (query: { isPending: boolean; isFetching: boolean }) =>
     query.isPending && query.isFetching;
   const isInitialLoad =
@@ -632,6 +657,7 @@ export default function NextSkillsPage() {
       }),
   });
   const filterCategories: FilterCategory[] = [
+    myList.category,
     {
       id: "imported",
       label: "Just imported",
@@ -658,7 +684,7 @@ export default function NextSkillsPage() {
       label: "Kind",
       summary: SKILL_KIND_LABELS[kind],
       active: kind !== "all" && !hasImportFilter,
-      visible: !isDeletedView,
+      visible: myList.onRegistry && !isDeletedView,
       onClear: () => setKind("all"),
       panel: (
         <FilterSingleChoice
@@ -676,8 +702,8 @@ export default function NextSkillsPage() {
       summary: summarizeSelection(
         accessOptions.filter(accessOn).map((id) => ACCESS_OPTIONS[id].label),
       ),
-      active: serializeAccess(accessRelations) !== null,
-      visible: !isDeletedView,
+      active: serializeAccess(accessRelations, defaultAccess) !== null,
+      visible: myList.onRegistry && !isDeletedView,
       onClear: () =>
         updateQueryParams({
           access: null,
@@ -697,13 +723,19 @@ export default function NextSkillsPage() {
               (id) => ACCESS_OPTIONS[id as AccessOptionId].relations,
             );
             if (next.length === 0) return;
-            updateQueryParams({ access: serializeAccess(next), page: "1" });
+            updateQueryParams({
+              access: serializeAccess(next, defaultAccess),
+              page: "1",
+            });
           }}
         />
       ),
     },
-    sharedWithCategory,
-    ownerCategory,
+    {
+      ...sharedWithCategory,
+      visible: myList.onRegistry && sharedWithCategory.visible,
+    },
+    { ...ownerCategory, visible: myList.onRegistry && ownerCategory.visible },
     {
       id: "repository",
       label: "Repository",
@@ -732,7 +764,7 @@ export default function NextSkillsPage() {
       ),
     },
     labelsCategory,
-    statusCategory,
+    { ...statusCategory, visible: myList.onRegistry && statusCategory.visible },
   ];
 
   // ===== Render =====
@@ -767,10 +799,25 @@ export default function NextSkillsPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
-        title="Skills"
+        title={myList.title}
         actions={
           <>
-            <ResourceListActions resource="skill" />
+            {!myList.onRegistry && (
+              <Button variant="ghost" asChild>
+                <Link href={myList.registry.href}>
+                  <span>{myList.registry.title}</span>
+                </Link>
+              </Button>
+            )}
+            {myList.onRegistry && <ResourceListActions resource="skill" />}
+            {canCreate === true && !myList.onRegistry && (
+              <Button variant="ghost" asChild>
+                <Link href={draftChatHref("Create a skill that ")}>
+                  <MessageCircle />
+                  <span>Create in chat</span>
+                </Link>
+              </Button>
+            )}
             {addSkill}
           </>
         }
@@ -790,6 +837,13 @@ export default function NextSkillsPage() {
           />
         ) : (
           <>
+            <MyListNotice
+              count={myList.newCount}
+              view={myList.view}
+              one="skill"
+              many="skills"
+              reviewHref={myList.newHref}
+            />
             <FilterBar
               search={{
                 value: search,
@@ -994,13 +1048,19 @@ export default function NextSkillsPage() {
                       >
                         Uses
                       </Th>
-                      <Th className="w-[96px]">
+                      <Th
+                        className={cn(
+                          "w-[96px]",
+                          MY_LIST_ACTIONS_WIDTH[myList.view],
+                        )}
+                      >
                         <span className="sr-only">Actions</span>
                       </Th>
                     </TableHeader>
                     <TableBody>
                       {rows.map((item) => (
                         <SkillRow
+                          listView={myList.view}
                           key={item.key}
                           item={item}
                           appIconLogo={appIconLogo}
@@ -1085,8 +1145,21 @@ export default function NextSkillsPage() {
                       </Button>
                     }
                   />
-                ) : (
+                ) : myList.view === "new" ? (
+                  <NothingNew onBack={myList.showMine} />
+                ) : myList.onRegistry ? (
                   <TableEmpty title="No skills yet" />
+                ) : (
+                  <TableEmpty
+                    title="No skills in your list yet"
+                    action={
+                      <Button asChild>
+                        <Link href={myList.registry.href}>
+                          <span>{myList.registry.title}</span>
+                        </Link>
+                      </Button>
+                    }
+                  />
                 )}
                 <Pagination
                   total={total}
@@ -1217,8 +1290,10 @@ function SkillRow({
   onDelete,
   onRestore,
   onPurge,
+  listView,
 }: {
   item: ListedSkill;
+  listView: MyListView;
   appIconLogo: string;
   deletedView: boolean;
   checked: boolean;
@@ -1243,6 +1318,15 @@ function SkillRow({
   const skill = item.skill;
   const href = listedSkillHref(item);
   const standalone = item.source === "standalone" ? item.skill : null;
+  const listItem: MyListRowItem | null =
+    standalone && !deletedView
+      ? {
+          resource: "skill",
+          id: standalone.id,
+          name: standalone.name,
+          authorId: standalone.authorId,
+        }
+      : null;
   const compatibility =
     item.source === "external_mcp" ? null : item.skill.compatibility;
   const source = listedSkillSource(item);
@@ -1296,6 +1380,7 @@ function SkillRow({
                   {skill.name}
                 </Link>
               )}
+              {listItem && <MyListChip item={listItem} view={listView} />}
               {standalone && <LabelTags labels={standalone.labels} />}
               {compatibility && (
                 <Tooltip content={compatibility}>
@@ -1378,128 +1463,134 @@ function SkillRow({
         </Tooltip>
       </Td>
       <Td actions className="pr-4">
-        <div className={cn("flex justify-end gap-1", TABLE_ROW_ACTION_CLASS)}>
-          {deletedView && standalone ? (
-            <DeletedRowActions
-              skill={standalone}
-              access={access}
-              canRestore={canRestore}
-              restoring={restoring}
-              isGlobalAdmin={isGlobalAdmin}
-              onRestore={onRestore}
-              onPurge={onPurge}
-            />
-          ) : (
-            <>
-              {item.source !== "plugin" && canChat && (
-                <Tooltip content="Chat">
-                  <Button
-                    variant="ghost"
-                    icon
-                    asChild
-                    aria-label={`Chat with ${skill.name}`}
-                  >
-                    <Link
-                      href={
-                        item.source === "external_mcp"
-                          ? externalSkillChatHref(item.skill)
-                          : standaloneChatHref(item.skill.id)
-                      }
+        <MyListActions item={listItem} view={listView}>
+          {" "}
+          <div className={cn("flex justify-end gap-1", TABLE_ROW_ACTION_CLASS)}>
+            {deletedView && standalone ? (
+              <DeletedRowActions
+                skill={standalone}
+                access={access}
+                canRestore={canRestore}
+                restoring={restoring}
+                isGlobalAdmin={isGlobalAdmin}
+                onRestore={onRestore}
+                onPurge={onPurge}
+              />
+            ) : (
+              <>
+                {item.source !== "plugin" && canChat && (
+                  <Tooltip content="Chat">
+                    <Button
+                      variant="ghost"
+                      icon
+                      asChild
+                      aria-label={`Chat with ${skill.name}`}
                     >
-                      <MessageSquare />
-                    </Link>
-                  </Button>
-                </Tooltip>
-              )}
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    icon
-                    type="button"
-                    aria-label={`More actions for ${skill.name}`}
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent align="end">
-                  {standalone ? (
-                    <>
-                      {access?.refusal ? (
-                        <MenuItem icon={<Pencil />} reason={access.refusal}>
-                          Edit
+                      <Link
+                        href={
+                          item.source === "external_mcp"
+                            ? externalSkillChatHref(item.skill)
+                            : standaloneChatHref(item.skill.id)
+                        }
+                      >
+                        <MessageSquare />
+                      </Link>
+                    </Button>
+                  </Tooltip>
+                )}
+                <Menu>
+                  <MenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      icon
+                      type="button"
+                      aria-label={`More actions for ${skill.name}`}
+                    >
+                      <MoreHorizontal />
+                    </Button>
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {standalone ? (
+                      <>
+                        {listItem && <MyListMenuItem item={listItem} />}
+                        {access?.refusal ? (
+                          <MenuItem icon={<Pencil />} reason={access.refusal}>
+                            Edit
+                          </MenuItem>
+                        ) : (
+                          <MenuItem icon={<Pencil />} asChild>
+                            <Link href={skillPageHref(standalone.id)}>
+                              Edit
+                            </Link>
+                          </MenuItem>
+                        )}
+                        <MenuItem
+                          icon={<ChartColumn />}
+                          disabled={!canReadUsage}
+                          onSelect={onUsage}
+                        >
+                          Usage
                         </MenuItem>
-                      ) : (
-                        <MenuItem icon={<Pencil />} asChild>
-                          <Link href={skillPageHref(standalone.id)}>Edit</Link>
+                        <MenuItem
+                          icon={<History />}
+                          onSelect={() => onHistory(standalone.id)}
+                        >
+                          Version history
                         </MenuItem>
-                      )}
-                      <MenuItem
-                        icon={<ChartColumn />}
-                        disabled={!canReadUsage}
-                        onSelect={onUsage}
-                      >
-                        Usage
-                      </MenuItem>
-                      <MenuItem
-                        icon={<History />}
-                        onSelect={() => onHistory(standalone.id)}
-                      >
-                        Version history
-                      </MenuItem>
-                      <MenuSeparator />
-                      <MenuItem
-                        destructive
-                        icon={<Trash2 />}
-                        reason={access?.refusal}
-                        onSelect={() => onDelete(standalone)}
-                      >
-                        Delete
-                      </MenuItem>
-                    </>
-                  ) : item.source === "external_mcp" ? (
-                    <>
-                      <MenuItem
-                        icon={<ChartColumn />}
-                        disabled={!canReadUsage}
-                        onSelect={onUsage}
-                      >
-                        Usage
-                      </MenuItem>
-                      <MenuItem icon={<Server />} asChild>
-                        <Link href={`/mcp/registry/${item.skill.catalogId}`}>
-                          Manage MCP server
-                        </Link>
-                      </MenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <MenuItem icon={<ChartColumn />} onSelect={onUsage}>
-                        Usage
-                      </MenuItem>
-                      {canManagePlugin ? (
-                        <MenuItem icon={<Puzzle />} asChild>
-                          <Link href={`/next/plugins/${pluginId}`}>
-                            Manage plugin
+                        <MenuSeparator />
+                        <MenuItem
+                          destructive
+                          icon={<Trash2 />}
+                          reason={access?.refusal}
+                          onSelect={() => onDelete(standalone)}
+                        >
+                          Delete
+                        </MenuItem>
+                      </>
+                    ) : item.source === "external_mcp" ? (
+                      <>
+                        <MenuItem
+                          icon={<ChartColumn />}
+                          disabled={!canReadUsage}
+                          onSelect={onUsage}
+                        >
+                          Usage
+                        </MenuItem>
+                        <MenuItem icon={<Server />} asChild>
+                          <Link href={`/mcp/registry/${item.skill.catalogId}`}>
+                            Manage MCP server
                           </Link>
                         </MenuItem>
-                      ) : (
-                        <MenuItem
-                          icon={<Puzzle />}
-                          reason={formatPermissionConstraint({
-                            plugin: ["update"],
-                          })}
-                        >
-                          Manage plugin
+                      </>
+                    ) : (
+                      <>
+                        <MenuItem icon={<ChartColumn />} onSelect={onUsage}>
+                          Usage
                         </MenuItem>
-                      )}
-                    </>
-                  )}
-                </MenuContent>
-              </Menu>
-            </>
-          )}
-        </div>
+                        {canManagePlugin ? (
+                          <MenuItem icon={<Puzzle />} asChild>
+                            <Link href={`/next/plugins/${pluginId}`}>
+                              Manage plugin
+                            </Link>
+                          </MenuItem>
+                        ) : (
+                          <MenuItem
+                            icon={<Puzzle />}
+                            reason={formatPermissionConstraint({
+                              plugin: ["update"],
+                            })}
+                          >
+                            Manage plugin
+                          </MenuItem>
+                        )}
+                      </>
+                    )}
+                  </MenuContent>
+                </Menu>
+              </>
+            )}
+          </div>
+        </MyListActions>
       </Td>
     </Tr>
   );
@@ -1586,3 +1677,6 @@ const ACCESS_OPTIONS: Record<
 };
 
 const ACCESS_OPTION_IDS: AccessOptionId[] = ["mine", "shared", "others"];
+
+/** What only the registry lists: kinds nobody lists, imported and deleted ones. */
+const REGISTRY_PARAMS = ["scope", "status", "kind", "imported", "openEdit"];

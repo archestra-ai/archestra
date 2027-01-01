@@ -1,6 +1,7 @@
 import {
   AGENT_CATALOG_IDS,
   calculatePaginationMeta,
+  MyListQuerySchema,
   PaginationQuerySchema,
   parseLabelsParam,
   ResourceAccessQuerySchema,
@@ -98,6 +99,7 @@ const agentCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
             access: ResourceAccessQuerySchema,
             sharedWith: ResourceSharedWithQuerySchema,
             owner: ResourceOwnerQuerySchema,
+            list: MyListQuerySchema,
             selectableOnly: z
               .preprocess(
                 (value) =>

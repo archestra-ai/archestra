@@ -59932,6 +59932,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -65778,6 +65786,21 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "mine",
+                "others",
+                "new",
+                "reachable"
+              ]
+            },
+            "in": "query",
+            "name": "list",
+            "required": false,
+            "description": "Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object."
+          },
+          {
+            "schema": {
               "type": "boolean"
             },
             "in": "query",
@@ -69931,6 +69954,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -84928,6 +84959,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -124503,6 +124542,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -271998,6 +272045,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -272500,6 +272555,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -273619,6 +273682,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -413650,6 +413721,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -414852,6 +414931,16 @@
                       "minLength": 1
                     }
                   },
+                  "list": {
+                    "description": "Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.",
+                    "type": "string",
+                    "enum": [
+                      "mine",
+                      "others",
+                      "new",
+                      "reachable"
+                    ]
+                  },
                   "environmentIds": {
                     "description": "Items in these environments. An empty list matches nothing; omit it for every environment.",
                     "maxItems": 500,
@@ -416028,6 +416117,16 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "list": {
+                    "description": "Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.",
+                    "type": "string",
+                    "enum": [
+                      "mine",
+                      "others",
+                      "new",
+                      "reachable"
+                    ]
                   },
                   "environmentIds": {
                     "description": "Items in these environments. An empty list matches nothing; omit it for every environment.",
@@ -439222,6 +439321,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -445279,6 +445386,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -460886,6 +461001,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -461867,6 +461990,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -476156,6 +476287,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -514281,6 +514420,23 @@
                           "id": {
                             "type": "string"
                           },
+                          "registry": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "inList": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "inList"
+                            ],
+                            "additionalProperties": false
+                          },
                           "name": {
                             "type": "string"
                           },
@@ -514346,6 +514502,7 @@
                         },
                         "required": [
                           "id",
+                          "registry",
                           "name",
                           "transport",
                           "sources",
@@ -514725,6 +514882,630 @@
         "x-required-permissions": {
           "kind": "none",
           "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/my-list": {
+      "get": {
+        "operationId": "getMyList",
+        "tags": [
+          "My list"
+        ],
+        "description": "The agents, skills and MCP servers other people share that are in the signed-in user's list, and those suggested to them that they haven't answered. What the user created is in their list too and isn't repeated here.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "resource": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "externalAgent",
+                          "skill",
+                          "mcpRegistry"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "added",
+                          "required",
+                          "new"
+                        ],
+                        "description": "added: the caller added it. required: it is there for them and can't be removed. new: suggested to them, not in the list until they add it."
+                      }
+                    },
+                    "required": [
+                      "resource",
+                      "id",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/my-list/{resource}/{id}": {
+      "put": {
+        "operationId": "updateMyListItem",
+        "tags": [
+          "My list"
+        ],
+        "description": "Add a shared object to the signed-in user's list, or remove it. Removing also dismisses a suggestion. Personal: nobody else's list changes. A required object can't be removed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nRequires read access to the object being added or removed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inList": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "inList"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "externalAgent",
+                "skill",
+                "mcpRegistry"
+              ]
+            },
+            "in": "path",
+            "name": "resource",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "resource": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "externalAgent",
+                          "skill",
+                          "mcpRegistry"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "added",
+                          "required",
+                          "new"
+                        ],
+                        "description": "added: the caller added it. required: it is there for them and can't be removed. new: suggested to them, not in the list until they add it."
+                      }
+                    },
+                    "required": [
+                      "resource",
+                      "id",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "dynamic",
+          "note": "Requires read access to the object being added or removed.",
           "permissions": []
         }
       }
@@ -516371,6 +517152,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -586954,6 +587743,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -588375,6 +589172,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -589769,6 +590574,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -598404,6 +599217,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -607073,6 +607894,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -616710,6 +617539,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -623986,6 +624823,21 @@
             "schema": {
               "type": "string",
               "enum": [
+                "mine",
+                "others",
+                "new",
+                "reachable"
+              ]
+            },
+            "in": "query",
+            "name": "list",
+            "required": false,
+            "description": "Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
                 "usageCount",
                 "lastUsedAt",
                 "name",
@@ -624930,6 +625782,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -634040,6 +634900,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -656354,6 +657222,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -676126,8 +677002,24 @@
                               ]
                             }
                           },
+                          "promotion": {
+                            "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                            "type": "string",
+                            "enum": [
+                              "suggested",
+                              "required"
+                            ]
+                          },
                           "name": {
                             "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "memberCount": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
@@ -676293,6 +677185,14 @@
                                 "deploy-knowledge-source"
                               ]
                             }
+                          },
+                          "promotion": {
+                            "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                            "type": "string",
+                            "enum": [
+                              "suggested",
+                              "required"
+                            ]
                           },
                           "name": {
                             "type": "string"
@@ -676901,6 +677801,14 @@
                               "deploy-knowledge-source"
                             ]
                           }
+                        },
+                        "promotion": {
+                          "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                          "type": "string",
+                          "enum": [
+                            "suggested",
+                            "required"
+                          ]
                         }
                       },
                       "required": [
@@ -677190,8 +678098,24 @@
                               ]
                             }
                           },
+                          "promotion": {
+                            "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                            "type": "string",
+                            "enum": [
+                              "suggested",
+                              "required"
+                            ]
+                          },
                           "name": {
                             "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "memberCount": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           }
                         },
                         "required": [
@@ -677357,6 +678281,14 @@
                                 "deploy-knowledge-source"
                               ]
                             }
+                          },
+                          "promotion": {
+                            "description": "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+                            "type": "string",
+                            "enum": [
+                              "suggested",
+                              "required"
+                            ]
                           },
                           "name": {
                             "type": "string"

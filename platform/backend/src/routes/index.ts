@@ -32,6 +32,7 @@ export { default as defaultUserLimitRoutes } from "./default-user-limit";
 export { default as desktopDeviceRoutes } from "./desktop-device/desktop-device.routes";
 export { default as desktopTunnelRoutes } from "./desktop-tunnel/desktop-tunnel.routes";
 export { default as devFeedbackRoutes } from "./dev-feedback/dev-feedback.routes";
+export { default as myListRoutes } from "./my-list/my-list.routes";
 export { default as nocturneRoutes } from "./nocturne/nocturne.routes";
 export { default as nocturneDeviceRoutes } from "./nocturne-device/nocturne-device.routes";
 export { default as myAiRoutes } from "./my-ai/my-ai.routes";

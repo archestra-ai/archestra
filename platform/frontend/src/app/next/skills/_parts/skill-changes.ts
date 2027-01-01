@@ -66,7 +66,7 @@ export function skillChanges({
     descriptionChanged && "Description",
     instructionsChanged && "Instructions",
     filesChanged && "Files",
-    (permissionsDirty || grantsChanged) && "Who can use it",
+    (permissionsDirty || grantsChanged) && "Visibility and Promotion",
     environmentsChanged && "Environments",
     labelsChanged && "Labels",
     draft.icon !== saved.icon && "Icon",

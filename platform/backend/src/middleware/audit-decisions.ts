@@ -126,6 +126,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "per-user pin on an agent; personal preference, not an access change",
   },
+  myListItemsTable: {
+    audited: false,
+    reason:
+      "what a person added to or dismissed from their own list; personal preference, not an access change",
+  },
   agentRuntimeUserAccountsTable: {
     audited: false,
     reason:

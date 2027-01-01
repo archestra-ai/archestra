@@ -1081,14 +1081,18 @@ describe("McpCatalogItemDetailPage installations", () => {
   it("shows access on Overview only to someone who can change it", () => {
     installed([ownInstall()]);
     const { unmount } = renderPage();
-    expect(screen.getByRole("heading", { name: "Access" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Visibility and Promotion" }),
+    ).toBeVisible();
     expect(screen.queryAllByRole("link", { name: "Permissions" })).toEqual([]);
     unmount();
 
     viewAs("member");
     sharedWith("organization", { canManagePermissions: false });
     renderPage();
-    expect(screen.queryByRole("heading", { name: "Access" })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Visibility and Promotion" }),
+    ).toBeNull();
   });
 
   it("keeps Usage for someone who manages installations and drops it for a member", () => {
@@ -1115,7 +1119,9 @@ describe("McpCatalogItemDetailPage installations", () => {
     expect(
       screen.getByText(/Running instances of this server/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Access" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Visibility and Promotion" }),
+    ).toBeVisible();
   });
 
   it("lets someone who manages a remote server pin agents to a service account", async () => {

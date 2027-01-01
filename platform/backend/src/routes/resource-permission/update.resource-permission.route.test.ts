@@ -108,6 +108,65 @@ describe("resource permission routes", () => {
     expect(published.json().canShareOrganizationWide).toBe(true);
   });
 
+  test("a manager suggests or requires an agent for a team, and only an admin for everyone", async ({
+    makeAgent,
+    makeTeam,
+  }) => {
+    const team = await makeTeam(organizationId, user.id, { name: "Payments" });
+    const agent = await makeAgent({
+      organizationId,
+      agentType: "agent",
+      access: "personal",
+    });
+    const url = `/api/resource-permissions/agent/${agent.id}`;
+    const own = {
+      subject: { type: "user", id: user.id },
+      actions: ["read", "use", "update", "delete", "manage-permissions"],
+    };
+    const grant = (type: string, id: string, promotion?: string) => ({
+      subject: { type, id },
+      actions: ["read", "use"],
+      ...(promotion && { promotion }),
+    });
+    const put = async (grants: unknown[]) => {
+      const current = await app.inject({ method: "GET", url });
+      return app.inject({
+        method: "PUT",
+        url,
+        payload: { revision: current.json().revision, grants },
+      });
+    };
+    const everyone = (promotion?: string) =>
+      grant("organization", "*", promotion);
+    expect((await put([own, everyone()])).statusCode).toBe(200);
+
+    await MemberModel.updateRole(user.id, organizationId, "member");
+    const required = await put([
+      own,
+      everyone(),
+      grant("team", team.id, "required"),
+    ]);
+    expect(required.statusCode, required.body).toBe(200);
+    expect(required.json().grants).toContainEqual(
+      expect.objectContaining({
+        name: "Payments",
+        promotion: "required",
+        memberCount: 0,
+      }),
+    );
+    expect((await put([own, everyone("suggested")])).statusCode).toBe(403);
+
+    await MemberModel.updateRole(user.id, organizationId, "admin");
+    expect((await put([own, everyone("required")])).statusCode).toBe(200);
+    // Someone who may not reach everyone can still take it down a level.
+    await MemberModel.updateRole(user.id, organizationId, "member");
+    expect((await put([own, everyone("suggested")])).statusCode).toBe(200);
+
+    // A person is given access, never a promotion.
+    const person = await put([{ ...own, promotion: "required" }]);
+    expect(person.statusCode, person.body).toBe(400);
+  });
+
   test("object managers share across teams while viewers and foreign teams remain restricted", async ({
     makeAgent,
     makeCustomRole,

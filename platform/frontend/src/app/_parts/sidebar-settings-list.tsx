@@ -1,71 +1,106 @@
 "use client";
 
-import {
-  Container,
-  Fingerprint,
-  type LucideIcon,
-  SlidersHorizontal,
-  Workflow,
-} from "lucide-react";
+import { Fingerprint, type LucideIcon, Workflow } from "lucide-react";
 import React from "react";
 import { NavRow } from "@/app/_parts/sidebar-rows";
-import { useMessagingProviders } from "@/app/settings/messaging-channels/_parts/messaging-providers";
 import {
-  activeSettingsRowHref,
-  type SettingsSidebarRow,
-  useSettingsSidebarGroups,
-} from "@/app/settings/settings-tabs";
+  type SettingsPage,
+  useSettingsNav,
+} from "@/app/_parts/use-settings-nav";
+import { useMessagingProviders } from "@/app/settings/messaging-channels/_parts/messaging-providers";
+import { activeSettingsRowHref } from "@/app/settings/settings-tabs";
 import { ChannelIcon } from "@/components/channel-icon";
 import { NavLabel, NavList } from "@/components/kit/nav";
 import { SidebarGroup } from "@/components/ui/sidebar";
 import { useSearchParams } from "@/lib/navigation";
-import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Workspace settings in the sidebar, grouped as Organization, People, Chat
- * and apps, Platform and Infrastructure. The Overview has no row: the Settings
- * area row leads there. A page with pages of its own
- * (Agents, Identity providers, Messaging channels) lists them under its row
- * while one of them is open.
+ * All settings in the sidebar: Registries, System and Workspace. A row
+ * that stands for several pages (General, People and access) lists them under
+ * it while one of them is open, those in Workspace always; the page that is
+ * open is the marked row.
  */
-export function SidebarSettingsList({ pathname }: { pathname: string }) {
+export function SidebarSettingsList({
+  pathname,
+  permissionMap,
+  collapsed = false,
+}: {
+  pathname: string;
+  permissionMap: Record<string, boolean>;
+  /** The icon rail: only the open row lists its pages, to keep it short. */
+  collapsed?: boolean;
+}) {
   const searchParams = useSearchParams();
-  const groups = useSettingsSidebarGroups();
-  const activeHref = activeSettingsRowHref(
+  const groups = useSettingsNav(permissionMap);
+  const openHref = openPageHref({
     pathname,
-    groups.flatMap((group) => group.rows),
-  );
+    searchParams,
+    hrefs: groups.flatMap((group) =>
+      group.rows.flatMap((row) => row.pages.map((entry) => entry.href)),
+    ),
+  });
   return (
     <SidebarGroup className="p-0">
-      {groups.map((group, index) => (
+      {groups.map((group) => (
         <React.Fragment key={group.label}>
-          <NavLabel first={index === 0}>{group.label}</NavLabel>
+          <NavLabel>{group.label}</NavLabel>
           <NavList
             aria-label={group.label}
-            className={cn(index > 0 && "group-data-[collapsible=icon]:mt-2")}
+            className="group-data-[collapsible=icon]:mt-2"
           >
             {group.rows.map((row) => {
-              const active = row.href === activeHref;
+              const openPage = row.pages.find(
+                (entry) => entry.href === openHref,
+              );
+              const listsPages = row.pages.length > 1;
               return (
-                <React.Fragment key={row.href}>
+                <React.Fragment key={row.label}>
                   <NavRow
                     item={{
                       title: row.label,
-                      url: row.href,
-                      icon: row.Icon,
+                      url: row.pages[0].url,
+                      icon: row.icon,
                       customIsActive: () =>
-                        active && !hasOpenSubPage(row, pathname),
+                        !!openPage &&
+                        !listsPages &&
+                        !hasOpenSubPage(openPage, pathname),
                     }}
                     pathname={pathname}
                     searchParams={searchParams}
                   />
-                  {active && row.subPages && (
+                  {!listsPages && openPage?.subPages && (
                     <SettingsSubPages
-                      kind={row.subPages}
+                      kind={openPage.subPages}
                       pathname={pathname}
                       searchParams={searchParams}
                     />
                   )}
+                  {(openPage || (group.alwaysOpen && !collapsed)) &&
+                    listsPages &&
+                    row.pages.map((entry) => (
+                      <React.Fragment key={entry.href}>
+                        <NavRow
+                          nested
+                          item={{
+                            title: entry.label,
+                            url: entry.url,
+                            icon: entry.Icon,
+                            customIsActive: () =>
+                              entry === openPage &&
+                              !hasOpenSubPage(entry, pathname),
+                          }}
+                          pathname={pathname}
+                          searchParams={searchParams}
+                        />
+                        {entry === openPage && entry.subPages && (
+                          <SettingsSubPages
+                            kind={entry.subPages}
+                            pathname={pathname}
+                            searchParams={searchParams}
+                          />
+                        )}
+                      </React.Fragment>
+                    ))}
                 </React.Fragment>
               );
             })}
@@ -78,12 +113,44 @@ export function SidebarSettingsList({ pathname }: { pathname: string }) {
 
 // === Internal helpers
 
+/** The address of the page that is open: a record's page counts as its list. */
+function openPageHref({
+  pathname,
+  searchParams,
+  hrefs,
+}: {
+  pathname: string;
+  searchParams: URLSearchParams;
+  hrefs: string[];
+}): string {
+  if (pathname === "/nocturne") {
+    return `/nocturne?tab=${searchParams.get("tab")}`;
+  }
+  // A record opened from a registry keeps its row marked.
+  const registry = RECORD_REGISTRIES.find(([records]) =>
+    pathname.startsWith(records),
+  );
+  if (registry) return registry[1];
+  return activeSettingsRowHref(
+    pathname,
+    hrefs.map((href) => ({ href })),
+  );
+}
+
+const RECORD_REGISTRIES = [
+  ["/agents/", "/registries/agents"],
+  ["/a2a/", "/registries/agents"],
+  ["/skills/", "/registries/skills"],
+  ["/mcp/registry/", "/registries/mcp"],
+  ["/knowledge/", "/knowledge/knowledge-bases"],
+] as const;
+
 function SettingsSubPages({
   kind,
   pathname,
   searchParams,
 }: {
-  kind: NonNullable<SettingsSidebarRow["subPages"]>;
+  kind: NonNullable<SettingsPage["subPages"]>;
   pathname: string;
   searchParams: URLSearchParams;
 }) {
@@ -100,8 +167,6 @@ function SettingsSubPages({
         title: page.label,
         url: page.href,
         icon: page.Icon,
-        beta: page.beta,
-        badgeLabel: "Beta",
         customIsActive: (path) => path === page.href,
       }}
       pathname={pathname}
@@ -161,24 +226,18 @@ const CHANNEL_ICONS = new Map<
   (props: { className?: string }) => React.ReactNode
 >();
 
-/** Whether one of the row's own pages, not the row itself, is open. */
-function hasOpenSubPage(row: SettingsSidebarRow, pathname: string) {
-  return !!row.subPages && pathname !== row.href;
+/** Whether a row under the page, not the page's own, is the open one. */
+function hasOpenSubPage(entry: SettingsPage, pathname: string) {
+  if (!entry.subPages) return false;
+  return entry.subPages === "messaging-channels"
+    ? pathname !== entry.href
+    : SUB_PAGES[entry.subPages].some((sub) => sub.href === pathname);
 }
 
 const SUB_PAGES: Record<
-  "agents" | "identity-providers",
-  { label: string; href: string; Icon: LucideIcon; beta?: boolean }[]
+  "identity-providers",
+  { label: string; href: string; Icon: LucideIcon }[]
 > = {
-  agents: [
-    { label: "General", href: "/settings/agents", Icon: SlidersHorizontal },
-    {
-      label: "Runtimes",
-      href: "/settings/agents/runtimes",
-      Icon: Container,
-      beta: true,
-    },
-  ],
   "identity-providers": [
     {
       label: "Single sign-on",

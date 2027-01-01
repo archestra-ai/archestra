@@ -39,7 +39,15 @@ export const ResourcePermissionsResponseSchema = z.object({
    */
   ownerId: z.string().nullable(),
   revision: z.number().int().nonnegative(),
-  grants: z.array(ResourcePermissionGrantSchema.extend({ name: z.string() })),
+  grants: z.array(
+    ResourcePermissionGrantSchema.extend({
+      name: z.string(),
+      /** A person's email. */
+      email: z.string().optional(),
+      /** How many people a team or the whole organization is. */
+      memberCount: z.number().int().optional(),
+    }),
+  ),
   inheritedGrants: z.array(
     ResourcePermissionGrantSchema.extend({
       name: z.string(),

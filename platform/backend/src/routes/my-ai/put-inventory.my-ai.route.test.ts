@@ -173,6 +173,72 @@ describe("PUT /api/my-ai/inventory", () => {
     ]);
   });
 
+  test("says which servers the registry has, and which the person has already", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeUser,
+  }) => {
+    const author = await makeUser();
+    const entry = (name: string, connection: Record<string, unknown>) =>
+      makeInternalMcpCatalog({
+        organizationId: ctx.organizationId,
+        authorId: author.id,
+        access: "org",
+        name,
+        ...connection,
+      });
+    const linear = await entry("Linear MCP", {
+      serverType: "remote",
+      serverUrl: "https://mcp.linear.app/mcp/",
+    });
+    const files = await entry("Files", {
+      serverType: "local",
+      localConfig: { command: "npx", arguments: ["-y", "files-mcp"] },
+    });
+    await makeMcpServer({
+      catalogId: files.id,
+      ownerId: ctx.user.id,
+      scope: "personal",
+    });
+    await entry("unshared", {
+      serverType: "remote",
+      serverUrl: "https://private.example/mcp",
+      access: "personal",
+    });
+    await put(
+      inventory({
+        mcpServers: [
+          server({ name: "a linear" }),
+          server({
+            name: "b files",
+            transport: "stdio",
+            url: undefined,
+            command: "npx",
+            args: ["files-mcp"],
+          }),
+          // The registry's name alone is no match.
+          server({ name: "Files", url: "https://files.example/mcp" }),
+          server({ name: "private", url: "https://private.example/mcp" }),
+        ],
+      }),
+    );
+
+    const found = Object.fromEntries(
+      (await read()).servers.map(
+        (each: { name: string; registry: unknown }) => [
+          each.name,
+          each.registry,
+        ],
+      ),
+    );
+    expect(found).toEqual({
+      "a linear": { id: linear.id, inList: false },
+      "b files": { id: files.id, inList: true },
+      Files: null,
+      private: null,
+    });
+  });
+
   test("refuses a caller without the app's device key, and stores nothing", async () => {
     const response = await put(inventory({}), "not-a-device-key");
 

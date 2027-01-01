@@ -9,6 +9,7 @@ import {
   hasScopedPermission,
   isBuiltInCatalogId,
   isManagedResource,
+  isPromotableGrant,
   isResourcePermissionPreset,
   isResourcePermissionScope,
   ManagedResourceSchema,
@@ -792,7 +793,7 @@ export class ResourcePermissions {
       name: effective.target?.name ?? "All resources",
       ownerId: ownerUserId(effective.target?.authorId),
       revision: policy?.revision ?? 0,
-      grants: await ResourcePermissions.describeGrants({
+      grants: await ResourcePermissions.describeDirectGrants({
         organizationId: params.organizationId,
         grants: policy?.grants ?? [],
       }),
@@ -951,7 +952,7 @@ export class ResourcePermissions {
       name: effective.target?.name ?? "All resources",
       ownerId: ownerUserId(effective.target?.authorId),
       revision: policy.revision,
-      grants: await ResourcePermissions.describeGrants({
+      grants: await ResourcePermissions.describeDirectGrants({
         organizationId: params.organizationId,
         grants: policy.grants,
       }),
@@ -1049,6 +1050,17 @@ export class ResourcePermissions {
       );
     if (new Set(subjects.map(subjectKey)).size !== subjects.length)
       throw new ApiError(400, "Each recipient can have only one direct grant");
+    if (
+      params.grants.some(
+        (grant) =>
+          grant.promotion &&
+          !isPromotableGrant({ ...params, subject: grant.subject }),
+      )
+    )
+      throw new ApiError(
+        400,
+        "Only an agent, skill or MCP server can be suggested or required, and only for a team or everyone",
+      );
     const existing = await ResourcePermissionSubjectModel.findExisting({
       ...params,
       subjects,
@@ -1124,7 +1136,13 @@ export class ResourcePermissions {
         current: current?.grants ?? [],
       });
     if (!enterpriseTier.isCoreActive()) {
-      if (added.length > 0)
+      if (
+        added.length > 0 ||
+        raisedPromotions({
+          grants: params.grants,
+          current: current?.grants ?? [],
+        }).length > 0
+      )
         throw new ApiError(
           403,
           "Granular access control requires an active Enterprise entitlement or the small-team allowance.",
@@ -1182,8 +1200,9 @@ export class ResourcePermissions {
   }) {
     if (isSessionResource(params.resource)) return;
     const added = addedGrants(params).map((grant) => grant.subject);
+    // Putting it in everyone's list reaches everyone, like sharing it does.
     if (
-      added.some(isOrganizationWideSubject) &&
+      [...added, ...raisedPromotions(params)].some(isOrganizationWideSubject) &&
       !(await ResourcePermissions.canShareOrganizationWide(params))
     )
       throw new ApiError(
@@ -1396,6 +1415,24 @@ export class ResourcePermissions {
       );
   }
 
+  /** The object's own grants, with what the editor shows under each name. */
+  private static async describeDirectGrants(params: {
+    organizationId: string;
+    grants: ResourcePermissionGrant[];
+  }) {
+    const [grants, details] = await Promise.all([
+      ResourcePermissions.describeGrants(params),
+      ResourcePermissionSubjectModel.findRecipientDetails({
+        organizationId: params.organizationId,
+        subjects: params.grants.map((grant) => grant.subject),
+      }),
+    ]);
+    return grants.map((grant) => ({
+      ...grant,
+      ...details.get(`${grant.subject.type}:${grant.subject.id}`),
+    }));
+  }
+
   private static async describeGrants(params: {
     organizationId: string;
     grants: (ResourcePermissionGrant & {
@@ -1561,6 +1598,26 @@ function addedGrants(params: {
     );
     return actions.length ? [{ subject: grant.subject, actions }] : [];
   });
+}
+
+/** The recipients newly suggested or required the object, over `current`. */
+function raisedPromotions(params: {
+  grants: ResourcePermissionGrant[];
+  current: readonly ResourcePermissionGrant[];
+}): PermissionSubject[] {
+  return params.grants
+    .filter((grant) => {
+      const existing = params.current.find(
+        (candidate) =>
+          subjectKey(candidate.subject) === subjectKey(grant.subject),
+      )?.promotion;
+      return (
+        !!grant.promotion &&
+        grant.promotion !== existing &&
+        existing !== "required"
+      );
+    })
+    .map((grant) => grant.subject);
 }
 
 /** A stored author id is either a member or a `service-account:<id>` marker. */

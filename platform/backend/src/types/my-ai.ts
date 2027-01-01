@@ -234,8 +234,13 @@ export const MyAiServerSourceSchema = z.object({
 });
 
 export const MyAiServerSchema = z.object({
-  /** Stable for one inventory: the server's merge key. */
+  /** A digest of what the server connects to, so it holds across reports. */
   id: z.string(),
+  /**
+   * The same server in the MCP registry, when the person can find it there,
+   * and whether it is among their own MCP servers already.
+   */
+  registry: z.object({ id: z.string(), inList: z.boolean() }).nullable(),
   name: z.string(),
   transport: MyAiTransportSchema,
   /** Every place the server was found; the first is the one shown. */

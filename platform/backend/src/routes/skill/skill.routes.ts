@@ -5,6 +5,7 @@ import {
   type GitProvider,
   gitHostFromUrl,
   MAX_BULK_IDS,
+  MyListQuerySchema,
   PaginationQuerySchema,
   parseLabelsParam,
   ResourceAccessQuerySchema,
@@ -498,6 +499,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           access: ResourceAccessQuerySchema,
           sharedWith: ResourceSharedWithQuerySchema,
           owner: ResourceOwnerQuerySchema,
+          list: MyListQuerySchema,
         }).merge(createSortingQuerySchema(SkillSortBy)),
         response: constructResponseSchema(
           createPaginatedResponseSchema(SkillListItemSchema),
@@ -527,6 +529,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           access,
           sharedWith,
           owner,
+          list,
           ...sorting
         },
         organizationId,
@@ -725,6 +728,7 @@ const skillRoutes: FastifyPluginAsyncZod = async (fastify) => {
           relations: access,
           sharedWith,
           ownerIds: owner,
+          list,
         }),
       };
 

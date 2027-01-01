@@ -9,6 +9,10 @@ onto the kit.
 
 - Every element a kit component renders carries `data-kit` next to
   `data-slot`; the dev "Not kit" marker flags elements without it.
+- On a `/next` page it also flags what the page styles itself: a font, text
+  size, border or background on any element, and a height, padding or text
+  colour passed to a kit component. Pages lay out; a missing look belongs in
+  the kit as a prop.
 - The kit holds components chosen on purpose: logic stays in shared code,
   don't copy feature files in.
 - Tables drop columns by the card's width (`@container`); the 768px page

@@ -20,6 +20,8 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `DashboardChart` | `dashboard-chart.tsx` | A dashboard's chart card: title, "?" help, line, bar or stacked bar over time or names, legend from two series; colours `--series-1`…`8` in fixed order, `slot` keeps a series' colour |
 | `HOVER_BAND_CLASS` | `hover-band.ts` | The page's margins beside a block count as pointing at it; built into `PageTitle` and stacked `Section`s |
 | `Section`, `SectionStack` | `section.tsx` | A named part of a record's page; closed lists show their add row, closed facts a `FactCard` |
+| `SectionTitle` | `section.tsx` | The same name on its own, for a list with buttons or a link beside it |
+| `TextLink` | `text-link.tsx` | A 14px link that stands on its own, such as beside a `SectionTitle` |
 | `SaveBar` | `save-bar.tsx` | Sticky bar for unsaved changes, or Cancel and Create on a New page; Enter saves |
 | `UnsavedPageGuard` | `unsaved-page-guard.tsx` | "Leave without saving?" on in-app navigation |
 | `SetupSteps` | `setup-steps.tsx` | "Complete setup": the golden path's open steps, first one primary; replaces the empty state |
@@ -76,8 +78,9 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 
 | Component | File | Use |
 | --- | --- | --- |
-| `TableCard`, `Table`, `TableHeader`, `Th`, `TableBody`, `Tr`, `Td` | `table.tsx` | A list page's table in a card; `Th` `sort`; columns drop with `hidden @lg:table-cell` on both `Th` and `Td` |
+| `TableCard`, `Table`, `TableHeader`, `Th`, `TableBody`, `Tr`, `Td` | `table.tsx` | A list page's table in a card; `Th` `sort`; columns drop with `hidden @lg:table-cell` on both `Th` and `Td`; `Th` `leading` holds the select-all box, `Td` `muted` a count or date |
 | `TableSelectAll`, `TableRowSelect`, `TABLE_ROW_ACTION_CLASS` | `table.tsx` | The select column (icon turns into a box on hover); row actions that wait for hover |
+| `TableRowName`, `TableRowNote` | `table.tsx` | A row's name (a link with `href`) and the 12px line under it (`tone="danger"` for a problem) |
 | `TableEmpty` | `table.tsx` | A filter that matches nothing, with the way back |
 | `Pagination` | `pagination.tsx` | The card's foot row; "Rows per page" leaves on a narrow card |
 | `SelectionBar`, `SelectionAction` | `selection-bar.tsx` | "3 selected", Select all N, Clear and actions, in a `FilterBar`'s `trailing` |

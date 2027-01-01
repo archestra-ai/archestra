@@ -6,18 +6,20 @@ import { Chip } from "@/components/kit/chip";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
+import { OWN_BOX_CLASS, OWN_LOOK_CLASS } from "./not-kit-jsx";
 
 /**
  * In internal builds, a "Not kit" chip on every page that is not built from
  * the design kit, so what is left to redesign shows while clicking around. A
  * page outside `/next` is not; a `/next` page is not either while it still
- * draws an old component. Clicking the chip outlines the old components on
- * the page, and clicking again hides the outlines.
+ * draws an old component, or styles something itself. Clicking the chip
+ * outlines both on the page, and clicking again hides the outlines.
  *
  * Kit components mark their elements `data-kit`; the old shadcn components
  * (`components/ui`) set `data-slot` without it, and the dev server tags
- * every element written outside the kit `data-old-ui` (`not-kit-plugin.ts`). The sidebar, tooltips and
- * toasts belong to the app shell, not to the page, so they are left out.
+ * every element written outside the kit `data-old-ui` (`not-kit-plugin.ts`). What a `/next` page
+ * styles itself, on plain markup or over a kit component's own look, carries
+ * the classes of `not-kit-jsx.ts`. The sidebar, tooltips and toasts belong to the app shell, not to the page, so they are left out.
  *
  * Internal builds are the dev server and deployments with the feedback
  * overlay on. Elsewhere the chip is not drawn: fixed in the bottom-right
@@ -31,9 +33,9 @@ export function NotKitMarker() {
   // corner, and its comment bar grows left from it, so the chip sits above.
   const feedbackOn = useFeature("devFeedbackEnabled");
   const shown = import.meta.env.DEV || feedbackOn === true;
-  const hasOldParts = useOldPartsOnPage(shown);
+  const hasNotKitParts = useNotKitPartsOnPage(shown);
   const [outlined, setOutlined] = useState(false);
-  if (!shown || (!oldPage && !hasOldParts)) return null;
+  if (!shown || (!oldPage && !hasNotKitParts)) return null;
   return (
     <div
       data-testid="not-kit-marker"
@@ -79,7 +81,19 @@ export function oldPartsIn(root: ParentNode): Element[] {
   });
 }
 
+/**
+ * What a `/next` page styles itself, outside the app shell. Every one, also
+ * inside another: a page's own box would otherwise hide what is in it.
+ */
+export function ownLooksIn(root: ParentNode): Element[] {
+  return [...root.querySelectorAll(OWN_LOOK)].filter(
+    (element) => !element.closest(SHELL),
+  );
+}
+
 // === Internal helpers
+
+const OWN_LOOK = `.${OWN_LOOK_CLASS}, .${OWN_BOX_CLASS}[data-kit]`;
 
 // shadcn parts, and any element written outside the kit
 // (`not-kit-plugin.ts`).
@@ -112,7 +126,7 @@ const CHIP_OUTLINE: React.CSSProperties = {
 };
 
 /**
- * A dashed box over each old component, in a layer above the page: an
+ * A dashed box over each marked element, in a layer above the page: an
  * outline on the element itself is hidden wherever its children paint over
  * it (a positioned panel with a background). Follows scrolling and layout
  * every frame while shown.
@@ -160,10 +174,10 @@ function OutlineBoxes() {
 }
 
 /**
- * Watches the page for old components, marking each one found. Rechecked
+ * Watches the page for what is not kit, marking each element found. Rechecked
  * on each change to the document, at most once a frame.
  */
-function useOldPartsOnPage(enabled: boolean): boolean {
+function useNotKitPartsOnPage(enabled: boolean): boolean {
   const [found, setFound] = useState(false);
   useEffect(() => {
     if (!enabled) return;
@@ -173,7 +187,10 @@ function useOldPartsOnPage(enabled: boolean): boolean {
       for (const element of document.querySelectorAll(`[${OUTLINED}]`)) {
         element.removeAttribute(OUTLINED);
       }
-      const parts = oldPartsIn(document.body);
+      const parts = [
+        ...oldPartsIn(document.body),
+        ...ownLooksIn(document.body),
+      ];
       for (const element of parts) element.setAttribute(OUTLINED, "");
       setFound(parts.length > 0);
     };
@@ -187,7 +204,7 @@ function useOldPartsOnPage(enabled: boolean): boolean {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-slot", "data-kit", OUTLINED],
+      attributeFilter: ["class", "data-slot", "data-kit", OUTLINED],
     });
     return () => {
       observer.disconnect();

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { McpCapabilityBadges } from "@/app/mcp/registry/_parts/mcp-capability-badges";
 import type { RegistryListItem } from "@/app/mcp/registry/_parts/mcp-server-card";
 import { EnvironmentBadge } from "@/app/mcp/registry/_parts/shared-environments-badge";
-import Link from "@/components/link";
+import { TableRowName, TableRowNote } from "@/components/kit/table";
 import { serverHref } from "./registry-links";
 
 /** A server in a table: its tile, its name with what describes it, a line on it. */
@@ -29,13 +29,7 @@ export function RegistryNameCell({
       {leading}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <Link
-            href={serverHref(row.id)}
-            title={row.name}
-            className="truncate font-medium underline-offset-4 hover:underline"
-          >
-            {row.name}
-          </Link>
+          <TableRowName href={serverHref(row.id)}>{row.name}</TableRowName>
           {children}
           <span className="hidden min-w-0 items-center gap-2 @md:flex">
             <EnvironmentBadge
@@ -50,14 +44,9 @@ export function RegistryNameCell({
           </span>
         </div>
         {problem ? (
-          <div className="truncate text-xs text-danger">{problem}</div>
+          <TableRowNote tone="danger">{problem}</TableRowNote>
         ) : row.description ? (
-          <div
-            className="truncate text-xs text-muted-foreground"
-            title={row.description}
-          >
-            {row.description}
-          </div>
+          <TableRowNote>{row.description}</TableRowNote>
         ) : null}
       </div>
     </div>

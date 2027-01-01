@@ -57,7 +57,6 @@ import {
   useMyList,
 } from "@/app/next/_parts/my-list";
 import { MyListChip } from "@/app/next/_parts/my-list-row";
-import { SortHeading } from "@/app/next/mcp/gateways/_parts/sort-heading";
 import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
@@ -79,6 +78,7 @@ import {
 } from "@/components/kit/menu";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
+import { SectionTitle } from "@/components/kit/section";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
 import { Skeleton } from "@/components/kit/skeleton";
 import {
@@ -95,6 +95,7 @@ import {
   Th,
   Tr,
 } from "@/components/kit/table";
+import { TextLink } from "@/components/kit/text-link";
 import { Tooltip } from "@/components/kit/tooltip";
 import Link from "@/components/link";
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
@@ -823,13 +824,9 @@ function McpRegistry() {
         >
           {!myList.onRegistry && (
             <div className="flex min-h-8 items-center gap-3">
-              <h2 className="text-base leading-6 font-medium text-strong">
-                {searchesBoth ? "Results" : "Yours"}
-              </h2>
+              <SectionTitle>{searchesBoth ? "Results" : "Yours"}</SectionTitle>
               {!searchesBoth && (
-                <Link href={GATEWAYS_HREF} className={LINK_CLASS}>
-                  In My Gateway
-                </Link>
+                <TextLink href={GATEWAYS_HREF}>In My Gateway</TextLink>
               )}
             </div>
           )}
@@ -983,8 +980,8 @@ function McpRegistry() {
                 ) : (
                   <Table>
                     <TableHeader>
-                      <Th>
-                        <div className="flex items-center gap-2">
+                      <Th
+                        leading={
                           <TableSelectAll
                             label="Select all MCP servers on this page"
                             checked={
@@ -997,16 +994,16 @@ function McpRegistry() {
                             anySelected={anySelected}
                             onCheckedChange={(on) => toggleAll(on === true)}
                           />
-                          <SortHeading
-                            label="Name"
-                            direction={nameSort}
-                            onSort={(direction: SortDirection) =>
-                              setSort(
-                                direction === "asc" ? "name-asc" : "name-desc",
-                              )
-                            }
-                          />
-                        </div>
+                        }
+                        sort={{
+                          direction: nameSort,
+                          onSort: (direction: SortDirection) =>
+                            setSort(
+                              direction === "asc" ? "name-asc" : "name-desc",
+                            ),
+                        }}
+                      >
+                        Name
                       </Th>
                       <Th className={cn("w-[184px]", COLUMN.status)}>Status</Th>
                       <Th
@@ -1230,7 +1227,7 @@ function RegistryRow({
         </RegistryNameCell>
       </Td>
       <Td className={COLUMN.status}>{status}</Td>
-      <Td className={cn("text-muted-foreground tabular-nums", COLUMN.tools)}>
+      <Td muted className={COLUMN.tools}>
         {row.toolCount ?? 0}
       </Td>
       <Td actions>
@@ -1330,7 +1327,6 @@ const COLUMN = {
 
 const DEVICE_PARAM = "device";
 const GATEWAYS_HREF = "/next/mcp/gateways";
-const LINK_CLASS = "text-sm text-link underline-offset-4 hover:underline";
 
 type AccessOptionId = "mine" | "shared" | "others";
 

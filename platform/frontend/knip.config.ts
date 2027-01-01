@@ -7,6 +7,8 @@ const config: KnipConfig = {
     "src/mocks/**/*.ts",
     // Bundled by the local build (`vite.local.config.ts`) only, as an alias.
     "src/local/no-error-reporting.ts",
+    // The JSX runtime `not-kit-plugin.ts` gives `/next` pages.
+    "src/app/_parts/not-kit-jsx.ts",
   ],
   project: ["src/**/*.{ts,tsx}", "tests-integration/**/*.{ts,tsx}"],
   ignore: [],

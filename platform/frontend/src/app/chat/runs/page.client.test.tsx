@@ -6,7 +6,7 @@ import {
   MOBILE_HEADER_TITLE_CONTAINER_ID,
 } from "@/components/chat/chat-help-link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useRouter } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 
 const viewport = vi.hoisted(() => ({ isMobile: false }));
 
@@ -119,6 +119,9 @@ import { AgentRunChatSession } from "./page.client";
 
 describe("AgentRunChatSession", () => {
   beforeEach(() => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
     viewport.isMobile = false;
     cancelState.isPending = false;
     cancelState.mutate.mockReset();

@@ -1,6 +1,7 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { takePendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
@@ -69,6 +70,14 @@ vi.mock("@/components/list-filters/labels-filter", () => ({
 }));
 vi.mock("@/components/resource-scope-filter", () => ({
   useScopeFilterParams: () => ({ hasActiveScopeFilters: false }),
+}));
+vi.mock("@/components/chat/chat-page-bar", () => ({
+  ChatPageBar: (props: { actions: ReactNode; primaryAction: ReactNode }) => (
+    <div>
+      {props.actions}
+      {props.primaryAction}
+    </div>
+  ),
 }));
 vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
@@ -156,7 +165,7 @@ beforeEach(() => {
     push,
     replace,
   } as unknown as ReturnType<typeof useRouter>);
-  vi.mocked(usePathname).mockReturnValue("/next/apps");
+  vi.mocked(usePathname).mockReturnValue("/next/registries/apps");
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
   } as ReturnType<typeof useHasPermissions>);
@@ -202,6 +211,17 @@ describe("Apps", () => {
       within(tiles).getByRole("button", { name: "Open PM board in new chat" }),
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/chat/conv-1"));
+  });
+
+  it("leaves a server app everyone has out of chat's list until it is pinned", () => {
+    vi.mocked(usePathname).mockReturnValue("/next/apps");
+    const view = render(<NextAppsPage />);
+    expect(screen.getByText("My Owned App")).toBeInTheDocument();
+    expect(screen.queryByText("PM board")).not.toBeInTheDocument();
+
+    mocks.apps = [ownedApp, { ...externalApp, pinnedAt: PINNED_AT }];
+    view.rerender(<NextAppsPage />);
+    expect(screen.getByRole("link", { name: "PM board" })).toBeInTheDocument();
   });
 
   it("draws no table once every app is pinned", () => {

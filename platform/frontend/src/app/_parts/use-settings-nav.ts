@@ -56,7 +56,7 @@ function useSettingsPages(
   if (permissionMap["/settings"]) {
     pages.push(pageOfRow("Dreamer", "/nocturne?tab=settings"));
   }
-  for (const [label, href] of [...REGISTRY_PAGES, ...LOG_PAGES]) {
+  for (const [label, href] of [...REGISTRY_PAGES, ...SYSTEM_PAGES]) {
     if (permissionMap[href]) pages.push(pageOfRow(label, href));
   }
   return new Map(pages.map((entry) => [entry.href, entry]));
@@ -66,6 +66,8 @@ const REGISTRY_PAGES = [
   ["All agents", "/registries/agents"],
   ["All skills", "/registries/skills"],
   ["All MCP servers", "/registries/mcp"],
+  ["All projects", "/registries/projects"],
+  ["All apps", "/registries/apps"],
   ["Knowledge bases", "/knowledge/knowledge-bases"],
 ] as const;
 
@@ -76,11 +78,12 @@ const REGISTRY_SETTINGS = [
   "/settings/knowledge",
 ];
 
-const LOG_PAGES = [
+const SYSTEM_PAGES = [
   ["Audit", "/audit/logs"],
   ["LLM Proxy", "/llm/logs"],
   ["MCP Gateway", "/mcp/logs"],
   ["Guardrails", "/consults/logs"],
+  ["Usage", "/usage"],
 ] as const;
 
 /** A page with the icon of the row it is listed under. */

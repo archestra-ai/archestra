@@ -73,17 +73,11 @@ export function PageBar({
             </h1>
           )}
           {back && (
-            <Link
-              ref={backLink}
-              href={back.href}
-              aria-keyshortcuts="Escape"
-              className="inline-flex h-8 max-w-full min-w-0 shrink items-center gap-1 rounded-full bg-muted pr-3 pl-2 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-            >
-              <ChevronLeft aria-hidden className="size-4 shrink-0" />
-              <span className="truncate">{back.label}</span>
-            </Link>
+            <BackPill ref={backLink} aria-keyshortcuts="Escape" {...back} />
           )}
-          {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
+          {tabs && (tabs.lead || tabs.items.length > 1) && (
+            <PageTabs {...tabs} />
+          )}
         </div>
         {(actions || primaryAction) && (
           <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
@@ -93,6 +87,27 @@ export function PageBar({
         )}
       </div>
     </header>
+  );
+}
+
+/** The link to the page above, or the one the reader came from. */
+export function BackPill({
+  label,
+  ...link
+}: {
+  label: string;
+  href: string;
+  ref?: Ref<HTMLAnchorElement>;
+  "aria-keyshortcuts"?: string;
+}) {
+  return (
+    <Link
+      {...link}
+      className="inline-flex h-8 max-w-full min-w-0 shrink items-center gap-1 rounded-full bg-muted pr-3 pl-2 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+    >
+      <ChevronLeft aria-hidden className="size-4 shrink-0" />
+      <span className="truncate">{label}</span>
+    </Link>
   );
 }
 

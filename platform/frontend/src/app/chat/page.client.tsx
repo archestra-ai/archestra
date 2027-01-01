@@ -20,6 +20,7 @@ import {
   Plus,
 } from "lucide-react";
 import {
+  type ReactNode,
   startTransition,
   useCallback,
   useEffect,
@@ -50,6 +51,7 @@ import {
   deriveAppFilesRevisions,
   openedAppMetadataFromApps,
 } from "@/components/chat/chat-messages.utils";
+import { ChatPageBar } from "@/components/chat/chat-page-bar";
 import { ChatStatusAnnouncer } from "@/components/chat/chat-status-announcer";
 import { useConversationActions } from "@/components/chat/conversation-actions";
 import { ConversationHeader } from "@/components/chat/conversation-header";
@@ -120,7 +122,7 @@ import {
   drainAppDiagnostics,
 } from "@/lib/chat/app-diagnostics-store";
 import { autoModelChoice, autoRouterIdOfChoice } from "@/lib/chat/auto-model";
-import { CHAT_DRAFT_PARAM } from "@/lib/chat/chat-launch";
+import { CHAT_DRAFT_PARAM, withChatOrigin } from "@/lib/chat/chat-launch";
 import { chatMessageQueue } from "@/lib/chat/chat-message-queue";
 import { useSetChatMessageFeedback } from "@/lib/chat/chat-message.query";
 import { useForkConversation } from "@/lib/chat/chat-share.query";
@@ -156,6 +158,10 @@ import {
 } from "@/lib/chat/encrypted-chat";
 import { useChatSession, useGlobalChat } from "@/lib/chat/global-chat.context";
 import { createLatestWriteQueue } from "@/lib/chat/latest-write-queue";
+import {
+  CHAT_LAUNCH_PARAM,
+  rememberLaunchedChat,
+} from "@/lib/chat/launched-chat";
 import {
   drainPendingChatHandoffFiles,
   hasPendingChatHandoffFiles,
@@ -200,6 +206,7 @@ import {
 } from "@/lib/llm-provider-api-keys.query";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import { useOrganization } from "@/lib/organization.query";
 import { useProject, useProjectFiles } from "@/lib/projects/projects.query";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
@@ -228,6 +235,7 @@ import {
   preloadConversationParts,
   RightSidePanel,
 } from "./lazy-parts";
+import { PinnedInChat } from "./pinned-in-chat";
 import ArchestraPromptInput, {
   type ArchestraPromptInputProps,
   type ChatSubmitOptions,
@@ -238,6 +246,7 @@ import {
   externalMcpSkillCommandValue,
   resolveUrlSkillAction,
 } from "./skill-commands";
+import { StartScreen } from "./start-screen";
 import {
   resolveSuggestionPreview,
   SuggestedPromptPills,
@@ -881,7 +890,14 @@ export function ChatPageContent({
         // keyed page and remount everything mid-stream (visible flicker).
         // Refresh, deep links, and back/forward still resolve through the
         // /chat/[conversationId] route.
-        window.history.pushState(null, "", `/chat/${id}`);
+        window.history.pushState(
+          null,
+          "",
+          withChatOrigin(
+            `/chat/${id}`,
+            new URLSearchParams(window.location.search),
+          ),
+        );
       } else {
         router.push("/chat");
       }
@@ -3017,7 +3033,12 @@ export function ChatPageContent({
             files: message.files,
           });
           if (!started) throw new Error("run-not-started");
-          router.push(`/chat/runs/${started.taskId}`);
+          router.push(
+            withChatOrigin(
+              `/chat/runs/${started.taskId}`,
+              new URLSearchParams(window.location.search),
+            ),
+          );
           return;
         }
         submitInitialMessage(message, options);
@@ -3093,7 +3114,9 @@ export function ChatPageContent({
       ? drainPendingChatHandoffFiles()
       : [];
 
+    const launch = searchParams.get(CHAT_LAUNCH_PARAM);
     createInitialConversation((newConversation) => {
+      if (launch) rememberLaunchedChat(launch, newConversation.id);
       // the init effect on the /chat/<id> mount reads this preference and
       // opens the Files panel (the default tab) for the fresh project chat.
       if (projectHasFilesRef.current) {
@@ -3247,9 +3270,19 @@ export function ChatPageContent({
 
   // If user lacks permission to read agents, show access denied
   // Must check before loading state since disabled queries stay in pending state
+  // The screens that stand in for a chat keep its bar: the list of chats, and
+  // projects and apps, stay in reach.
+  const inChatBar = (screen: ReactNode) =>
+    nextPages.isOldDesign ? (
+      screen
+    ) : (
+      <StartScreen title={conversationId ? "Chats" : "New chat"}>
+        {screen}
+      </StartScreen>
+    );
   if (!conversationId && canReadAgent === false) {
     if (isPermissionsRevalidating) return <LoadingState variant="fill" />;
-    return (
+    return inChatBar(
       <Empty className="h-full">
         <EmptyHeader>
           <EmptyMedia variant="icon">
@@ -3266,7 +3299,7 @@ export function ChatPageContent({
             agent:read
           </code>
         </EmptyContent>
-      </Empty>
+      </Empty>,
     );
   }
 
@@ -3292,7 +3325,7 @@ export function ChatPageContent({
   // first-fetch failure: a failed background refetch keeps the last successful
   // result, so we don't flip a working or known-empty screen to this one.
   if (isApiKeysLoadError) {
-    return <ApiKeyLoadError onRetry={() => refetchApiKeys()} />;
+    return inChatBar(<ApiKeyLoadError onRetry={() => refetchApiKeys()} />);
   }
 
   // First-run step 2: after the first key exists, set the org default model on
@@ -3301,23 +3334,25 @@ export function ChatPageContent({
   // has refetched), rather than flashing the add-key screen again. While the
   // org and keys are read again, a loading state holds that place.
   if (firstKeyAdded && isRereadingAfterFirstKey) {
-    return <LoadingState variant="fill" />;
+    return inChatBar(<LoadingState variant="fill" />);
   }
   if (showDefaultModelStep) {
-    return <DefaultModelOnboardingStep onDone={finishFirstRunOnboarding} />;
+    return inChatBar(
+      <DefaultModelOnboardingStep onDone={finishFirstRunOnboarding} />,
+    );
   }
 
   // If API key is not configured, show setup prompt with inline creation dialog.
   if (!hasAnyApiKey && !isInitialRuntimeMode) {
     // A runtime agent chats without a key, and the config says whether the
     // runtime is on: until it does, an empty key list is not yet the answer.
-    if (!config) return <LoadingState variant="fill" />;
+    if (!config) return inChatBar(<LoadingState variant="fill" />);
     // Without the grants the key lists are never asked for, so "no keys" is
     // the permission map's answer, not the server's.
     if (isPermissionsRevalidating && !canLoadApiKeys) {
-      return <LoadingState variant="fill" />;
+      return inChatBar(<LoadingState variant="fill" />);
     }
-    return <NoApiKeySetup onKeyAdded={handleFirstKeyAdded} />;
+    return inChatBar(<NoApiKeySetup onKeyAdded={handleFirstKeyAdded} />);
   }
 
   // If no agents exist and we're not viewing a conversation with a deleted agent, show empty state.
@@ -3326,7 +3361,7 @@ export function ChatPageContent({
   // organization with hundreds of agents would be told it has none for as long
   // as the roster takes to arrive.
   if (internalAgents.length === 0 && !isLoadingAgents && !isAgentDeleted) {
-    return (
+    return inChatBar(
       <Empty className="h-full">
         <EmptyHeader>
           <EmptyMedia variant="icon">
@@ -3356,13 +3391,13 @@ export function ChatPageContent({
             </Button>
           )}
         </EmptyContent>
-      </Empty>
+      </Empty>,
     );
   }
 
   // If conversation ID is provided but conversation is not found (404)
   if (conversationId && !isLoadingConversation && !conversation) {
-    return (
+    return inChatBar(
       <div className="flex h-full w-full items-center justify-center p-8">
         <Card className="max-w-md">
           <CardHeader>
@@ -3382,7 +3417,7 @@ export function ChatPageContent({
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </div>,
     );
   }
 
@@ -3391,7 +3426,7 @@ export function ChatPageContent({
   // the locked view. Deliberately its own branch — this is not a 404, the
   // chat is real but undecryptable here.
   if (conversationId && conversation?.contentLocked) {
-    return (
+    return inChatBar(
       <div className="flex h-full w-full items-center justify-center p-8">
         <Card className="w-full max-w-xl">
           <CardHeader className="justify-items-center text-center gap-3 pt-8">
@@ -3412,7 +3447,7 @@ export function ChatPageContent({
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </div>,
     );
   }
 
@@ -3448,29 +3483,34 @@ export function ChatPageContent({
         {/* Full-width top bar: title + the Files/Browser/Apps tab strip. It
             sits above the [chat | panel] split so the panel's resize divider
             only spans the content area below it. */}
-        <ConversationHeader
-          conversationId={conversationId}
-          conversation={conversation}
-          messageCount={messages.length}
-          isTitleAnimating={
-            !!conversation && headerAnimatingTitles.has(conversation.id)
-          }
-          isAppOversight={isAppOversight}
-          oversightOwnerName={oversightApp.data?.authorName ?? null}
-          scheduleTriggerId={scheduledRunTriggerId}
-          actionItems={conversationActions.items}
-          panel={{
-            isOpen: isRightPanelOpen,
-            activeTab: activeRightTab,
-            scheduledRun,
-            isArtifactOpen,
-            isBrowserVisible: isBrowserPanelVisible,
-            isAppsVisible: isAppsTabOpen,
-            showBrowserButton,
-            onClose: closeRightPanel,
-            onOpenTab: openRightPanelTab,
-          }}
-        />
+        {!conversationId && !nextPages.isOldDesign ? (
+          <ChatPageBar />
+        ) : (
+          <ConversationHeader
+            conversationId={conversationId}
+            conversation={conversation}
+            messageCount={messages.length}
+            isTitleAnimating={
+              !!conversation && headerAnimatingTitles.has(conversation.id)
+            }
+            isAppOversight={isAppOversight}
+            oversightOwnerName={oversightApp.data?.authorName ?? null}
+            scheduleTriggerId={scheduledRunTriggerId}
+            chatListInTitle={!nextPages.isOldDesign}
+            actionItems={conversationActions.items}
+            panel={{
+              isOpen: isRightPanelOpen,
+              activeTab: activeRightTab,
+              scheduledRun,
+              isArtifactOpen,
+              isBrowserVisible: isBrowserPanelVisible,
+              isAppsVisible: isAppsTabOpen,
+              showBrowserButton,
+              onClose: closeRightPanel,
+              onOpenTab: openRightPanelTab,
+            }}
+          />
+        )}
         {selectedAgentSummary &&
           (selectedAgentQuery.isError ||
             (selectedAgentQuery.isSuccess && !selectedAgentQuery.data)) && (
@@ -3929,7 +3969,7 @@ export function ChatPageContent({
                 <ViewTransition exit="chat-splash-exit" default="none">
                   {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- click-to-focus container */}
                   <div
-                    className="relative flex-1 flex flex-col min-h-0"
+                    className="group/splash relative flex-1 flex flex-col min-h-0"
                     onClick={(e) => {
                       // Focus textarea when clicking empty space outside interactive elements
                       if (
@@ -3965,7 +4005,14 @@ export function ChatPageContent({
                         )}
                       </div>
                     )}
-                    <div className="flex-1 flex flex-col items-center justify-center p-4 gap-8">
+                    <div
+                      className={cn(
+                        "flex-1 flex flex-col items-center justify-center p-4 gap-8",
+                        // As high again as chat's bar, which would otherwise
+                        // lower the centre.
+                        !nextPages.isOldDesign && "pb-18",
+                      )}
+                    >
                       <div className="scale-150">
                         <AppLogo />
                       </div>
@@ -4087,6 +4134,9 @@ export function ChatPageContent({
                             </div>
                             <ArchestraPromptInput
                               drawerBelow
+                              below={
+                                nextPages.isOldDesign ? null : PINNED_IN_CHAT
+                              }
                               onSubmit={handleInitialSubmit}
                               placeholderPreview={suggestionPreview}
                               toolsUnavailable={initialToolsUnavailable}
@@ -4224,7 +4274,8 @@ export function ChatPageContent({
                         </ViewTransition>
                       </div>
                     </div>
-                    <div className="p-4 text-center">
+                    {/* The pinned hang over this line and end with their own. */}
+                    <div className="p-4 text-center group-has-[[data-pinned-in-chat]]/splash:invisible">
                       <Version inline />
                     </div>
                   </div>
@@ -4420,3 +4471,6 @@ function useStartedFromTail(
   }
   return seen.current?.fromTail ?? false;
 }
+
+/** One element, so the memoized composer does not render again for it. */
+const PINNED_IN_CHAT = <PinnedInChat />;

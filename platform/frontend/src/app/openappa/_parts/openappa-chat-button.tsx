@@ -10,6 +10,8 @@ import Link from "@/components/link";
 import type { ButtonProps } from "@/components/ui/button";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { useChatAgentBootstrap } from "@/lib/agent.query";
+import { chatHrefFrom } from "@/lib/chat/chat-launch";
+import { useCurrentHref } from "@/lib/chat/use-current-href";
 import {
   type OpenAppaBatteryChange,
   type OpenAppaLaunchPromptKey,
@@ -100,6 +102,7 @@ export function useOpenAppaChatLaunch({
   /** False skips looking up the agent, for a caller that may not launch. */
   enabled?: boolean;
 }) {
+  const from = useCurrentHref();
   const agents = useChatAgentBootstrap(enabled);
   const agent = agents.data?.find(
     (candidate) =>
@@ -145,7 +148,7 @@ export function useOpenAppaChatLaunch({
     agents,
     href:
       agent && (prompt || subject.kind === "suggestedPrompts")
-        ? openAppaChatHref(agent.id, prompt)
+        ? chatHrefFrom(openAppaChatHref(agent.id, prompt), from)
         : null,
   };
 }

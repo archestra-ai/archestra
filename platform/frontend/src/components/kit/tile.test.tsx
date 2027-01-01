@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import type * as React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Tile, TileGrid } from "./tile";
+import { SmallTile, Tile, TileGrid } from "./tile";
 
 vi.mock("@/components/link", () => ({
   default: ({
@@ -40,5 +40,14 @@ describe("Tile", () => {
     expect(
       screen.getByRole("button", { name: "More actions" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SmallTile", () => {
+  it("opens what has no address of its own", () => {
+    const onOpen = vi.fn();
+    render(<SmallTile icon={null} title="Sales dashboard" onOpen={onOpen} />);
+    screen.getByRole("button", { name: "Sales dashboard" }).click();
+    expect(onOpen).toHaveBeenCalledOnce();
   });
 });

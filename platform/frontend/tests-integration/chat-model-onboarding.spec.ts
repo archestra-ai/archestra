@@ -139,9 +139,10 @@ for (const scenario of [
     ).toBeVisible();
 
     // Skipping is one-shot: a later visit must not prompt for a default again.
-    await page.getByRole("link", { name: "Projects", exact: true }).click();
-    await expect(page).toHaveURL(/\/projects$/);
-    await page.getByRole("link", { name: /^New chat/ }).click();
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await nav.getByRole("link", { name: "Agents", exact: true }).click();
+    await expect(page).toHaveURL(/agents$/);
+    await nav.getByRole("link", { name: "Chat", exact: true }).click();
     await expect(page).toHaveURL(/\/chat$/);
     await expect(
       page.getByRole("textbox", { name: "What would you like to get done?" }),

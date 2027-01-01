@@ -233,6 +233,7 @@ export function ChatSidebarSection({
   flat = false,
   fadeIn,
   searchAction,
+  empty = null,
 }: {
   /** How many chats to show before the "More" affordance. */
   slots?: number;
@@ -242,6 +243,8 @@ export function ChatSidebarSection({
   fadeIn: Once;
   /** At the right end of the history's first label: chat search. */
   searchAction?: ReactNode;
+  /** Shown when there is nothing to list. */
+  empty?: ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1087,7 +1090,7 @@ export function ChatSidebarSection({
     pinnedProjects.length === 0 &&
     pinnedApps.length === 0
   ) {
-    return null;
+    return empty;
   }
 
   const subClass = flat

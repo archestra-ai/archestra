@@ -11,6 +11,7 @@ import { Tooltip } from "@/components/kit/tooltip";
 import Link from "@/components/link";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { formatMissingPermissions } from "@/lib/auth/auth.utils";
+import { CHAT_LAUNCH_PARAM } from "@/lib/chat/launched-chat";
 
 /**
  * Opens a chat with the configuration agent on `subject`: a link once the
@@ -21,18 +22,24 @@ import { formatMissingPermissions } from "@/lib/auth/auth.utils";
 export function ChatButton({
   subject,
   permissions,
+  launch: launchName,
   children,
   ...props
 }: Omit<ButtonProps, "asChild" | "onClick" | "children"> & {
   subject: OpenAppaChatSubject;
   permissions?: Permissions;
+  /** Has the browser remember the chat under this name (`launchedChatId`). */
+  launch?: string;
   children: ReactNode;
 }) {
   const launch = useChatLaunch(subject, permissions);
   if (launch.href) {
+    const href = launchName
+      ? `${launch.href}&${CHAT_LAUNCH_PARAM}=${launchName}`
+      : launch.href;
     return (
       <Button {...props} asChild>
-        <Link href={launch.href}>{children}</Link>
+        <Link href={href}>{children}</Link>
       </Button>
     );
   }

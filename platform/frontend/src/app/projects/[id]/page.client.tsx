@@ -43,6 +43,7 @@ import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
 import { KebabItem } from "@/components/kebab-item";
+import { PageBar } from "@/components/kit/page-header";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
@@ -75,6 +76,7 @@ import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { useParams, useRouter } from "@/lib/navigation";
+import { nextPages } from "@/lib/next-pages";
 import {
   canDeleteProject,
   canManageProject,
@@ -98,7 +100,16 @@ import { ProjectDeleteConfirmDialog } from "../project-delete-confirm-dialog";
 export default function ProjectDetailPageClient() {
   return (
     <ErrorBoundary>
-      <ProjectDetail />
+      {nextPages.isOldDesign ? (
+        <ProjectDetail />
+      ) : (
+        <div className="flex h-full min-h-0 w-full flex-col">
+          <PageBar back={{ label: "Projects", href: "/next/projects" }} />
+          <div className="min-h-0 flex-1">
+            <ProjectDetail />
+          </div>
+        </div>
+      )}
     </ErrorBoundary>
   );
 }

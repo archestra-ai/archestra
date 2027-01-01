@@ -8,11 +8,11 @@ import { SetupSteps } from "@/components/kit/setup-steps";
 import { Tooltip } from "@/components/kit/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { AskSection } from "./_parts/ask-section";
-import { ChatButton } from "./_parts/chat-button";
 import { DecidesSection } from "./_parts/decides-section";
 import { GuardrailsPage } from "./_parts/guardrails-page";
 import { HealthSection } from "./_parts/health-section";
 import { OverviewActions } from "./_parts/overview-actions";
+import { PolicyChatButton } from "./_parts/policy-chat-button";
 import { ServersSection } from "./_parts/servers-section";
 import { SyncNotice } from "./_parts/sync-notice";
 
@@ -68,13 +68,7 @@ function FirstStep() {
                 </a>
               </Button>
               {canEdit ? (
-                <ChatButton
-                  variant={variant}
-                  subject={{ kind: "prompt", promptKey: "setUpPolicy" }}
-                >
-                  <MessageCircle aria-hidden />
-                  <span>Create my policy</span>
-                </ChatButton>
+                <PolicyChatButton variant={variant} />
               ) : (
                 <Tooltip content="Ask an administrator to turn on the guardrail.">
                   <Button type="button" variant={variant} aria-disabled>

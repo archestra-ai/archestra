@@ -3,7 +3,6 @@ import {
   Bot,
   ChartNoAxesColumn,
   Coins,
-  FileText,
   MessageCircle,
   MonitorSmartphone,
   Moon,
@@ -22,6 +21,7 @@ import {
   type NavGroup,
   type NavItem,
 } from "@/app/_parts/studio-nav";
+import { areaForPath } from "./sidebar-areas";
 
 /**
  * The sidebar's rows, for the cloud app and for the local app. The search
@@ -45,7 +45,6 @@ export const PLACEHOLDER_PAGES = {
     url: "/next/token-saving",
     icon: Coins,
   },
-  agentsMd: { title: "AGENTS.md", url: "/next/agents-md", icon: FileText },
 } satisfies Record<string, NavItem>;
 
 export const DEPLOY_FOR_TEAM_ITEM: NavItem = {
@@ -68,7 +67,11 @@ export const mainNavGroups: NavGroup[] = [
       placeholderRow(PLACEHOLDER_PAGES.recurrentTasks),
       placeholderRow(PLACEHOLDER_PAGES.tokenSaving),
       row("Usage", "/usage", ChartNoAxesColumn),
-      { ...row("Chat", "/chat", MessageCircle), opensList: true },
+      {
+        ...row("Chat", "/chat", MessageCircle),
+        // Projects, apps and rooms open in chat.
+        customIsActive: (pathname: string) => areaForPath(pathname) === "chat",
+      },
     ],
   },
   {
@@ -82,7 +85,6 @@ export const mainNavGroups: NavGroup[] = [
         dotKey: "nav:mcp-registry",
         countBadge: studioItem("/mcp/registry").countBadge,
       },
-      placeholderRow(PLACEHOLDER_PAGES.agentsMd),
     ],
   },
   {
@@ -153,7 +155,6 @@ export const localNavGroups: NavGroup[] = [
       row("Agents", "/agents", Bot),
       row("Skills & Prompts", "/skills", Sparkles),
       row("MCPs", "/mcp/registry", Route),
-      localRow(PLACEHOLDER_PAGES.agentsMd),
     ],
   },
   {

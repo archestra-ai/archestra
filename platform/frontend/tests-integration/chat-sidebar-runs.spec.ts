@@ -5,7 +5,7 @@ import { expect, test } from "./fixtures";
 type Run = archestraApiTypes.GetMyAgentRunsResponses["200"]["data"][number];
 
 for (const pinned of [false, true]) {
-  test(`loads older ${pinned ? "pinned" : "recent"} runs once the sidebar scrolls to the end of the list`, async ({
+  test(`loads older ${pinned ? "pinned" : "recent"} runs once the past chats scroll to the end of the list`, async ({
     page,
     request,
     mswControl,
@@ -51,6 +51,10 @@ for (const pinned of [false, true]) {
       },
     ]);
     await page.goto("/chat");
+    await expect(
+      page.getByRole("button", { name: "Add API Key", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("heading", { level: 1 }).getByRole("button").click();
     await expect(
       page.getByText(firstPage[0].title, { exact: true }),
     ).toBeVisible();

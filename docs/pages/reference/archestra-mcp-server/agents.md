@@ -392,6 +392,7 @@ Required RBAC permission: None
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |
 | `initialGrants[].subject.id` | `string \| "*"` | Yes |  |
 | `initialGrants[].actions` | `string[]` | Yes |  |
+| `initialGrants[].promotion` | `"suggested" \| "required"` | No | Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting. |
 | `name` | `string` | Yes | Name for the new resource. |
 | `labels` | `object[]` | No | Optional key-value labels for organization and categorization. |
 | `labels[].key` | `string` | Yes |  |

@@ -47,7 +47,7 @@ import {
 } from "@/services/mcp-runtime-tier-settings";
 import { removeMemberTarget } from "@/services/member-removal";
 import { getMember } from "@/services/organization-member";
-import { syncBuiltInSkillsForOrganization } from "@/services/seed";
+import { syncBuiltInAgents } from "@/services/seed";
 import {
   AgentRuntimeTiersResponseSchema,
   ApiError,
@@ -220,12 +220,13 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
             });
         }
 
-        // appName is baked into the built-in skills' stored rows (name, body,
+        // appName is baked into the built-in agents' names and the built-in
+        // skills' stored rows (name, body,
         // tool-prefix references), so re-brand them now — without this the
         // catalog/load_skill output only updates after a backend restart. A
         // pristine copy auto-rebrands; an admin-edited copy is preserved.
         if (appNameChanged) {
-          await syncBuiltInSkillsForOrganization(organization);
+          await syncBuiltInAgents([organization.id]);
         }
       }
       // SPDX-SnippetEnd

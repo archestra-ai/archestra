@@ -1,5 +1,6 @@
 import type * as React from "react";
 
+import { PlainButton } from "@/components/kit/button";
 import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
@@ -114,6 +115,68 @@ function Tile({
   );
 }
 
+/**
+ * Small upright cards side by side: things known by their icon, such as
+ * pinned apps and projects. As many columns as fit at 128px or more.
+ */
+function SmallTileGrid({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      data-kit
+      data-slot="small-tile-grid"
+      className="grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-3"
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * One card in a `SmallTileGrid`: an icon over a name of up to two lines. The
+ * whole card opens it, with `href` or, for what has no address, `onOpen`.
+ * `action` waits for hover in the top right corner.
+ */
+function SmallTile({
+  icon,
+  title,
+  href,
+  onOpen,
+  action,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  href?: string;
+  onOpen?: () => void;
+  action?: React.ReactNode;
+}) {
+  // Stretched over the card, so the card is one click target.
+  const className =
+    "line-clamp-2 text-left font-medium break-words text-strong outline-none after:absolute after:inset-0 after:content-['']";
+  return (
+    <div
+      data-kit
+      data-slot="small-tile"
+      className="group/tile relative flex min-h-24 min-w-0 flex-col gap-2 rounded-lg border bg-card p-3 text-sm transition-colors hover:bg-muted has-[:focus-visible]:border-ring motion-reduce:transition-none"
+    >
+      <TileIcon>{icon}</TileIcon>
+      {href ? (
+        <Link href={href} className={className}>
+          {title}
+        </Link>
+      ) : (
+        <PlainButton onClick={onOpen} className={className}>
+          {title}
+        </PlainButton>
+      )}
+      {action && (
+        <div className={cn("absolute top-2 right-2", HOVER_CLASS)}>
+          {action}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TileIcon({ children }: { children: React.ReactNode }) {
   return (
     <span
@@ -142,4 +205,4 @@ function TileTitle({ title, href }: { title: React.ReactNode; href?: string }) {
 const HOVER_CLASS =
   "opacity-0 transition-opacity group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 has-[[data-state=open]]:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100";
 
-export { Tile, TileGrid };
+export { SmallTile, SmallTileGrid, Tile, TileGrid };

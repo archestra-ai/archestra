@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import Link from "@/components/link";
+import { OnboardingDot } from "@/components/onboarding-dot";
 import { cn } from "@/lib/utils/tailwind";
 
 /** One page of a record or list: its label, and a grey count for a list. */
@@ -12,10 +13,17 @@ type TabItem = {
   count?: number;
   /** Makes the tab a link, so the URL keeps it (and the unsaved guard asks). */
   href?: string;
+  /** A dot: there is something the reader has not seen. */
+  isNew?: boolean;
 };
 
 /** What `PageBar` takes to show a page's tabs. */
 type PageTabsProps = {
+  /**
+   * A control in the first tab's place, instead of "Overview": chat's name,
+   * which opens the list of chats.
+   */
+  lead?: React.ReactNode;
   items: TabItem[];
   value: string;
   onValueChange?: (value: string) => void;
@@ -25,7 +33,8 @@ type PageTabsProps = {
 /**
  * The pages of one record or list (Overview, Runs, Usage; Overview, Models)
  * as plain words on the left of the page bar, after the title or back
- * link. The first is always "Overview", the page you return to. Different
+ * link. The first is always "Overview", the page you return to (in chat, the
+ * chat itself: `lead`). Different
  * kinds of content only, never a split of settings: settings stay on
  * Overview. Two to four, none on a New page. The page renders the current
  * one's content itself.
@@ -34,12 +43,17 @@ type PageTabsProps = {
  * (`aria-pressed`) that call `onValueChange`.
  */
 function PageTabs({
+  lead,
   items,
   value,
   onValueChange,
   "aria-label": ariaLabel,
 }: PageTabsProps) {
-  if (process.env.NODE_ENV !== "production" && items[0]?.label !== "Overview") {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    !lead &&
+    items[0]?.label !== "Overview"
+  ) {
     console.warn(
       `[kit] PageTabs: the first tab must be "Overview", got "${items[0]?.label}".`,
     );
@@ -49,6 +63,7 @@ function PageTabs({
       aria-label={ariaLabel}
       className="flex max-w-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
     >
+      {lead}
       {items.map((item) => {
         const current = item.value === value;
         const content = <TabLabel item={item} />;
@@ -97,6 +112,7 @@ function TabLabel({ item }: { item: TabItem }) {
           {item.count}
         </span>
       )}
+      {item.isNew !== undefined && <OnboardingDot visible={item.isNew} />}
     </>
   );
 }
@@ -104,7 +120,7 @@ function TabLabel({ item }: { item: TabItem }) {
 // No border, no track: plain words, the current page on the grey the sidebar
 // selection uses (muted is too close to the page to see). Nothing
 // here looks like the bordered buttons beside it.
-const TAB_CLASS = cn(
+export const TAB_CLASS = cn(
   "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none",
   "hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
   "data-[state=active]:bg-sidebar-accent data-[state=active]:text-strong",

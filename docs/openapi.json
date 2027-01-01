@@ -66463,6 +66463,21 @@
                                           "name": {
                                             "type": "string",
                                             "enum": [
+                                              "platform-keeper-agent"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "name"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string",
+                                            "enum": [
                                               "openappa-configuration-agent"
                                             ]
                                           }
@@ -68324,6 +68339,21 @@
                                   "name": {
                                     "type": "string",
                                     "enum": [
+                                      "platform-keeper-agent"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "enum": [
                                       "openappa-configuration-agent"
                                     ]
                                   }
@@ -69481,6 +69511,20 @@
                           "name": {
                             "type": "string",
                             "enum": [
+                              "platform-keeper-agent"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "enum": [
                               "openappa-configuration-agent"
                             ]
                           }
@@ -70490,6 +70534,21 @@
                     "builtInAgentConfig": {
                       "nullable": true,
                       "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
                         {
                           "type": "object",
                           "properties": {
@@ -71811,6 +71870,21 @@
                               "name": {
                                 "type": "string",
                                 "enum": [
+                                  "platform-keeper-agent"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "enum": [
                                   "openappa-configuration-agent"
                                 ]
                               }
@@ -72496,6 +72570,21 @@
                           "builtInAgentConfig": {
                             "nullable": true,
                             "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "enum": [
+                                      "platform-keeper-agent"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
                               {
                                 "type": "object",
                                 "properties": {
@@ -76009,6 +76098,21 @@
                             "name": {
                               "type": "string",
                               "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
                                 "openappa-configuration-agent"
                               ]
                             }
@@ -77565,6 +77669,21 @@
                                 "name": {
                                   "type": "string",
                                   "enum": [
+                                    "platform-keeper-agent"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "enum": [
                                     "openappa-configuration-agent"
                                   ]
                                 }
@@ -78788,6 +78907,21 @@
                             "name": {
                               "type": "string",
                               "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
                                 "openappa-configuration-agent"
                               ]
                             }
@@ -79923,6 +80057,20 @@
                           "name": {
                             "type": "string",
                             "enum": [
+                              "platform-keeper-agent"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "enum": [
                               "openappa-configuration-agent"
                             ]
                           }
@@ -80586,6 +80734,21 @@
                     "builtInAgentConfig": {
                       "nullable": true,
                       "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
                         {
                           "type": "object",
                           "properties": {
@@ -84135,6 +84298,21 @@
                             "name": {
                               "type": "string",
                               "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
                                 "openappa-configuration-agent"
                               ]
                             }
@@ -85504,6 +85682,21 @@
                     "builtInAgentConfig": {
                       "nullable": true,
                       "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
                         {
                           "type": "object",
                           "properties": {
@@ -93819,6 +94012,21 @@
                     "builtInAgentConfig": {
                       "nullable": true,
                       "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "enum": [
+                                "platform-keeper-agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
                         {
                           "type": "object",
                           "properties": {
@@ -193647,6 +193855,21 @@
                                   "name": {
                                     "type": "string",
                                     "enum": [
+                                      "platform-keeper-agent"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "enum": [
                                       "openappa-configuration-agent"
                                     ]
                                   }
@@ -195410,6 +195633,21 @@
                             "builtInAgentConfig": {
                               "nullable": true,
                               "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "enum": [
+                                        "platform-keeper-agent"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 {
                                   "type": "object",
                                   "properties": {
@@ -197327,6 +197565,21 @@
                                       "name": {
                                         "type": "string",
                                         "enum": [
+                                          "platform-keeper-agent"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "enum": [
                                           "openappa-configuration-agent"
                                         ]
                                       }
@@ -199090,6 +199343,21 @@
                                 "builtInAgentConfig": {
                                   "nullable": true,
                                   "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "enum": [
+                                            "platform-keeper-agent"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ],
+                                      "additionalProperties": false
+                                    },
                                     {
                                       "type": "object",
                                       "properties": {

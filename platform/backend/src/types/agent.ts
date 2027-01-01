@@ -137,6 +137,9 @@ export type AgentScopeFilter = z.infer<typeof AgentScopeFilterSchema>;
 const OpenAppaConfigAgentConfigSchema = z.object({
   name: z.literal(BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG),
 });
+const PlatformKeeperAgentConfigSchema = z.object({
+  name: z.literal(BUILT_IN_AGENT_IDS.PLATFORM_KEEPER),
+});
 const ContextCompactionAgentConfigSchema = z.object({
   name: z.literal(BUILT_IN_AGENT_IDS.CONTEXT_COMPACTION),
 });
@@ -154,6 +157,7 @@ const SreAgentConfigSchema = z.object({
 
 // Discriminated union — add future built-in agents here
 export const BuiltInAgentConfigSchema = z.discriminatedUnion("name", [
+  PlatformKeeperAgentConfigSchema,
   OpenAppaConfigAgentConfigSchema,
   ContextCompactionAgentConfigSchema,
   ChatTitleGenerationAgentConfigSchema,

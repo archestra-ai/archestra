@@ -72,6 +72,7 @@ import { runtimeLabel } from "./runtime-label";
 /** Built-in agents whose access can be set, as on the old editor. */
 const BUILT_INS_WITH_ACCESS = new Set<string>([
   BUILT_IN_AGENT_IDS.SRE,
+  BUILT_IN_AGENT_IDS.PLATFORM_KEEPER,
   BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
 ]);
 

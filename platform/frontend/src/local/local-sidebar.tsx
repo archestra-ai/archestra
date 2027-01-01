@@ -1,5 +1,5 @@
 import { archestraApiClient, DEFAULT_APP_NAME } from "@archestra/shared";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { toast } from "sonner";
 import { DEPLOY_FOR_TEAM_ITEM, localNavGroups } from "@/app/_parts/main-nav";
@@ -15,14 +15,16 @@ import {
   SidebarHeader,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { nextPages, sidebarPathname } from "@/lib/next-pages";
 
 /**
  * The app's sidebar in the local app: the same rows and order, without what
  * needs the organization (Usage, Chat, the Connect group, All settings,
- * the user menu). "Deploy for my team" is at the foot instead.
+ * the user menu). "Deploy for my team" is at the foot instead, over `foot`:
+ * by default, where this app runs.
  */
-export function LocalSidebar() {
-  const { pathname } = useLocation();
+export function LocalSidebar({ foot = <LocalFoot /> }: { foot?: ReactNode }) {
+  const pathname = sidebarPathname(useLocation().pathname);
   const { state, isMobile, setOpenMobile } = useSidebar();
   return (
     <NavProvider
@@ -81,12 +83,7 @@ export function LocalSidebar() {
           <NavList>
             <LocalRow item={DEPLOY_FOR_TEAM_ITEM} pathname={pathname} />
           </NavList>
-          <div className="flex flex-col gap-0.5 px-2 group-data-[collapsible=icon]:hidden">
-            <p className="truncate text-xs text-muted-foreground">
-              Local computer · single-user
-            </p>
-            <BrowserAddress />
-          </div>
+          {foot}
         </SidebarFooter>
       </Sidebar>
     </NavProvider>
@@ -94,6 +91,17 @@ export function LocalSidebar() {
 }
 
 // === Internal helpers
+
+function LocalFoot() {
+  return (
+    <div className="flex flex-col gap-0.5 px-2 group-data-[collapsible=icon]:hidden">
+      <p className="truncate text-xs text-muted-foreground">
+        Local computer · single-user
+      </p>
+      <BrowserAddress />
+    </div>
+  );
+}
 
 /**
  * The address of this app, which opens it in the browser. A tab needs a
@@ -132,7 +140,8 @@ function LocalRow({ item, pathname }: { item: NavItem; pathname: string }) {
     <NavRow
       icon={item.icon}
       label={item.title}
-      href={item.url}
+      // In the app, whose pages under /next some of these rows open.
+      href={nextPages.nextPageFor(item.url) ?? item.url}
       active={pathname === item.url || pathname.startsWith(`${item.url}/`)}
     />
   );

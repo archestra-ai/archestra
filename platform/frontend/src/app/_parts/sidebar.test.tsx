@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -140,13 +140,11 @@ describe("AppSidebar", () => {
       "Hand-offs",
       "Recurrent tasks",
       "Token saving",
-      "Usage",
       "Chat",
       "# My assets",
       "Agents",
       "Skills & Prompts",
       "MCPs",
-      "AGENTS.md",
       "# Safety",
       "Guardrails",
       "# Connect",
@@ -162,13 +160,11 @@ describe("AppSidebar", () => {
     ["/next/hand-offs", "Hand-offs"],
     ["/next/recurrent-tasks", "Recurrent tasks"],
     ["/next/token-saving", "Token saving"],
-    ["/next/usage/spend", "Usage"],
-    ["/chat", "New chatAlt+N"],
-    ["/projects", "Projects"],
+    ["/chat", "Chat"],
+    ["/projects/1", "Chat"],
     ["/agents/123", "Agents"],
     ["/skills", "Skills & Prompts"],
     ["/mcp/registry/1", "MCPs"],
-    ["/next/agents-md", "AGENTS.md"],
     ["/openappa/policy", "Guardrails"],
     ["/connection", "Devices"],
     // Virtual keys live on the LLM Proxy page.
@@ -179,51 +175,25 @@ describe("AppSidebar", () => {
     expect(currentRows()).toEqual([row]);
   });
 
-  it("opens chat's list over the page, and leads back to that exact page", () => {
+  it("keeps its list on chat, where the last page's row leads back to it as it was", () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("search=bot") as ReturnType<typeof useSearchParams>,
     );
     const view = renderAt("/next/agents");
-    expect(screen.queryByText(/Chat history/)).toBeNull();
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams() as ReturnType<typeof useSearchParams>,
     );
     view.navigate("/chat");
     view.navigate("/chat/abc");
-    expect(screen.getByText(/Chat history/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
-    for (const name of [/^New chat/, /^Projects/, /^Apps/, /^Skills/]) {
-      expect(screen.getByRole("link", { name })).toBeInTheDocument();
-    }
-    // A conversation is marked in the history.
-    expect(currentRows()).toEqual([]);
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+    expect(screen.queryByText(/Chat history/)).toBeNull();
+    expect(currentRows()).toEqual(["Chat"]);
+    expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
       "href",
       "/next/agents?search=bot",
     );
-  });
-
-  it("leads back to settings, or a page outside every list, when chat was opened there", () => {
-    const view = renderAt("/settings/roles");
-    view.navigate("/chat");
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "MCPs" })).toHaveAttribute(
       "href",
-      "/settings/roles",
-    );
-    view.navigate("/account");
-    view.navigate("/chat");
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
-      "href",
-      "/account",
-    );
-  });
-
-  it("leads to the first page when chat was opened first", () => {
-    const view = renderAt("/");
-    view.navigate("/chat");
-    expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute(
-      "href",
-      "/nocturne",
+      "/mcp/registry",
     );
   });
 
@@ -238,7 +208,28 @@ describe("AppSidebar", () => {
     expect(settingsRow()).toBeNull();
   });
 
+  it("has Usage in All settings, or in its own list for a reader without them", () => {
+    renderAt("/next/usage/spend");
+    expect(screen.getByText("Settings pages")).toBeInTheDocument();
+    cleanup();
+    state.permissionMap = { ...state.permissionMap, "/settings": false };
+    renderAt("/next/usage/spend");
+    expect(screen.queryByText("Settings pages")).toBeNull();
+    expect(currentRows()).toEqual(["Usage"]);
+  });
+
+  it("keeps the reader's projects in chat, and every project in All settings", () => {
+    renderAt("/next/projects");
+    expect(screen.queryByText("Settings pages")).toBeNull();
+    expect(currentRows()).toEqual(["Chat"]);
+    cleanup();
+    renderAt("/next/registries/projects");
+    expect(screen.getByText("Settings pages")).toBeInTheDocument();
+  });
+
   it("reuses the empty chat instead of opening another", () => {
+    state.permissionMap = NOTHING;
+    state.showConnect = false;
     const view = renderAt("/chat");
     const newChat = () => screen.getByRole("link", { name: /^New chat/ });
     // Not followed: the click is cancelled on an empty chat.

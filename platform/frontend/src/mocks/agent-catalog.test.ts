@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { builtInAgentsSeed } from "./data/agents";
 import { resolveMockResponse } from "./resolve";
 
 async function catalog(query: string) {
@@ -20,7 +21,7 @@ describe("preview agent catalog", () => {
     expect(
       result.data.map((row: { value: { name: string } }) => row.value.name),
     ).toContain("SRE");
-    expect(result.data).toHaveLength(5);
+    expect(result.data).toHaveLength(builtInAgentsSeed.length);
   });
 
   it("keeps built-ins out of the default and pinned lists", async () => {

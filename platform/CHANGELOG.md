@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.58](https://github.com/archestra-ai/archestra/compare/platform-v1.4.57...platform-v1.4.58) (2027-01-01)
+
+
+### Bug Fixes
+
+* **frontend:** name a time range's year relative to the time it is described  (backport release/1.4) ([#13216](https://github.com/archestra-ai/archestra/issues/13216)) ([a3fdabe](https://github.com/archestra-ai/archestra/commit/a3fdabebf0d19799a2f4412fd0baaa9b8f3c8ae9))
+
+
+### Dependencies
+
+* bump node from `115c028` to `57701ab` in /platform/docker_images/sandbox_base in the sandbox-base-images group across 1 directory ([#13195](https://github.com/archestra-ai/archestra/issues/13195)) ([4e89450](https://github.com/archestra-ai/archestra/commit/4e894504051f329ab3b67f3e4d7abf936dc13c45))
+* bump the base-images group across 2 directories with 2 updates ([#13200](https://github.com/archestra-ai/archestra/issues/13200)) ([e72a1bf](https://github.com/archestra-ai/archestra/commit/e72a1bf3810175c2f68d9991891d34285f522881))
+
 ## [1.4.57](https://github.com/archestra-ai/archestra/compare/platform-v1.4.56...platform-v1.4.57) (2026-12-31)
 
 

@@ -19,6 +19,7 @@ import { useSettingsAreaAccess } from "@/app/_parts/use-settings-area-access";
 import {
   ChannelDetailsDialog,
   channelDisplayName,
+  type ParticipationMode,
 } from "@/app/settings/messaging-channels/_parts/channel-details-dialog";
 import { AgentEmailSettingsDialog } from "@/app/settings/messaging-channels/email/agent-email-settings-dialog";
 import { AgentIcon } from "@/components/agent-icon";
@@ -129,7 +130,11 @@ export function AgentChatAppsEditor({
   const [pendingChannelDetails, setPendingChannelDetails] = useState<
     Record<
       string,
-      { channelInstructions: string | null; answerAllMessages: boolean }
+      {
+        channelInstructions: string | null;
+        answerAllMessages: boolean;
+        participationMode: ParticipationMode;
+      }
     >
   >({});
   const saveResultRef = useRef<((saved: boolean) => void) | null>(null);
@@ -418,6 +423,10 @@ export function AgentChatAppsEditor({
         ...(!binding.isDm &&
           binding.provider !== "telegram" && {
             answerAllMessages: details.answerAllMessages,
+            // "Answer all" replaces the mode, so the mode travels only without it.
+            ...(!details.answerAllMessages && {
+              participationMode: details.participationMode,
+            }),
           }),
       });
     }
@@ -797,13 +806,18 @@ export function AgentChatAppsEditor({
             setDetailsBindingId(null);
           }
         }}
-        onSave={({ channelInstructions, answerAllMessages }) => {
+        onSave={({
+          channelInstructions,
+          answerAllMessages,
+          participationMode,
+        }) => {
           if (!detailsBinding) return;
           setPendingChannelDetails((current) => ({
             ...current,
             [detailsBinding.id]: {
               channelInstructions,
               answerAllMessages,
+              participationMode,
             },
           }));
           setDetailsBindingId(null);

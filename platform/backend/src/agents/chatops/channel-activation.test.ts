@@ -510,6 +510,104 @@ describe("resolveChannelGateAction", () => {
       ).toBe("activate");
     });
   });
+
+  describe("with a channel participation mode", () => {
+    const unmentioned = { botMentioned: false, wantsMute: false } as const;
+
+    test.each(["mentions_only", "new_conversations", "commands_only"] as const)(
+      "%s: a thread the bot was mentioned in does not stay open",
+      (mode) => {
+        expect(
+          resolveChannelGateAction({
+            ...unmentioned,
+            isActive: true,
+            isThreadReply: true,
+            answersUnprompted: true,
+            mode,
+          }),
+        ).toBe("ignore");
+      },
+    );
+
+    test.each(["mentions_only", "new_conversations", "commands_only"] as const)(
+      "%s: a mention is answered, in a thread or out of one",
+      (mode) => {
+        for (const isThreadReply of [true, false]) {
+          expect(
+            resolveChannelGateAction({
+              botMentioned: true,
+              wantsMute: false,
+              isActive: false,
+              isThreadReply,
+              mode,
+            }),
+          ).toBe("activate");
+        }
+      },
+    );
+
+    test("new_conversations: a message that starts a thread is answered without a mention", () => {
+      expect(
+        resolveChannelGateAction({
+          ...unmentioned,
+          isActive: false,
+          isThreadReply: false,
+          answersUnprompted: true,
+          mode: "new_conversations",
+        }),
+      ).toBe("process");
+    });
+
+    test("new_conversations: only the channel's own bot answers a new message", () => {
+      expect(
+        resolveChannelGateAction({
+          ...unmentioned,
+          isActive: false,
+          isThreadReply: false,
+          answersUnprompted: false,
+          mode: "new_conversations",
+        }),
+      ).toBe("ignore");
+    });
+
+    test.each(["mentions_only", "commands_only"] as const)(
+      "%s: a new message without a mention is ignored",
+      (mode) => {
+        expect(
+          resolveChannelGateAction({
+            ...unmentioned,
+            isActive: false,
+            isThreadReply: false,
+            answersUnprompted: true,
+            mode,
+          }),
+        ).toBe("ignore");
+      },
+    );
+
+    test("a mute still stops a thread in a restricted channel", () => {
+      expect(
+        resolveChannelGateAction({
+          botMentioned: false,
+          wantsMute: true,
+          isActive: false,
+          mode: "mentions_only",
+        }),
+      ).toBe("mute");
+    });
+
+    test("answering every message wins over a stored mode", () => {
+      expect(
+        resolveChannelGateAction({
+          ...unmentioned,
+          isActive: false,
+          isThreadReply: true,
+          answerAll: true,
+          mode: "mentions_only",
+        }),
+      ).toBe("process");
+    });
+  });
 });
 
 describe("answer-all per-thread mute markers", () => {
@@ -888,15 +986,99 @@ describe.each(["slack", "ms-teams"] as const)(
       await gate({ botMentioned: true });
       expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
 
-      // Already active: resolves to "process" regardless of the setting.
-      await gate();
-      expect(resolveAnswerAllWorkspaceId).not.toHaveBeenCalled();
-
-      // Un-mentioned and inactive is the only case the setting decides — and
-      // for Teams resolving it costs a Bot Framework round trip.
-      await clearChannelThreadActive(activation);
+      // Any un-mentioned message consults the channel: even an active thread
+      // has to know whether the channel keeps threads going.
       await gate();
       expect(resolveAnswerAllWorkspaceId).toHaveBeenCalledTimes(1);
+    });
+
+    const setMode = (
+      participationMode: string,
+      agentId: string | null = null,
+    ) =>
+      vi.mocked(ChatOpsChannelBindingModel.findByChannel).mockResolvedValue({
+        answerAllMessages: false,
+        participationMode,
+        agentId,
+      } as never);
+
+    // Each test uses its own channel: the reply behavior is cached per channel.
+    test("a mentions-only channel answers a mention and nothing after it in the thread", async () => {
+      setMode("mentions_only");
+      const channel = { channelId: `${provider}-mentions-only` };
+
+      expect(await gate({ ...channel, botMentioned: true })).toEqual({
+        proceed: true,
+        addressed: true,
+      });
+      expect(await gate({ ...channel, isThreadReply: true })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      expect(
+        await gate({ ...channel, isThreadReply: true, botMentioned: true }),
+      ).toEqual({ proceed: true, addressed: true });
+    });
+
+    test("a new-conversations channel answers a new message, then waits for a mention in its thread", async () => {
+      setMode("new_conversations");
+      const channel = { channelId: `${provider}-new-conversations` };
+
+      // Not addressed: the channel's setting let it through, nobody spoke to the bot.
+      expect(await gate({ ...channel, isThreadReply: false })).toEqual({
+        proceed: true,
+        addressed: false,
+      });
+      expect(await gate({ ...channel, isThreadReply: true })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      expect(
+        await gate({ ...channel, isThreadReply: true, botMentioned: true }),
+      ).toEqual({ proceed: true, addressed: true });
+    });
+
+    test("a new-conversations channel is answered by its own bot only", async () => {
+      setMode("new_conversations", "agent-owner");
+      const channel = { channelId: `${provider}-new-conversations-shared` };
+
+      expect(
+        await gate({
+          ...channel,
+          isThreadReply: false,
+          pinnedAgentId: "agent-other",
+        }),
+      ).toEqual({ proceed: false, addressed: false });
+      expect(
+        await gate({
+          ...channel,
+          isThreadReply: false,
+          pinnedAgentId: "agent-owner",
+        }),
+      ).toEqual({ proceed: true, addressed: false });
+    });
+
+    test("a commands-only channel ignores everything that does not mention the bot", async () => {
+      setMode("commands_only");
+      const channel = { channelId: `${provider}-commands-only` };
+
+      expect(await gate({ ...channel, isThreadReply: false })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+      await gate({ ...channel, botMentioned: true });
+      expect(await gate({ ...channel, isThreadReply: true })).toEqual({
+        proceed: false,
+        addressed: false,
+      });
+    });
+
+    test("a message whose position is unknown is treated as a reply", async () => {
+      setMode("new_conversations");
+
+      expect(await gate({ channelId: `${provider}-unknown-position` })).toEqual(
+        { proceed: false, addressed: false },
+      );
     });
   },
 );

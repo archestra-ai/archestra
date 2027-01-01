@@ -9,6 +9,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import type { ChatOpsProviderType } from "@/types/chatops";
+import type { ChatOpsParticipationMode } from "@/types/chatops-channel-binding";
 import agentsTable from "./agent";
 
 /**
@@ -46,6 +47,15 @@ const chatopsChannelBindingsTable = pgTable(
      * DM bindings, which always reply.
      */
     answerAllMessages: boolean("answer_all_messages").notNull().default(false),
+    /**
+     * When the bot answers while `answerAllMessages` is off (see
+     * ChatOpsParticipationModeSchema). Ignored for DM bindings, which always
+     * reply.
+     */
+    participationMode: varchar("participation_mode", { length: 32 })
+      .$type<ChatOpsParticipationMode>()
+      .notNull()
+      .default("thread"),
     /**
      * Free-text instructions an admin writes for this channel. They are handed
      * to the model with every message the channel routes to its agent — never

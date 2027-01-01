@@ -33,6 +33,7 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import {
   ChannelDetailsDialog,
+  replyBehaviorSummary,
   channelDisplayName,
 } from "./channel-details-dialog";
 import { ChannelSection } from "./channel-layout";
@@ -250,9 +251,7 @@ export function KitProviderChannels({
                             "text-muted-foreground",
                           )}
                         >
-                          {binding.answerAllMessages
-                            ? "All messages"
-                            : "When @mentioned"}
+                          {replyBehaviorSummary(binding)}
                         </Td>
                         <Td
                           className={cn(
@@ -292,11 +291,17 @@ export function KitProviderChannels({
         onOpenChange={(open) => {
           if (!open) setDetailsId(null);
         }}
-        onSave={async ({ channelInstructions, answerAllMessages }) => {
+        onSave={async ({
+          channelInstructions,
+          answerAllMessages,
+          participationMode,
+        }) => {
           if (!details) return;
           const saved = await update.mutateAsync({
             id: details.id,
-            body: { channelInstructions, answerAllMessages },
+            body: answerAllMessages
+              ? { channelInstructions, answerAllMessages }
+              : { channelInstructions, answerAllMessages, participationMode },
           });
           if (saved) setDetailsId(null);
         }}

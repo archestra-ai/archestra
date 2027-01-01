@@ -62,6 +62,7 @@ import {
 } from "@/openappa/a2a-hitl-review";
 import { approvalPromptCall } from "@/openappa/review-display";
 import { ProviderError, SubagentProviderError } from "@/routes/chat/errors";
+import { listAvailableAgentSkills } from "@/services/agent-activation-skills";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import {
   cancelDetachedAgentTask,
@@ -69,6 +70,7 @@ import {
 } from "@/services/agent-runtime/start-task";
 import { getHiddenMessagingChannels } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { activateSkillForUser } from "@/services/skill-user-activation";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { taskQueueService } from "@/task-queue";
 import type {
@@ -116,6 +118,16 @@ import {
   getThreadMuteMarker,
   invalidateChannelAnswerAll,
 } from "./channel-activation";
+import {
+  buildChatOpsCommandBlock,
+  type ChatOpsSkillCommand,
+  CHATOPS_HELP_COMMAND,
+  chatOpsCommandName,
+  describeCommandRefusal,
+  filterChatOpsCommands,
+  formatChatOpsCommandHelp,
+  parseChatOpsCommand,
+} from "./chatops-commands";
 import { canAskChatOpsQuestions } from "./chatops-question";
 import { compactChatOpsResponse } from "./chatops-response";
 import {
@@ -139,6 +151,7 @@ import {
   JIRA_THREAD_MUTE_HINT,
   SLACK_DEFAULT_CONNECTION_MODE,
   SLACK_RUNTIME_RUN_HINT,
+  SLACK_STOP_HINT,
   SLACK_THREAD_MUTE_HINT,
   THREAD_MUTE_HINT,
 } from "./constants";
@@ -537,7 +550,7 @@ export class ChatOpsManager {
           conversationUrl: includeAnchor ? conversationUrl : undefined,
           hint:
             nativeRuntimeReply && includeAnchor && !binding.isDm
-              ? this.threadMuteHint(provider)
+              ? this.threadMuteHint(provider, threadKeepsAnswering(binding))
               : undefined,
           conversationReference: params.conversationReference,
         });
@@ -1552,6 +1565,23 @@ export class ChatOpsManager {
       });
     }
 
+    // "@agent pr-review <PR URL>": a command runs the skill of that name, and a
+    // channel set to commands only answers nothing else. Decided here, after
+    // the sender is known (a command reaches only the skills they can use) and
+    // before any model is called.
+    const command = await this.resolveChannelCommand({
+      provider,
+      message,
+      binding,
+      agent: agentToUse,
+      organizationId: agent.organizationId,
+      userId: authResult.userId,
+      text: cleanedMessageText,
+      sendReply,
+    });
+    if (command.kind === "handled") return command.result;
+    const commandBlock = command.kind === "skill" ? command.block : "";
+
     productAnalytics.capture("chatops_message_handled", {
       userId: personUserId(authResult.userId),
       properties: {
@@ -1580,6 +1610,7 @@ export class ChatOpsManager {
             ? message.text
             : cleanedMessageText,
           serverSideSessions,
+          commandBlock,
           sendReply,
           userId: authResult.userId,
         });
@@ -1760,9 +1791,11 @@ export class ChatOpsManager {
     // makes them per-channel: the same agent bound to another channel never
     // sees them, and an edit applies from the next message with nothing to
     // invalidate.
-    const channelInstructions = buildChannelInstructionsBlock(
+    // A command's skill rides with them for the same reason: it governs this
+    // turn, and on a server-side session it is not stored with it.
+    const channelInstructions = `${buildChannelInstructionsBlock(
       binding.channelInstructions,
-    );
+    )}${commandBlock}`;
 
     // Server-side sessions persist every turn in the thread's A2A context, so
     // the stored turn stays clean — sender attribution only (needed in groups
@@ -2101,6 +2134,8 @@ export class ChatOpsManager {
     provider: ChatOpsProvider;
     cleanedMessageText: string;
     serverSideSessions: boolean;
+    /** The skill of the command this message runs, or "" (see resolveChannelCommand). */
+    commandBlock: string;
     sendReply: boolean;
     userId: string;
   }): Promise<ChatOpsProcessingResult> {
@@ -2191,7 +2226,7 @@ export class ChatOpsManager {
           ]
         : []),
       `Thread reference: ${snapshotName}`,
-      buildChannelInstructionsBlock(binding.channelInstructions),
+      `${buildChannelInstructionsBlock(binding.channelInstructions)}${params.commandBlock}`,
       `${message.senderName}: ${params.cleanedMessageText}${skippedAttachments}`,
     ]
       .filter(Boolean)
@@ -3078,6 +3113,7 @@ export class ChatOpsManager {
         sendReply,
         result,
         session,
+        bindingId: binding.id,
         generatedImages: generatedImages.list(),
         savedFiles: generatedImages.listSavedFiles(),
         replyStream: replyStream.current,
@@ -3859,6 +3895,8 @@ export class ChatOpsManager {
     generatedImages?: GeneratedImage[];
     /** Files the run's tools saved, posted under the reply. */
     savedFiles?: SavedFileRef[];
+    /** The channel's binding, whose mode decides the first reply's hint. */
+    bindingId?: string;
   }): Promise<ChatOpsProcessingResult> {
     const {
       agent,
@@ -3868,6 +3906,7 @@ export class ChatOpsManager {
       currentApprovalId,
       result,
       session,
+      bindingId,
       replyStream,
       reviewer,
       generatedImages = [],
@@ -3941,8 +3980,8 @@ export class ChatOpsManager {
           // only applies in channels, so the hint rides the bot's first reply.
           ...(session?.rolledOver
             ? { hint: CHATOPS_SESSION_ROLLOVER_HINT }
-            : (await this.shouldHintThreadMute(provider, message)) && {
-                hint: this.threadMuteHint(provider),
+            : {
+                hint: await this.firstReplyHint(provider, message, bindingId),
               }),
           conversationReference: message.metadata?.conversationReference,
         },
@@ -4106,11 +4145,38 @@ export class ChatOpsManager {
       });
   }
 
-  private threadMuteHint(provider: ChatOpsProvider): string {
+  /**
+   * Muting only means something where a thread keeps getting answers without
+   * a mention. A channel whose mode waits for a mention or a command each
+   * time drops that part: Slack keeps its Stop line, MS Teams shows nothing.
+   */
+  private threadMuteHint(
+    provider: ChatOpsProvider,
+    threadKeepsAnswering = true,
+  ): string | undefined {
     if (provider.providerId === "jira") return JIRA_THREAD_MUTE_HINT;
+    if (!threadKeepsAnswering) {
+      return provider.providerId === "slack" ? SLACK_STOP_HINT : undefined;
+    }
     return provider.providerId === "slack"
       ? SLACK_THREAD_MUTE_HINT
       : THREAD_MUTE_HINT;
+  }
+
+  /** The one-time hint under the bot's first reply in a channel thread. */
+  private async firstReplyHint(
+    provider: ChatOpsProvider,
+    message: IncomingChatMessage,
+    bindingId: string | undefined,
+  ): Promise<string | undefined> {
+    if (!(await this.shouldHintThreadMute(provider, message))) return undefined;
+    const binding = bindingId
+      ? await ChatOpsChannelBindingModel.findById(bindingId)
+      : null;
+    return this.threadMuteHint(
+      provider,
+      binding ? threadKeepsAnswering(binding) : true,
+    );
   }
 
   /**
@@ -4510,6 +4576,132 @@ export class ChatOpsManager {
     return { success: true, agentResponse: CHATOPS_SESSION_RESET_REPLY };
   }
 
+  /**
+   * Decide what a message means as a command in its channel.
+   *
+   * - `none`: an ordinary message; the agent answers it as usual.
+   * - `skill`: it runs a command, and `block` carries the command's skill to
+   *   the model ahead of the message.
+   * - `handled`: answered here without calling a model: `help`, a command whose
+   *   skill the sender cannot use, or anything but a command in a channel set
+   *   to commands only.
+   *
+   * The commands are the agent's skills that the sender can use, so the same
+   * mention means the same thing for every bot the platform runs: nothing here
+   * is specific to Slack or MS Teams beyond how the help text is marked up.
+   */
+  private async resolveChannelCommand(params: {
+    provider: ChatOpsProvider;
+    message: IncomingChatMessage;
+    binding: ChatOpsChannelBinding;
+    agent: { id: string; name: string };
+    organizationId: string;
+    userId: string;
+    text: string;
+    sendReply: boolean;
+  }): Promise<
+    | { kind: "none" }
+    | { kind: "skill"; block: string }
+    | { kind: "handled"; result: ChatOpsProcessingResult }
+  > {
+    const { provider, message, binding } = params;
+    // Commands are a Slack and MS Teams feature; a direct message has no
+    // channel mode, so there it only ever adds commands, never refuses a message.
+    if (provider.providerId !== "slack" && provider.providerId !== "ms-teams") {
+      return { kind: "none" };
+    }
+    const commandsOnly =
+      !binding.isDm &&
+      !binding.answerAllMessages &&
+      binding.participationMode === "commands_only";
+    const invocation = parseChatOpsCommand(params.text);
+    if (!invocation && !commandsOnly) return { kind: "none" };
+
+    // Every skill this sender can use through this agent is a command, named
+    // after the skill. Plugin and MCP-served skills are left out: only a
+    // platform skill can be handed to the model with the message.
+    const skills = (
+      await listAvailableAgentSkills({
+        organizationId: params.organizationId,
+        userId: params.userId,
+        agentId: params.agent.id,
+        includeContent: false,
+      })
+    ).flatMap((available) =>
+      available.source === "native" ? [available.skill] : [],
+    );
+    const named = skills
+      .map((skill) => ({ skill, name: chatOpsCommandName(skill.name) }))
+      .filter((each) => each.name !== "");
+    const commands = named
+      .map(({ skill, name }) => ({ name, description: skill.description }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    // No skills here: `help` and everything else stay the agent's to answer.
+    if (commands.length === 0 && !commandsOnly) return { kind: "none" };
+
+    const reply = async (text: string) => {
+      if (params.sendReply) {
+        await provider.sendReply({
+          originalMessage: message,
+          text,
+          conversationReference: message.metadata?.conversationReference,
+        });
+      }
+      return {
+        kind: "handled" as const,
+        result: { success: true, agentResponse: text },
+      };
+    };
+    const help = (listed: ChatOpsSkillCommand[], lead?: string) =>
+      formatChatOpsCommandHelp({
+        commands: listed,
+        botName:
+          typeof message.metadata?.botName === "string"
+            ? message.metadata.botName
+            : null,
+        slack: provider.providerId === "slack",
+        lead,
+      });
+
+    if (invocation?.name === CHATOPS_HELP_COMMAND) {
+      if (!invocation.args) return reply(help(commands));
+      // "help deploy" narrows a long list to the skills named like that.
+      // "help me with this" is a message, so only one word of some length
+      // that names a skill counts.
+      const narrowed = /^[a-z0-9-]{3,}$/i.test(invocation.args)
+        ? filterChatOpsCommands(commands, invocation.args)
+        : [];
+      if (narrowed.length > 0) return reply(help(narrowed));
+    }
+    const matched = invocation
+      ? named.find((each) => each.name === invocation.name)
+      : undefined;
+    if (!matched) {
+      return commandsOnly
+        ? reply(help(commands, "I only answer commands in this channel."))
+        : { kind: "none" };
+    }
+
+    const activation = await activateSkillForUser({
+      skillId: matched.skill.id,
+      organizationId: params.organizationId,
+      userId: params.userId,
+      agentId: params.agent.id,
+      conversationId: undefined,
+      activationType: "chatops_command",
+    });
+    if (activation.status !== "activated") {
+      return reply(describeCommandRefusal(matched.name, activation.status));
+    }
+    return {
+      kind: "skill",
+      block: buildChatOpsCommandBlock({
+        command: matched.name,
+        activationBlock: activation.block,
+      }),
+    };
+  }
+
   private async replyWithAgentList(params: {
     provider: ChatOpsProvider;
     message: IncomingChatMessage;
@@ -4862,6 +5054,7 @@ export class ChatOpsManager {
         message: originalMessage,
         provider,
         sendReply: true,
+        bindingId: binding.id,
         currentApprovalId: decision.approvalId,
         result,
         reviewer: { userId: user.id, organizationId: binding.organizationId },
@@ -5535,4 +5728,17 @@ function processedMessageKey(
 /** How the agent shows an image where the provider renders reply images. */
 function replyImagesHint(whereShown: string): string {
   return `Images: to show an image, put it in your reply as Markdown image syntax with a public https URL, for example ![Barcode](https://example.com/barcode.png). ${whereShown} An image you or a subagent draws is posted under your reply by itself; do not link it.`;
+}
+
+/** Whether a thread in this channel keeps getting answers without a mention. */
+function threadKeepsAnswering(binding: {
+  isDm: boolean;
+  answerAllMessages: boolean;
+  participationMode: string;
+}): boolean {
+  return (
+    binding.isDm ||
+    binding.answerAllMessages ||
+    binding.participationMode === "thread"
+  );
 }

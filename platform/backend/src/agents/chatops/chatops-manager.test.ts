@@ -1726,6 +1726,43 @@ describe("ChatOpsManager security validation", () => {
     );
   });
 
+  test("drops the mute hint where the channel's mode leaves a thread no auto-replies to stop", async ({
+    makeOrganization,
+    makeUser,
+    makeTeam,
+    makeTeamMember,
+    makeInternalAgent,
+  }) => {
+    const { senderEmail } = await bindAuthorizedChannel({
+      makeOrganization,
+      makeUser,
+      makeTeam,
+      makeTeamMember,
+      makeInternalAgent,
+    });
+    const binding = await ChatOpsChannelBindingModel.findByChannel({
+      provider: "ms-teams",
+      channelId: "test-channel-id",
+      workspaceId: "test-workspace-id",
+    });
+    await ChatOpsChannelBindingModel.update(binding?.id ?? "", {
+      participationMode: "mentions_only",
+    });
+    mockClaimThreadMuteHint.mockReset().mockResolvedValue(true);
+
+    const sendReplySpy = await processChannelReply({
+      senderEmail,
+      message: createMockMessage({
+        threadId: "thread-1",
+        senderEmail,
+        metadata: { conversationType: "channel", botMentioned: true },
+      }),
+    });
+
+    expect(sendReplySpy).toHaveBeenCalled();
+    expect(sendReplySpy.mock.calls[0][0].hint).toBeUndefined();
+  });
+
   test("omits the hint on later replies once the thread's slot is claimed", async ({
     makeOrganization,
     makeUser,

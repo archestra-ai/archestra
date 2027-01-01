@@ -30,6 +30,7 @@ import type {
   ChatOpsChannelBinding,
   InsertChatOpsChannelBinding,
   UpdateChatOpsChannelBinding,
+  ChatOpsParticipationMode,
 } from "@/types/chatops-channel-binding";
 
 /**
@@ -104,6 +105,7 @@ class ChatOpsChannelBindingModel {
       nextAgentId: string | null;
       channelInstructions?: string | null;
       answerAllMessages?: boolean;
+      participationMode?: ChatOpsParticipationMode;
     }>;
     directMessages: Array<{
       provider: ChatOpsProviderType;
@@ -195,7 +197,8 @@ class ChatOpsChannelBindingModel {
       for (const update of params.updates) {
         const binding = bindingsById.get(update.bindingId);
         if (
-          update.answerAllMessages !== undefined &&
+          (update.answerAllMessages !== undefined ||
+            update.participationMode !== undefined) &&
           (binding?.isDm || binding?.provider === "telegram")
         ) {
           throw new ApiError(
@@ -211,9 +214,7 @@ class ChatOpsChannelBindingModel {
           .update(schema.chatopsChannelBindingsTable)
           .set({
             agentId: update.nextAgentId,
-            ...(update.answerAllMessages !== undefined && {
-              answerAllMessages: update.answerAllMessages,
-            }),
+            ...replyBehaviorPatch(update),
             ...(update.channelInstructions !== undefined && {
               channelInstructions: update.channelInstructions,
             }),
@@ -558,9 +559,7 @@ class ChatOpsChannelBindingModel {
       .update(schema.chatopsChannelBindingsTable)
       .set({
         ...(input.agentId !== undefined && { agentId: input.agentId }),
-        ...(input.answerAllMessages !== undefined && {
-          answerAllMessages: input.answerAllMessages,
-        }),
+        ...replyBehaviorPatch(input),
         ...(input.channelInstructions !== undefined && {
           channelInstructions: input.channelInstructions,
         }),
@@ -585,9 +584,7 @@ class ChatOpsChannelBindingModel {
         ...(params.input.agentId !== undefined && {
           agentId: params.input.agentId,
         }),
-        ...(params.input.answerAllMessages !== undefined && {
-          answerAllMessages: params.input.answerAllMessages,
-        }),
+        ...replyBehaviorPatch(params.input),
         ...(params.input.channelInstructions !== undefined && {
           channelInstructions: params.input.channelInstructions,
         }),
@@ -1208,6 +1205,7 @@ class ChatOpsChannelBindingModel {
       agentId: binding.agentId,
       isDm: binding.isDm,
       answerAllMessages: binding.answerAllMessages,
+      participationMode: binding.participationMode,
       // Admin-authored channel policy, not a secret — and the only field some
       // updates change, so omitting it would leave those with an empty diff.
       channelInstructions: binding.channelInstructions ?? null,
@@ -1226,6 +1224,7 @@ class ChatOpsChannelBindingModel {
         channelId: schema.chatopsChannelBindingsTable.channelId,
         agentId: schema.chatopsChannelBindingsTable.agentId,
         answerAllMessages: schema.chatopsChannelBindingsTable.answerAllMessages,
+        participationMode: schema.chatopsChannelBindingsTable.participationMode,
         channelInstructions:
           schema.chatopsChannelBindingsTable.channelInstructions,
         dmOwnerEmail: schema.chatopsChannelBindingsTable.dmOwnerEmail,
@@ -1238,7 +1237,7 @@ class ChatOpsChannelBindingModel {
     const bindings = rows
       .map(
         (r) =>
-          `${r.id}:${r.provider}:${r.channelId}:${r.agentId ?? ""}:${r.answerAllMessages}:${r.channelInstructions ?? ""}:${r.dmOwnerEmail ?? ""}`,
+          `${r.id}:${r.provider}:${r.channelId}:${r.agentId ?? ""}:${r.answerAllMessages}:${r.participationMode}:${r.channelInstructions ?? ""}:${r.dmOwnerEmail ?? ""}`,
       )
       .sort((a, b) => a.localeCompare(b));
     return { bindings };
@@ -1267,4 +1266,30 @@ function dmBotScopeCondition(scope: DmBotScope | undefined) {
     isNull(agentIdColumn),
     notInArray(agentIdColumn, scope.excludeAgentIds),
   );
+}
+
+/**
+ * The reply-behavior columns an update sets. "Answer all messages" and the
+ * participation mode are one choice on screen, so setting either clears the
+ * other: turning answer-all on returns the mode to its default, and choosing a
+ * mode turns answer-all off unless the same update asks for it.
+ */
+function replyBehaviorPatch(input: {
+  answerAllMessages?: boolean;
+  participationMode?: ChatOpsParticipationMode;
+}): {
+  answerAllMessages?: boolean;
+  participationMode?: ChatOpsParticipationMode;
+} {
+  if (input.answerAllMessages === true) {
+    return { answerAllMessages: true, participationMode: "thread" };
+  }
+  if (input.participationMode !== undefined) {
+    return {
+      answerAllMessages: false,
+      participationMode: input.participationMode,
+    };
+  }
+  if (input.answerAllMessages === false) return { answerAllMessages: false };
+  return {};
 }

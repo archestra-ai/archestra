@@ -799,14 +799,17 @@ describe("Authnz", () => {
   });
 
   describe("setSentryUserContext", () => {
-    test("attributes errors to the user id alone, without email, name or IP", () => {
+    test("attributes errors to the user's id and email address, without name or IP", () => {
       authnz.setSentryUserContext({
         id: "user-123",
         email: "test@example.com",
         name: "Test User",
       } as { id: string });
 
-      expect(Sentry.setUser).toHaveBeenCalledWith({ id: "user-123" });
+      expect(Sentry.setUser).toHaveBeenCalledWith({
+        id: "user-123",
+        email: "test@example.com",
+      });
     });
 
     test("should handle errors silently", () => {

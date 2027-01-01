@@ -121,12 +121,17 @@ export const WithAuthCheck: React.FC<
 
   const inProgress = isAuthInitializing;
 
-  // Attribute error reports to the signed-in user by opaque id only: reports
-  // can leave the deployment, so no email or name goes with them.
+  // Attribute error reports to the signed-in user by id and email address,
+  // as product analytics identifies them.
   const userId = session?.user?.id;
+  const userEmail = session?.user?.email;
   useEffect(() => {
-    errorReporting.setUser(userId ? { id: userId } : null);
-  }, [userId]);
+    errorReporting.setUser(
+      userId
+        ? { id: userId, ...(userEmail ? { email: userEmail } : {}) }
+        : null,
+    );
+  }, [userId, userEmail]);
 
   // Redirect to home if user is logged in and on auth page, or if user is not logged in and not on auth page
   useEffect(() => {

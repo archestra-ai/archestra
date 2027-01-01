@@ -318,7 +318,8 @@ def main(command):
     elif command == 'previous-assets':
         previous, digest = os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']
         print(previous_assets(previous, digest), flush=True)
-        if os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
+        # A push to main rebuilds only when its merge skipped the queue.
+        if os.environ['GITHUB_EVENT_NAME'] in ('merge_group', 'push'):
             cache = previous_cache(previous, digest) or recent_cache(previous)
             print(f'cache-digest={cache}')
     elif command == 'restore-assets':

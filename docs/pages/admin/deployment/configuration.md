@@ -38,6 +38,10 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - Values: `1`–`500`
   - In Helm, `archestra.database.connectionBudget` sizes the pool across all pods. This variable and `archestra.database.poolMax` override it. See [Connection Capacity](/docs/admin/deployment/database#connection-capacity).
 
+- **`ARCHESTRA_DATABASE_PEAK_BACKEND_PODS`** - Most web and worker pods that can hold database connections at once.
+  - Default: `1`
+  - The Helm chart sets it from replicas, autoscaling, and rollout surge. At startup the backend multiplies it by each pod's connections and logs a warning when the result exceeds PostgreSQL `max_connections`. See [Connection Capacity](/docs/admin/deployment/database#connection-capacity).
+
 - **`ARCHESTRA_DATABASE_STATEMENT_TIMEOUT_MILLIS`** - PostgreSQL `statement_timeout` for every pooled connection, in milliseconds.
   - Default: `30000`
   - Values: `0` disables the timeout.

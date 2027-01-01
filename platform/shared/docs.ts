@@ -57,6 +57,7 @@ export const DocsPage = {
   PlatformCostsAndLimits: "llm-proxy/cost-controls",
   PlatformDeployment: "admin/deployment",
   PlatformDeploymentConfiguration: "admin/deployment/configuration",
+  PlatformDeploymentDatabase: "admin/deployment/database",
   PlatformDeploymentNetworking: "admin/deployment/networking",
   PlatformDeveloperQuickstart: "contributing/developer-quickstart",
   PlatformAiToolGuardrails: "agents/guardrails",

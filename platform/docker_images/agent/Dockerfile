@@ -292,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.1.0 \
- && hermes_commit=064c0c9df2d1df27a813b5978bcd11fd757dcb2d \
+    hermes_version=1.1.1 \
+ && hermes_commit=4f19896848cf7d09d934ec99c12f1c2e6c7de6ec \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -424,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=8f6bb37131175a452f24a700e1ff2c8dd7bdf078b8d30e75146380c898e9a2dc ;; \
-      arm64) grok_arch=arm64; checksum=401a4f2e7593a2e00b66f9b7b6e28e0cdef37dbfb0134bbeff951d700df043f4 ;; \
+      amd64) grok_arch=x64; checksum=d014331b9d2d74504a48c17725504f22418235317c62cec122d8e668bed2bf4f ;; \
+      arm64) grok_arch=arm64; checksum=ccf029759c1d3f5d744f132bde9a1c3317339d0ceac0944c96071b9aa2c0e241 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.119" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.119.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.120" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.120.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \

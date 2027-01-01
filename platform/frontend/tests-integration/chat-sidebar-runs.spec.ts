@@ -5,7 +5,7 @@ import { expect, test } from "./fixtures";
 type Run = archestraApiTypes.GetMyAgentRunsResponses["200"]["data"][number];
 
 for (const pinned of [false, true]) {
-  test(`loads older ${pinned ? "pinned" : "recent"} runs once the sidebar scrolls to the end of the list`, async ({
+  test(`loads older ${pinned ? "pinned" : "recent"} runs at the end of their list`, async ({
     page,
     request,
     mswControl,
@@ -51,6 +51,18 @@ for (const pinned of [false, true]) {
       },
     ]);
     await page.goto("/chat");
+    if (pinned) {
+      // The pinned are in the main list, five at first.
+      const section = page.getByRole("region", { name: "Pinned" });
+      await expect(section.getByText(firstPage[0].title)).toBeVisible();
+      await section.getByRole("button", { name: /^Show \d+ more$/ }).click();
+      await page
+        .getByRole("status", { name: loaderName })
+        .scrollIntoViewIfNeeded();
+      await expect(section.getByText(olderRun.title)).toBeVisible();
+      return;
+    }
+    await page.getByRole("button", { name: "Past chats" }).click();
     await expect(
       page.getByText(firstPage[0].title, { exact: true }),
     ).toBeVisible();

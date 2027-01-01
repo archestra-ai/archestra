@@ -9,6 +9,7 @@ import { PageTitleProvider } from "@/lib/hooks/use-page-title";
 import { parseSidebarOpen, readSidebarOpenCookie } from "@/lib/sidebar-state";
 import { AppInteractiveMarker } from "./_parts/app-interactive-marker";
 import { AppShell } from "./_parts/app-shell";
+import { ChatPlacementProvider } from "./_parts/chat-placement";
 import { MswInit } from "./_parts/msw-init";
 import { PostHogProviderWrapper } from "./_parts/posthog-provider";
 import { ArchestraQueryClientProvider } from "./_parts/query-client-provider";
@@ -48,11 +49,13 @@ export function AppRoot() {
                     <RumTracker />
                     <ListReturnUrlTracker />
                     <McpBridgeSetupHost />
-                    <AppShell initialSidebarOpen={initialSidebarOpen}>
-                      <WithPagePermissions>
-                        <Outlet />
-                      </WithPagePermissions>
-                    </AppShell>
+                    <ChatPlacementProvider>
+                      <AppShell initialSidebarOpen={initialSidebarOpen}>
+                        <WithPagePermissions>
+                          <Outlet />
+                        </WithPagePermissions>
+                      </AppShell>
+                    </ChatPlacementProvider>
                   </WithAuthCheck>
                 </PageTitleProvider>
               </PostHogProviderWrapper>

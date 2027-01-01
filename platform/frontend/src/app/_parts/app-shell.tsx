@@ -52,6 +52,8 @@ import { useActiveSiteNotification } from "@/lib/site-notification.query";
 import { lazyComponent } from "@/lib/utils/preloadable-lazy";
 import { cn } from "@/lib/utils/tailwind";
 import { AuthSurfaceFrame } from "./auth-surface-frame";
+import { ChatFrame, ChatPane } from "./chat-pane";
+import { useChatPlacement } from "./chat-placement";
 import { MaintenanceModeOverlay } from "./maintenance-mode-overlay";
 import { McpDeploymentStatusFeed } from "./mcp-deployment-status-feed";
 import { NotKitMarker } from "./not-kit-marker";
@@ -130,7 +132,10 @@ function AppShellSurface({
   const isProjectDetail = /^\/projects\/[^/]+/.test(pathname);
   // The policy workspace fills the viewport like an editor, with no version line.
   const isPolicySource = pathname === POLICY_WORKSPACE_PATH;
-  const isViewportLocked = isChat || isProjectDetail || isPolicySource;
+  const { placement, open: chatOpen, pane: chatPane } = useChatPlacement();
+  const chatAsPage = placement !== null && chatOpen && chatPane === null;
+  const isViewportLocked =
+    chatAsPage || isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
   const { data: appConfig } = useConfig();
@@ -280,7 +285,7 @@ function AppShellSurface({
                     isViewportLocked && "min-h-0",
                   )}
                 >
-                  {children}
+                  {chatAsPage ? <ChatFrame>{children}</ChatFrame> : children}
                 </div>
               </SiteAnnouncementHost>
               {/* The new-chat screen shows its own version line under the
@@ -304,6 +309,7 @@ function AppShellSurface({
                 )}
             </div>
           </main>
+          <ChatPane />
           <ConversationSearchProvider />
           <AfterIdle>
             <FirstRunSetupDialog />

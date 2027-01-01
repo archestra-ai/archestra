@@ -4,8 +4,8 @@ import { expect, test } from "./fixtures";
 
 /**
  * Chat opens over the page the reader is on: a page's "Create in chat" starts
- * a message for them to finish, and the sidebar's Chat row leads back to the
- * page as they left it.
+ * a message for them to finish, and closing the chat leads back to the page as
+ * they left it.
  */
 test("starts a message from a page, and returns to that page with its filters", async ({
   page,
@@ -48,9 +48,10 @@ test("starts a message from a page, and returns to that page with its filters", 
   await expect(composer).toHaveValue("Create an agent that ");
   await expect(page).toHaveURL(/\/chat$/);
 
-  const chat = page.getByRole("navigation", { name: "Chat" });
-  await expect(chat.getByRole("link", { name: /^New chat/ })).toBeVisible();
-  await chat.getByRole("link", { name: "Chat", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Chat" })
+    .getByRole("button", { name: "Close chat" })
+    .click();
   await expect(page).toHaveURL(/\/next\/agents\?search=a$/);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 });

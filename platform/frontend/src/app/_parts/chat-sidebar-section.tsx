@@ -11,6 +11,7 @@ import {
   Folder,
   Loader2,
   Lock,
+  MessageCircle,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -31,6 +32,7 @@ import { useConversationActions } from "@/components/chat/conversation-actions";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import { NavLabel } from "@/components/kit/nav";
 import { Spinner } from "@/components/kit/skeleton";
 import { Tooltip as KitTooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
@@ -219,6 +221,9 @@ function RunsPageSentinel({
   );
 }
 
+/** Pinned rows in the main list before "Show more". */
+const PINNED_SLOTS = 5;
+
 function AISparkleIcon({ isAnimating = false }: { isAnimating?: boolean }) {
   return (
     <Sparkles
@@ -233,6 +238,7 @@ export function ChatSidebarSection({
   flat = false,
   fadeIn,
   searchAction,
+  show = "all",
 }: {
   /** How many chats to show before the "More" affordance. */
   slots?: number;
@@ -242,7 +248,13 @@ export function ChatSidebarSection({
   fadeIn: Once;
   /** At the right end of the history's first label: chat search. */
   searchAction?: ReactNode;
+  /**
+   * `pinned` is a section of the main list: what the reader pinned, under a
+   * label, and nothing when that is nothing. `recent` leaves the pinned out.
+   */
+  show?: "all" | "pinned" | "recent";
 }) {
+  const [allPinsShown, setAllPinsShown] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
   const isAuthenticated = useIsAuthenticated();
@@ -704,8 +716,14 @@ export function ChatSidebarSection({
                 onClick={handleConversationLinkClick}
               >
                 {/* No leading icon: the title starts at the row's padding,
-                    and its marks follow it. */}
+                    and its marks follow it. Among pinned projects and apps,
+                    which have one, a chat has its own. */}
                 <span className="flex items-center gap-2 min-w-0 flex-1">
+                  {show === "pinned" && (
+                    <LeadingSlot>
+                      <MessageCircle className="size-3.5 shrink-0 text-muted-foreground" />
+                    </LeadingSlot>
+                  )}
                   {isRegenerating ? (
                     <span
                       key="regenerating"
@@ -1081,6 +1099,7 @@ export function ChatSidebarSection({
   };
 
   if (
+    show === "all" &&
     !listLoading &&
     conversations.length === 0 &&
     runs.length === 0 &&
@@ -1089,6 +1108,27 @@ export function ChatSidebarSection({
   ) {
     return null;
   }
+
+  if (show === "pinned" && (listLoading || pinnedItems.length === 0)) {
+    return null;
+  }
+  if (
+    show === "recent" &&
+    !listLoading &&
+    recentUnpinnedChats.length + recentUnpinnedRuns.length === 0
+  ) {
+    return (
+      <p className="px-2 py-1 text-sm text-muted-foreground">No past chats</p>
+    );
+  }
+  const shownPins =
+    show === "recent"
+      ? []
+      : show === "pinned" && !allPinsShown
+        ? pinnedItems.slice(0, PINNED_SLOTS)
+        : pinnedItems;
+  const hiddenPins =
+    show === "pinned" ? pinnedItems.length - shownPins.length : 0;
 
   const subClass = flat
     ? // The flat list lines up with the nav rows above it: no indent and
@@ -1128,14 +1168,15 @@ export function ChatSidebarSection({
         <ChatListFadeIn fadeIn={fadeIn}>
           {/* Pinned rows come first, with no heading: each one's pin
               control already says what they are. */}
-          {pinnedItems.length > 0 && (
+          {shownPins.length > 0 && (
             <section aria-label="Pinned">
+              {show === "pinned" && <NavLabel>Pinned</NavLabel>}
               <SidebarGroup className="p-0">
                 <SidebarGroupContent>
                   <SidebarMenu>
                     <SidebarMenuItem>
                       <SidebarMenuSub className={subClass}>
-                        {pinnedItems.map((it) =>
+                        {shownPins.map((it) =>
                           it.type === "chat"
                             ? renderConversationItem(it.item)
                             : it.type === "project"
@@ -1144,7 +1185,25 @@ export function ChatSidebarSection({
                                 ? renderAppItem(it.item)
                                 : renderRunItem(it.item),
                         )}
-                        {pinnedRunsQuery.hasNextPage && (
+                        {hiddenPins > 0 && (
+                          <SidebarMenuSubItem>
+                            <SidebarMenuSubButton
+                              asChild
+                              className="w-full h-8 cursor-pointer text-sidebar-foreground/70"
+                            >
+                              <UnstyledButton
+                                type="button"
+                                onClick={() => setAllPinsShown(true)}
+                              >
+                                <LeadingSlot>
+                                  <MoreHorizontal />
+                                </LeadingSlot>
+                                <span>{`Show ${hiddenPins} more`}</span>
+                              </UnstyledButton>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        )}
+                        {hiddenPins === 0 && pinnedRunsQuery.hasNextPage && (
                           <RunsPageSentinel
                             label="Loading more pinned runs"
                             retryLabel="Retry loading pinned runs"
@@ -1159,51 +1218,53 @@ export function ChatSidebarSection({
             </section>
           )}
 
-          {recentChatGroups.map((group, groupIndex) => (
-            <CollapsibleSidebarGroup
-              key={group.label}
-              label={group.label}
-              // The first label opens the list when nothing is pinned.
-              first={pinnedItems.length === 0 && groupIndex === 0}
-              action={groupIndex === 0 ? searchAction : undefined}
-            >
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuSub className={subClass}>
-                      {group.chats.map((entry) =>
-                        entry.kind === "conversation"
-                          ? renderConversationItem(entry.item)
-                          : renderRunItem(entry.item),
-                      )}
-                      {showMore &&
-                        groupIndex === recentChatGroups.length - 1 && (
-                          <SidebarMenuSubItem>
-                            <SidebarMenuSubButton
-                              className="h-8 cursor-pointer text-sidebar-foreground/70"
-                              onClick={openConversationSearch}
-                            >
-                              <LeadingSlot>
-                                <MoreHorizontal />
-                              </LeadingSlot>
-                              <span>More</span>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
+          {(show === "pinned" ? [] : recentChatGroups).map(
+            (group, groupIndex) => (
+              <CollapsibleSidebarGroup
+                key={group.label}
+                label={group.label}
+                // The first label opens the list when nothing is pinned.
+                first={shownPins.length === 0 && groupIndex === 0}
+                action={groupIndex === 0 ? searchAction : undefined}
+              >
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuSub className={subClass}>
+                        {group.chats.map((entry) =>
+                          entry.kind === "conversation"
+                            ? renderConversationItem(entry.item)
+                            : renderRunItem(entry.item),
                         )}
-                      {recentRunsQuery.hasNextPage &&
-                        groupIndex === recentChatGroups.length - 1 && (
-                          <RunsPageSentinel
-                            label="Loading more runs"
-                            retryLabel="Retry loading runs"
-                            query={recentRunsQuery}
-                          />
-                        )}
-                    </SidebarMenuSub>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </CollapsibleSidebarGroup>
-          ))}
+                        {showMore &&
+                          groupIndex === recentChatGroups.length - 1 && (
+                            <SidebarMenuSubItem>
+                              <SidebarMenuSubButton
+                                className="h-8 cursor-pointer text-sidebar-foreground/70"
+                                onClick={openConversationSearch}
+                              >
+                                <LeadingSlot>
+                                  <MoreHorizontal />
+                                </LeadingSlot>
+                                <span>More</span>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          )}
+                        {recentRunsQuery.hasNextPage &&
+                          groupIndex === recentChatGroups.length - 1 && (
+                            <RunsPageSentinel
+                              label="Loading more runs"
+                              retryLabel="Retry loading runs"
+                              query={recentRunsQuery}
+                            />
+                          )}
+                      </SidebarMenuSub>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </CollapsibleSidebarGroup>
+            ),
+          )}
         </ChatListFadeIn>
       )}
 

@@ -6,6 +6,7 @@ import { Chip } from "@/components/kit/chip";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
+import { useChatPlacement } from "./chat-placement";
 
 /**
  * In internal builds, a "Not kit" chip on every page that is not built from
@@ -33,7 +34,9 @@ export function NotKitMarker() {
   const shown = import.meta.env.DEV || feedbackOn === true;
   const hasOldParts = useOldPartsOnPage(shown);
   const [outlined, setOutlined] = useState(false);
-  if (!shown || (!oldPage && !hasOldParts)) return null;
+  // Chat drawn with the page has its send button in that corner.
+  const { pane } = useChatPlacement();
+  if (!shown || pane || (!oldPage && !hasOldParts)) return null;
   return (
     <div
       data-testid="not-kit-marker"

@@ -15,6 +15,7 @@ import type {
   GenAiOperationName,
   InteractionAuthMethod,
 } from "@/types";
+import { tagErrorReports } from "../error-report-context";
 import {
   ATTR_ARCHESTRA_APP_ID,
   ATTR_ARCHESTRA_APP_NAME,
@@ -114,6 +115,12 @@ export async function startActiveLlmSpan<T>(params: {
     "[tracing] startActiveLlmSpan: creating span",
   );
   const tracer = trace.getTracer("archestra");
+  tagErrorReports({
+    llm_provider: params.provider,
+    llm_model: params.model,
+    source: params.source,
+    session_id: params.sessionId,
+  });
 
   const spanOptions = {
     kind: SpanKind.CLIENT,

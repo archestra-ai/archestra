@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import config from "@/config";
 import logger from "@/logging";
 import { port } from "@/models/ports";
@@ -381,12 +382,17 @@ export class TaskQueueService {
       // Queue work does not arrive through the HTTP admission hook, so it gets
       // its own drain scope here. Without one, the loopback LLM proxy and MCP
       // gateway refuse every call a running task makes once shutdown begins.
-      await withDrainScope(() =>
-        handler(task.payload as Record<string, unknown>, {
-          taskId: task.id,
-          shutdownSignal: this.shutdownAbort.signal,
-        }),
-      );
+      // Its own error-report scope too: what a task says about itself (its
+      // model, its session) must not show on another task's reports.
+      await Sentry.withIsolationScope((scope) => {
+        scope.setTag("task_type", task.taskType);
+        return withDrainScope(() =>
+          handler(task.payload as Record<string, unknown>, {
+            taskId: task.id,
+            shutdownSignal: this.shutdownAbort.signal,
+          }),
+        );
+      });
       await TaskModel.complete(task.id);
       const durationSeconds = (Date.now() - startTime) / 1000;
       metrics.taskQueue.reportTaskCompleted(task.taskType, durationSeconds);

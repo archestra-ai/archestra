@@ -93,8 +93,9 @@ export const ERROR_REPORTING_DATA_COLLECTION = {
  *
  * Keeps what groups and explains an error (exception type, stack frames,
  * route, status, tags) and drops request headers, cookies, bodies and query
- * strings, user identity beyond an opaque id, local variables, breadcrumb
- * payloads, and credentials or emails embedded in messages and extra data.
+ * strings, the user's IP address, local variables, breadcrumb payloads, and
+ * credentials or emails embedded in messages and extra data. The user keeps
+ * the id, email address and name product analytics identifies them by.
  */
 export function scrubErrorReportEvent<T extends object>(event: T): T {
   const report = event as ReportShape;
@@ -115,10 +116,17 @@ export function scrubErrorReportEvent<T extends object>(event: T): T {
   }
 
   if (report.user) {
-    report.user =
-      report.user.id !== undefined && report.user.id !== null
+    report.user = {
+      ...(report.user.id !== undefined && report.user.id !== null
         ? { id: report.user.id }
-        : {};
+        : {}),
+      ...(typeof report.user.email === "string"
+        ? { email: report.user.email }
+        : {}),
+      ...(typeof report.user.username === "string"
+        ? { username: report.user.username }
+        : {}),
+    };
   }
 
   if (typeof report.message === "string") {
@@ -211,7 +219,7 @@ type ReportShape = {
     query_string?: unknown;
     env?: unknown;
   };
-  user?: { id?: unknown };
+  user?: { id?: unknown; email?: unknown; username?: unknown };
   exception?: {
     values?: Array<{
       value?: unknown;

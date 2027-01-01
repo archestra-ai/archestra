@@ -138,8 +138,13 @@ html.dark.kit-palette.kit-palette {
   --color-divider: var(--divider);
   --color-primary-hover: var(--primary-hover);
   --color-link: var(--link);
-  --color-selected: var(--selected);
-  --color-selected-foreground: var(--selected-foreground);
+  /* Kit controls also sit on pages without this palette (the sidebar on
+     Chat): there, selected is the theme's own primary. */
+  --color-selected: var(--selected, var(--primary));
+  --color-selected-foreground: var(
+    --selected-foreground,
+    var(--primary-foreground)
+  );
   --color-success: var(--success);
   --color-success-bg: var(--success-bg);
   --color-warning: var(--warning);

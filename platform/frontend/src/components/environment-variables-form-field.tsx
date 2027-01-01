@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { FileKey, KeyRound, Layers, Trash2, Variable } from "lucide-react";
 import { useState } from "react";
 import type {
   FieldArrayWithId,
@@ -29,6 +29,13 @@ import {
 } from "@/components/environment-variable-dialog";
 import { EnvironmentVariablesReadOnlyTable } from "@/components/environment-variables-read-only-table";
 import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "@/components/kit/menu";
+import { RowList, RowListAdd, RowListItem } from "@/components/kit/row-list";
+import {
   SecretFileDialog,
   type SecretFileDraft,
 } from "@/components/secret-file-dialog";
@@ -47,6 +54,8 @@ interface EnvironmentVariablesFormFieldProps<TFieldValues extends FieldValues> {
     watch: UseFormWatch<TFieldValues>;
     setValue: UseFormSetValue<TFieldValues>;
   };
+  /** `kit`: everything as one kit list (/next pages). */
+  variant?: "default" | "kit";
   showLabel?: boolean;
   showDescription?: boolean;
   /** Optional inline content rendered after the "Environment Variables" heading. */
@@ -101,6 +110,7 @@ export function EnvironmentVariablesFormField<
   remove,
   fieldNamePrefix,
   form,
+  variant = "default",
   showLabel = true,
   showDescription = true,
   labelSuffix,
@@ -154,6 +164,238 @@ export function EnvironmentVariablesFormField<
   const [secretFileDialog, setSecretFileDialog] = useState<
     { mode: "add" } | { mode: "edit"; index: number } | null
   >(null);
+
+  const variableDialogs = (
+    <>
+      <CredentialVariableDialog
+        target="server"
+        open={editsCredential}
+        mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
+        initial={editingDraft}
+        existingKeys={otherKeys}
+        options={credentialBindingOptions}
+        requiredDescription="Block installation until the user supplies a value."
+        createCredential={bindings.createCredential}
+        connectCredential={bindings.connectCredential}
+        connectGitHub={bindings.connectGitHub}
+        oneOffValue={{
+          storedKeys: secretKeysWithStoredValue,
+          validate: validateValue,
+        }}
+        perPersonDisabledReason={
+          disablePromptOnInstallation
+            ? (disablePromptOnInstallationReason ??
+              "Not available for this server.")
+            : undefined
+        }
+        onClose={() => setEnvVarDialog(null)}
+        onConfirm={confirmEnvVar}
+      />
+      <EnvironmentVariableDialog
+        credentialBindingOptions={credentialBindingOptions}
+        open={envVarDialog !== null && !editsCredential}
+        mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
+        initial={editingDraft}
+        existingKeys={otherKeys}
+        secretKeysWithStoredValue={secretKeysWithStoredValue}
+        disableInstallation={disablePromptOnInstallation}
+        disableInstallationReason={disablePromptOnInstallationReason}
+        validateValue={validateValue}
+        onClose={() => setEnvVarDialog(null)}
+        onConfirm={confirmEnvVar}
+      />
+    </>
+  );
+  const envFromDialogElement = envFrom && (
+    <EnvFromDialog
+      open={envFromDialog !== null}
+      mode={envFromDialog?.mode === "edit" ? "edit" : "add"}
+      initial={
+        envFromDialog?.mode === "edit"
+          ? readEnvFromRowAsDraft(envFrom, envFromDialog.index)
+          : null
+      }
+      onClose={() => setEnvFromDialog(null)}
+      onConfirm={(draft) => {
+        if (envFromDialog?.mode === "add") {
+          envFrom.append(draft);
+        } else if (envFromDialog?.mode === "edit") {
+          applyEnvFromDraftToRow(envFrom, envFromDialog.index, draft);
+        }
+        setEnvFromDialog(null);
+      }}
+    />
+  );
+  const secretFileDialogElement = (
+    <SecretFileDialog
+      open={secretFileDialog !== null}
+      mode={secretFileDialog?.mode === "edit" ? "edit" : "add"}
+      initial={
+        secretFileDialog?.mode === "edit"
+          ? readSecretFileRowAsDraft(
+              form,
+              fieldNamePrefix,
+              secretFileDialog.index,
+            )
+          : null
+      }
+      existingKeys={readOtherSecretFileKeys(
+        form,
+        fieldNamePrefix,
+        fields,
+        secretFileDialog?.mode === "edit" ? secretFileDialog.index : null,
+      )}
+      secretKeysWithStoredValue={secretKeysWithStoredValue}
+      disableInstallation={disablePromptOnInstallation}
+      disableInstallationReason={disablePromptOnInstallationReason}
+      onClose={() => setSecretFileDialog(null)}
+      onConfirm={(draft) => {
+        if (secretFileDialog?.mode === "add") {
+          (append as (value: unknown) => void)(secretFileDraftToRow(draft));
+        } else if (secretFileDialog?.mode === "edit") {
+          applySecretFileDraftToRow(
+            form,
+            fieldNamePrefix,
+            secretFileDialog.index,
+            draft,
+          );
+        }
+        setSecretFileDialog(null);
+      }}
+    />
+  );
+
+  if (variant === "kit") {
+    const read = (index: number, name: string) =>
+      form.watch(
+        `${fieldNamePrefix}.${index}.${name}` as FieldPath<TFieldValues>,
+      ) as string | boolean | undefined;
+    return (
+      <>
+        <RowList
+          add={
+            <Menu>
+              <MenuTrigger asChild>
+                <RowListAdd>Add variable</RowListAdd>
+              </MenuTrigger>
+              <MenuContent align="start" className="w-80">
+                <MenuItem
+                  description="A token or key, hidden after saving"
+                  onSelect={addCredential}
+                >
+                  Credential
+                </MenuItem>
+                <MenuItem description="A plain value" onSelect={addSetting}>
+                  Setting
+                </MenuItem>
+                <MenuItem
+                  description="A secret mounted at /secrets/<key>"
+                  onSelect={() => setSecretFileDialog({ mode: "add" })}
+                >
+                  Secret file
+                </MenuItem>
+                {envFrom && (
+                  <MenuItem
+                    description="Every key of a Kubernetes Secret or ConfigMap"
+                    onSelect={() => setEnvFromDialog({ mode: "add" })}
+                  >
+                    Secret or ConfigMap
+                  </MenuItem>
+                )}
+              </MenuContent>
+            </Menu>
+          }
+        >
+          {fields.map((field, index) => {
+            const key = (read(index, "key") as string) || "unnamed";
+            const mounted = read(index, "mounted") === true;
+            const credentialId = read(index, "credentialId") as
+              | string
+              | undefined;
+            const perPerson =
+              read(index, "credentialScope") === "personal" ||
+              read(index, "promptOnInstallation") === true;
+            const credential = credentialBindingOptions.find(
+              (option) => option.id === credentialId,
+            );
+            const notConnected =
+              !!credentialId && !perPerson && credential?.connected === false;
+            return (
+              <RowListItem
+                key={field.id}
+                icon={
+                  mounted ? (
+                    <FileKey aria-hidden />
+                  ) : read(index, "type") === "secret" ? (
+                    <KeyRound aria-hidden />
+                  ) : (
+                    <Variable aria-hidden />
+                  )
+                }
+                title={
+                  <span className="font-mono">
+                    {mounted ? `/secrets/${key}` : key}
+                  </span>
+                }
+                description={
+                  <span className="min-w-0 truncate">
+                    {credentialId ? (
+                      notConnected ? (
+                        <span className="text-warning">Not connected yet</span>
+                      ) : (
+                        (credential?.label ?? credentialId)
+                      )
+                    ) : (
+                      describeValue({
+                        perPerson,
+                        required: read(index, "required") === true,
+                        type: read(index, "type") as string | undefined,
+                        value: read(index, "value") as string | undefined,
+                        stored: secretKeysWithStoredValue?.has(key) === true,
+                      })
+                    )}
+                  </span>
+                }
+                onOpen={() =>
+                  mounted
+                    ? setSecretFileDialog({ mode: "edit", index })
+                    : setEnvVarDialog({ mode: "edit", index })
+                }
+                onRemove={() => remove(index)}
+                removeLabel={`Remove ${key}`}
+                className={ROW_REMOVE_ABOVE_LINK_CLASS}
+              />
+            );
+          })}
+          {envFrom?.fields.map((field, index) => {
+            const draft = readEnvFromRowAsDraft(envFrom, index);
+            return (
+              <RowListItem
+                key={field.id}
+                icon={<Layers aria-hidden />}
+                title={
+                  <span className="font-mono">{draft.name || "unnamed"}</span>
+                }
+                description={
+                  <span className="min-w-0 truncate">
+                    {`Every key of this ${draft.type === "configMap" ? "ConfigMap" : "Secret"}`}
+                    {draft.prefix && <span>, prefixed {draft.prefix}</span>}
+                  </span>
+                }
+                onOpen={() => setEnvFromDialog({ mode: "edit", index })}
+                onRemove={() => envFrom.remove(index)}
+                removeLabel={`Remove ${draft.name || "source"}`}
+                className={ROW_REMOVE_ABOVE_LINK_CLASS}
+              />
+            );
+          })}
+        </RowList>
+        {variableDialogs}
+        {envFromDialogElement}
+        {secretFileDialogElement}
+      </>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -243,43 +485,7 @@ export function EnvironmentVariablesFormField<
         })()}
       </div>
 
-      <CredentialVariableDialog
-        target="server"
-        open={editsCredential}
-        mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
-        initial={editingDraft}
-        existingKeys={otherKeys}
-        options={credentialBindingOptions}
-        requiredDescription="Block installation until the user supplies a value."
-        createCredential={bindings.createCredential}
-        connectCredential={bindings.connectCredential}
-        connectGitHub={bindings.connectGitHub}
-        oneOffValue={{
-          storedKeys: secretKeysWithStoredValue,
-          validate: validateValue,
-        }}
-        perPersonDisabledReason={
-          disablePromptOnInstallation
-            ? (disablePromptOnInstallationReason ??
-              "Not available for this server.")
-            : undefined
-        }
-        onClose={() => setEnvVarDialog(null)}
-        onConfirm={confirmEnvVar}
-      />
-      <EnvironmentVariableDialog
-        credentialBindingOptions={credentialBindingOptions}
-        open={envVarDialog !== null && !editsCredential}
-        mode={envVarDialog?.mode === "edit" ? "edit" : "add"}
-        initial={editingDraft}
-        existingKeys={otherKeys}
-        secretKeysWithStoredValue={secretKeysWithStoredValue}
-        disableInstallation={disablePromptOnInstallation}
-        disableInstallationReason={disablePromptOnInstallationReason}
-        validateValue={validateValue}
-        onClose={() => setEnvVarDialog(null)}
-        onConfirm={confirmEnvVar}
-      />
+      {variableDialogs}
 
       {/* Environment From k8s Secrets / ConfigMaps Section */}
       {envFrom && (
@@ -371,24 +577,7 @@ export function EnvironmentVariablesFormField<
             </>
           )}
 
-          <EnvFromDialog
-            open={envFromDialog !== null}
-            mode={envFromDialog?.mode === "edit" ? "edit" : "add"}
-            initial={
-              envFromDialog?.mode === "edit"
-                ? readEnvFromRowAsDraft(envFrom, envFromDialog.index)
-                : null
-            }
-            onClose={() => setEnvFromDialog(null)}
-            onConfirm={(draft) => {
-              if (envFromDialog?.mode === "add") {
-                envFrom.append(draft);
-              } else if (envFromDialog?.mode === "edit") {
-                applyEnvFromDraftToRow(envFrom, envFromDialog.index, draft);
-              }
-              setEnvFromDialog(null);
-            }}
-          />
+          {envFromDialogElement}
         </div>
       )}
 
@@ -449,47 +638,49 @@ export function EnvironmentVariablesFormField<
           );
         })()}
 
-        <SecretFileDialog
-          open={secretFileDialog !== null}
-          mode={secretFileDialog?.mode === "edit" ? "edit" : "add"}
-          initial={
-            secretFileDialog?.mode === "edit"
-              ? readSecretFileRowAsDraft(
-                  form,
-                  fieldNamePrefix,
-                  secretFileDialog.index,
-                )
-              : null
-          }
-          existingKeys={readOtherSecretFileKeys(
-            form,
-            fieldNamePrefix,
-            fields,
-            secretFileDialog?.mode === "edit" ? secretFileDialog.index : null,
-          )}
-          secretKeysWithStoredValue={secretKeysWithStoredValue}
-          disableInstallation={disablePromptOnInstallation}
-          disableInstallationReason={disablePromptOnInstallationReason}
-          onClose={() => setSecretFileDialog(null)}
-          onConfirm={(draft) => {
-            if (secretFileDialog?.mode === "add") {
-              (append as (value: unknown) => void)(secretFileDraftToRow(draft));
-            } else if (secretFileDialog?.mode === "edit") {
-              applySecretFileDraftToRow(
-                form,
-                fieldNamePrefix,
-                secretFileDialog.index,
-                draft,
-              );
-            }
-            setSecretFileDialog(null);
-          }}
-        />
+        {secretFileDialogElement}
       </div>
 
       {/* External Secret Selection Dialog */}
     </div>
   );
+}
+
+/**
+ * A row that opens is one stretched button, and its remove button sits under
+ * it: lift the remove button above, so it can be pressed.
+ */
+export const ROW_REMOVE_ABOVE_LINK_CLASS =
+  "[&_button[aria-label^=Remove]]:relative";
+
+/** What a variable holds, in words: its value, or where it comes from. */
+function describeValue({
+  perPerson,
+  required,
+  type,
+  value,
+  stored,
+}: {
+  perPerson: boolean;
+  required: boolean;
+  type: string | undefined;
+  value: string | undefined;
+  stored: boolean;
+}) {
+  if (perPerson) {
+    return required
+      ? "Asked at installation"
+      : "Asked at installation (optional)";
+  }
+  if (type === "secret") {
+    return value || stored ? (
+      "••••••••"
+    ) : (
+      <span className="text-warning">No value</span>
+    );
+  }
+  if (type === "boolean") return value === "true" ? "true" : "false";
+  return value ? <span className="font-mono">{value}</span> : "No value";
 }
 
 function readRowAsDraft<TFieldValues extends FieldValues>(

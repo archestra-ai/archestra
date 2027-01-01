@@ -82,6 +82,7 @@
     "src/routes/oauth-client/oauth-client.routes.ts",
     "src/routes/oauth-cors.ts",
     "src/routes/oauth-server.ts",
+    "src/routes/my-list/my-list.routes.ts",
     "src/routes/onboarding/onboarding.routes.ts",
     "src/routes/openai-codex-auth/openai-codex-auth.routes.ts",
     "src/routes/openappa-archestra-annotator/openappa-archestra-annotator.routes.ts",

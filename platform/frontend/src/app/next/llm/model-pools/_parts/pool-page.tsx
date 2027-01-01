@@ -386,7 +386,7 @@ export function PoolPage({ pool }: { pool?: ModelPool }) {
           </Notice>
         )}
 
-        <div className="pt-12">
+        <div className="pt-8">
           <SectionStack>
             {live && <ConnectSection pool={live} />}
 

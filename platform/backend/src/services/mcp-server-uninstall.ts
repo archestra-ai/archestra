@@ -6,7 +6,7 @@
  */
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
-import { McpServerModel, PlaywrightRuntimeModel } from "@/models";
+import { McpServerModel, MyListModel, PlaywrightRuntimeModel } from "@/models";
 import { desktopMcpInstallService } from "@/services/desktop-mcp/desktop-mcp-install";
 import {
   assertScopedLifecycleAuthorization,
@@ -83,6 +83,12 @@ export async function uninstallMcpServer(params: {
   // Soft-delete the MCP server record (uninstall = recoverable delete).
   const success = await McpServerModel.delete(mcpServerId);
   if (success) {
+    if (mcpServer.ownerId === userId) {
+      await MyListModel.removeUninstalledCatalog({
+        userId,
+        catalogId: mcpServer.catalogId,
+      });
+    }
     await syncDeviceAfterDesktopInstallChange(mcpServer);
   }
   return success;

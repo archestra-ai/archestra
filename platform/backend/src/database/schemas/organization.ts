@@ -28,6 +28,7 @@ import type {
   ConnectionBaseUrl,
   ConnectionClientFutureProviders,
   ConnectionClientProviderKeys,
+  DesignReset,
   NetworkPolicy,
   OnboardingWizard,
   OrganizationChatLink,
@@ -71,6 +72,11 @@ const organizationsTable = pgTable("organization", {
    */
   telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   theme: text("theme").$type<OrganizationTheme>().notNull().default("caffeine"),
+  /**
+   * When everyone was last moved to one design, and which; see
+   * `DesignResetSchema`. Temporary: drop it with the old design.
+   */
+  designReset: jsonb("design_reset").$type<DesignReset>(),
   customFont: text("custom_font")
     .$type<OrganizationCustomFont>()
     .notNull()

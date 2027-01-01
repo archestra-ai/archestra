@@ -2,6 +2,7 @@
 
 import { Bot } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { listBackLink } from "@/app/next/_parts/my-list";
 import {
   agentDetailHref,
   agentPageKindForType,
@@ -58,7 +59,7 @@ export default function NextAgentDetailPage() {
   if (query.isPending || leaving || shown) return null;
   return (
     <>
-      <PageBar back={{ label: "Agents", href: AGENTS_HREF }} />
+      <PageBar back={listBackLink("agents")} />
       <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
         {query.isError ? (
           <LoadError

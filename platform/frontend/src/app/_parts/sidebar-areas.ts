@@ -1,15 +1,41 @@
 /**
- * The sidebar's three areas: chat, Studio and workspace Settings. The URL
- * decides which one is shown, so a direct link opens the right list; a page
- * that belongs to none (Personal settings, say) keeps the last area.
+ * The sidebar's three lists: the product's pages, and two that open over them
+ * and lead back: chat with its history, and the workspace settings pages. The
+ * URL decides which one is shown, so a direct link opens the right list; a
+ * page that belongs to none (Personal settings, say) keeps the last one.
  */
-export type SidebarArea = "chat" | "studio" | "settings";
+export type SidebarArea = "main" | "chat" | "settings";
 
-export function areaForPath(pathname: string): SidebarArea | null {
+export function areaForPath(
+  pathname: string,
+  searchParams?: URLSearchParams,
+): SidebarArea | null {
   if (matchesAny(pathname, SETTINGS_PREFIXES)) return "settings";
+  // Dreamer's settings are a tab of its page.
+  if (pathname === "/nocturne" && searchParams?.get("tab") === "settings") {
+    return "settings";
+  }
   if (matchesAny(pathname, CHAT_PREFIXES)) return "chat";
-  if (matchesAny(pathname, STUDIO_PREFIXES)) return "studio";
+  if (matchesAny(pathname, MAIN_PREFIXES)) return "main";
   return null;
+}
+
+/**
+ * The list to show on a page: a record opened from a registry stays in
+ * All settings, where its way back leads.
+ */
+export function sidebarAreaFor(params: {
+  pathname: string;
+  searchParams?: URLSearchParams;
+  last: SidebarArea | null;
+}): SidebarArea | null {
+  const { pathname, searchParams, last } = params;
+  const isRecord = RECORD_PREFIXES.some((prefix) =>
+    pathname.startsWith(prefix),
+  );
+  return isRecord && last === "settings"
+    ? "settings"
+    : areaForPath(pathname, searchParams);
 }
 
 /**
@@ -37,6 +63,17 @@ export class SidebarAreaMemory {
   rememberScroll(area: SidebarArea, scrollTop: number) {
     const state = this.read();
     state[area] = { ...state[area], scrollTop };
+    this.write(state);
+  }
+
+  /** The page chat was opened over, whichever list it belongs to. */
+  pageUnderChat(): string | null {
+    return this.read().underChat ?? null;
+  }
+
+  rememberPageUnderChat(href: string) {
+    const state = this.read();
+    state.underChat = href;
     this.write(state);
   }
 
@@ -74,15 +111,30 @@ export class SidebarAreaMemory {
 
 type MemoryState = Partial<
   Record<SidebarArea, { page?: string; scrollTop?: number }>
-> & { last?: SidebarArea };
+> & { last?: SidebarArea; underChat?: string };
 
-const STORAGE_KEY = "archestra-sidebar-areas";
+const STORAGE_KEY = "archestra-sidebar-lists";
 
-const SETTINGS_PREFIXES = ["/settings"];
+const SETTINGS_PREFIXES = [
+  "/settings",
+  "/registries",
+  "/knowledge",
+  "/logs",
+  "/audit",
+  "/llm/logs",
+  "/mcp/logs",
+  "/consults",
+];
 
 const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms"];
 
-const STUDIO_PREFIXES = [
+const MAIN_PREFIXES = [
+  "/my-ai",
+  "/connection",
+  "/hand-offs",
+  "/recurrent-tasks",
+  "/token-saving",
+  "/agents-md",
   "/studio",
   "/agents",
   "/a2a",
@@ -91,13 +143,12 @@ const STUDIO_PREFIXES = [
   "/mcp",
   "/openappa",
   "/llm",
-  "/logs",
-  "/knowledge",
-  "/audit",
   "/usage",
-  "/consults",
   "/nocturne",
 ];
+
+/** Pages of one record, opened from My assets and from a registry alike. */
+const RECORD_PREFIXES = ["/agents/", "/a2a/", "/skills/", "/mcp/registry/"];
 
 function matchesAny(pathname: string, prefixes: string[]) {
   return prefixes.some(

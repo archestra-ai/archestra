@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   MyAiReportedServer,
   MyAiServer,
@@ -17,14 +18,31 @@ import type {
  * is merged, matched by its normalized URL (http, sse) or by its command and
  * arguments (stdio). The Claude Code variant is the one shown.
  */
-export function mergeServers(reported: MyAiReportedServer[]): MyAiServer[] {
+export function mergeServers(
+  reported: MyAiReportedServer[],
+  registry: RegistryEntry[] = [],
+): MyAiServer[] {
+  const entries = new Map<string, RegistryEntry>();
+  for (const entry of registry) {
+    const key = registryKey(entry);
+    const known = key ? entries.get(key) : undefined;
+    // The one the person already has, when several connect to the same thing.
+    if (key && (!known || (entry.inList && !known.inList)))
+      entries.set(key, entry);
+  }
   const groups = new Map<string, MyAiReportedServer[]>();
   for (const server of reported) {
     const key = serverKey(server);
     groups.set(key, [...(groups.get(key) ?? []), server]);
   }
   return [...groups.entries()]
-    .map(([key, group]) => toServer(key, group))
+    .map(([key, group]) => {
+      const entry = entries.get(key);
+      return {
+        ...toServer(key, group),
+        registry: entry ? { id: entry.id, inList: entry.inList } : null,
+      };
+    })
     .sort(byName);
 }
 
@@ -96,7 +114,27 @@ const TRAILING_TRANSPORT_FLAGS = [
   ["stdio"],
 ];
 
-function toServer(key: string, group: MyAiReportedServer[]): MyAiServer {
+type RegistryEntry = {
+  id: string;
+  /** Among the person's own MCP servers. */
+  inList: boolean;
+  url: string | null;
+  command: string | null;
+  args: string[];
+};
+
+/** A registry entry's {@link serverKey}; null when it says nothing to match. */
+function registryKey(entry: RegistryEntry): string | null {
+  if (entry.url) return urlKey(entry.url);
+  // A command may be kept whole, with its arguments.
+  const [command, ...rest] = (entry.command ?? "").trim().split(/\s+/);
+  return command ? commandKey(command, [...rest, ...entry.args]) : null;
+}
+
+function toServer(
+  key: string,
+  group: MyAiReportedServer[],
+): Omit<MyAiServer, "registry"> {
   const ordered = [...group].sort(
     (a, b) =>
       HARNESS_ORDER[a.harness] - HARNESS_ORDER[b.harness] ||
@@ -104,7 +142,7 @@ function toServer(key: string, group: MyAiReportedServer[]): MyAiServer {
   );
   const primary = ordered[0];
   return {
-    id: key,
+    id: createHash("sha256").update(key).digest("hex"),
     name: primary.name,
     transport: primary.transport,
     sources: ordered.map((server) => ({
@@ -121,10 +159,18 @@ function toServer(key: string, group: MyAiReportedServer[]): MyAiServer {
 
 function serverKey(server: MyAiReportedServer): string {
   if (server.transport !== "stdio") {
-    return `url:${normalizeUrl(server.url ?? "")}`;
+    return urlKey(server.url ?? "");
   }
-  const command = (server.command ?? "").trim().toLowerCase();
-  return `stdio:${JSON.stringify([command, ...normalizeArgs(command, server.args)])}`;
+  return commandKey(server.command ?? "", server.args);
+}
+
+function urlKey(url: string): string {
+  return `url:${normalizeUrl(url)}`;
+}
+
+function commandKey(raw: string, args: string[]): string {
+  const command = raw.trim().toLowerCase();
+  return `stdio:${JSON.stringify([command, ...normalizeArgs(command, args)])}`;
 }
 
 function normalizeUrl(raw: string): string {

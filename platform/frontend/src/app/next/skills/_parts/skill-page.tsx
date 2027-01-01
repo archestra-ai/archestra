@@ -22,6 +22,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listBackLink } from "@/app/next/_parts/my-list";
 import type { SkillDetail } from "@/app/skills/_parts/github-sync-panel";
 import {
   ImportSkillsDialog,
@@ -375,9 +376,7 @@ export function SkillPage({
   return (
     <>
       <PageBar
-        back={
-          firstSkill ? undefined : { label: "Skills", href: SKILLS_LIST_HREF }
-        }
+        back={firstSkill ? undefined : listBackLink("skills")}
         tabs={
           skill
             ? {
@@ -531,7 +530,7 @@ export function SkillPage({
                 />
               </div>
             ) : effectiveStep === "source" ? (
-              <div className="pt-12">
+              <div className="pt-8">
                 <SectionStack>
                   <StartFromSection
                     onImport={() =>
@@ -558,7 +557,7 @@ export function SkillPage({
                 </SectionStack>
               </div>
             ) : (
-              <div className={skill ? "pt-8" : "pt-12"}>
+              <div className="pt-8">
                 <SectionStack>
                   {isGone && (
                     <Notice tone="error" title="This skill was deleted">

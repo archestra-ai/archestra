@@ -48,6 +48,8 @@ interface ScopeFilterOptions {
    * "Admin access" selection the filter hides does not still filter the list.
    */
   offerAdminAccess?: boolean;
+  /** What shows while the URL names no access; a stable array. */
+  defaultAccess?: ResourceAccessRelation[];
 }
 
 interface ScopeFilterParams<Scope extends string> {
@@ -91,6 +93,7 @@ export function useScopeFilterParams(
   } = useResourceAccessParam({
     queryParamsAdapter: options?.queryParamsAdapter,
     offerAdminAccess: options?.offerAdminAccess,
+    defaultAccess: options?.defaultAccess,
   });
   const scope =
     options?.includeBuiltIn && activeSearchParams.get("scope") === "built_in"

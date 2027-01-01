@@ -44,6 +44,16 @@ vi.mock("@/app/settings/settings-tabs", async (importActual) => ({
   ...(await importActual<typeof import("@/app/settings/settings-tabs")>()),
   useSettingsSidebarGroups: vi.fn(),
 }));
+vi.mock("@/app/_parts/use-settings-area-access", () => ({
+  useNavPermissionMap: () => ({
+    "/settings": true,
+    "/registries/agents": true,
+    "/registries/skills": true,
+    "/registries/mcp": true,
+    "/knowledge/knowledge-bases": true,
+    "/audit/logs": true,
+  }),
+}));
 vi.mock("@/components/site-announcement-slot", () => ({
   SiteAnnouncementSlot: () => null,
 }));
@@ -255,15 +265,53 @@ describe("Settings Overview", () => {
     getIdentityProviders.mockRestore();
   });
 
-  it("lists every permitted settings page under its group", () => {
+  it("lists what the sidebar lists, in its groups", () => {
     renderPage();
-    for (const group of SETTINGS_SIDEBAR_GROUPS) {
-      const section = screen.getByRole("region", { name: group.label });
-      for (const row of group.rows) {
-        expect(
-          within(section).getByRole("link", { name: row.label }),
-        ).toHaveAttribute("href", row.href);
-        expect(within(section).getByText(row.summary)).toBeInTheDocument();
+    const section = (name: string) =>
+      within(screen.getByRole("region", { name }))
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(section("Registries")).toEqual([
+      ["Agents", "/next/registries/agents"],
+      ["Skills", "/next/registries/skills"],
+      ["MCPs", "/next/registries/mcp"],
+      ["Guardrails", "/settings/guardrails"],
+      ["Knowledge", "/knowledge/knowledge-bases"],
+    ]);
+    expect(section("System").map(([label]) => label)).toEqual([
+      "Models",
+      "Runtimes",
+      "Dreamer",
+      "Audit logs",
+      "Messaging channels",
+    ]);
+    expect(section("General")[0]).toEqual([
+      "Branding",
+      "/settings/appearance/branding",
+    ]);
+    expect(section("People and access").map(([label]) => label)).toContain(
+      "Service accounts",
+    );
+    expect(section("Infrastructure").map(([label]) => label)).toContain(
+      "Environments",
+    );
+  });
+
+  it("says what each entry holds", () => {
+    renderPage();
+    for (const name of [
+      "Registries",
+      "System",
+      "General",
+      "People and access",
+      "Infrastructure",
+    ]) {
+      const region = screen.getByRole("region", { name });
+      for (const link of within(region).getAllByRole("link")) {
+        const row = link.closest('[data-slot="row-list-item"]');
+        expect(row?.textContent?.length).toBeGreaterThan(
+          (link.textContent?.length ?? 0) + 5,
+        );
       }
     }
   });

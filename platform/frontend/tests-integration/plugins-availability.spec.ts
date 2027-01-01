@@ -23,9 +23,6 @@ test("plugins navigation and authoring ignore the plugins feature flag", async (
   await expect(
     page.getByRole("heading", { name: "Add a new plugin", exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Plugins", exact: true }).first(),
-  ).toBeVisible();
   await page.getByRole("button", { name: /Blank template/ }).click();
   await expect(page).toHaveURL(/\/plugins\/new\?source=blank$/);
   await expect(

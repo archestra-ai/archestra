@@ -288,12 +288,8 @@ function ProjectsList() {
   const pageBar = (
     <PageBar
       title="Projects"
-      actions={
-        <>
-          {!noApiKey && createButton}
-          <ResourceListActions resource="project" />
-        </>
-      }
+      actions={<ResourceListActions resource="project" />}
+      primaryAction={!noApiKey && createButton}
     />
   );
 

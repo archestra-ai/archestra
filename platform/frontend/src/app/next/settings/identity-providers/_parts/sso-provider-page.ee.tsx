@@ -345,7 +345,7 @@ function SsoProviderPage({
         <FormProvider {...form}>
           <fieldset
             disabled={!editable}
-            className="m-0 min-w-0 border-0 p-0 pt-12 pb-16"
+            className="m-0 min-w-0 border-0 p-0 pt-8 pb-16"
           >
             <SectionStack>
               {sections.map((section) => (

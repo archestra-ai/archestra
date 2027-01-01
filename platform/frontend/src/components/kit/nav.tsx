@@ -1,6 +1,6 @@
 "use client";
 
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import * as React from "react";
 import { Tooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
@@ -131,6 +131,10 @@ type NavRowProps = {
   iconClassName?: string;
   /** The collapsed rail's tooltip, when it should say more than the label. */
   tooltip?: string;
+  /** Names the list under it and leads out of it: medium weight. */
+  heading?: boolean;
+  /** Opens a list of its own in this one's place: a chevron at the right end. */
+  opensList?: boolean;
   /** Don't run the provider's `onNavigate` (it switches a list in place). */
   keepOpen?: boolean;
 } & Omit<
@@ -155,6 +159,8 @@ function NavRow({
   nested = false,
   iconClassName,
   tooltip,
+  heading = false,
+  opensList = false,
   keepOpen = false,
   ...rest
 }: NavRowProps) {
@@ -175,6 +181,12 @@ function NavRow({
           {hint}
         </span>
       )}
+      {opensList && (
+        <ChevronRight
+          aria-hidden
+          className="ml-auto text-muted-foreground group-data-[collapsible=icon]:hidden"
+        />
+      )}
       {adornment}
     </>
   );
@@ -187,6 +199,7 @@ function NavRow({
     className: cn(
       ROW_CLASS,
       variant === "area" ? AREA_ROW_CLASS : PAGE_ROW_CLASS,
+      heading && "font-medium",
     ),
     onClick: (event: React.MouseEvent<HTMLElement>) => {
       onClick?.(event);
@@ -287,12 +300,15 @@ function NavAreaSwitch({
 function NavPanel({
   label,
   step,
+  plain = false,
   className,
   children,
 }: {
-  /** The area's name, for screen readers: "Studio", "Workspace settings". */
+  /** The area's name, for screen readers: "Studio", "All settings". */
   label: string;
   step: number;
+  /** No fill or padding: the list lies on the sidebar itself. */
+  plain?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -308,7 +324,8 @@ function NavPanel({
       data-kit
       data-slot="nav-panel"
       className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-background p-1",
+        "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+        !plain && "rounded-lg bg-background p-1",
         // The rail is too narrow for a box around its icons.
         "group-data-[collapsible=icon]:rounded-none group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0",
         className,

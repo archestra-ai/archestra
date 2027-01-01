@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.16](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.15...archestra-desktop-v0.5.16) (2026-12-31)
+
+
+### Features
+
+* **security:** use post-quantum ML-KEM for chat key escrow and outbound TLS ([#11582](https://github.com/archestra-ai/archestra/issues/11582)) ([2c43f44](https://github.com/archestra-ai/archestra/commit/2c43f44841d508f3b9a69f7406d824062cb26543))
+
+
+### Bug Fixes
+
+* **connect:** start Codex without the MCP gateway and drop the Windows DEP0190 warning ([#13134](https://github.com/archestra-ai/archestra/issues/13134)) ([187d001](https://github.com/archestra-ai/archestra/commit/187d00180e7b9f49dbf44a803528715a818881c5))
+* **desktop:** sign out and leave no program files in archestra uninstall ([#13017](https://github.com/archestra-ai/archestra/issues/13017)) ([e84270c](https://github.com/archestra-ai/archestra/commit/e84270c2a6042607eb7de24469c2746982a726d1))
+
+
+### Dependencies
+
+* bump getrandom from 0.3.4 to 0.4.3 in /platform/archestra-rs ([#12991](https://github.com/archestra-ai/archestra/issues/12991)) ([4dbc92d](https://github.com/archestra-ai/archestra/commit/4dbc92df703087b696a87f8768bd62ee8034ec8a))
+
 ## [0.5.15](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.14...archestra-desktop-v0.5.15) (2026-12-24)
 
 

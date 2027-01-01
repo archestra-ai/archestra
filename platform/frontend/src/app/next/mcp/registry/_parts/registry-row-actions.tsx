@@ -1,12 +1,13 @@
 "use client";
 
-import { isPlaywrightCatalogItem, type Permissions } from "@archestra/shared";
+import { isPlaywrightCatalogItem } from "@archestra/shared";
 import {
   Bell,
   BellOff,
   FileSearch,
   KeyRound,
   Laptop,
+  ListMinus,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -22,10 +23,6 @@ import {
   desktopAddAction,
 } from "@/app/mcp/registry/_parts/desktop-mcp-install";
 import { DismissAlertDialog } from "@/app/mcp/registry/_parts/dismiss-alert-dialog";
-import {
-  installBlockedSummary,
-  useMcpInstallBlockers,
-} from "@/app/mcp/registry/_parts/mcp-credential-blockers";
 import {
   getMcpServerActionModel,
   mcpServerAction,
@@ -44,6 +41,7 @@ import {
   type UninstallServerInstall,
 } from "@/app/mcp/registry/_parts/uninstall-server-dialog";
 import { useChatWithCatalogItem } from "@/app/mcp/registry/_parts/use-chat-with-catalog-item";
+import { useRowState } from "@/app/next/_parts/my-list-row";
 import { Button } from "@/components/kit/button";
 import {
   Menu,
@@ -55,8 +53,6 @@ import {
 import Link from "@/components/link";
 import { OpenAppaIcon } from "@/components/openappa-icon";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { formatMissingPermissions } from "@/lib/auth/auth.utils";
-import { useFeature } from "@/lib/config/config.query";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
@@ -66,8 +62,9 @@ import {
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
-import { useLocalMcpDisabledReason } from "@/lib/mcp/use-orchestrator";
-import { toNextRegistryHref } from "./registry-links";
+import { useSetInMyList } from "@/lib/my-list.query";
+import { registryListItem, toNextRegistryHref } from "./registry-links";
+import { useInstallRefusal, useMissing } from "./use-install-refusal";
 import type { ReinstallHandler } from "./use-registry-reinstall";
 
 type Action = {
@@ -98,7 +95,10 @@ export function RegistryRowActions({
   onInstall,
   onReinstall,
   onCancelInstallation,
+  onOwnPage = false,
 }: {
+  /** Shown among the reader's own servers, not in the registry. */
+  onOwnPage?: boolean;
   item: CatalogItem;
   /** Every install of this catalog item the page loaded. */
   servers: InstalledServer[];
@@ -118,11 +118,11 @@ export function RegistryRowActions({
 }) {
   const { startChatById, isCreating: isChatCreating } =
     useChatWithCatalogItem();
-  const installBlockers = useMcpInstallBlockers(item);
+  const installRefusal = useInstallRefusal(item, desktopState);
+  const listState = useRowState(registryListItem(item));
+  const setInMyList = useSetInMyList();
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
-  const isLocalMcpEnabled = useFeature("localMcpServers");
-  const localMcpDisabledReason = useLocalMcpDisabledReason();
   const { data: canManageInstalls } = useHasPermissions(
     { mcpRegistry: ["update"] },
     "*",
@@ -319,7 +319,7 @@ export function RegistryRowActions({
           key: "install",
           icon: <Laptop />,
           label: DESKTOP_MCP_COPY.add,
-          reason: add.disabledReason ?? createRefusal,
+          reason: installRefusal,
           onSelect: () => onInstall(item),
         };
       }
@@ -331,13 +331,10 @@ export function RegistryRowActions({
       install = {
         key: "install",
         icon: null,
-        label: "Install",
-        reason:
-          isLocal && !isLocalMcpEnabled
-            ? localMcpDisabledReason
-            : installBlockers.length > 0
-              ? installBlockedSummary(installBlockers)
-              : createRefusal,
+        // On the reader's own page, one that isn't theirs yet is added.
+        label:
+          onOwnPage && (!listState || listState === "new") ? "Add" : "Install",
+        reason: installRefusal,
         onSelect: () => onInstall(item),
       };
     }
@@ -394,6 +391,25 @@ export function RegistryRowActions({
     });
   }
 
+  // Listed after its install was lost, until it is installed again or let go.
+  if (
+    listState === "added" &&
+    !isInstalledForViewer &&
+    !hasPersonalConnection
+  ) {
+    more.push({
+      key: "remove",
+      icon: <ListMinus />,
+      label: "Remove from Yours",
+      onSelect: () =>
+        setInMyList.mutate({
+          resource: "mcpRegistry",
+          id: item.id,
+          inList: false,
+        }),
+    });
+  }
+
   // Two in the row at most, and only ones that can be taken.
   const inline = primary.filter((action) => !action.reason).slice(0, 2);
   const inlineKeys = new Set(inline.map((action) => action.key));
@@ -406,7 +422,8 @@ export function RegistryRowActions({
     more,
   ].filter((group) => group.length > 0);
 
-  if (inline.length === 0 && !installInline && menuGroups.length === 0) {
+  const hasMenu = menuGroups.length > 0;
+  if (inline.length === 0 && !installInline && !hasMenu) {
     return null;
   }
 
@@ -448,7 +465,7 @@ export function RegistryRowActions({
             </Button>
           ),
         )}
-        {menuGroups.length > 0 && (
+        {hasMenu && (
           <Menu>
             <MenuTrigger asChild>
               <Button
@@ -523,17 +540,4 @@ function MenuGroupItems({
       )}
     </>
   );
-}
-
-/** Why the reader lacks `permissions` (at `scope`), if they do. */
-function useMissing(
-  permissions: Permissions,
-  scope?: string,
-): string | undefined {
-  const { data: allowed, missingPermissions } = useHasPermissions(
-    permissions,
-    scope,
-  );
-  if (allowed !== false) return undefined;
-  return formatMissingPermissions(missingPermissions ?? permissions);
 }

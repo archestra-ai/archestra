@@ -5,7 +5,15 @@ import {
   hasIacManagedLabel,
   MAX_BULK_IDS,
 } from "@archestra/shared";
-import { Bot, ChevronDown, Network, Plus, Trash2, Upload } from "lucide-react";
+import {
+  Bot,
+  ChevronDown,
+  MessageCircle,
+  Network,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -17,6 +25,12 @@ import {
   pinsForViewer,
 } from "@/app/agents/catalog-queries";
 import { resolveCatalogEnvironmentLabel } from "@/app/mcp/registry/_parts/catalog-environment-label";
+import { useDefaultAccess, useMyList } from "@/app/next/_parts/my-list";
+import {
+  MY_LIST_ACTIONS_WIDTH,
+  MyListNotice,
+  NothingNew,
+} from "@/app/next/_parts/my-list-row";
 import {
   offersDefaultPin,
   resolveDefaultAgentBadge,
@@ -101,6 +115,7 @@ import {
   reportBulkOutcome,
   runBulkAction,
 } from "@/lib/bulk-action";
+import { draftChatHref } from "@/lib/chat/chat-launch";
 import { useEnvironments } from "@/lib/environment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
@@ -142,7 +157,10 @@ import {
 import { listEntryId, useRememberAgentOrder } from "./_parts/list-order";
 import { PinnedAgentTiles } from "./_parts/pinned-tiles";
 
-/** /next: every agent the reader can see, pinned ones first. */
+/**
+ * /next: the agents in the reader's list, pinned ones first. As the registry
+ * it lists every agent they can open.
+ */
 export default function NextAgentsPage() {
   const router = useRouter();
   const {
@@ -160,6 +178,8 @@ export default function NextAgentsPage() {
     if (redirect) router.replace(redirect);
   }, [searchParams, router]);
 
+  const myList = useMyList("agents", { registryParams: REGISTRY_PARAMS });
+
   // ===== Filters, from the URL =====
   const name = searchParams.get("name") || "";
   const runtime = parseRuntime(searchParams.get("runtime"));
@@ -170,13 +190,19 @@ export default function NextAgentsPage() {
     searchParams.get("sortDirection") === "desc"
       ? (searchParams.get("sortDirection") as "asc" | "desc")
       : DEFAULT_SORT_DIRECTION;
-  const scopeFilter = useScopeFilterParams({ includeBuiltIn: true });
+  const defaultAccess = useDefaultAccess("agents");
+  const scopeFilter = useScopeFilterParams({
+    includeBuiltIn: true,
+    defaultAccess,
+  });
   const builtInOnly = scopeFilter.scope === "built_in";
   const includeBuiltIn = searchParams.get("builtIn") === "true";
   const labels = searchParams.get("labels") || undefined;
   const status: ListStatus =
     searchParams.get("status") === "deleted" ? "deleted" : "active";
   const isDeletedView = status === "deleted";
+  // Only the reader's own list has tiles: elsewhere every agent is a row.
+  const hasTiles = myList.view === "mine";
   const providerParam = searchParams.get("providerApiKeyId");
   const providerApiKeyId =
     providerParam === "organization-default" ||
@@ -193,7 +219,8 @@ export default function NextAgentsPage() {
     authorIds: scopeFilter.authorIds,
     excludeAuthorIds: scopeFilter.excludeAuthorIds,
     excludeOtherPersonalAgents: scopeFilter.excludeOtherPersonal,
-    access: scopeFilter.access,
+    access: myList.onRegistry ? scopeFilter.access : undefined,
+    list: myList.list,
     sharedWith: scopeFilter.sharedWith,
     owner: scopeFilter.owner,
     includeBuiltIn: includeBuiltIn || !!name || undefined,
@@ -246,35 +273,37 @@ export default function NextAgentsPage() {
   });
   // The table leaves out the agents pinned for the reader, so its count,
   // paging and "select all" match the rows it shows.
-  const excludeIds = isDeletedView
-    ? undefined
-    : automaticPinIds(pinnedForViewer);
+  const excludeIds = hasTiles ? automaticPinIds(pinnedForViewer) : undefined;
 
   // ===== Data =====
-  const listQueryParams = agentListQuery({
-    filters: catalogFilters,
-    pageIndex,
-    pageSize,
-    isDeletedView,
-    excludeIds,
-  });
+  const listQueryParams = {
+    ...agentListQuery({
+      filters: catalogFilters,
+      pageIndex,
+      pageSize,
+      isDeletedView,
+      excludeIds,
+    }),
+    ...(hasTiles ? {} : { pinned: undefined }),
+  };
   const list = useAgentCatalog({
     ...listQueryParams,
-    enabled: isDeletedView || !pinsLoading,
+    enabled: !myList.redirecting && (!hasTiles || !pinsLoading),
   });
   const pinned = useAgentCatalog({
-    ...pinnedAgentsQuery(catalogFilters),
-    enabled: !isDeletedView,
+    // Pinning one is reason enough to show it.
+    ...pinnedAgentsQuery({ ...catalogFilters, list: undefined }),
+    enabled: hasTiles,
   });
   const automaticPins = useAgentCatalog({
     ...automaticPinsQuery(excludeIds),
-    enabled: !pinsLoading && !!excludeIds?.length,
+    enabled: hasTiles && !pinsLoading && !!excludeIds?.length,
   });
   const autoPinnedIds = new Set(pinnedForViewer.map(({ id }) => id));
   const pageRows: AgentListRow[] = list.data?.data ?? [];
-  const rows = isDeletedView
-    ? pageRows
-    : pageRows.filter((row) => !autoPinnedIds.has(row.value.id));
+  const rows = hasTiles
+    ? pageRows.filter((row) => !autoPinnedIds.has(row.value.id))
+    : pageRows;
   const total = list.data?.pagination.total ?? 0;
   useRememberAgentOrder({
     filters: withoutPage(listQueryParams),
@@ -283,7 +312,7 @@ export default function NextAgentsPage() {
     total,
     ready: list.isSuccess,
   });
-  const pinnedAgents: AgentRowData[] = isDeletedView
+  const pinnedAgents: AgentRowData[] = !hasTiles
     ? []
     : [
         ...(pinned.data?.data ?? []),
@@ -403,7 +432,7 @@ export default function NextAgentsPage() {
   const allMatching = useAllMatchingAgentCatalog(
     {
       ...catalogFilters,
-      pinned: isDeletedView ? undefined : false,
+      pinned: hasTiles ? false : undefined,
       ...(excludeIds?.length ? { excludeIds } : {}),
     },
     { enabled: allMatchingSelected },
@@ -527,9 +556,11 @@ export default function NextAgentsPage() {
       : (providerApiKeys.find((key) => key.id === id)?.name ??
         "Unknown provider key");
   const categories: FilterCategory[] = [
+    myList.category,
     {
       id: "access",
       label: "Access",
+      visible: myList.onRegistry,
       summary: summarizeSelection(
         accessOptions
           .filter((id) => accessOn.includes(id))
@@ -553,7 +584,10 @@ export default function NextAgentsPage() {
           }))}
           values={accessOptions.filter((id) => accessOn.includes(id))}
           onChange={(ids) => {
-            const next = accessParamsFor(ids as AccessOptionId[]);
+            const next = accessParamsFor(
+              ids as AccessOptionId[],
+              defaultAccess,
+            );
             // One kind of access stays on: none would list nothing.
             if (!next) return;
             updateQueryParams({ ...next, page: "1" });
@@ -561,8 +595,11 @@ export default function NextAgentsPage() {
         />
       ),
     },
-    sharedWithCategory,
-    ownerCategory,
+    {
+      ...sharedWithCategory,
+      visible: myList.onRegistry && sharedWithCategory.visible,
+    },
+    { ...ownerCategory, visible: myList.onRegistry && ownerCategory.visible },
     labelsCategory,
     {
       id: "runtime",
@@ -617,17 +654,17 @@ export default function NextAgentsPage() {
         />
       ),
     },
-    statusCategory,
+    { ...statusCategory, visible: myList.onRegistry && statusCategory.visible },
   ];
 
   // ===== Render =====
-  const loadError =
-    list.isLoadingError || (!isDeletedView && pinned.isLoadingError);
+  const loadError = list.isLoadingError || (hasTiles && pinned.isLoadingError);
   const loading =
-    (list.isPending || (!isDeletedView && pinsLoading)) && rows.length === 0;
-  const hasPins = !isDeletedView && pinnedAgents.some((a) => a.pinnedAt);
+    (list.isPending || (hasTiles && pinsLoading)) && rows.length === 0;
+  const hasPins = pinnedAgents.some((a) => a.pinnedAt);
   const nothingAtAll =
     !loading &&
+    myList.view !== "new" &&
     !filtered &&
     rows.length === 0 &&
     pageIndex === 0 &&
@@ -638,7 +675,7 @@ export default function NextAgentsPage() {
     rows.length > 0 ||
     pageIndex > 0 ||
     (filtered && !hasPins) ||
-    isDeletedView;
+    !hasTiles;
   const selectablePageCount = selectableRows.length;
   const sort = (field: SortField) => ({
     direction: sortBy === field ? sortDirection : null,
@@ -649,14 +686,29 @@ export default function NextAgentsPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
-        title="Agents"
+        title={myList.title}
         actions={
           <>
-            {canCreate && (
-              <CreateAgentMenu onImport={() => setImportOpen(true)} />
+            {!myList.onRegistry && (
+              <Button variant="ghost" asChild>
+                <Link href={myList.registry.href}>
+                  <span>{myList.registry.title}</span>
+                </Link>
+              </Button>
             )}
-            <ResourceListActions resource="agent" />
+            {canCreate && !myList.onRegistry && (
+              <Button variant="ghost" asChild>
+                <Link href={draftChatHref("Create an agent that ")}>
+                  <MessageCircle />
+                  <span>Create in chat</span>
+                </Link>
+              </Button>
+            )}
+            {myList.onRegistry && <ResourceListActions resource="agent" />}
           </>
+        }
+        primaryAction={
+          canCreate && <CreateAgentMenu onImport={() => setImportOpen(true)} />
         }
       />
       <div
@@ -671,7 +723,7 @@ export default function NextAgentsPage() {
             error={list.error ?? pinned.error}
             onRetry={() => {
               void list.refetch();
-              if (!isDeletedView) void pinned.refetch();
+              if (hasTiles) void pinned.refetch();
             }}
           />
         ) : nothingAtAll ? (
@@ -693,6 +745,13 @@ export default function NextAgentsPage() {
         ) : (
           <>
             <div className="flex flex-col gap-2">
+              <MyListNotice
+                count={myList.newCount}
+                view={myList.view}
+                one="agent"
+                many="agents"
+                reviewHref={myList.newHref}
+              />
               <FilterBar
                 search={{
                   value: name,
@@ -740,7 +799,7 @@ export default function NextAgentsPage() {
               )}
             </div>
 
-            {!isDeletedView && (
+            {hasTiles && (
               <PinnedAgentTiles
                 agents={pinnedAgents}
                 pinnedFor={pinnedForViewer}
@@ -753,7 +812,15 @@ export default function NextAgentsPage() {
 
             {tableShown && (
               <section
-                aria-label={isDeletedView ? "Deleted agents" : "All agents"}
+                aria-label={
+                  isDeletedView
+                    ? "Deleted agents"
+                    : myList.view === "new"
+                      ? "New agents"
+                      : hasTiles
+                        ? "My agents"
+                        : "All agents"
+                }
                 className="flex flex-col gap-3"
               >
                 <TableCard>
@@ -815,7 +882,12 @@ export default function NextAgentsPage() {
                           Environment
                         </Th>
                       )}
-                      <Th className="w-[120px] pr-4">
+                      <Th
+                        className={cn(
+                          "w-[120px] pr-4",
+                          MY_LIST_ACTIONS_WIDTH[myList.view],
+                        )}
+                      >
                         <span className="sr-only">Actions</span>
                       </Th>
                     </TableHeader>
@@ -854,6 +926,7 @@ export default function NextAgentsPage() {
                                     setRemovingExternal(row.value)
                                   }
                                   showEnvironment={showEnvironment}
+                                  listView={myList.view}
                                 />
                               );
                             }
@@ -888,32 +961,37 @@ export default function NextAgentsPage() {
                                 showEnvironment={showEnvironment}
                                 handlers={handlers}
                                 permanentDeleteReason={permanentDeleteReason}
+                                listView={myList.view}
                               />
                             );
                           })}
                     </TableBody>
                   </Table>
-                  {!loading && rows.length === 0 && (
-                    <TableEmpty
-                      title={
-                        isDeletedView
-                          ? "No deleted agents"
-                          : filtered
-                            ? "No agents match"
-                            : "No other agents"
-                      }
-                      description={
-                        filtered ? "Try another search or filter." : undefined
-                      }
-                      action={
-                        filtered && (
-                          <Button type="button" onClick={clearFilters}>
-                            Clear filters
-                          </Button>
-                        )
-                      }
-                    />
-                  )}
+                  {!loading &&
+                    rows.length === 0 &&
+                    (myList.view === "new" && !filtered ? (
+                      <NothingNew onBack={myList.showMine} />
+                    ) : (
+                      <TableEmpty
+                        title={
+                          isDeletedView
+                            ? "No deleted agents"
+                            : filtered
+                              ? "No agents match"
+                              : "No other agents"
+                        }
+                        description={
+                          filtered ? "Try another search or filter." : undefined
+                        }
+                        action={
+                          filtered && (
+                            <Button type="button" onClick={clearFilters}>
+                              Clear filters
+                            </Button>
+                          )
+                        }
+                      />
+                    ))}
                   <Pagination
                     total={total}
                     pageIndex={pageIndex}
@@ -992,6 +1070,9 @@ export default function NextAgentsPage() {
     </div>
   );
 }
+
+/** What only the registry lists: others' agents, built-in and deleted ones. */
+const REGISTRY_PARAMS = ["scope", "builtIn", "status"];
 
 /** Add agent, with Import and Connect an external agent beside it. */
 function CreateAgentMenu({ onImport }: { onImport: () => void }) {

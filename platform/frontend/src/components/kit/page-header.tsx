@@ -2,12 +2,10 @@
 
 import { ChevronLeft } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef } from "react";
-import { Button } from "@/components/kit/button";
+import { HOVER_BAND_CLASS } from "@/components/kit/hover-band";
 import { PageTabs, type PageTabsProps } from "@/components/kit/tabs";
 import Link from "@/components/link";
 import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
-import { usePathname } from "@/lib/navigation";
-import { nextPages, OLD_PAGE_PARAM } from "@/lib/next-pages";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -24,15 +22,14 @@ export const PAGE_COLUMN_CLASS = cn(PAGE_COLUMN_X_CLASS, "py-12");
  * from each edge: on a top-level page its title, on a page below another a
  * back link to that page; the page's actions on the right. No breadcrumb.
  * Esc follows the back link, unless the key belongs to something else: a
- * field being typed in, or an open dialog, menu or picker. A page whose old
- * version still exists has a quiet "Old page" link to it, before the page's own buttons
- * so they stay where they are.
+ * field being typed in, or an open dialog, menu or picker.
  */
 export function PageBar({
   title,
   back,
   tabs,
   actions,
+  primaryAction,
 }: {
   /** A top-level page's title. */
   title?: string;
@@ -40,11 +37,13 @@ export function PageBar({
   back?: { label: string; href: string };
   /** The page's other pages, as buttons after the title (`PageTabs`). */
   tabs?: PageTabsProps;
+  /** Everything but the primary button: links, Permissions, a ⋯ menu. */
   actions?: ReactNode;
+  /** The page's one primary button, always last, at the right edge. */
+  primaryAction?: ReactNode;
 }) {
   const backLink = useRef<HTMLAnchorElement>(null);
   const hasBack = !!back;
-  const oldPage = nextPages.oldPageFor(usePathname());
   useEffect(() => {
     if (!hasBack) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -86,14 +85,10 @@ export function PageBar({
           )}
           {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
         </div>
-        {(actions || oldPage) && (
+        {(actions || primaryAction) && (
           <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-            {oldPage && (
-              <Button variant="ghost" size="sm" asChild>
-                <Link href={`${oldPage}?${OLD_PAGE_PARAM}`}>Old page</Link>
-              </Button>
-            )}
             {actions}
+            {primaryAction}
           </div>
         )}
       </div>
@@ -154,7 +149,14 @@ export function PageTitle({
 }) {
   return (
     <header className={cn("space-y-4", className)}>
-      <div className="flex items-center gap-4">
+      {/* An editable title's hover area reaches up to the page bar and across
+          the page, and lights up everything editable in it together. */}
+      <div
+        className={cn(
+          "group/header flex items-center gap-4",
+          typeof title !== "string" && cn(HOVER_BAND_CLASS, "-mt-8 pt-8"),
+        )}
+      >
         {icon && (
           <div
             aria-hidden
@@ -265,6 +267,8 @@ export function TitleInput({
             ref={ref}
             id={id}
             type="text"
+            // An input's own width is 20 characters; the copy's is the name's.
+            size={1}
             aria-label={prefix ? `Name, after ${prefix}` : "Name"}
             aria-invalid={invalid || undefined}
             value={value}
@@ -273,7 +277,7 @@ export function TitleInput({
             className={cn(
               shared,
               "h-10 w-full min-w-0 rounded-md border border-transparent bg-transparent text-strong outline-none transition-[border-color] duration-150",
-              "cursor-text placeholder:text-placeholder group-hover/title:border-input",
+              "cursor-text placeholder:text-placeholder group-hover/title:border-input group-hover/header:border-input",
               "focus:border-ring focus:ring-[3px] focus:ring-ring/50",
               "aria-invalid:border-destructive",
             )}

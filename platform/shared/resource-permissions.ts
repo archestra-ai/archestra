@@ -181,10 +181,43 @@ export function supportsOauthClientSubject(resource: ScopedResource): boolean {
   return OAUTH_CLIENT_SUBJECT_RESOURCES.has(resource);
 }
 
+/**
+ * How hard a grant to a team or to everyone puts the object in front of them.
+ * `suggested`: they see it as new and add or dismiss it. `required`: it is in
+ * their list and they can't remove it. Without one they only may use it.
+ */
+export const ResourcePromotionSchema = z.enum(["suggested", "required"]);
+export type ResourcePromotion = z.infer<typeof ResourcePromotionSchema>;
+
+/** The kinds of object a person keeps a list of ("My list"). */
+export const MyListResourceSchema = z.enum([
+  "agent",
+  "externalAgent",
+  "skill",
+  "mcpRegistry",
+]);
+export type MyListResource = z.infer<typeof MyListResourceSchema>;
+
 export const ResourcePermissionGrantSchema = z.object({
   subject: PermissionSubjectSchema,
   actions: z.array(ResourcePermissionActionSchema).min(1).max(8),
+  promotion: ResourcePromotionSchema.optional().describe(
+    "Only on a team or whole-organization grant of one agent, external agent, skill or MCP registry entry. suggested: members see it as new and add or dismiss it. required: it is in every member's list and they can't remove it. Omit to share without promoting.",
+  ),
 });
+
+/** Whether a grant to this subject can carry a promotion. */
+export function isPromotableGrant(params: {
+  resource: ScopedResource;
+  scope?: string;
+  subject: PermissionSubject;
+}): boolean {
+  return (
+    params.scope !== "*" &&
+    MyListResourceSchema.safeParse(params.resource).success &&
+    (params.subject.type === "team" || params.subject.type === "organization")
+  );
+}
 
 export type ScopedResource = z.infer<typeof ScopedResourceSchema>;
 

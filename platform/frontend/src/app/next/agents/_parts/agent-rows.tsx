@@ -17,6 +17,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import type { MyListView } from "@/app/next/_parts/my-list";
+import {
+  MyListActions,
+  MyListChip,
+  MyListMenuItem,
+  type MyListRowItem,
+} from "@/app/next/_parts/my-list-row";
 import { AgentIcon } from "@/components/agent-icon";
 import {
   agentAction,
@@ -120,6 +127,7 @@ export function AgentTableRow({
   showEnvironment,
   handlers,
   permanentDeleteReason,
+  listView,
 }: {
   agent: AgentRowData;
   reasons: AgentActionReasons;
@@ -135,6 +143,7 @@ export function AgentTableRow({
   showEnvironment: boolean;
   handlers: AgentRowHandlers;
   permanentDeleteReason?: string;
+  listView: MyListView;
 }) {
   const router = useRouter();
   const deleted = !!agent.deletedAt;
@@ -193,6 +202,9 @@ export function AgentTableRow({
                 >
                   {agent.name}
                 </span>
+              )}
+              {!deleted && (
+                <MyListChip item={agentListItem(agent)} view={listView} />
               )}
               {agent.builtIn && <Chip className="shrink-0">Built-in</Chip>}
               {runtime && (
@@ -270,12 +282,14 @@ export function AgentTableRow({
               permanentDeleteReason={permanentDeleteReason}
             />
           ) : (
-            <LiveRowActions
-              agent={agent}
-              reasons={reasons}
-              handlers={handlers}
-              personalDefault={personalDefault}
-            />
+            <MyListActions item={agentListItem(agent)} view={listView}>
+              <LiveRowActions
+                agent={agent}
+                reasons={reasons}
+                handlers={handlers}
+                personalDefault={personalDefault}
+              />
+            </MyListActions>
           )}
         </div>
       </Td>
@@ -471,6 +485,7 @@ export function AgentMenu({
               <MenuSeparator />
             </>
           )}
+          <MyListMenuItem item={agentListItem(agent)} />
           {connect.visible &&
             (reasons.history ? (
               <MenuItem icon={<Plug />} reason={reasons.history}>
@@ -548,6 +563,7 @@ export function ExternalTableRow({
   canDelete,
   onDelete,
   showEnvironment,
+  listView,
 }: {
   agent: ExternalRowData;
   checked: boolean;
@@ -557,8 +573,15 @@ export function ExternalTableRow({
   canDelete: boolean;
   onDelete: () => void;
   showEnvironment: boolean;
+  listView: MyListView;
 }) {
   const router = useRouter();
+  const listItem: MyListRowItem = {
+    resource: "externalAgent",
+    id: agent.id,
+    name: agent.name,
+    authorId: agent.authorId,
+  };
   const href = a2aRemoteAgentDetailHref(agent.id);
   return (
     <Tr
@@ -587,6 +610,7 @@ export function ExternalTableRow({
               >
                 {agent.name}
               </Link>
+              <MyListChip item={listItem} view={listView} />
               <Chip className="shrink-0">A2A</Chip>
             </div>
             <div className="truncate text-xs text-muted-foreground">
@@ -608,40 +632,53 @@ export function ExternalTableRow({
       {showEnvironment && <Td className={COLUMN.environment} />}
       <Td actions className="pr-4">
         <div className="flex justify-end">
-          <span className={TABLE_ROW_ACTION_CLASS}>
-            <Menu>
-              <MenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  icon
-                  aria-label={`More actions for ${agent.name}`}
-                >
-                  <MoreHorizontal />
-                </Button>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem asChild>
-                  <Link href={href}>Open</Link>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem
-                  destructive
-                  icon={<Trash2 />}
-                  reason={
-                    canDelete
-                      ? undefined
-                      : "Requires permission to delete external A2A agents"
-                  }
-                  onSelect={onDelete}
-                >
-                  Remove
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          </span>
+          <MyListActions item={listItem} view={listView}>
+            <span className={TABLE_ROW_ACTION_CLASS}>
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    icon
+                    aria-label={`More actions for ${agent.name}`}
+                  >
+                    <MoreHorizontal />
+                  </Button>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MyListMenuItem item={listItem} />
+                  <MenuItem asChild>
+                    <Link href={href}>Open</Link>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    destructive
+                    icon={<Trash2 />}
+                    reason={
+                      canDelete
+                        ? undefined
+                        : "Requires permission to delete external A2A agents"
+                    }
+                    onSelect={onDelete}
+                  >
+                    Remove
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </span>
+          </MyListActions>
         </div>
       </Td>
     </Tr>
   );
+}
+
+/** An agent's row, as the reader's own list knows it. */
+function agentListItem(agent: AgentRowData): MyListRowItem {
+  return {
+    resource: "agent",
+    id: agent.id,
+    name: agent.name,
+    authorId: agent.authorId,
+  };
 }

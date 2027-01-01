@@ -54,6 +54,7 @@ export function accessOptionsOn({
  */
 export function accessParamsFor(
   ids: AccessOptionId[],
+  defaultAccess?: ResourceAccessRelation[],
 ): Record<"access" | "builtIn" | "scope", string | null> | null {
   if (ids.length === 0) return null;
   const relations = ids.flatMap((id) => ACCESS_OPTIONS[id].relations);
@@ -63,7 +64,7 @@ export function accessParamsFor(
     return { access: null, builtIn: null, scope: "built_in" };
   }
   return {
-    access: serializeAccess(relations),
+    access: serializeAccess(relations, defaultAccess),
     builtIn: builtIn ? "true" : null,
     scope: null,
   };

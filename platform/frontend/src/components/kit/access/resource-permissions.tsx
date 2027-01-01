@@ -7,8 +7,11 @@ import {
   environmentDeployGrantActions,
   environmentDeployKinds,
   grantsAudience,
+  isPromotableGrant,
   type PermissionSubject,
   type ResourcePermissionAction,
+  type ResourcePermissionGrant,
+  type ResourcePromotion,
   resourcePermissionPresetsFor,
   type ScopedResource,
   scopedResourceNouns,
@@ -43,6 +46,7 @@ import {
 import { defaultAddedPreset } from "@/components/kit/access/permission-levels";
 import { ResourceAccessAddField } from "@/components/kit/access/resource-access-add-field";
 import { Button } from "@/components/kit/button";
+import { Chip } from "@/components/kit/chip";
 import { Dialog } from "@/components/kit/dialog";
 import { LoadError } from "@/components/kit/load-error";
 import { Notice } from "@/components/kit/notice";
@@ -370,6 +374,19 @@ function PermissionsEditor({
         !option.actions.every((action) => saved.includes(action)),
     }));
   };
+  // Promoting it to everyone reaches as far as sharing it with them does, so
+  // it takes the same authority; anyone may keep or lower what is saved.
+  const promotionsBeyond = (
+    subject: PermissionSubject,
+  ): ResourcePromotion[] => {
+    if (subject.type !== "organization" || policy.canShareOrganizationWide)
+      return [];
+    const saved = policy.grants.find(
+      (grant) => grant.subject.type === "organization",
+    )?.promotion;
+    if (saved === "required") return [];
+    return saved === "suggested" ? ["required"] : ["suggested", "required"];
+  };
   const mutation = useUpdateResourcePermissions(policy.resource, policy.scope);
   // The recipient whose environment access list is open, as `type:id`.
   const [accessOpenFor, setAccessOpenFor] = useState<string | null>(null);
@@ -395,10 +412,7 @@ function PermissionsEditor({
     mutation.mutate(
       {
         revision: values.revision,
-        grants: values.grants.map(({ subject, actions }) => ({
-          subject,
-          actions,
-        })),
+        grants: values.grants.map(storedGrant),
       },
       {
         onSuccess: (saved) =>
@@ -419,10 +433,7 @@ function PermissionsEditor({
     const values = form.getValues();
     const saved = await mutation.mutateAsync({
       revision: values.revision,
-      grants: values.grants.map(({ subject, actions }) => ({
-        subject,
-        actions,
-      })),
+      grants: values.grants.map(storedGrant),
     });
     form.reset({ revision: saved.revision, grants: saved.grants });
   }, [form, mutation]);
@@ -528,7 +539,7 @@ function PermissionsEditor({
       />
     );
   }
-  const removeDisabled = !canManage || mutation.isPending;
+  const removeDisabled = mutation.isPending;
   const rows = pinOwnerFirst(fields, policy.ownerId).map(({ grant, index }) => {
     const isOwner =
       grant.subject.type === "user" && grant.subject.id === policy.ownerId;
@@ -596,6 +607,22 @@ function PermissionsEditor({
                 }
               : undefined
           }
+          promotion={
+            isPromotableGrant({ ...policy, subject: grant.subject })
+              ? {
+                  recipient:
+                    grant.subject.type === "organization"
+                      ? "everyone"
+                      : grant.name,
+                  value: grant.promotion,
+                  disabled: promotionsBeyond(grant.subject),
+                  onChange: (promotion) => {
+                    const { promotion: _, ...rest } = grant;
+                    update(index, promotion ? { ...rest, promotion } : rest);
+                  },
+                }
+              : undefined
+          }
           action={
             grant.subject.type === "user" && ownership.available
               ? {
@@ -618,19 +645,28 @@ function PermissionsEditor({
         pinned={isOwner}
         icon={glyph}
         title={
-          <>
-            {isSelf ? "You" : grant.name}
-            {isViewer && !isSelf && (
-              <span className="font-normal text-muted-foreground"> (you)</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate">
+              {isSelf ? "You" : grant.name}
+              {isViewer && !isSelf && (
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  (you)
+                </span>
+              )}
+            </span>
+            {grant.promotion && (
+              <Chip tone="muted">{promotionLabels[grant.promotion]}</Chip>
             )}
-          </>
+          </span>
         }
         trailing={
-          isOwner ? (
-            // The owner always keeps their grant: handing the object on is
-            // "Make owner" on another person's row. The same minimum width
-            // and inset as a level select, so "Full access" starts where
-            // "Can use" does.
+          isOwner || !canManage ? (
+            // Someone who can't change access reads it as plain text, not as a
+            // greyed-out control. The owner always keeps their grant: handing
+            // the object on is "Make owner" on another person's row. The same
+            // minimum width and inset as a level select, so "Full access"
+            // starts where "Can use" does.
             <span className="min-w-32 border border-transparent pr-8 pl-2 whitespace-nowrap text-muted-foreground">
               {level}
             </span>
@@ -639,9 +675,11 @@ function PermissionsEditor({
           )
         }
         // Says why the row has no level select and no remove.
-        description={isOwner ? "Owner, can't be removed" : undefined}
-        holdRemove={isOwner}
-        onRemove={isOwner ? undefined : () => remove(index)}
+        description={
+          isOwner ? "Owner, can't be removed" : recipientDetail(grant)
+        }
+        holdRemove={isOwner && canManage}
+        onRemove={isOwner || !canManage ? undefined : () => remove(index)}
         removeLabel={`Remove direct access for ${grant.name}`}
         removeDisabled={removeDisabled}
       />
@@ -656,7 +694,7 @@ function PermissionsEditor({
       />
     ) : null;
   const sectionTitle = audienceHeader
-    ? "Who can use it"
+    ? accessSectionTitle(policy.resource)
     : title === null
       ? null
       : (title ?? "Who has access");
@@ -851,6 +889,36 @@ function PermissionsEditor({
       />
     </>
   );
+}
+
+/** What the access section is called: it also promotes what people list. */
+export function accessSectionTitle(resource: ScopedResource): string {
+  return isPromotableGrant({
+    resource,
+    subject: { type: "organization", id: "*" },
+  })
+    ? "Visibility and Promotion"
+    : "Who can use it";
+}
+
+const promotionLabels: Record<ResourcePromotion, string> = {
+  suggested: "Suggested",
+  required: "Required",
+};
+
+/** A draft row as it is saved: without its name and what is shown under it. */
+function storedGrant({
+  subject,
+  actions,
+  promotion,
+}: ResourcePermissionGrant): ResourcePermissionGrant {
+  return { subject, actions, ...(promotion && { promotion }) };
+}
+
+function recipientDetail(grant: Policy["grants"][number]): string | undefined {
+  if (grant.memberCount !== undefined)
+    return `${grant.memberCount} ${grant.memberCount === 1 ? "person" : "people"}`;
+  return grant.email;
 }
 
 /**

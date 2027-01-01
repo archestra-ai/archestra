@@ -59,6 +59,7 @@ import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpHttpSessionModel from "./mcp-http-session";
 import McpServerUserModel from "./mcp-server-user";
 import McpSharedEnvironmentReplicaModel from "./mcp-shared-environment-replica";
+import MyListModel from "./my-list";
 import { port } from "./ports";
 import TeamModel from "./team";
 import { toolUiResourceUriSql } from "./tool";
@@ -232,6 +233,14 @@ class McpServerModel {
         userId,
         tx,
       );
+    }
+
+    if (createdServer.ownerId && !createdServer.replicaOfId) {
+      await MyListModel.addInstalledCatalog({
+        userId: createdServer.ownerId,
+        catalogId: createdServer.catalogId,
+        tx,
+      });
     }
 
     return {

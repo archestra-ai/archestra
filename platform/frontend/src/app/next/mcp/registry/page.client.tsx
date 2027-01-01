@@ -6,13 +6,10 @@ import {
   type ResourceAccessRelation,
 } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, Route, Trash2 } from "lucide-react";
+import { CheckCircle2, MoreHorizontal, Route, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "@/app/_parts/error-boundary";
-import {
-  resolveCatalogEnvironmentLabel,
-  resolveSharedEnvironmentNames,
-} from "@/app/mcp/registry/_parts/catalog-environment-label";
+import { resolveCatalogEnvironmentLabel } from "@/app/mcp/registry/_parts/catalog-environment-label";
 import {
   computeDeploymentStatusSummary,
   type DeploymentStatusSummary,
@@ -21,7 +18,6 @@ import {
   bulkRemoveCopy,
   bulkRemoveKindOf,
 } from "@/app/mcp/registry/_parts/desktop-mcp-install";
-import { McpCapabilityBadges } from "@/app/mcp/registry/_parts/mcp-capability-badges";
 import { mcpRegistryInstallPriority } from "@/app/mcp/registry/_parts/mcp-registry-visibility";
 import { McpServerAttentionList } from "@/app/mcp/registry/_parts/mcp-server-attention-list";
 import type {
@@ -37,7 +33,6 @@ import {
   ISSUE_OPTIONS,
   NOT_INSTALLED_STATUS_VALUE,
   type RegistryFilters,
-  SORT_OPTIONS,
   type SortKey,
   STATUS_OPTIONS,
   emptyRegistryFilters,
@@ -54,9 +49,14 @@ import {
   withoutOrder,
 } from "@/app/mcp/registry/_parts/registry-list-query";
 import { RegistryPageServersProvider } from "@/app/mcp/registry/_parts/registry-page-servers";
-import { EnvironmentBadge } from "@/app/mcp/registry/_parts/shared-environments-badge";
 import { useCatalogInstall } from "@/app/mcp/registry/_parts/use-catalog-install";
 import { useDesktopInstallState } from "@/app/mcp/registry/_parts/use-desktop-install-state";
+import {
+  type MyListView,
+  useDefaultAccess,
+  useMyList,
+} from "@/app/next/_parts/my-list";
+import { MyListChip } from "@/app/next/_parts/my-list-row";
 import { SortHeading } from "@/app/next/mcp/gateways/_parts/sort-heading";
 import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
@@ -71,6 +71,12 @@ import {
   summarizeSelection,
 } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "@/components/kit/menu";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
@@ -91,7 +97,6 @@ import {
 } from "@/components/kit/table";
 import { Tooltip } from "@/components/kit/tooltip";
 import Link from "@/components/link";
-import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
@@ -101,10 +106,6 @@ import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { BulkRangeSelectionController } from "@/lib/bulk-range-selection";
 import { useEnvironments } from "@/lib/environment.query";
-import {
-  useMcpCatalogLabelKeys,
-  useMcpCatalogLabelValues,
-} from "@/lib/mcp/internal-mcp-catalog.query";
 import {
   fetchInternalMcpCatalogItem,
   useMcpRegistryIssueIndex,
@@ -126,13 +127,23 @@ import { useCanReauthenticateInputsReady } from "@/lib/mcp/use-can-reauthenticat
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
+import { AvailableSection, useAvailableOpen } from "./_parts/available-section";
+import { DeviceServerRow, useDeviceServers } from "./_parts/device-servers";
 import { useRememberRegistryOrder } from "./_parts/list-order";
-import { NEW_SERVER_HREF, serverHref } from "./_parts/registry-links";
+import { NewServerButton } from "./_parts/new-server-button";
+import { registryListItem, serverHref } from "./_parts/registry-links";
+import { RegistryNameCell } from "./_parts/registry-name-cell";
 import { RegistryRowActions } from "./_parts/registry-row-actions";
 import { RegistryStatus } from "./_parts/registry-status";
+import { useAddProgress } from "./_parts/use-add-progress";
+import { useCommonFilters } from "./_parts/use-common-filters";
+import { useMissing } from "./_parts/use-install-refusal";
 import { useRegistryReinstall } from "./_parts/use-registry-reinstall";
 
-/** /next: the MCP registry, one table. */
+/**
+ * /next: the reader's MCP servers under what they can add, or as the
+ * registry all of them.
+ */
 export default function NextMcpRegistryPage() {
   return (
     <ErrorBoundary>
@@ -146,7 +157,8 @@ function McpRegistry() {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const scopeFilter = useScopeFilterParams();
+  const defaultAccess = useDefaultAccess("mcp");
+  const scopeFilter = useScopeFilterParams({ defaultAccess });
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
 
@@ -214,11 +226,17 @@ function McpRegistry() {
     "*",
   );
   const { data: canCreate } = useHasPermissions({ mcpRegistry: ["create"] });
+  const installRefusal = useMissing({ mcpServerInstallation: ["create"] });
   const { data: canBulkUninstall } = useHasPermissions({
     mcpServerInstallation: ["delete"],
   });
 
   const facet = selectedAttentionFacet(filters.status);
+  // The alerts are about every server.
+  const myList = useMyList("mcp", {
+    registryParams: ["issue"],
+    needsRegistry: facet !== null,
+  });
   const setFacet = (next: McpServerAttentionFacet | null) =>
     writeParams((params) => {
       params.delete("status");
@@ -232,6 +250,17 @@ function McpRegistry() {
     if (isRegistryAdmin && facet === "others") setFacet("you");
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- react to the role and the facet only
   }, [isRegistryAdmin, facet]);
+  // ===== What the reader has, and what they can add =====
+  const progress = useAddProgress();
+  const availableOpen = useAvailableOpen();
+  // One search finds both, until the available ones have a search of their own.
+  const searchesBoth =
+    !myList.onRegistry && !availableOpen && search.trim() !== "";
+  const list = searchesBoth ? "reachable" : myList.list;
+  const deviceServers = useDeviceServers({ enabled: !myList.onRegistry });
+  const deviceOnly =
+    deviceServers.length > 0 && searchParams.get(DEVICE_PARAM) === "1";
+
   const facetCatalogIds = useMemo(
     () =>
       facet
@@ -256,17 +285,32 @@ function McpRegistry() {
       buildRegistryListQuery({
         searchParams,
         access: {
-          access: scopeFilter.access,
+          access: myList.onRegistry ? scopeFilter.access : undefined,
+          list,
           sharedWith: scopeFilter.sharedWith,
           owner: scopeFilter.owner,
         },
         environments: environments ?? [],
         authors: issueIndex?.catalogItems ?? [],
         issuesByCatalog,
-        attentionTiers: sendLiveTiers ? liveAttentionTiers : undefined,
+        // What was just added comes first, where the reader looks for it.
+        attentionTiers:
+          !myList.onRegistry && progress.addedIds.length > 0
+            ? [
+                progress.addedIds,
+                ...liveAttentionTiers.map((tier) =>
+                  tier.filter((id) => !progress.addedIds.includes(id)),
+                ),
+              ]
+            : sendLiveTiers
+              ? liveAttentionTiers
+              : undefined,
       }),
     [
       searchParams,
+      myList.onRegistry,
+      list,
+      progress.addedIds,
       scopeFilter.access,
       scopeFilter.sharedWith,
       scopeFilter.owner,
@@ -286,7 +330,10 @@ function McpRegistry() {
   const offset = pageIndex * pageSize;
   const page = useMcpRegistryPage(
     { ...listQuery, limit: pageSize, offset },
-    { enabled: queryInputsReady, placeholderScope: facet ?? "all" },
+    {
+      enabled: queryInputsReady && !myList.redirecting,
+      placeholderScope: facet ?? myList.view,
+    },
   );
   const serverTiers = page.data?.attentionTiers;
   useEffect(() => {
@@ -299,8 +346,11 @@ function McpRegistry() {
       setSendLiveTiers(true);
     }
   }, [sendLiveTiers, liveTiersReady, serverTiers, liveAttentionTiers]);
-  const rows = useMemo(() => page.data?.data ?? [], [page.data?.data]);
-  const total = page.data?.pagination.total ?? 0;
+  const rows = useMemo(
+    () => (deviceOnly ? [] : (page.data?.data ?? [])),
+    [deviceOnly, page.data?.data],
+  );
+  const total = deviceOnly ? 0 : (page.data?.pagination.total ?? 0);
 
   useRememberRegistryOrder({
     filters: listQuery,
@@ -313,7 +363,8 @@ function McpRegistry() {
   // A filter, an uninstall or another session can shrink the list under a
   // later page: land on the last page that still exists.
   useEffect(() => {
-    if (!page.data || page.isPlaceholderData || !queryInputsReady) return;
+    if (deviceOnly || !page.data || page.isPlaceholderData || !queryInputsReady)
+      return;
     const last = Math.max(0, Math.ceil(total / pageSize) - 1);
     if (pageIndex > last) setPagination({ pageIndex: last, pageSize });
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- setPagination reads the current URL
@@ -386,12 +437,17 @@ function McpRegistry() {
       const item = await fetchInternalMcpCatalogItem(queryClient, row.id);
       if (item) await action(item, ...args);
     };
-  const handleInstall = withFullItem((item: CatalogItem) => {
+  const installItem = (item: CatalogItem) => {
     if (item.serverType === "remote") return install.installRemote(item);
     if (isPlaywrightCatalogItem(item.id)) return;
     if (item.serverType === "desktop_mcp") return install.installDesktop(item);
     return install.installLocal(item);
-  });
+  };
+  const handleInstall = withFullItem(installItem);
+  const installById = async (id: string) => {
+    const item = await fetchInternalMcpCatalogItem(queryClient, id);
+    if (item) await installItem(item);
+  };
   const handleReinstall = withFullItem(onReinstall);
   useEffect(() => {
     install.installFromSearchParams();
@@ -399,32 +455,10 @@ function McpRegistry() {
   }, [searchParams]);
 
   // ===== Filters =====
-  const environmentOptions = useMemo(() => {
-    const names = new Set<string>();
-    for (const item of issueIndex?.catalogItems ?? []) {
-      if (item.serverType === "builtin" || item.id === ARCHESTRA_MCP_CATALOG_ID)
-        continue;
-      const label = resolveCatalogEnvironmentLabel({
-        environmentId: item.environmentId,
-        environments: environments ?? [],
-      });
-      if (label) names.add(label);
-      for (const name of resolveSharedEnvironmentNames({
-        sharedEnvironmentIds: item.sharedEnvironmentIds,
-        environments: environments ?? [],
-      }))
-        names.add(name);
-    }
-    return [...names].sort().map((value) => ({ value, label: value }));
-  }, [issueIndex, environments]);
-  const authorOptions = useMemo(() => {
-    const names = new Set<string>();
-    for (const item of issueIndex?.catalogItems ?? []) {
-      if (item.id === ARCHESTRA_MCP_CATALOG_ID) continue;
-      if (item.authorName) names.add(item.authorName);
-    }
-    return [...names].sort().map((value) => ({ value, label: value }));
-  }, [issueIndex]);
+  const common = useCommonFilters({
+    params: searchParams,
+    write: writeParams,
+  });
 
   const accessRelations = scopeFilter.access ?? [];
   const accessOn = (id: AccessOptionId) =>
@@ -452,13 +486,6 @@ function McpRegistry() {
     onChange: (next) =>
       writeParams((params) => setOrDelete(params, "owner", next.join(","))),
   });
-  const labelsCategory = useLabelsFilterCategory({
-    labelsParam: labels,
-    useLabelKeys: useMcpCatalogLabelKeys,
-    useLabelValues: useMcpCatalogLabelValues,
-    onChange: (next) =>
-      writeParams((params) => setOrDelete(params, "labels", next ?? "")),
-  });
   const installValues: string[] = [...filters.status].filter(
     (value) =>
       value === INSTALLED_STATUS_VALUE || value === NOT_INSTALLED_STATUS_VALUE,
@@ -479,12 +506,35 @@ function McpRegistry() {
   ];
   const filterCategories: FilterCategory[] = [
     {
+      id: "device",
+      label: "On this device",
+      summary: deviceOnly ? "Only these" : "",
+      visible: deviceServers.length > 0,
+      active: deviceOnly,
+      onClear: () => writeParams((params) => params.delete(DEVICE_PARAM)),
+      panel: (
+        <FilterSingleChoice
+          options={[
+            { value: "all", label: "All" },
+            { value: "only", label: "Only on this device" },
+          ]}
+          value={deviceOnly ? "only" : "all"}
+          onChange={(value) =>
+            writeParams((params) =>
+              setOrDelete(params, DEVICE_PARAM, value === "only" ? "1" : ""),
+            )
+          }
+        />
+      ),
+    },
+    {
       id: "access",
       label: "Access",
+      visible: myList.onRegistry,
       summary: summarizeSelection(
         accessOptions.filter(accessOn).map((id) => ACCESS_OPTIONS[id].label),
       ),
-      active: serializeAccess(accessRelations) !== null,
+      active: serializeAccess(accessRelations, defaultAccess) !== null,
       onClear: () =>
         writeParams((params) => {
           params.delete("access");
@@ -505,18 +555,23 @@ function McpRegistry() {
             // At least one kind of access stays on: none would list nothing.
             if (next.length === 0) return;
             writeParams((params) =>
-              setOrDelete(params, "access", serializeAccess(next) ?? ""),
+              setOrDelete(
+                params,
+                "access",
+                serializeAccess(next, defaultAccess) ?? "",
+              ),
             );
           }}
         />
       ),
     },
-    sharedWithCategory,
-    ownerCategory,
-    labelsCategory,
+    { ...sharedWithCategory, visible: myList.onRegistry },
+    { ...ownerCategory, visible: myList.onRegistry },
+    common.labels,
     {
       id: "attention",
       label: "Alerts",
+      visible: myList.onRegistry,
       summary: facet === null ? "" : labelOf(alertOptions, facet),
       active: facet !== null,
       onClear: () => setFacet(null),
@@ -577,65 +632,27 @@ function McpRegistry() {
         />
       ),
     },
-    {
-      id: "environment",
-      label: "Environment",
-      summary: summarizeSelection([...filters.environment]),
-      active: filters.environment.size > 0,
-      visible: environmentOptions.length > 0 || filters.environment.size > 0,
-      onClear: () => setGroup("environment", []),
-      panel: (
-        <FilterMultiChoice
-          options={environmentOptions}
-          values={[...filters.environment]}
-          onChange={(values) => setGroup("environment", values)}
-        />
-      ),
-    },
-    {
-      id: "author",
-      label: "Author",
-      summary: summarizeSelection([...filters.author]),
-      active: filters.author.size > 0,
-      visible: authorOptions.length > 0 || filters.author.size > 0,
-      onClear: () => setGroup("author", []),
-      panel: (
-        <FilterMultiChoice
-          options={authorOptions}
-          values={[...filters.author]}
-          onChange={(values) => setGroup("author", values)}
-        />
-      ),
-    },
-    {
-      id: "order",
-      label: "Order",
-      summary: labelOf(
-        SORT_OPTIONS.map(({ key, label }) => ({ value: key, label })),
-        sort,
-      ),
-      active: sort !== "attention",
-      onClear: () => setSort("attention"),
-      panel: (
-        <FilterSingleChoice
-          options={SORT_OPTIONS.map(({ key, label }) => ({
-            value: key,
-            label,
-          }))}
-          value={sort}
-          onChange={(value) => setSort(value as SortKey)}
-        />
-      ),
-    },
+    common.environment,
+    common.author,
+    common.order,
   ];
-  const filtered = Boolean(
-    search.trim() ||
+  const narrowed = Boolean(
     labels ||
     scopeFilter.hasActiveScopeFilters ||
     FILTER_GROUPS.some((group) =>
       group !== "status" ? filters[group].size > 0 : installValues.length,
     ),
   );
+  const filtered = narrowed || deviceOnly || search.trim() !== "";
+  // They aren't in the registry, so only a search can tell them apart. Shown
+  // once, under the first page.
+  const shownDeviceServers =
+    deviceOnly || (pageIndex === 0 && !narrowed && !facet)
+      ? deviceServers.filter((server) =>
+          server.name.toLowerCase().includes(search.trim().toLowerCase()),
+        )
+      : [];
+  const empty = rows.length === 0 && shownDeviceServers.length === 0;
   // Clearing keeps the alerts view: it is the question being asked, and the
   // filters are what narrowed its answer.
   const clearFilters = () =>
@@ -643,6 +660,7 @@ function McpRegistry() {
       for (const param of [
         "search",
         "labels",
+        DEVICE_PARAM,
         ...FILTER_GROUPS,
         ...RESOURCE_ACCESS_FILTER_PARAMS,
       ]) {
@@ -771,33 +789,18 @@ function McpRegistry() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
-        title="MCP Registry"
+        title={myList.title}
         actions={
           <>
-            <Tooltip
-              content={
-                canCreate === false
-                  ? "Available to roles with the MCP Registry create permission"
-                  : undefined
-              }
-            >
-              {canCreate === false ? (
-                <Button variant="primary" type="button" aria-disabled>
-                  <Plus />
-                  <span>Add MCP server</span>
-                </Button>
-              ) : (
-                <Button variant="primary" asChild>
-                  <Link href={NEW_SERVER_HREF}>
-                    <Plus />
-                    <span>Add MCP server</span>
-                  </Link>
-                </Button>
-              )}
-            </Tooltip>
-            <ResourceListActions resource="mcpRegistry" />
+            {!myList.onRegistry && isRegistryAdmin && (
+              <ManageAllLink href={myList.registry.href} />
+            )}
+            {myList.onRegistry && (
+              <ResourceListActions resource="mcpRegistry" />
+            )}
           </>
         }
+        primaryAction={<NewServerButton />}
       />
 
       <div
@@ -806,79 +809,169 @@ function McpRegistry() {
           "flex min-h-0 flex-1 flex-col gap-8 pt-8",
         )}
       >
-        <FilterBar
-          search={{
-            value: search,
-            onChange: (value) =>
-              writeParams((params) =>
-                setOrDelete(params, "search", value.trim() ? value : ""),
-              ),
-            placeholder: "Search by name",
-            loading: page.isFetching,
-          }}
-          categories={filterCategories}
-          trailing={
-            facet ? undefined : (
-              <SelectionBar
-                count={selectedCount}
-                onClear={clearSelection}
-                selectAllMatching={{
-                  total: page.data?.selectableTotal ?? 0,
-                  active: allMatchingSelected,
-                  pageFullySelected,
-                  onSelectAll: () => setEscalatedFor(filterSignature),
-                }}
-              >
-                {canBulkUninstall && (
-                  <SelectionAction
-                    destructive
-                    disabled={
-                      toUninstall.length === 0 ||
-                      bulkUninstall.isPending ||
-                      allMatching.isFetching
-                    }
-                    onClick={() => setBulkUninstalling(true)}
-                  >
-                    <Trash2 />
-                    <span>{removeCopy.action}</span>
-                  </SelectionAction>
-                )}
-              </SelectionBar>
-            )
-          }
-        />
+        {!myList.onRegistry && (
+          <AvailableSection
+            progress={progress}
+            listHidden={searchesBoth}
+            environmentLabelOf={environmentLabelOf}
+            onAdd={handleInstall}
+          />
+        )}
+        <section
+          aria-label={myList.onRegistry ? myList.title : "Yours"}
+          className={cn("flex flex-col", myList.onRegistry ? "gap-8" : "gap-3")}
+        >
+          {!myList.onRegistry && (
+            <div className="flex min-h-8 items-center gap-3">
+              <h2 className="text-base leading-6 font-medium text-strong">
+                {searchesBoth ? "Results" : "Yours"}
+              </h2>
+              {!searchesBoth && (
+                <Link href={GATEWAYS_HREF} className={LINK_CLASS}>
+                  In My Gateway
+                </Link>
+              )}
+            </div>
+          )}
+          <FilterBar
+            search={{
+              value: search,
+              onChange: (value) =>
+                writeParams((params) =>
+                  setOrDelete(params, "search", value.trim() ? value : ""),
+                ),
+              placeholder:
+                availableOpen && !myList.onRegistry
+                  ? "Search yours"
+                  : "Search by name",
+              loading: page.isFetching,
+            }}
+            categories={filterCategories}
+            trailing={
+              facet ? undefined : (
+                <SelectionBar
+                  count={selectedCount}
+                  onClear={clearSelection}
+                  selectAllMatching={{
+                    total: page.data?.selectableTotal ?? 0,
+                    active: allMatchingSelected,
+                    pageFullySelected,
+                    onSelectAll: () => setEscalatedFor(filterSignature),
+                  }}
+                >
+                  {canBulkUninstall && (
+                    <SelectionAction
+                      destructive
+                      disabled={
+                        toUninstall.length === 0 ||
+                        bulkUninstall.isPending ||
+                        allMatching.isFetching
+                      }
+                      onClick={() => setBulkUninstalling(true)}
+                    >
+                      <Trash2 />
+                      <span>{removeCopy.action}</span>
+                    </SelectionAction>
+                  )}
+                </SelectionBar>
+              )
+            }
+          />
 
-        <RegistryPageServersProvider servers={installedServers}>
-          {page.isError && !page.data ? (
-            <LoadError
-              title="Couldn't load MCP servers"
-              error={page.error}
-              onRetry={() => void page.refetch()}
-            />
-          ) : facet ? (
-            rows.length === 0 && !loading ? (
-              facetCatalogIds?.size === 0 ? (
-                <EmptyCard
-                  icon={CheckCircle2}
-                  title={
-                    facet === "muted"
-                      ? "You have not dismissed any alerts"
-                      : facet === "others"
-                        ? "No alerts need action by another user"
-                        : installedCatalogCount === 1
-                          ? "Your installed MCP server is healthy"
-                          : `All ${installedCatalogCount} installed MCP servers are healthy`
-                  }
-                  description={
-                    facet === "muted"
-                      ? "Alerts you dismiss stay listed here, so a dismissed problem is never invisible."
-                      : facet === "others"
-                        ? "This view contains unresolved issues owned by someone you can identify only when your role permits it."
-                        : "Servers that fail to start, stop running, or need re-authentication show up here."
-                  }
-                />
+          <RegistryPageServersProvider servers={installedServers}>
+            {page.isError && !page.data ? (
+              <LoadError
+                title="Couldn't load MCP servers"
+                error={page.error}
+                onRetry={() => void page.refetch()}
+              />
+            ) : facet ? (
+              rows.length === 0 && !loading ? (
+                facetCatalogIds?.size === 0 ? (
+                  <EmptyCard
+                    icon={CheckCircle2}
+                    title={
+                      facet === "muted"
+                        ? "You have not dismissed any alerts"
+                        : facet === "others"
+                          ? "No alerts need action by another user"
+                          : installedCatalogCount === 1
+                            ? "Your installed MCP server is healthy"
+                            : `All ${installedCatalogCount} installed MCP servers are healthy`
+                    }
+                    description={
+                      facet === "muted"
+                        ? "Alerts you dismiss stay listed here, so a dismissed problem is never invisible."
+                        : facet === "others"
+                          ? "This view contains unresolved issues owned by someone you can identify only when your role permits it."
+                          : "Servers that fail to start, stop running, or need re-authentication show up here."
+                    }
+                  />
+                ) : (
+                  <TableCard>
+                    <TableEmpty
+                      title="No MCP servers match your filters"
+                      action={
+                        <Button type="button" onClick={clearFilters}>
+                          Clear filters
+                        </Button>
+                      }
+                    />
+                  </TableCard>
+                )
               ) : (
-                <TableCard>
+                // The alerts view keeps the old per-alert list for now: its rows
+                // are alerts (one per connection), not servers.
+                <McpServerAttentionList
+                  key={attentionListKey(searchParams)}
+                  items={rows}
+                  issuesByCatalog={issuesByCatalog}
+                  servers={installedServers ?? []}
+                  facet={facet}
+                  pagination={{ pageIndex, pageSize, total }}
+                  onPaginationChange={setPagination}
+                  tableContext={{
+                    getServerInfo: (item) => {
+                      const installed = installedServerOf(item.id);
+                      return {
+                        installedServer: installed,
+                        isInstallInProgress:
+                          !!installed && installingServerIds.has(installed.id),
+                        currentUserHasPersonalInstallation: false,
+                      };
+                    },
+                    envLabelByCatalog: new Map(
+                      rows.map((row) => [row.id, environmentLabelOf(row)]),
+                    ),
+                    deploymentFeedState,
+                    deploymentStatuses,
+                    installingItemId,
+                    onInstall: handleInstall,
+                    onCancelInstallation: install.cancelInstallation,
+                  }}
+                  onReinstall={handleReinstall}
+                />
+              )
+            ) : !loading && empty && !filtered ? (
+              <EmptyCard
+                icon={Route}
+                title={
+                  myList.onRegistry
+                    ? "No MCP servers yet"
+                    : "No MCP servers of yours yet"
+                }
+                description="Add an MCP server to give your agents its tools."
+                action={<NewServerButton />}
+              />
+            ) : (
+              <TableCard aria-busy={loading || undefined}>
+                {loading ? (
+                  <div className="flex flex-col gap-4 p-4">
+                    <Skeleton className="h-5 w-1/2" />
+                    <Skeleton className="h-5 w-2/3" />
+                    <Skeleton className="h-5 w-1/3" />
+                  </div>
+                ) : empty ? (
                   <TableEmpty
                     title="No MCP servers match your filters"
                     action={
@@ -887,192 +980,153 @@ function McpRegistry() {
                       </Button>
                     }
                   />
-                </TableCard>
-              )
-            ) : (
-              // The alerts view keeps the old per-alert list for now: its rows
-              // are alerts (one per connection), not servers.
-              <McpServerAttentionList
-                key={attentionListKey(searchParams)}
-                items={rows}
-                issuesByCatalog={issuesByCatalog}
-                servers={installedServers ?? []}
-                facet={facet}
-                pagination={{ pageIndex, pageSize, total }}
-                onPaginationChange={setPagination}
-                tableContext={{
-                  getServerInfo: (item) => {
-                    const installed = installedServerOf(item.id);
-                    return {
-                      installedServer: installed,
-                      isInstallInProgress:
-                        !!installed && installingServerIds.has(installed.id),
-                      currentUserHasPersonalInstallation: false,
-                    };
-                  },
-                  envLabelByCatalog: new Map(
-                    rows.map((row) => [row.id, environmentLabelOf(row)]),
-                  ),
-                  deploymentFeedState,
-                  deploymentStatuses,
-                  installingItemId,
-                  onInstall: handleInstall,
-                  onCancelInstallation: install.cancelInstallation,
-                }}
-                onReinstall={handleReinstall}
-              />
-            )
-          ) : !loading && rows.length === 0 && !filtered ? (
-            <EmptyCard
-              icon={Route}
-              title="No MCP servers yet"
-              description="Add an MCP server to give your agents its tools."
-              action={
-                canCreate ? (
-                  <Button variant="primary" asChild>
-                    <Link href={NEW_SERVER_HREF}>
-                      <Plus />
-                      <span>Add MCP server</span>
-                    </Link>
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <TableCard aria-busy={loading || undefined}>
-              {loading ? (
-                <div className="flex flex-col gap-4 p-4">
-                  <Skeleton className="h-5 w-1/2" />
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="h-5 w-1/3" />
-                </div>
-              ) : rows.length === 0 ? (
-                <TableEmpty
-                  title="No MCP servers match your filters"
-                  action={
-                    <Button type="button" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  }
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <Th>
+                        <div className="flex items-center gap-2">
+                          <TableSelectAll
+                            label="Select all MCP servers on this page"
+                            checked={
+                              pageFullySelected
+                                ? true
+                                : pageSelected.length > 0
+                                  ? "indeterminate"
+                                  : false
+                            }
+                            anySelected={anySelected}
+                            onCheckedChange={(on) => toggleAll(on === true)}
+                          />
+                          <SortHeading
+                            label="Name"
+                            direction={nameSort}
+                            onSort={(direction: SortDirection) =>
+                              setSort(
+                                direction === "asc" ? "name-asc" : "name-desc",
+                              )
+                            }
+                          />
+                        </div>
+                      </Th>
+                      <Th className={cn("w-[184px]", COLUMN.status)}>Status</Th>
+                      <Th
+                        className={cn("w-[96px]", COLUMN.tools)}
+                        sort={{
+                          direction: toolsSort,
+                          // The API orders tools most-first only.
+                          onSort: () => setSort("most-tools"),
+                        }}
+                      >
+                        Tools
+                      </Th>
+                      <Th
+                        className={cn(
+                          "w-[112px]",
+                          shownDeviceServers.length > 0 && "@md:w-[176px]",
+                        )}
+                      >
+                        <span className="sr-only">Actions</span>
+                      </Th>
+                    </TableHeader>
+                    <TableBody>
+                      {rows.map((row) => {
+                        const installed = installedServerOf(row.id);
+                        const installing = isRowInstalling(row);
+                        const desktopState = desktopStateOf(row);
+                        return (
+                          <RegistryRow
+                            key={row.id}
+                            row={row}
+                            listView={myList.view}
+                            checked={isSelected(row.id)}
+                            anySelected={anySelected}
+                            selectable={canSelect(row)}
+                            disabledReason={
+                              row.install.visibleCount === 0
+                                ? row.serverType === "desktop_mcp"
+                                  ? "Connect it from your device before selecting it"
+                                  : "Install this server before selecting it"
+                                : "Wait for installation to finish"
+                            }
+                            environmentLabel={environmentLabelOf(row)}
+                            onToggle={() => toggleRow(row)}
+                            onShift={(held) => {
+                              shiftHeld.current = held;
+                            }}
+                            problem={issuesByCatalog
+                              .get(row.id)
+                              ?.some((issue) => !issue.muted)}
+                            onOpen={() => router.push(serverHref(row.id))}
+                            status={
+                              <RegistryStatus
+                                serverType={row.serverType}
+                                installed={
+                                  !!installed && row.install.installedForViewer
+                                }
+                                installing={
+                                  installingItemId === row.id ||
+                                  (installing && !desktopState)
+                                }
+                                desktopState={desktopState}
+                                issues={issuesByCatalog.get(row.id)}
+                                deployment={deploymentOf(row)}
+                              />
+                            }
+                            actions={
+                              <RegistryRowActions
+                                onOwnPage={!myList.onRegistry}
+                                item={row}
+                                servers={serversByCatalog.get(row.id) ?? []}
+                                installedServer={installed}
+                                issues={issuesByCatalog.get(row.id) ?? []}
+                                isInstalling={
+                                  installingItemId === row.id ||
+                                  (!desktopState && installing)
+                                }
+                                desktopState={desktopState}
+                                onInstall={handleInstall}
+                                onReinstall={handleReinstall}
+                                onCancelInstallation={
+                                  install.cancelInstallation
+                                }
+                              />
+                            }
+                          />
+                        );
+                      })}
+                      {shownDeviceServers.map((server) => (
+                        <DeviceServerRow
+                          key={server.id}
+                          server={server}
+                          progress={
+                            server.registry
+                              ? progress.of(server.registry.id)
+                              : null
+                          }
+                          refusal={installRefusal}
+                          canCreate={!!canCreate}
+                          statusClassName={COLUMN.status}
+                          toolsClassName={COLUMN.tools}
+                          onAdd={(id) => void installById(id)}
+                        />
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+                <Pagination
+                  total={total}
+                  pageIndex={pageIndex}
+                  pageSize={pageSize}
+                  onChange={setPagination}
+                  noun="MCP servers"
                 />
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <Th>
-                      <div className="flex items-center gap-2">
-                        <TableSelectAll
-                          label="Select all MCP servers on this page"
-                          checked={
-                            pageFullySelected
-                              ? true
-                              : pageSelected.length > 0
-                                ? "indeterminate"
-                                : false
-                          }
-                          anySelected={anySelected}
-                          onCheckedChange={(on) => toggleAll(on === true)}
-                        />
-                        <SortHeading
-                          label="Name"
-                          direction={nameSort}
-                          onSort={(direction: SortDirection) =>
-                            setSort(
-                              direction === "asc" ? "name-asc" : "name-desc",
-                            )
-                          }
-                        />
-                      </div>
-                    </Th>
-                    <Th className={cn("w-[184px]", COLUMN.status)}>Status</Th>
-                    <Th
-                      className={cn("w-[96px]", COLUMN.tools)}
-                      sort={{
-                        direction: toolsSort,
-                        // The API orders tools most-first only.
-                        onSort: () => setSort("most-tools"),
-                      }}
-                    >
-                      Tools
-                    </Th>
-                    <Th className="w-[112px]">
-                      <span className="sr-only">Actions</span>
-                    </Th>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => {
-                      const installed = installedServerOf(row.id);
-                      const installing = isRowInstalling(row);
-                      const desktopState = desktopStateOf(row);
-                      return (
-                        <RegistryRow
-                          key={row.id}
-                          row={row}
-                          checked={isSelected(row.id)}
-                          anySelected={anySelected}
-                          selectable={canSelect(row)}
-                          disabledReason={
-                            row.install.visibleCount === 0
-                              ? row.serverType === "desktop_mcp"
-                                ? "Connect it from your device before selecting it"
-                                : "Install this server before selecting it"
-                              : "Wait for installation to finish"
-                          }
-                          environmentLabel={environmentLabelOf(row)}
-                          onToggle={() => toggleRow(row)}
-                          onShift={(held) => {
-                            shiftHeld.current = held;
-                          }}
-                          onOpen={() => router.push(serverHref(row.id))}
-                          status={
-                            <RegistryStatus
-                              serverType={row.serverType}
-                              installed={
-                                !!installed && row.install.installedForViewer
-                              }
-                              installing={
-                                installingItemId === row.id ||
-                                (installing && !desktopState)
-                              }
-                              desktopState={desktopState}
-                              issues={issuesByCatalog.get(row.id)}
-                              deployment={deploymentOf(row)}
-                            />
-                          }
-                          actions={
-                            <RegistryRowActions
-                              item={row}
-                              servers={serversByCatalog.get(row.id) ?? []}
-                              installedServer={installed}
-                              issues={issuesByCatalog.get(row.id) ?? []}
-                              isInstalling={
-                                installingItemId === row.id ||
-                                (!desktopState && installing)
-                              }
-                              desktopState={desktopState}
-                              onInstall={handleInstall}
-                              onReinstall={handleReinstall}
-                              onCancelInstallation={install.cancelInstallation}
-                            />
-                          }
-                        />
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-              <Pagination
-                total={total}
-                pageIndex={pageIndex}
-                pageSize={pageSize}
-                onChange={setPagination}
-                noun="MCP servers"
-              />
-            </TableCard>
-          )}
+              </TableCard>
+            )}
 
-          {install.dialogs}
-          {reinstallDialogs}
-        </RegistryPageServersProvider>
+            {install.dialogs}
+            {reinstallDialogs}
+          </RegistryPageServersProvider>
+        </section>
       </div>
 
       <ConfirmDialog
@@ -1105,6 +1159,7 @@ function McpRegistry() {
 
 function RegistryRow({
   row,
+  listView,
   checked,
   anySelected,
   selectable,
@@ -1114,9 +1169,11 @@ function RegistryRow({
   onShift,
   onOpen,
   status,
+  problem,
   actions,
 }: {
   row: RegistryListItem;
+  listView: MyListView;
   checked: boolean;
   anySelected: boolean;
   selectable: boolean;
@@ -1126,6 +1183,8 @@ function RegistryRow({
   onShift: (held: boolean) => void;
   onOpen: () => void;
   status: React.ReactNode;
+  /** The status is trouble, so a card too narrow for its column shows it too. */
+  problem: boolean | undefined;
   actions: React.ReactNode;
 }) {
   return (
@@ -1146,52 +1205,29 @@ function RegistryRow({
       }}
     >
       <Td>
-        <div className="flex min-w-0 items-center gap-2">
-          <TableRowSelect
-            icon={
-              <McpCatalogIcon
-                icon={row.iconUrl ?? row.icon}
-                catalogId={row.id}
-                size={14}
-              />
-            }
-            label={`Select ${row.name}`}
-            checked={checked}
-            anySelected={anySelected}
-            onCheckedChange={selectable ? onToggle : undefined}
-            disabledReason={selectable ? undefined : disabledReason}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <Link
-                href={serverHref(row.id)}
-                title={row.name}
-                className="truncate font-medium underline-offset-4 hover:underline"
-              >
-                {row.name}
-              </Link>
-              <span className="hidden min-w-0 items-center gap-2 @md:flex">
-                <EnvironmentBadge
-                  label={environmentLabel}
-                  sharedEnvironmentIds={row.sharedEnvironmentIds}
+        <RegistryNameCell
+          row={row}
+          environmentLabel={environmentLabel}
+          leading={
+            <TableRowSelect
+              icon={
+                <McpCatalogIcon
+                  icon={row.iconUrl ?? row.icon}
+                  catalogId={row.id}
+                  size={14}
                 />
-                <McpCapabilityBadges
-                  providesUi={row.providesUi}
-                  providesSkills={row.providesSkills}
-                  skillCount={row.skillCount}
-                />
-              </span>
-            </div>
-            {row.description && (
-              <div
-                className="truncate text-xs text-muted-foreground"
-                title={row.description}
-              >
-                {row.description}
-              </div>
-            )}
-          </div>
-        </div>
+              }
+              label={`Select ${row.name}`}
+              checked={checked}
+              anySelected={anySelected}
+              onCheckedChange={selectable ? onToggle : undefined}
+              disabledReason={selectable ? undefined : disabledReason}
+            />
+          }
+        >
+          <MyListChip item={registryListItem(row)} view={listView} />
+          {problem && <span className="shrink-0 @xl:hidden">{status}</span>}
+        </RegistryNameCell>
       </Td>
       <Td className={COLUMN.status}>{status}</Td>
       <Td className={cn("text-muted-foreground tabular-nums", COLUMN.tools)}>
@@ -1209,6 +1245,38 @@ function RegistryRow({
         </div>
       </Td>
     </Tr>
+  );
+}
+
+/** The way to the whole registry; a phone has it in a menu. */
+function ManageAllLink({ href }: { href: string }) {
+  const label = "Manage all MCP servers in your organization";
+  return (
+    <>
+      <span className="hidden sm:contents">
+        <Tooltip content={label} side="bottom">
+          <Button asChild>
+            <Link href={href} aria-label={label}>
+              Manage all
+            </Link>
+          </Button>
+        </Tooltip>
+      </span>
+      <span className="contents sm:hidden">
+        <Menu>
+          <MenuTrigger asChild>
+            <Button type="button" variant="ghost" icon aria-label="More">
+              <MoreHorizontal />
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem asChild>
+              <Link href={href}>Manage all</Link>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
+    </>
   );
 }
 
@@ -1259,6 +1327,10 @@ const COLUMN = {
   status: "hidden @xl:table-cell",
   tools: "hidden @2xl:table-cell",
 };
+
+const DEVICE_PARAM = "device";
+const GATEWAYS_HREF = "/next/mcp/gateways";
+const LINK_CLASS = "text-sm text-link underline-offset-4 hover:underline";
 
 type AccessOptionId = "mine" | "shared" | "others";
 

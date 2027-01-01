@@ -1,5 +1,5 @@
 {
-  "id": "49397eb0-f7c5-43be-a343-69c7610592b5",
+  "id": "7da01ca4-15ae-41e5-b370-976a502dcd54",
   "prevId": "a8b654e0-450e-4a65-8d9a-dcc2dad6c684",
   "version": "7",
   "dialect": "postgresql",
@@ -9037,13 +9037,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "participation_mode": {
-          "name": "participation_mode",
-          "type": "varchar(32)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'thread'"
         },
         "channel_instructions": {
           "name": "channel_instructions",
@@ -24229,6 +24222,109 @@
           "columns": [
             "organization_id",
             "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.my_list_items": {
+      "name": "my_list_items",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource": {
+          "name": "resource",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "my_list_items_organization_id_idx": {
+          "name": "my_list_items_organization_id_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "my_list_items_user_id_user_id_fk": {
+          "name": "my_list_items_user_id_user_id_fk",
+          "tableFrom": "my_list_items",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "my_list_items_organization_id_organization_id_fk": {
+          "name": "my_list_items_organization_id_organization_id_fk",
+          "tableFrom": "my_list_items",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "my_list_items_user_id_organization_id_resource_resource_id_pk": {
+          "name": "my_list_items_user_id_organization_id_resource_resource_id_pk",
+          "columns": [
+            "user_id",
+            "organization_id",
+            "resource",
+            "resource_id"
           ]
         }
       },

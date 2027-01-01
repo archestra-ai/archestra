@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { listBackLink } from "@/app/next/_parts/my-list";
 import { AgentForm } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
 import {
@@ -61,7 +62,7 @@ import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { useAgentActionDialogs } from "./agent-action-dialogs";
 import { agentActionReasons } from "./agent-action-reasons";
-import { AGENTS_HREF, agentHref, legacySectionTarget } from "./agent-links";
+import { agentHref, legacySectionTarget } from "./agent-links";
 import type { Agent } from "./agent-types";
 import { FormStateBridge, type FormState } from "./form-state-bridge";
 import { GiveItWorkSection } from "./give-it-work";
@@ -159,7 +160,7 @@ export function AgentPage({
   const [tried, setTried] = useState(false);
   const changes = [
     ...(formState?.isDirty ? ["Settings"] : []),
-    ...(permissionsDirty ? ["Who can use it"] : []),
+    ...(permissionsDirty ? ["Visibility and Promotion"] : []),
   ];
   const problem =
     formState?.isDirty && !formState.canSubmit && !formState.isSaving
@@ -283,7 +284,7 @@ export function AgentPage({
               }
             : undefined
         }
-        back={{ label: "Agents", href: AGENTS_HREF }}
+        back={listBackLink("agents")}
         actions={
           <>
             {neighbours && <RecordStepper {...neighbours} />}
@@ -434,7 +435,7 @@ export function AgentPage({
             <AgentRuns agentId={agent.id} />
           </div>
         ) : (
-          <div className="pt-12">
+          <div className="pt-8">
             <SectionStack>
               {!isBuiltIn && !isGone && (
                 <GiveItWorkSection

@@ -203,14 +203,12 @@ export default function NextAppsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title="Apps"
-        actions={
-          <>
-            <ResourceListActions resource="app" />
-            <CreateButton
-              canCreate={canCreate}
-              onClick={() => setCreating(true)}
-            />
-          </>
+        actions={<ResourceListActions resource="app" />}
+        primaryAction={
+          <CreateButton
+            canCreate={canCreate}
+            onClick={() => setCreating(true)}
+          />
         }
       />
       <div

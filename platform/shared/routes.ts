@@ -312,6 +312,8 @@ export const RouteId = {
   // Role Routes
   SearchInitialPermissionSubjects: "searchInitialPermissionSubjects",
   GetScopedCapabilities: "getScopedCapabilities",
+  GetMyList: "getMyList",
+  UpdateMyListItem: "updateMyListItem",
   GetResourcePermissions: "getResourcePermissions",
   SearchResourcePermissionSubjects: "searchResourcePermissionSubjects",
   UpdateResourcePermissions: "updateResourcePermissions",

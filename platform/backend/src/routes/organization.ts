@@ -176,7 +176,16 @@ const organizationRoutes: FastifyPluginAsyncZod = async (fastify) => {
       }
       // SPDX-SnippetEnd
 
-      const organization = await OrganizationModel.patch(organizationId, body);
+      const { designForEveryone, ...settings } = body;
+      const organization = await OrganizationModel.patch(organizationId, {
+        ...settings,
+        ...(designForEveryone && {
+          designReset: {
+            design: designForEveryone,
+            at: new Date().toISOString(),
+          },
+        }),
+      });
 
       if (!organization) {
         throw new ApiError(404, "Organization not found");

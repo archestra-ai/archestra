@@ -12,12 +12,13 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 
 | Component | File | Use |
 | --- | --- | --- |
-| `PageBar` | `page-header.tsx` | Full-width top row: a list page's title, or a back pill, plus actions |
+| `PageBar` | `page-header.tsx` | Full-width top row: a list page's title, or a back pill, plus `actions`; the primary button goes in `primaryAction`, which is always last on the right |
 | `RecordStepper` | `record-stepper.tsx` | "2 / 7 ↓ ↑" in a `PageBar` to step through the list a record came from; J and K too |
 | `PageTitle`, `TitleInput` | `page-header.tsx` | A record's 24px name (editable in place), error and chips |
 | `PAGE_COLUMN_CLASS` | `page-header.tsx` | The centred content column |
 | `DashboardPage` | `dashboard-page.tsx` | A dashboard (Usage, Logs, Nocturne): page bar with time range, one filter and a ⋯ menu; 2–4 number tiles with change on the previous period; up to 4 charts; one full-width table. Wide (up to 1440px); takes data, not layout |
 | `DashboardChart` | `dashboard-chart.tsx` | A dashboard's chart card: title, "?" help, line, bar or stacked bar over time or names, legend from two series; colours `--series-1`…`8` in fixed order, `slot` keeps a series' colour |
+| `HOVER_BAND_CLASS` | `hover-band.ts` | The page's margins beside a block count as pointing at it; built into `PageTitle` and stacked `Section`s |
 | `Section`, `SectionStack` | `section.tsx` | A named part of a record's page; closed lists show their add row, closed facts a `FactCard` |
 | `SaveBar` | `save-bar.tsx` | Sticky bar for unsaved changes, or Cancel and Create on a New page; Enter saves |
 | `UnsavedPageGuard` | `unsaved-page-guard.tsx` | "Leave without saving?" on in-app navigation |

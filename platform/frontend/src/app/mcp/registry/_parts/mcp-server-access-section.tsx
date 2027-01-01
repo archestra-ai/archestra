@@ -2,7 +2,10 @@
 
 import { grantsAudience } from "@archestra/shared";
 import { AudienceChip } from "@/components/kit/access/audience-chip";
-import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
+import {
+  accessSectionTitle,
+  ResourcePermissions,
+} from "@/components/kit/access/resource-permissions";
 import { SettingsSection } from "@/components/settings-section";
 import { useResourcePermissions } from "@/lib/resource-permissions.query";
 
@@ -36,7 +39,7 @@ export function McpServerAccessSection({
     <SettingsSection
       id={MCP_ACCESS_SECTION_ID}
       className="scroll-mt-24"
-      title="Access"
+      title={memberView ? "Access" : accessSectionTitle("mcpRegistry")}
       description={
         memberView
           ? "Who you’ve shared this server with."

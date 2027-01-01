@@ -153,8 +153,8 @@ async function readMockJson<T>(
 }
 
 /**
- * The search, id, environment, author, label and install-state filters. The
- * access, owner, shared-with and service-account filters are not mocked: the
+ * The search, id, environment, author, label, install-state and list filters
+ * (a list has what the signed-in user made or has installed). The access, owner, shared-with and service-account filters are not mocked: the
  * backend route tests cover them.
  */
 function filterItems(
@@ -183,6 +183,12 @@ function filterItems(
       ) {
         return false;
       }
+    }
+    if (body.list === "mine" || body.list === "others") {
+      const mine =
+        item.authorId === VIEWER_ID ||
+        installs.some((server) => server.catalogId === item.id);
+      if (mine !== (body.list === "mine")) return false;
     }
     if (body.installState) {
       const installed = installs.some(
@@ -281,3 +287,6 @@ function withoutNulls<T extends Record<string, unknown>>(value: T) {
     ),
   );
 }
+
+/** The user the mocked session signs in. */
+const VIEWER_ID = "test-user-admin";

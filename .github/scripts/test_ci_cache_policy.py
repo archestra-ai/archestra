@@ -76,35 +76,44 @@ class CachePolicyTests(unittest.TestCase):
     def test_staging_imports_only_pinned_layers_and_never_writes_the_release_cache(self):
         workflow = (ROOT / ".github/workflows/build-native-multi-arch-image.yml").read_text()
         step = workflow.split("      - name: Resolve build cache refs\n", 1)[1].split("      - name:", 1)[0]
-        expression = re.search(r"STAGING_BUILD: \$\{\{ (.*) \}\}", step).group(1)
+        build, rebuild = (re.search(rf"{name}: \$\{{\{{ (.*) \}}\}}", step).group(1)
+                          for name in ("STAGING_BUILD", "STAGING_REBUILD"))
         script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
         trusted = "registry.test/trusted/platform:buildcache-amd64"
         staging = "registry.test/ci/platform"
         digest = "sha256:" + "a" * 64
-        for image, event, branch, source, enabled in (
-            ("platform", "merge_group", "main", digest, False),
-            ("platform-slim", "merge_group", "main", digest, True),
-            ("platform-slim", "merge_group", "main", "latest", True),
-            ("platform-slim", "merge_group", "release/1.5", digest, False),
-            ("platform-slim", "pull_request", "main", digest, False),
-            ("p4-shim", "merge_group", "main", digest, False),
+        for image, event, branch, source, reads, writes in (
+            ("platform", "merge_group", "main", digest, False, False),
+            ("platform-slim", "merge_group", "main", digest, True, True),
+            ("platform-slim", "merge_group", "main", "latest", True, True),
+            ("platform-slim", "merge_group", "release/1.5", digest, False, False),
+            ("platform-slim", "pull_request", "main", digest, False, False),
+            ("p4-shim", "merge_group", "main", digest, False, False),
+            # A merge that skipped the queue is rebuilt on main.
+            ("platform-slim", "push", "main", digest, True, False),
+            ("platform-slim", "push", "main", "latest", True, False),
+            ("platform-slim", "push", "release/1.5", digest, False, False),
+            ("platform", "push", "main", digest, False, False),
         ):
             with self.subTest(image=image, event=event, branch=branch, source=source), tempfile.TemporaryDirectory() as tmp:
                 output = Path(tmp) / "output"
-                context = {"github": {"repository": "archestra-ai/archestra", "event_name": event, "event": {"merge_group": {"base_ref": f"refs/heads/{branch}"}}},
+                context = {"github": {"repository": "archestra-ai/archestra", "event_name": event, "ref": f"refs/heads/{branch}", "event": {"merge_group": {"base_ref": f"refs/heads/{branch}"}}},
                            "inputs": {"environment": "", "amd64_only": True, "push_image": True,
                                       "auth_provider": "ghcr", "image_name": image}}
-                self.assertIs(evaluate(expression, context), enabled)
+                staging_build, staging_rebuild = evaluate(build, context), evaluate(rebuild, context)
+                self.assertIs(staging_build, writes)
+                self.assertIs(staging_build or staging_rebuild, reads)
                 subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {
                     "GITHUB_OUTPUT": str(output), "USE_REGISTRY_CACHE": "true", "CAN_EXPORT_CACHE": "false",
-                    "CACHE_REF": trusted, "STAGING_BUILD": str(enabled).lower(), "STAGING_CACHE": staging,
+                    "CACHE_REF": trusted, "STAGING_BUILD": str(staging_build).lower(),
+                    "STAGING_REBUILD": str(staging_rebuild).lower(), "STAGING_CACHE": staging,
                     "PREVIOUS_CACHE": source,
                 })
                 refs = output.read_text()
                 self.assertIn(f"type=registry,ref={trusted}", refs)
-                self.assertEqual(f"type=registry,ref={staging}@{digest}" in refs, enabled and source == digest)
+                self.assertEqual(f"type=registry,ref={staging}@{digest}" in refs, reads and source == digest)
                 self.assertNotIn("latest", refs)
-                if enabled:
+                if writes:
                     self.assertRegex(refs, rf"cache-to=type=registry,ref={staging}:staging-cache-[0-9a-f]{{32}},mode=max,ignore-error=true")
                 else:
                     self.assertNotIn("cache-to=type=", refs)
@@ -125,8 +134,9 @@ class CachePolicyTests(unittest.TestCase):
                         "CAN_EXPORT_CACHE": export, "CACHE_COMPRESSION": "zstd",
                         "CACHE_REF": "registry.test/platform:buildcache-amd64",
                     })
-                    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                    self.assertEqual(bool(values["cache-from"]), provider != "dockerhub")
+                    refs = output.read_text()
+                    values = dict(line.split("=", 1) for line in refs.splitlines() if line.startswith("cache-to="))
+                    self.assertEqual("type=registry,ref=registry.test/platform:buildcache-amd64\n" in refs, provider != "dockerhub")
                     self.assertEqual(bool(values["cache-to"]), provider != "dockerhub" and export == "true")
 
     def test_only_main_and_release_branches_write_the_registry_cache(self):

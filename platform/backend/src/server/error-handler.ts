@@ -13,6 +13,7 @@ import {
   isDbUnstorableTextError,
 } from "@/database/retry";
 import { ApiError } from "@/types";
+import { CONNECTION_CAPACITY_REMEDY } from "@/utils/database-connection-capacity";
 import { FAILED_QUERY_CLIENT_MESSAGE, hasFailedQueryText } from "@/utils/db";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
 import {
@@ -245,7 +246,9 @@ export function handleServerError(
         statusCode: 503,
         dbErrorCode: resourceExhaustionCode ?? "statement_timeout",
       },
-      "HTTP 503 database unavailable",
+      resourceExhaustionCode === "too_many_connections"
+        ? `HTTP 503 database unavailable: PostgreSQL refused a new connection because max_connections is reached. ${CONNECTION_CAPACITY_REMEDY}`
+        : "HTTP 503 database unavailable",
     );
     return reply.status(503).send({
       error: {

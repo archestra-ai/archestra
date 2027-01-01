@@ -3376,6 +3376,12 @@ const config = {
   database: {
     url: getDatabaseUrl(),
     poolMax: parseDatabasePoolMax(process.env.ARCHESTRA_DATABASE_POOL_MAX),
+    // Web and worker pods that can hold connections at once. The Helm chart
+    // sets it; elsewhere this process is the only one counted.
+    peakBackendPods: parsePositiveInt(
+      process.env.ARCHESTRA_DATABASE_PEAK_BACKEND_PODS,
+      1,
+    ),
     statementTimeoutMillis: parseDatabaseStatementTimeoutMillis(
       process.env.ARCHESTRA_DATABASE_STATEMENT_TIMEOUT_MILLIS,
     ),

@@ -1,11 +1,12 @@
 "use client";
 
 import { E2eTestId } from "@archestra/shared";
-import { format } from "date-fns/format";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Building2,
   Laptop,
   Pencil,
+  PlugZap,
   ScrollText,
   Trash2,
   UserRound,
@@ -30,6 +31,9 @@ import {
 } from "@/components/kit/row-list";
 import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
 import { Tooltip } from "@/components/kit/tooltip";
+import Link from "@/components/link";
+import { useReloadMcpServerTools } from "@/lib/mcp/mcp-server.query";
+import { batteryMatchesQueryKey } from "@/lib/openappa-batteries.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import {
@@ -53,11 +57,24 @@ export interface ConnectionListRow {
   status: {
     label: string;
     tone: "success" | "warning" | "destructive" | "info" | "neutral";
+    /** Where the chip leads, if anywhere. */
+    href?: string;
   } | null;
   /** Why it does not work, opened under the row. */
   problem: ReactNode | null;
   /** The one thing that gets it working again; always visible. */
   fix: { label: string; run: () => void; disabledReason?: string } | null;
+  /** Asks the live server over this connection; null when it can't be. */
+  test: {
+    name: string;
+    catalogId: string;
+    /** Changes when the server is saved, which makes an answer stale. */
+    version: string;
+    /** Where the tools it found are listed. */
+    toolsHref?: string;
+    /** What a failed test opens under the row. */
+    failure: (message: string) => ReactNode;
+  } | null;
   logs: { podName: string; open: () => void } | null;
   editArguments: (() => void) | null;
   /** Null when the viewer may not remove it. */
@@ -282,6 +299,9 @@ function ConnectionRow({
   busy: boolean;
   selection: { checked: boolean; any: boolean; toggle: () => void } | null;
 }) {
+  const test = useConnectionTest(row);
+  const status = test.status ?? row.status;
+  const problem = test.problem ?? row.problem;
   const ScopeIcon = row.deviceState
     ? Laptop
     : row.scope === "team"
@@ -331,38 +351,49 @@ function ConnectionRow({
               Sign-in expired
             </Chip>
           ) : (
-            row.status && (
-              <Chip tone={row.status.tone} dot>
-                {row.status.label}
+            status && (
+              <Chip
+                tone={status.tone}
+                dot
+                className={cn(status.href && "relative hover:underline")}
+              >
+                {status.href ? (
+                  // The link covers the chip, its dot included.
+                  <Link
+                    href={status.href}
+                    className="after:absolute after:inset-0 after:rounded-md"
+                  >
+                    {status.label}
+                  </Link>
+                ) : (
+                  status.label
+                )}
               </Chip>
             )
           )}
         </span>
       }
       description={
-        <Tooltip content={format(new Date(row.addedAt), "PPpp")}>
-          <span className="min-w-0 truncate">
-            {row.deviceState ?? (
-              <>
-                Added{" "}
-                {formatRelativeTimeFromNow(row.addedAt, {
-                  strict: true,
-                  neverLabel: "—",
-                })}
-                {row.createdBy && <span> by {row.createdBy}</span>}
-              </>
-            )}
-          </span>
-        </Tooltip>
+        <span className="min-w-0 truncate">
+          {row.deviceState ?? (
+            <>
+              Added{" "}
+              {formatRelativeTimeFromNow(row.addedAt, {
+                strict: true,
+                neverLabel: "—",
+              })}
+              {row.createdBy && <span> by {row.createdBy}</span>}
+            </>
+          )}
+        </span>
       }
       trailing={
-        row.fix || row.logs || row.editArguments ? (
+        row.fix || row.logs || row.editArguments || test.run ? (
           <>
             {row.editArguments && (
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
                 className={ROW_ACTION_CLASS}
                 onClick={row.editArguments}
               >
@@ -370,12 +401,23 @@ function ConnectionRow({
                 <span>Edit arguments</span>
               </Button>
             )}
+            {test.run && (
+              <Button
+                type="button"
+                variant="ghost"
+                className={ROW_ACTION_CLASS}
+                disabled={test.isPending}
+                onClick={test.run}
+              >
+                <PlugZap />
+                <span>Test connection</span>
+              </Button>
+            )}
             {row.logs && (
               <Tooltip content={row.logs.podName}>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
                   className={ROW_ACTION_CLASS}
                   onClick={row.logs.open}
                 >
@@ -388,7 +430,6 @@ function ConnectionRow({
               <Tooltip content={row.fix.disabledReason}>
                 <Button
                   type="button"
-                  size="sm"
                   aria-disabled={row.fix.disabledReason ? true : undefined}
                   className={cn(row.fix.disabledReason && "opacity-50")}
                   onClick={() => {
@@ -402,14 +443,68 @@ function ConnectionRow({
           </>
         ) : undefined
       }
-      details={row.problem ?? undefined}
-      detailsLabel={row.problem ? `${row.owner} error` : undefined}
+      details={problem ?? undefined}
+      detailsLabel={problem ? `${row.owner} error` : undefined}
       onRemove={row.remove?.run}
       removeLabel={row.remove ? `${row.remove.label} ${row.owner}` : undefined}
       removeDisabled={busy}
       holdRemove={!row.remove}
     />
   );
+}
+
+/** Tests one row's connection, and says how it went as the row's status. */
+function useConnectionTest({ id, test }: ConnectionListRow): {
+  run: (() => void) | null;
+  isPending: boolean;
+  status: ConnectionListRow["status"];
+  problem: ReactNode | null;
+} {
+  const queryClient = useQueryClient();
+  const request = useReloadMcpServerTools({ quiet: true });
+  const [testedVersion, setTestedVersion] = useState<string | null>(null);
+  if (!test)
+    return { run: null, isPending: false, status: null, problem: null };
+
+  const { name, catalogId, version } = test;
+  const isCurrent = testedVersion === version;
+  const run = () => {
+    setTestedVersion(version);
+    request.mutate(
+      { id, name, catalogId },
+      {
+        // Reading the tools attaches the batteries they stand for.
+        onSuccess: () =>
+          queryClient.invalidateQueries({
+            queryKey: batteryMatchesQueryKey(catalogId),
+          }),
+      },
+    );
+  };
+  const outcome = { run, isPending: request.isPending, problem: null };
+  if (request.isPending) {
+    return { ...outcome, status: { label: "Testing…", tone: "info" } };
+  }
+  if (isCurrent && request.isError) {
+    return {
+      ...outcome,
+      status: { label: "Connection failed", tone: "destructive" },
+      problem: test.failure(request.error.message),
+    };
+  }
+  if (isCurrent && request.data) {
+    const { created, updated, unchanged } = request.data;
+    const count = created + updated + unchanged;
+    return {
+      ...outcome,
+      status: {
+        label: `Connected, ${count} ${count === 1 ? "tool" : "tools"}`,
+        tone: "success",
+        href: test.toolsHref,
+      },
+    };
+  }
+  return { ...outcome, status: null };
 }
 
 /** "+ Add credential": at once when there is one kind, a menu for more. */

@@ -587,7 +587,7 @@ export function VirtualKeyPage({
           }
         />
 
-        <div className="pt-12">
+        <div className="pt-8">
           <SectionStack>
             {virtualKey && (
               <ConnectSection

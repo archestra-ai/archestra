@@ -1,11 +1,16 @@
 "use client";
 
-import { MCP_CATALOG_CLONE_QUERY_PARAM } from "@archestra/shared";
+import {
+  isBuiltInCatalogId,
+  isPlaywrightCatalogItem,
+  MCP_CATALOG_CLONE_QUERY_PARAM,
+} from "@archestra/shared";
 import {
   Cable,
   Copy,
   Download,
   Laptop,
+  Lock,
   MessageSquare,
   MoreHorizontal,
   PackageX,
@@ -22,7 +27,10 @@ import {
   CatalogItemDetails,
   type CatalogItemFrameParts,
 } from "@/app/mcp/registry/[id]/page.client";
-import { useCanChangeCatalogRuntime } from "@/app/mcp/registry/_parts/catalog-edit-access";
+import {
+  useCanChangeCatalogRuntime,
+  useCanModifyCatalogItem,
+} from "@/app/mcp/registry/_parts/catalog-edit-access";
 import { CatalogInstructions } from "@/app/mcp/registry/_parts/catalog-instructions";
 import {
   catalogUpdateBody,
@@ -38,7 +46,7 @@ import { AgentIconPicker } from "@/components/agent-icon-picker";
 import { ProfileLabels } from "@/components/agent-labels";
 import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { Button } from "@/components/kit/button";
-import { Card } from "@/components/kit/card";
+import { Card, EditCard } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -69,6 +77,8 @@ import { describeReinstall } from "@/components/reinstall-confirm-bar";
 import { SettingsSectionGroup } from "@/components/settings-section";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { creatorLabel } from "@/lib/creator-label";
+import { useAppName } from "@/lib/hooks/use-app-name";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   useApproveCatalogItemImage,
   useUpdateInternalMcpCatalogItem,
@@ -82,7 +92,10 @@ import { changedParts } from "../_parts/changed-parts";
 import { useRegistryNeighbours } from "../_parts/list-order";
 import { REGISTRY_HREF } from "../_parts/registry-links";
 import { RegistryStatus } from "../_parts/registry-status";
-import { ServerConnectionSection } from "../_parts/server-connection-section";
+import {
+  resetFields,
+  ServerConnectionSection,
+} from "../_parts/server-connection-section";
 import { ServerSettingsSections } from "../_parts/server-settings-sections";
 import { ServerTools } from "../_parts/server-tools";
 
@@ -396,7 +409,8 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                 fallbackType="server"
                 showLogos
                 disabled={!editable}
-                className="size-10 shrink-0 rounded-md"
+                // No frame around a logo, and no taller than the title's line.
+                className="size-8 shrink-0 rounded-md border-0 bg-transparent p-0"
               />
               <div className="min-w-0 flex-1">
                 {canRename ? (
@@ -439,17 +453,12 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
           <>
             <div className="flex flex-col gap-4 pt-8 empty:hidden">
               {overview.issues}
-              {parts.edit?.lockedReason && (
-                <Notice tone="info" title="View only">
-                  {parts.edit.lockedReason.replace(/\.?$/, ".")}
-                </Notice>
-              )}
               {editable && <ImageApproval item={item} />}
               {state.instructions && (
                 <CatalogInstructions markdown={state.instructions} />
               )}
             </div>
-            <div className="pt-12">
+            <div className="pt-8">
               <SectionStack>
                 {parts.install && (
                   <ServerSetup
@@ -457,17 +466,23 @@ function ServerFrame({ parts }: { parts: CatalogItemFrameParts }) {
                     onDevice={item.serverType === "desktop_mcp"}
                   />
                 )}
-                <DescriptionSection state={state} editable={editable} />
+                <DescriptionSection
+                  key={`description-${revision}`}
+                  state={state}
+                  editable={editable}
+                />
                 {overview.spec.serverType !== "builtin" && (
                   // Old links to the edit page point here.
                   <div id="settings" className="scroll-mt-24">
                     <ServerConnectionSection
-                      // A saved change makes the last test's answer stale.
-                      key={`connection-${revision}`}
-                      item={item}
                       spec={overview.spec}
                       state={state}
                       editable={editable && !detailsOnly}
+                      lockedReason={
+                        editable && detailsOnly
+                          ? "Changing what a server runs needs the permission to deploy it."
+                          : undefined
+                      }
                       open={connectionOpen}
                       onOpenChange={setConnectionOpen}
                     />
@@ -605,6 +620,27 @@ function ServerSetup({
 function ServerChips({ parts }: { parts: CatalogItemFrameParts }) {
   const { state, overview, item } = parts;
   const { createdBy, interactiveTools, skillCount } = overview.spec;
+  const appName = useAppName();
+  const { canModify } = useCanModifyCatalogItem(item);
+  const codeReason = useIacManagedLockReason(item.labels);
+  const locked =
+    isBuiltInCatalogId(item.id) || isPlaywrightCatalogItem(item.id)
+      ? {
+          label: "Built in, read-only",
+          reason: `This server comes with ${appName}, so nobody can change it.`,
+        }
+      : codeReason
+        ? {
+            label: "Managed as code, read-only",
+            reason: `${codeReason}. Change it where it is defined, such as in Terraform.`,
+          }
+        : !canModify
+          ? {
+              label: "Read-only",
+              reason:
+                "You can view this server but not change it. Ask its owner or an admin for access.",
+            }
+          : null;
   return (
     <>
       {parts.isBeta && <Chip>Beta</Chip>}
@@ -622,6 +658,13 @@ function ServerChips({ parts }: { parts: CatalogItemFrameParts }) {
           Added by {creatorLabel(createdBy)}
         </Chip>
       )}
+      {locked && (
+        <Tooltip content={locked.reason}>
+          <Chip icon={<Lock aria-hidden />} tabIndex={0}>
+            {locked.label}
+          </Chip>
+        </Tooltip>
+      )}
       {interactiveTools && <Chip>Interactive tools</Chip>}
       {!!skillCount && (
         <Chip>{skillCount === 1 ? "1 skill" : `${skillCount} skills`}</Chip>
@@ -637,29 +680,43 @@ function DescriptionSection({
   state: McpCatalogFormState;
   editable: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   const description = state.form.watch("description") ?? "";
   if (!editable && !description) return null;
   return (
-    <Section title="Description">
-      <Card>
-        {editable ? (
-          <Textarea
-            aria-label="Description"
-            value={description}
-            onChange={(event) =>
-              state.form.setValue("description", event.target.value, {
-                shouldDirty: true,
-              })
-            }
-            placeholder="What this server is for, so people pick the right one"
-            rows={2}
-          />
-        ) : (
-          <p className="text-sm text-pretty whitespace-pre-wrap">
-            {description}
-          </p>
-        )}
-      </Card>
+    <Section
+      title="Description"
+      summary={
+        <p
+          className={cn(
+            "text-pretty whitespace-pre-wrap",
+            description && "text-foreground",
+          )}
+        >
+          {description || "No description."}
+        </p>
+      }
+      onEdit={editable ? () => setOpen(true) : undefined}
+      open={editable && open}
+    >
+      <EditCard
+        onCancel={() => {
+          resetFields(state, ["description"]);
+          setOpen(false);
+        }}
+      >
+        <Textarea
+          aria-label="Description"
+          value={description}
+          onChange={(event) =>
+            state.form.setValue("description", event.target.value, {
+              shouldDirty: true,
+            })
+          }
+          placeholder="What this server is for, so people pick the right one"
+          rows={3}
+        />
+      </EditCard>
     </Section>
   );
 }

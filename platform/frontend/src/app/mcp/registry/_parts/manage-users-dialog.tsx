@@ -205,6 +205,8 @@ interface ManageUsersContentProps {
   personalOnly?: boolean;
   /** Why it can't be installed now, for the viewer or for others (kit). */
   installReasons?: { personal: string | null; shared: string | null };
+  /** Where the server's tools are listed; a passed test links to it (kit). */
+  toolsHref?: string;
   /** `kit`: the /next server page's list, drawn with the kit. */
   variant?: "default" | "kit";
 }
@@ -225,6 +227,7 @@ export function ManageUsersContent({
   onReauthenticate,
   personalOnly = false,
   installReasons,
+  toolsHref,
   variant = "default",
 }: ManageUsersContentProps) {
   const router = useRouter();
@@ -550,6 +553,18 @@ export function ManageUsersContent({
     const ownPersonal =
       scope === "personal" && server.ownerId === currentUserId;
     const isInfrastructureVisible = !isMemberView || isYou;
+    const failure = (message: string) => (
+      <div className="flex flex-col gap-3">
+        <p className="wrap-anywhere whitespace-pre-wrap">{message}</p>
+        {isLocalServer && isInfrastructureVisible && (
+          <TestConnectionLogs
+            serverId={server.id}
+            serverName={server.name}
+            status={deployment}
+          />
+        )}
+      </div>
+    );
     return {
       id: server.id,
       owner,
@@ -587,20 +602,35 @@ export function ManageUsersContent({
                     resolveDeploymentState(deployment, canonicalStateByPod),
                   )
                 : null,
-      problem: failed ? (
-        <div className="flex flex-col gap-3">
-          <p className="wrap-anywhere whitespace-pre-wrap">
-            {server.localInstallationError ?? "Installation failed"}
-          </p>
-          {isLocalServer && isInfrastructureVisible && (
-            <TestConnectionLogs
-              serverId={server.id}
-              serverName={server.name}
-              status={deployment}
-            />
-          )}
-        </div>
-      ) : null,
+      problem: failed
+        ? failure(server.localInstallationError ?? "Installation failed")
+        : null,
+      // A failed one has Retry, and one still starting has no answer yet.
+      test:
+        catalogItem &&
+        hasMcpServerCreatePermission &&
+        canRevoke(server) &&
+        !needsSignIn &&
+        !isDesktopMcp &&
+        installStatus !== "error" &&
+        installStatus !== "pending" &&
+        installStatus !== "discovering-tools"
+          ? {
+              name: server.name,
+              catalogId,
+              // Not `updatedAt`: reading the tools moves that as well.
+              version: JSON.stringify([
+                catalogItem.serverUrl,
+                catalogItem.localConfig,
+                catalogItem.userConfig,
+                catalogItem.oauthConfig,
+                catalogItem.enterpriseManagedConfig,
+                catalogItem.environmentId,
+              ]),
+              toolsHref,
+              failure,
+            }
+          : null,
       fix: needsSignIn
         ? {
             label: "Reconnect",

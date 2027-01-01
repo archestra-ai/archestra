@@ -433,7 +433,7 @@ export function GatewayPage({
           )}
         </div>
 
-        <div className="pt-12">
+        <div className="pt-8">
           <SectionStack>
             {isBuiltIn ? (
               gateway.description && (

@@ -531,7 +531,7 @@ export function SkillPage({
                 />
               </div>
             ) : effectiveStep === "source" ? (
-              <div className="pt-12">
+              <div className="pt-8">
                 <SectionStack>
                   <StartFromSection
                     onImport={() =>
@@ -558,7 +558,7 @@ export function SkillPage({
                 </SectionStack>
               </div>
             ) : (
-              <div className={skill ? "pt-8" : "pt-12"}>
+              <div className="pt-8">
                 <SectionStack>
                   {isGone && (
                     <Notice tone="error" title="This skill was deleted">

@@ -1,6 +1,7 @@
 "use client";
 
 import { DocsPage } from "@archestra/shared";
+import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { useController } from "react-hook-form";
 import {
@@ -13,12 +14,11 @@ import {
   type EnterpriseManagedConfigInput,
   EnterpriseManagedCredentialFields,
 } from "@/components/enterprise-managed-credential-fields";
-import { ExternalDocsLink } from "@/components/external-docs-link";
 import { Checkbox } from "@/components/kit/checkbox";
 import { Disclosure } from "@/components/kit/disclosure";
 import { Field, Input } from "@/components/kit/field";
 import { Select, type SelectOption } from "@/components/kit/select";
-import { getFrontendDocsUrl } from "@/lib/docs/docs";
+import { getFrontendDocsUrl, getVisibleDocsUrl } from "@/lib/docs/docs";
 
 type AuthMethod = McpCatalogFormValues["authMethod"];
 
@@ -28,32 +28,31 @@ type AuthMethod = McpCatalogFormValues["authMethod"];
  */
 export function ServerAuthFields({ state }: { state: McpCatalogFormState }) {
   const { authMethod } = state;
-  const docsHref = getFrontendDocsUrl(
-    DocsPage.McpAuthentication,
-    "upstream-mcp-server-authentication",
+  const docsHref = getVisibleDocsUrl(
+    getFrontendDocsUrl(
+      DocsPage.McpAuthentication,
+      "upstream-mcp-server-authentication",
+    ),
   );
   return (
     <div className="flex flex-col gap-4">
-      <Field
-        label="Authentication"
-        hint={
-          docsHref ? (
-            <ExternalDocsLink
-              href={docsHref}
-              className="underline underline-offset-4"
-              showIcon={false}
-            >
-              Compare the methods
-            </ExternalDocsLink>
-          ) : undefined
-        }
-      >
+      <Field label="Authentication">
         <Select
           aria-label="Authentication"
           options={authOptions(state)}
           value={authMethod}
           onValueChange={(value) =>
             state.handleAuthMethodChange(value as AuthMethod)
+          }
+          action={
+            docsHref
+              ? {
+                  label: "Compare the methods",
+                  icon: <ExternalLink aria-hidden />,
+                  onSelect: () =>
+                    window.open(docsHref, "_blank", "noopener,noreferrer"),
+                }
+              : undefined
           }
         />
       </Field>

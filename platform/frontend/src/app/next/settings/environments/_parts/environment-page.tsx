@@ -458,7 +458,7 @@ export function EnvironmentPage({
           </div>
         )}
 
-        <div className="pt-12 pb-16">
+        <div className="pt-8 pb-16">
           <SectionStack>
             <Section title="Description">
               <Card>

@@ -563,7 +563,7 @@ export function OAuthClientPage({
                 </Notice>
               </div>
             )}
-            <div className="pt-12 pb-16">
+            <div className="pt-8 pb-16">
               <SectionStack>
                 {isNew && (
                   <Section title="How it signs in">{signInChoice}</Section>
@@ -798,7 +798,7 @@ export function OAuthClientPage({
             SPDX-SnippetCopyrightText: 2026 Archestra Inc.
             SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
         {client && tab === "federated-credentials" && (
-          <div className="pt-12 pb-16">
+          <div className="pt-8 pb-16">
             <FederatedCredentialsTab
               owner={{
                 kind: "oauthClient",

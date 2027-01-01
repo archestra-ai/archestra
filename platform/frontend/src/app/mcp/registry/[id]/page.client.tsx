@@ -792,6 +792,7 @@ export function CatalogItemDetails({
           onClose={() => {}}
           label={item.name}
           catalogId={item.id}
+          toolsHref={tabHref("tools")}
           // A desktop MCP server is installed by each user for
           // their own computer: never for a team or the
           // organization.
@@ -1325,7 +1326,10 @@ function useMcpServerSpec({
       serverType === "local"
         ? values.multitenant
           ? { label: "Multi-tenant", detail: "One shared deployment" }
-          : { label: "Single-tenant", detail: "One per installation" }
+          : {
+              label: "Single-tenant",
+              detail: "A dedicated deployment per installation",
+            }
         : undefined,
     dockerImage:
       serverType === "local" ? (local?.dockerImage ?? undefined) : undefined,
@@ -1342,6 +1346,13 @@ function useMcpServerSpec({
         ? (item.desktopConfig?.url ?? undefined)
         : undefined,
     auth: AUTH_METHOD_LABEL[values.authMethod],
+    signIn:
+      values.authMethod !== "none"
+        ? AUTH_METHOD_LABEL[values.authMethod]
+        : serverType === "remote" ||
+            (serverType === "local" && values.multitenant)
+          ? "No authentication required"
+          : null,
     createdBy: item.createdBy ?? null,
     toolCount: item.toolCount ?? 0,
     interactiveTools: !!item.providesUi,

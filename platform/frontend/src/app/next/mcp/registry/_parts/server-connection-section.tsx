@@ -3,10 +3,9 @@
 import { getDefaultMcpImagePullPolicy } from "@archestra/shared";
 import get from "lodash-es/get";
 import set from "lodash-es/set";
-import type { ReactNode } from "react";
+import { Lock } from "lucide-react";
 import type { FieldPath } from "react-hook-form";
 import type { McpCatalogFormValues } from "@/app/mcp/registry/_parts/mcp-catalog-form.types";
-import type { CatalogItem } from "@/app/mcp/registry/_parts/mcp-server-card";
 import {
   type McpServerSpec,
   quoteArg,
@@ -17,13 +16,14 @@ import {
 } from "@/app/mcp/registry/_parts/use-mcp-catalog-form";
 import { DesktopMcpTargetField } from "@/components/desktop-mcp-target-field";
 import { EditCard } from "@/components/kit/card";
+import { Chip } from "@/components/kit/chip";
 import { CopyButton } from "@/components/kit/copy-button";
 import { Field, Input, Textarea } from "@/components/kit/field";
 import { Section } from "@/components/kit/section";
 import { Select } from "@/components/kit/select";
+import { Tooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
 import { useOrchestrator } from "@/lib/mcp/use-orchestrator";
-import { useConnectionTest } from "./connection-test";
 import { ServerAuthFields } from "./server-auth-fields";
 
 /**
@@ -31,83 +31,90 @@ import { ServerAuthFields } from "./server-auth-fields";
  * Edit opens the fields; Cancel puts the saved values back.
  */
 export function ServerConnectionSection({
-  item,
   spec,
   state,
   editable,
+  lockedReason,
   open,
   onOpenChange,
 }: {
-  item: CatalogItem;
   spec: McpServerSpec;
   state: McpCatalogFormState;
   editable: boolean;
+  /** Why this part alone can't be edited, when the rest of the page can. */
+  lockedReason?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const facts = connectionFacts(spec);
-  const test = useConnectionTest(item);
+  const { codes, settings } = connectionFacts(spec);
   const cancel = () => {
     resetFields(state, CONNECTION_FIELDS);
     onOpenChange(false);
   };
   return (
-    <div className="flex flex-col gap-3">
-      <Section
-        title={spec.serverType === "local" ? "Deployment" : "Connection"}
-        open={editable && open}
-        onEdit={editable ? () => onOpenChange(true) : undefined}
-        summary={
-          <>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2">
-              {facts.map((fact) => (
-                <div key={fact.label} className="contents">
-                  <dt>{fact.label}</dt>
-                  <dd className="flex min-h-6 min-w-0 items-center gap-1 text-foreground">
-                    {fact.mono ? (
-                      <Truncate className="font-mono">{fact.value}</Truncate>
-                    ) : (
-                      <span className="min-w-0">{fact.value}</span>
-                    )}
-                    {fact.copy && (
-                      <CopyButton
-                        read={fact.copy}
-                        label={`Copy ${fact.label.toLowerCase()}`}
-                      />
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {test.button && <div className="pt-3">{test.button}</div>}
-          </>
-        }
-      >
-        <EditCard onCancel={cancel}>
-          <div className="flex flex-col gap-4">
-            {state.isDesktopMcp && <DesktopFields state={state} />}
-            {state.currentServerType === "remote" && (
-              <Field
-                label="Server URL"
-                error={state.form.formState.errors.serverUrl?.message}
-              >
-                <Input
-                  className="font-mono"
-                  placeholder="https://api.example.com/mcp"
-                  autoComplete="off"
-                  {...state.form.register("serverUrl")}
-                />
-              </Field>
-            )}
-            {state.currentServerType === "local" && (
-              <ContainerFields state={state} />
-            )}
-            {usesAuthentication(state) && <ServerAuthFields state={state} />}
+    <Section
+      title={spec.serverType === "local" ? "Deployment" : "Connection"}
+      aside={
+        lockedReason && (
+          <Tooltip content={lockedReason}>
+            <Chip icon={<Lock aria-hidden />} tabIndex={0}>
+              Read-only
+            </Chip>
+          </Tooltip>
+        )
+      }
+      open={editable && open}
+      onEdit={editable ? () => onOpenChange(true) : undefined}
+      summary={
+        <>
+          {codes.map(({ name, value }) => (
+            <div
+              key={name}
+              className="flex min-h-6 min-w-0 items-center gap-1 text-foreground"
+            >
+              <Truncate>
+                {/* Its tooltip repeats this, where a long hash must break. */}
+                <span className="font-mono wrap-anywhere">{value}</span>
+              </Truncate>
+              <CopyButton read={value} label={`Copy ${name}`} />
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2 pt-2">
+            {settings.map(({ text, detail }) => (
+              <Tooltip key={text} content={detail}>
+                <Chip tone="muted" tabIndex={detail ? 0 : undefined}>
+                  {text}
+                </Chip>
+              </Tooltip>
+            ))}
           </div>
-        </EditCard>
-      </Section>
-      {!(editable && open) && test.result}
-    </div>
+        </>
+      }
+    >
+      <EditCard onCancel={cancel}>
+        <div className="flex flex-col gap-4">
+          {state.isDesktopMcp && <DesktopFields state={state} />}
+          {state.currentServerType === "remote" && (
+            <Field
+              label="Server URL"
+              error={state.form.formState.errors.serverUrl?.message}
+            >
+              <Input
+                className="font-mono"
+                placeholder="https://api.example.com/mcp"
+                autoComplete="off"
+                {...state.form.register("serverUrl")}
+              />
+            </Field>
+          )}
+          {state.currentServerType === "local" && (
+            <ContainerFields state={state} />
+          )}
+          {spec.deployment && <LockedTenancy deployment={spec.deployment} />}
+          {usesAuthentication(state) && <ServerAuthFields state={state} />}
+        </div>
+      </EditCard>
+    </Section>
   );
 }
 
@@ -160,35 +167,57 @@ const CONNECTION_FIELDS = [
   "additionalHeaders",
 ] as const satisfies readonly FieldPath<McpCatalogFormValues>[];
 
-type Fact = { label: string; value: ReactNode; mono?: boolean; copy?: string };
-
-function connectionFacts(spec: McpServerSpec): Fact[] {
-  const code = (label: string, value: string | undefined): Fact[] =>
-    value ? [{ label, value, mono: true, copy: value }] : [];
-  const facts: Fact[] = [
-    ...code("URL", spec.serverUrl ?? spec.desktopUrl),
-    ...code("Image", spec.dockerImage),
-    ...code(
-      "Command",
-      spec.command?.map(quoteArg).join(" ") ?? spec.desktopCommand,
-    ),
-  ];
-  if (facts.length === 0) facts.push({ label: "Runs as", value: spec.hosting });
-  if (spec.transport) {
-    facts.push({
-      label: "Transport",
-      value: spec.transportDetail
+/**
+ * What the closed card says, without labels: an address, an image and a
+ * command are told apart by how they read, and each setting is worded to
+ * stand alone.
+ */
+function connectionFacts(spec: McpServerSpec): {
+  codes: { name: string; value: string }[];
+  settings: { text: string; detail?: string }[];
+} {
+  const codes = [
+    { name: "URL", value: spec.serverUrl ?? spec.desktopUrl },
+    { name: "image", value: spec.dockerImage },
+    {
+      name: "command",
+      value: spec.command?.map(quoteArg).join(" ") ?? spec.desktopCommand,
+    },
+  ].flatMap(({ name, value }) => (value ? [{ name, value }] : []));
+  const settings = [
+    { text: codes.length === 0 && spec.hosting },
+    {
+      text: spec.transportDetail
         ? `${spec.transport} on ${spec.transportDetail}`
         : spec.transport,
-    });
-  }
-  if (spec.deployment) {
-    facts.push({ label: "Tenancy", value: spec.deployment.detail });
-  }
-  if (spec.serverType === "remote" || spec.serverType === "local") {
-    facts.push({ label: "Authentication", value: spec.auth });
-  }
-  return facts;
+    },
+    { text: spec.deployment?.label, detail: spec.deployment?.detail },
+    { text: spec.signIn },
+  ].flatMap(({ text, detail }) => (text ? [{ text, detail }] : []));
+  return { codes, settings };
+}
+
+/** Chosen on New and fixed after, so it reads as text beside a lock. */
+function LockedTenancy({
+  deployment,
+}: {
+  deployment: NonNullable<McpServerSpec["deployment"]>;
+}) {
+  return (
+    <div className="space-y-2 text-sm">
+      <dl className="space-y-1">
+        <dt className="font-medium">Tenancy</dt>
+        <dd className="text-muted-foreground">
+          {`${deployment.label}: ${deployment.detail.toLowerCase()}`}
+        </dd>
+      </dl>
+      <p className="flex items-start gap-2 text-xs text-muted-foreground">
+        <Lock aria-hidden className="size-3.5 shrink-0" />
+        Locked, because installations are deployed this way. To change it, clone
+        the server.
+      </p>
+    </div>
+  );
 }
 
 function DesktopFields({ state }: { state: McpCatalogFormState }) {

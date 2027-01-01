@@ -303,7 +303,7 @@ export function RolePage({ role }: { role?: Role }) {
           </div>
         )}
 
-        <div className="pt-12 pb-16">
+        <div className="pt-8 pb-16">
           <SectionStack>
             {editable ? (
               <Section title="Description">

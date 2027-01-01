@@ -55,6 +55,8 @@ export type McpServerSpec = {
   desktopCommand?: string;
   desktopUrl?: string;
   auth: string;
+  /** The sign-in in words that need no label; null where none can be set. */
+  signIn: string | null;
   createdBy: CreatedBy | null;
   toolCount: number;
   interactiveTools: boolean;

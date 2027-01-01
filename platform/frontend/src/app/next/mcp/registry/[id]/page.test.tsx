@@ -17,7 +17,10 @@ vi.mock("@/lib/navigation", async (importOriginal) => ({
 }));
 vi.mock("@/lib/organization.query", () => ({
   useDefaultEnvironment: () => ({ name: "Default" }),
-  useOrganization: () => ({ data: null }),
+  useOrganization: () => ({ data: organization.current }),
+}));
+const organization = vi.hoisted(() => ({
+  current: null as null | { iacManagedLabel: { key: string; value: string } },
 }));
 vi.mock("@/lib/environment.query", () => ({
   useEnvironments: () => ({ data: undefined }),
@@ -54,7 +57,7 @@ const item = vi.hoisted(() => ({
   icon: null,
   serverType: "remote",
   serverUrl: "https://example.com/mcp",
-  labels: [],
+  labels: [] as { key: string; value: string }[],
   teams: [],
   scope: "org",
   environmentId: null,
@@ -117,6 +120,9 @@ const nameField = () => screen.getByRole("textbox", { name: "Name" });
 describe("MCP server page", () => {
   beforeEach(() => {
     install.current = null;
+    organization.current = null;
+    item.labels = [];
+    item.effectiveActions = ["read", "use", "update"];
     update.mockReset().mockResolvedValue({});
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
@@ -161,13 +167,17 @@ describe("MCP server page", () => {
   it("saves a description without asking, and discards one", async () => {
     const user = userEvent.setup();
     render(<NextMcpServerPage />);
-    const description = screen.getByRole("textbox", { name: "Description" });
+    const section = () => screen.getByRole("region", { name: "Description" });
+    const type = async (text: string) => {
+      await user.click(within(section()).getByRole("button", { name: "Edit" }));
+      await user.type(within(section()).getByRole("textbox"), text);
+    };
 
-    await user.type(description, " and guides");
+    await type(" and guides");
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    expect(description).toHaveValue("Team docs");
+    expect(within(section()).getByText("Team docs")).toBeInTheDocument();
 
-    await user.type(description, " here");
+    await type(" here");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
@@ -175,6 +185,24 @@ describe("MCP server page", () => {
         data: expect.objectContaining({ description: "Team docs here" }),
       }),
     );
+  });
+
+  it("says when the viewer may not change the server", () => {
+    const { unmount } = render(<NextMcpServerPage />);
+    expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
+    unmount();
+
+    item.effectiveActions = ["read", "use"];
+    render(<NextMcpServerPage />);
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
+  });
+
+  it("says when the server is managed as code", () => {
+    const label = { key: "managed-by", value: "terraform" };
+    organization.current = { iacManagedLabel: label };
+    item.labels = [label];
+    render(<NextMcpServerPage />);
+    expect(screen.getByText("Managed as code, read-only")).toBeInTheDocument();
   });
 
   it("leads with Install until the server serves the viewer", async () => {

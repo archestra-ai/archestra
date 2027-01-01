@@ -452,7 +452,7 @@ export function ServiceAccountPage({
                 </Notice>
               </div>
             )}
-            <div className="pt-12 pb-16">
+            <div className="pt-8 pb-16">
               <SectionStack>
                 <Section title="Description">
                   <Card>
@@ -613,7 +613,7 @@ export function ServiceAccountPage({
         )}
 
         {account && tab === "api-keys" && (
-          <div className="pt-12 pb-16">
+          <div className="pt-8 pb-16">
             <ApiKeysTab
               account={account}
               canUpdate={!refusal}
@@ -627,7 +627,7 @@ export function ServiceAccountPage({
             SPDX-SnippetCopyrightText: 2026 Archestra Inc.
             SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
         {account && tab === "federated-credentials" && (
-          <div className="pt-12 pb-16">
+          <div className="pt-8 pb-16">
             <FederatedCredentialsTab
               owner={{ kind: "serviceAccount", id: account.id }}
               canUpdate={!refusal}

@@ -51,6 +51,13 @@
 }
 
 @font-face {
+  font-family: "Geist Mono";
+  src: url("../fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Inter Latin";
   src: url("../fonts/Inter-Variable-latin.woff2") format("woff2");
   font-weight: 100 900;
@@ -200,6 +207,7 @@
 :root {
   --font-lato: "Lato";
   --font-geist: "Geist";
+  --font-geist-mono: "Geist Mono";
   --font-inter-latin: "Inter Latin";
   --font-inter-full: "Inter Full";
   --font-open-sans: "Open Sans";
@@ -217,4 +225,16 @@
   --font-plus-jakarta-sans: "Plus Jakarta Sans";
   --font-libre-baskerville: "Libre Baskerville";
   --font-secret-mask: "Text Security Disc";
+}
+
+/* Code on the new pages is Geist Mono, whatever the white-label theme. The
+   class is doubled to outrank the theme classes, as in the kit's palette.css. */
+html.kit-palette.kit-palette {
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/* `@theme inline` compiles the default stack into Tailwind's rules, so the
+   variable alone does not reach them. */
+html.kit-palette :is(.font-mono, code, kbd, samp, pre) {
+  font-family: var(--font-mono);
 }

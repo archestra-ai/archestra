@@ -437,6 +437,109 @@ test("admits and observes Grok Agent Runtime sessions under the bound workspace 
   }
 });
 
+test("a passthrough key with no person behind it is admitted only as the Agent Runtime run it is bound to", async ({
+  makeAgent,
+}) => {
+  const priorSecret = config.openappa.offerSigningSecret;
+  config.openappa.offerSigningSecret = "delegated-run-admission-secret-0123456";
+  try {
+    const agent = await makeAgent();
+    const serviceAccountId = randomUUID();
+    // As a service account's run on a person's Claude subscription sends it.
+    const passthroughVirtualKeyId = randomUUID();
+    const principal = { passthroughVirtualKeyId, serviceAccountId };
+
+    // The key alone names no run: the request is as unauthenticated as before.
+    await expect(
+      admitOpenappaRequest(await admission({ agent, principal })),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      message: "OpenAPPA requires an authenticated proxy request",
+    });
+
+    const actor = {
+      actorKind: "serviceAccount" as const,
+      actorId: serviceAccountId,
+    };
+    const context = await A2AContextModel.create(actor);
+    const task = await A2ATaskModel.create({
+      contextId: context.id,
+      agentId: agent.id,
+      state: "TASK_STATE_WORKING",
+    });
+    const workloadName = `archestra-agent-ws-${task.id.slice(0, 8)}`;
+    const workspace = await AgentWorkspaceModel.create({
+      organizationId: agent.organizationId,
+      agentId: agent.id,
+      ...actor,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      workloadName,
+      state: "active",
+      activeTaskId: task.id,
+      lastTaskId: task.id,
+      expiresAt: new Date(Date.now() + 3600_000),
+    });
+    const run = await AgentRunModel.create({
+      organizationId: agent.organizationId,
+      taskId: task.id,
+      agentId: agent.id,
+      ...actor,
+      workloadName,
+      backend: "kubernetes",
+      runtimeScope: "test",
+      virtualApiKeyId: null,
+    });
+    const binding = runtimeIdentity.issueRuntimeBinding({
+      secret: config.openappa.offerSigningSecret,
+      organizationId: agent.organizationId,
+      workspaceId: workspace.id,
+      workloadName,
+      taskId: task.id,
+      agentId: agent.id,
+      ...actor,
+      expiresAt: Date.now() + 600_000,
+    });
+    if (!binding) throw new Error("Expected runtime binding token");
+    const runtimeSnapshot = {
+      organizationId: agent.organizationId,
+      virtualKeyIds: [passthroughVirtualKeyId],
+      candidates: [{ virtualKeyId: passthroughVirtualKeyId, run, workspace }],
+    };
+
+    const governed = await admitOpenappaRequest(
+      await admission({
+        agent,
+        principal,
+        headers: {
+          "x-appa-session-id": workloadName,
+          "x-archestra-runtime-binding": binding,
+        },
+        overrides: { runtimeSnapshot },
+      }),
+    );
+    expect(governed).toMatchObject({
+      kind: "governed",
+      session: { organization_id: agent.organizationId, presenter: "runtime" },
+      facts: { agentRuntimeRun: true },
+    });
+
+    // Bound to a run, but without that run's binding: still refused.
+    await expect(
+      admitOpenappaRequest(
+        await admission({
+          agent,
+          principal,
+          headers: { "x-appa-session-id": workloadName },
+          overrides: { runtimeSnapshot },
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  } finally {
+    config.openappa.offerSigningSecret = priorSecret;
+  }
+});
+
 test("an in-process run as a service account signs runtime calls the gateway admits as that account", async ({
   makeAgent,
 }) => {

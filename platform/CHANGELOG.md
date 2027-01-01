@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.5.14](https://github.com/archestra-ai/archestra/compare/platform-v1.5.13...platform-v1.5.14) (2027-01-01)
+
+
+### Features
+
+* **agent-runtime:** keep the prompt cache of Claude Code runs on an API key  (backport release/1.5) ([#13204](https://github.com/archestra-ai/archestra/issues/13204)) ([df2d192](https://github.com/archestra-ai/archestra/commit/df2d19236c41185c8cd7d6f1315a0264e7c9cac4))
+* **observability:** make OOM reports diagnosable and add context to error reports ([#13232](https://github.com/archestra-ai/archestra/issues/13232)) ([264ca62](https://github.com/archestra-ai/archestra/commit/264ca629607f2c622b2c1c910f698cb48a6a295c))
+
+
+### Bug Fixes
+
+* **database:** warn when backend pods can open more connections than PostgreSQL allows (backport release/1.5) ([#13229](https://github.com/archestra-ai/archestra/issues/13229)) ([4fd1230](https://github.com/archestra-ai/archestra/commit/4fd1230bf14ede6c5cc264c446c2e0e32efc77a3))
+* **dev:** start the archestra-cli build after the backend so it does not hold the dev stack ([#13237](https://github.com/archestra-ai/archestra/issues/13237)) ([e8ada86](https://github.com/archestra-ai/archestra/commit/e8ada8639f6fec2e3f826c16a5a7ab78fb7f9a3e))
+* **frontend:** name a time range's year relative to the time it is described  (backport release/1.5) ([#13217](https://github.com/archestra-ai/archestra/issues/13217)) ([c2404eb](https://github.com/archestra-ai/archestra/commit/c2404eb6c740add62e08a0a1fb670a00f9b6f7b9))
+* **guardrails:** pin OpenAPPA v0.54.0 and forward yell reports to Sentry (release/1.5) ([#13238](https://github.com/archestra-ai/archestra/issues/13238)) ([ce0ff66](https://github.com/archestra-ai/archestra/commit/ce0ff66ffe2b05777921d44750d2a2d37730df2d))
+
+
+### Dependencies
+
+* bump the base-images group across 4 directories with 5 updates ([#13202](https://github.com/archestra-ai/archestra/issues/13202)) ([2867112](https://github.com/archestra-ai/archestra/commit/2867112a9061a866ae788ae391d7ce0ce707b487))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#13198](https://github.com/archestra-ai/archestra/issues/13198)) ([1efbc87](https://github.com/archestra-ai/archestra/commit/1efbc879943570240cf9542e1d3c6297f8a4a873))
+
 ## [1.5.13](https://github.com/archestra-ai/archestra/compare/platform-v1.5.12...platform-v1.5.13) (2026-12-31)
 
 

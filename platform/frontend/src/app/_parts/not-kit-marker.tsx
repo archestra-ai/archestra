@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Chip } from "@/components/kit/chip";
 import { useFeature } from "@/lib/config/config.query";
 import { usePathname } from "@/lib/navigation";
@@ -99,8 +100,12 @@ const OWN_LOOK = `.${OWN_LOOK_CLASS}, .${OWN_BOX_CLASS}[data-kit]`;
 // (`not-kit-plugin.ts`).
 const OLD_PART = "[data-slot]:not([data-kit]), [data-old-ui]";
 
-/** The shell's own frame: the sidebar layout's parts. */
-const SHELL_PART = '[data-slot^="sidebar"]';
+/**
+ * Not worth a box of their own: the sidebar layout's parts, and the backdrop
+ * of an old dialog, which is as big as the window and already has the
+ * dialog's box on it.
+ */
+const SHELL_PART = '[data-slot^="sidebar"], [data-slot$="-overlay"]';
 
 /** Shell regions whose insides are not the page's. */
 const SHELL = [
@@ -110,6 +115,11 @@ const SHELL = [
 ].join(",");
 
 const OUTLINED = "data-not-kit";
+
+const OPEN_DIALOG = '[role$="dialog"][data-state="open"]';
+
+/** Radix puts this on everything outside an open modal dialog. */
+const BEHIND_DIALOG = "[data-aria-hidden]";
 
 const OUTLINE_COLOR = "#b46600";
 
@@ -129,7 +139,9 @@ const CHIP_OUTLINE: React.CSSProperties = {
  * A dashed box over each marked element, in a layer above the page: an
  * outline on the element itself is hidden wherever its children paint over
  * it (a positioned panel with a background). Follows scrolling and layout
- * every frame while shown.
+ * every frame while shown. The boxes sit in the body, not in the marker: its
+ * own layer is no higher than a dialog's, which would cover them. While a
+ * dialog is open, what is behind it gets no box, or it would cross the dialog.
  */
 function OutlineBoxes() {
   const [boxes, setBoxes] = useState<DOMRect[]>([]);
@@ -137,7 +149,9 @@ function OutlineBoxes() {
     let frame = 0;
     let last = "";
     const measure = () => {
+      const covered = document.querySelector(OPEN_DIALOG) !== null;
       const rects = [...document.querySelectorAll(`[${OUTLINED}]`)]
+        .filter((element) => !covered || !element.closest(BEHIND_DIALOG))
         .map((element) => element.getBoundingClientRect())
         .filter((rect) => rect.width > 0 && rect.height > 0);
       const key = rects
@@ -152,7 +166,7 @@ function OutlineBoxes() {
     measure();
     return () => cancelAnimationFrame(frame);
   }, []);
-  return (
+  return createPortal(
     <>
       {boxes.map((box) => (
         <div
@@ -169,7 +183,8 @@ function OutlineBoxes() {
           }}
         />
       ))}
-    </>
+    </>,
+    document.body,
   );
 }
 

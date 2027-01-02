@@ -23,7 +23,7 @@ Use this while the policy's revision is 0 and its delivery is local, also for an
    - This will be saved and turned on now (only saved, when the preview's \`turnsOnEnforcement\` is false).
    - The AI check can be narrowed later: batteries give the connected servers fixed rules of their own.
    If setup follows a broader safety goal, add that this starter alone does not reach it: the calls involved still need checking. Do not describe individual rules or server health unless asked. Avoid "annotator", "audience", "catch-all", "composition", "revision", "preview", "rule pack", "delta", and "TOML". These sentences are the whole proposal for a starter: write them instead of the longer change summary in **Approval in Archestra**, not instead of any text.
-6. Only after that explanation, ask for approval with the question "Would you like me to save this policy and turn it on?" ("Would you like me to save this policy?" when \`turnsOnEnforcement\` is false). If the operator asks to see the TOML, also say that the include line loads the built-in rules you described, kept in a separate file. If asked for those rules too, show the effective policy in its own block under a heading such as "Effective policy (with included rules)".
+6. Only after that explanation, make the publishing call, which asks for approval. When \`turnsOnEnforcement\` is true, say before it that approving saves the policy and turns it on. If the operator asks to see the TOML, also say that the include line loads the built-in rules you described, kept in a separate file. If asked for those rules too, show the effective policy in its own block under a heading such as "Effective policy (with included rules)".
 7. Publish. Resume any still-pending authorized workflow for which policy setup was a prerequisite. Otherwise offer the next step in one sentence: batteries for the connected servers that have one (name them). Do not offer Git sync; the saved-revision banner already links to its setup.
 
 ## Add batteries
@@ -35,7 +35,7 @@ Use this when the operator picks batteries to add: from a review, after the firs
 3. Call \`archestra__request_battery_credentials\` once with every battery that needs a token, and end the turn. The card shows what each battery does and how to get its token; do not repeat them.
    - On the operator's "Battery credentials: …" message, list the credentials again to confirm each named key is connected, then call \`archestra__bind_guardrails_credential\` once per pair with \`{ "variable": "<VARIABLE>", "key": "<key>" }\`. A skipped battery gets no call. The binding is stored beside the policy, not in its text; never add a \`[credentials]\` line.
    - Leave a skipped battery out of this change; its tools keep working as they do now.
-4. Preview one change that adds every battery with its \`include\` and \`[aliases.mcp]\` entries, and ask for approval. Describe each battery as **Propose a battery** says.
+4. Preview one change that adds every battery with its \`include\` and \`[aliases.mcp]\` entries, then publish it, which asks for approval. Describe each battery as **Propose a battery** says.
 5. After a local save, below the result banner, finish in at most five lines: which tools are now protected and how, which batteries were skipped, and that the operator can ask later to add them.
 6. Offer a validation for the change as **When to offer one** in \`references/validation.md\` says.
 
@@ -93,7 +93,7 @@ Otherwise preview the change, then group the proposal by server:
 - every configured server whose tools could not be inspected: "<server> is configured, but I could not inspect its tools in this session."
 - whether approval saves a local revision or opens a GitHub PR; when the preview's \`turnsOnEnforcement\` is true, say that approving also turns on enforcement
 
-If required support is missing, end with **Needed for this to work** and propose concrete fixes. Then ask for approval in the same turn.
+If required support is missing, end with **Needed for this to work** and propose concrete fixes. Then make the publishing call in the same turn.
 `;
 
 /** `references/adjust.md`: Changing the current policy. */
@@ -108,7 +108,7 @@ Start from the operator's requested outcome, not a full tool rescan. Approval an
 4. If a battery helps, check \`archestra__list_guardrails_battery_fits\` for it and add it to \`include\`. Existing root rules keep priority. Describe it as **Propose a battery** says. When it needs a token, collect it as steps 1–3 of **Add batteries** in \`references/first-policy.md\` say, then continue here.
 5. Call \`archestra__preview_guardrails_policy_change\` with \`edits\` and the current revision (without \`allowUnknownTools\`). If it returns \`stage: "confirmation_required"\`, do not proceed to preview yet: explain that the listed tools in \`unknownTools\` are neither in the MCP registry nor observed in LLM proxy traffic, list those tools (and any close matches in \`closest\`), and ask with \`archestra__ask_user\` whether the operator really wants to create rules for them first. Only if the operator approves, call \`archestra__preview_guardrails_policy_change\` again with \`allowUnknownTools: true\` to enter the preview flow.
 6. Follow **Read the preview analysis** in the skill body: fix unintended findings and preview again. Summarize what changes, what stays the same, and any warnings, and whether approval saves locally or opens a GitHub PR. Include which relevant checks automatic approval covers and any gaps. If the operator asked to see the change, show the preview's \`diff\` in a fenced diff block.
-7. Ask for approval in the same turn, then publish.
+7. Publish in the same turn: the call asks for approval.
 8. For a targeted behavior change, offer a validation for it as **When to offer one** in \`references/validation.md\` says.
 
 When the operator asks why a call was blocked, follow **Explain a block** in the policy-writing rules first.

@@ -277,7 +277,7 @@ describe("policy edits", () => {
       await preview({ content: policy, expectedRevision: revision }),
     );
 
-    expect(change.instruction).toContain("ask_user");
+    expect(change.instruction).toContain("call update_guardrails_policy");
     expect(noChange).not.toHaveProperty("instruction");
   });
 
@@ -343,7 +343,7 @@ test("a battery is attached and detached without a validation, and the saved val
       modelText(await preview({ content, expectedRevision })),
     ).toMatchObject({
       valid: true,
-      instruction: expect.stringContaining("ask the user to approve"),
+      instruction: expect.stringContaining("call update_guardrails_policy"),
     });
     expect(
       modelText(await publish({ content, expectedRevision })),

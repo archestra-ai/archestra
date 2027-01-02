@@ -156,7 +156,7 @@ import {
   collectPreviewedChanges,
   PreviewedChangeReview,
   PreviewedChangesProvider,
-  proposalApprovalText,
+  policyApprovalText,
   usePreviewedChange,
 } from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
@@ -2281,7 +2281,11 @@ const MessageTool = memo(
           }
         />
         <ToolContent forceMount={uiResourceUri ? true : undefined}>
-          {hasInput ? <ToolInput input={displayInput} /> : null}
+          {/* While the person decides on a previewed change, its diff stands in
+              for the raw request. */}
+          {hasInput && !previewedChange?.pendingApproval ? (
+            <ToolInput input={displayInput} />
+          ) : null}
           {previewedChange ? (
             <PreviewedChangeReview
               previewed={previewedChange}
@@ -2300,7 +2304,7 @@ const MessageTool = memo(
                 title="Approval required"
                 description={
                   previewedChange
-                    ? proposalApprovalText(previewedChange)
+                    ? policyApprovalText(previewedChange)
                     : "Review this tool call before it can continue."
                 }
                 actions={[

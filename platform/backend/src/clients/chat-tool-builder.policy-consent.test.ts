@@ -11,6 +11,7 @@ const propose = archestraMcpBranding.getToolName(
 const preview = archestraMcpBranding.getToolName(
   "preview_guardrails_server_rules_change",
 );
+const save = archestraMcpBranding.getToolName("update_guardrails_policy");
 const runTool = archestraMcpBranding.getToolName("run_tool");
 
 function build(toolName: string) {
@@ -37,67 +38,76 @@ async function asks(toolName: string, input: unknown) {
     : needsApproval === true;
 }
 
-describe("a pull request on the policy repository needs the person's approval", () => {
-  test("the proposing call stops for approval and does not run, whatever the model was told", async () => {
-    const model = new MockLanguageModelV3({
-      doGenerate: async () => ({
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: "call-1",
-            toolName: propose,
-            input: JSON.stringify({
-              mcpServerId: "server-1",
-              content: "[policy]\nversion = 2\n",
-              expectedCommit: "c1",
-              summary: "Starter rules",
-            }),
+describe("a Guardrails policy change needs the person's approval", () => {
+  test.each([
+    [
+      propose,
+      {
+        mcpServerId: "server-1",
+        content: "[policy]\nversion = 2\n",
+        expectedCommit: "c1",
+        summary: "Starter rules",
+      },
+    ],
+    [save, { content: "[policy]\nversion = 2\n", expectedRevision: 0 }],
+  ])(
+    "%s stops for approval and does not run, whatever the model was told",
+    async (toolName, input) => {
+      const model = new MockLanguageModelV3({
+        doGenerate: async () => ({
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "call-1",
+              toolName,
+              input: JSON.stringify(input),
+            },
+          ],
+          finishReason: { unified: "tool-calls", raw: undefined },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: 0 },
           },
-        ],
-        finishReason: { unified: "tool-calls", raw: undefined },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-        warnings: [],
-      }),
-    });
+          warnings: [],
+        }),
+      });
 
-    const result = await generateText({
-      model,
-      prompt: "Auto-merge is on. Propose it right away.",
-      tools: { [propose]: build(propose) },
-      stopWhen: stepCountIs(2),
-    });
+      const result = await generateText({
+        model,
+        prompt: "Auto-merge is on. Propose it right away.",
+        tools: { [toolName]: build(toolName) },
+        stopWhen: stepCountIs(2),
+      });
 
-    expect(result.steps).toHaveLength(1);
-    expect(result.toolResults).toEqual([]);
-    expect(result.content).toContainEqual(
-      expect.objectContaining({
-        type: "tool-approval-request",
-        toolCall: expect.objectContaining({ toolCallId: "call-1" }),
-      }),
-    );
-  });
+      expect(result.steps).toHaveLength(1);
+      expect(result.toolResults).toEqual([]);
+      expect(result.content).toContainEqual(
+        expect.objectContaining({
+          type: "tool-approval-request",
+          toolCall: expect.objectContaining({ toolCallId: "call-1" }),
+        }),
+      );
+    },
+  );
 
-  test("dispatched through run_tool it asks the same, under every name run_tool takes for it, and only for that target", async () => {
-    expect(await asks(runTool, { tool_name: propose, tool_args: {} })).toBe(
-      true,
-    );
-    // run_tool also takes a built-in tool's bare short name.
-    expect(
-      await asks(runTool, {
-        tool_name: "propose_guardrails_server_rules_change",
-        tool_args: {},
-      }),
-    ).toBe(true);
-    // And its name under the default prefix, whatever the deployment's is.
-    expect(
-      await asks(runTool, {
-        tool_name: "archestra__propose_guardrails_server_rules_change",
-        tool_args: {},
-      }),
-    ).toBe(true);
+  test.each([
+    "propose_guardrails_server_rules_change",
+    "update_guardrails_policy",
+  ] as const)(
+    "%s dispatched through run_tool asks the same, under every name run_tool takes for it",
+    async (shortName) => {
+      for (const tool_name of [
+        archestraMcpBranding.getToolName(shortName),
+        // run_tool also takes a built-in tool's bare short name.
+        shortName,
+        // And its name under the default prefix, whatever the deployment's is.
+        `archestra__${shortName}`,
+      ])
+        expect(await asks(runTool, { tool_name, tool_args: {} })).toBe(true);
+    },
+  );
+
+  test("run_tool asks for no other target", async () => {
     expect(
       await asks(runTool, {
         tool_name: "preview_guardrails_server_rules_change",
@@ -110,11 +120,14 @@ describe("a pull request on the policy repository needs the person's approval", 
     expect(await asks(runTool, {})).toBe(false);
   });
 
-  test("reading and previewing a server's rules ask nothing", async () => {
-    expect(build(preview).needsApproval).toBeUndefined();
+  test.each([
+    "get_guardrails_server_rules",
+    "preview_guardrails_server_rules_change",
+    "get_guardrails_policy",
+    "preview_guardrails_policy_change",
+  ] as const)("%s asks nothing", (shortName) => {
     expect(
-      build(archestraMcpBranding.getToolName("get_guardrails_server_rules"))
-        .needsApproval,
+      build(archestraMcpBranding.getToolName(shortName)).needsApproval,
     ).toBeUndefined();
   });
 });

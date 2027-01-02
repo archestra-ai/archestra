@@ -5,7 +5,7 @@ import {
   createPaginatedResponseSchema,
   isBuiltInCatalogId,
   MAX_BULK_IDS,
-  MyListQuerySchema,
+  McpRegistryListQuerySchema,
   mcpRuntimeAlertSource,
   PaginationQuerySchema,
   type Permissions,
@@ -207,7 +207,7 @@ const McpRegistryQueryBodySchema = createSortingQuerySchema(
   access: ResourceAccessQuerySchema,
   sharedWith: ResourceSharedWithQuerySchema,
   owner: ResourceOwnerQuerySchema,
-  list: MyListQuerySchema,
+  list: McpRegistryListQuerySchema,
   environmentIds: z
     .array(z.string().uuid())
     .max(500)

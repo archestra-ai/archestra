@@ -3236,9 +3236,21 @@ class InternalMcpCatalogModel {
         return [
           ...byTier(),
           // Without install read access nothing is installed for the viewer;
-          // the term is left out (a constant in ORDER BY is not allowed).
+          // the terms are left out (a constant in ORDER BY is not allowed).
           ...(viewer.canReadInstalls
             ? [
+                // An outdated shared pod is restarted by who manages the
+                // server, whatever its separate installs wait for.
+                desc(
+                  sql`CASE WHEN ${catalog.multitenant} AND ${catalog.catalogReinstallRequired} THEN ${
+                    viewer.isMcpServerAdmin
+                      ? sql`true`
+                      : sql`coalesce(${eq(catalog.authorId, viewer.userId)}, false)`
+                  } ELSE ${McpServerModel.reinstallOwedByViewerCondition({
+                    viewer,
+                    catalogIdColumn: catalog.id,
+                  })} END`,
+                ),
                 desc(
                   McpServerModel.installedForViewerCondition({
                     viewer,

@@ -1,6 +1,5 @@
 "use client";
 
-import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
 import { useState } from "react";
 import type { RegistryListItem } from "@/app/mcp/registry/_parts/mcp-server-card";
 import {
@@ -16,8 +15,9 @@ import {
   withoutOrder,
 } from "@/app/mcp/registry/_parts/registry-list-query";
 import { useDesktopInstallState } from "@/app/mcp/registry/_parts/use-desktop-install-state";
-import { MyListChip } from "@/app/next/_parts/my-list-row";
+import { MyListChip, useRowState } from "@/app/next/_parts/my-list-row";
 import { Button } from "@/components/kit/button";
+import { Chip } from "@/components/kit/chip";
 import { FilterBar } from "@/components/kit/filter-bar";
 import { LoadError } from "@/components/kit/load-error";
 import { Pagination } from "@/components/kit/pagination";
@@ -35,6 +35,7 @@ import {
   Tr,
 } from "@/components/kit/table";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
+import { useSession } from "@/lib/auth/auth.query";
 import { useEnvironments } from "@/lib/environment.query";
 import {
   useMcpRegistryIssueIndex,
@@ -59,10 +60,12 @@ export function useAvailableOpen(): boolean {
 }
 
 /**
- * What the reader can add: the registry's servers shared with them that
- * aren't theirs yet, suggested ones first. The first few, until "Show all"
- * opens the whole list in the same place, with its own search and filters.
- * A server added here keeps its row until the page is opened again.
+ * What the reader can install: the registry's servers that are theirs or
+ * shared with them and not installed for them. First the ones required for
+ * them, then the ones they created, then the suggested ones. The first few,
+ * until "Show all" opens the whole list in the same place, with its own
+ * search and filters. A server installed here keeps its row until the page is
+ * opened again.
  */
 export function AvailableSection({
   progress,
@@ -80,26 +83,29 @@ export function AvailableSection({
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const { params, write } = useScopedParams(AVAILABLE_PARAM);
-  const { data: index } = useMcpRegistryIssueIndex();
+  const { data: index, isError: indexFailed } = useMcpRegistryIssueIndex();
+  const { data: session } = useSession();
+  const userId = session?.user?.id;
   const { data: environmentList } = useEnvironments();
   const { data: myList, isPending: myListPending } = useMyListItems();
 
   // ===== The list =====
+  const listedAs = (state: "required" | "new") =>
+    (myList ?? [])
+      .filter((item) => item.resource === "mcpRegistry" && item.state === state)
+      .map(({ id }) => id);
+  const required = listedAs("required");
+  const created = (index?.catalogItems ?? [])
+    .filter(({ authorId }) => !!authorId && authorId === userId)
+    .map(({ id }) => id);
   const own = open ? params : EMPTY_PARAMS;
   const query = buildRegistryListQuery({
     searchParams: own,
-    access: { access: DEFAULT_RESOURCE_ACCESS_RELATIONS, list: "others" },
+    access: { list: "available" },
     environments: environmentList?.environments ?? [],
     authors: index?.catalogItems ?? [],
     issuesByCatalog: NO_ISSUES,
-    attentionTiers: [
-      (myList ?? [])
-        .filter(
-          ({ resource, state }) =>
-            resource === "mcpRegistry" && state === "new",
-        )
-        .map(({ id }) => id),
-    ],
+    attentionTiers: [required, created, listedAs("new")],
   });
   const signature = JSON.stringify([
     withoutOrder(query),
@@ -113,10 +119,21 @@ export function AvailableSection({
     (each) => each.signature === signature && progress.isOwned(each.row.id),
   );
   const asked = registryPageFromParams(own);
-  const limit = open ? asked.pageSize : FEW;
+  // The short list makes room for what is required and what they created.
+  const installed = new Set(
+    (index?.servers ?? [])
+      .filter((server) => server.canUseCredential || server.ownerId === userId)
+      .map(({ catalogId }) => catalogId),
+  );
+  const leading = [...required, ...created].filter(
+    (id) => !installed.has(id) || gone.some(({ row }) => row.id === id),
+  ).length;
+  const few = Math.min(Math.max(FEW, leading), MOST_BEFORE_SHOW_ALL);
+  const limit = open ? asked.pageSize : few;
   const { needsEnvironments, needsIssueIndex } = registryQueryInputs(own);
   const inputsReady =
     !myListPending &&
+    (!!index || indexFailed) &&
     (!needsEnvironments || !!environmentList) &&
     (!needsIssueIndex || !!index);
   const pageIndex = open ? asked.pageIndex : 0;
@@ -179,28 +196,23 @@ export function AvailableSection({
   const last = gone.at(-1);
   return (
     <section aria-label="Available" className="flex flex-col gap-3">
-      <div>
-        <div className="flex min-h-8 items-center justify-between gap-4">
-          <SectionTitle>Available</SectionTitle>
-          {(open || total > FEW) && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="-mr-3 min-w-28"
-              aria-expanded={open}
-              onClick={toggle}
-            >
-              <span>{open ? "Show fewer" : `Show all ${left}`}</span>
-            </Button>
-          )}
-        </div>
-        {!(listHidden && !open) && (
-          <p className="text-sm text-muted-foreground">
-            Servers shared with you that you haven't added yet.
-          </p>
+      <div className="flex min-h-8 items-center justify-between gap-4">
+        <SectionTitle>Available</SectionTitle>
+        {(open || total > few) && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="-mr-3 min-w-28"
+            aria-expanded={open}
+            onClick={toggle}
+          >
+            <span>{open ? "Show fewer" : `Show all ${left}`}</span>
+          </Button>
         )}
       </div>
-      <output className="sr-only">{last && `${last.row.name} added`}</output>
+      <output className="sr-only">
+        {last && `${last.row.name} installed`}
+      </output>
       {open && (
         <FilterBar
           search={{
@@ -240,7 +252,7 @@ export function AvailableSection({
               title={
                 params.size > 0
                   ? "No MCP servers match your filters"
-                  : "Nothing to add"
+                  : "Nothing to install"
               }
               action={
                 params.size > 0 ? (
@@ -342,6 +354,7 @@ function AvailableRow({
   onAdd: () => void;
 }) {
   const refusal = useInstallRefusal(row, desktopState);
+  const state = useRowState(registryListItem(row));
   return (
     <Tr>
       <Td>
@@ -364,7 +377,13 @@ function AvailableRow({
             />
           }
         >
-          <MyListChip item={registryListItem(row)} view="all" />
+          {state === "own" ? (
+            <Chip tone="muted" className="shrink-0">
+              Created by you
+            </Chip>
+          ) : (
+            <MyListChip item={registryListItem(row)} view="all" />
+          )}
         </RegistryNameCell>
       </Td>
       {withTools && (
@@ -385,8 +404,9 @@ function AvailableRow({
   );
 }
 
-/** How many show before "Show all". */
+/** How many show before "Show all", and how far that list may grow. */
 const FEW = 5;
+const MOST_BEFORE_SHOW_ALL = 10;
 
 const TOOLS_COLUMN = "hidden w-[96px] @2xl:table-cell";
 const ADD_COLUMN = "w-[120px] @md:w-[176px]";
@@ -399,6 +419,6 @@ const NO_SERVERS: never[] = [];
 const ORDERS = SORT_OPTIONS.filter(({ key }) => key !== "issue-age").map(
   (option) =>
     option.key === "attention"
-      ? { ...option, label: "Suggested first" }
+      ? { ...option, label: "Required and yours first" }
       : option,
 );

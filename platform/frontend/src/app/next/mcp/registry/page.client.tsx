@@ -95,7 +95,6 @@ import {
   Th,
   Tr,
 } from "@/components/kit/table";
-import { TextLink } from "@/components/kit/text-link";
 import { Tooltip } from "@/components/kit/tooltip";
 import Link from "@/components/link";
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
@@ -140,6 +139,7 @@ import { useAddProgress } from "./_parts/use-add-progress";
 import { useCommonFilters } from "./_parts/use-common-filters";
 import { useMissing } from "./_parts/use-install-refusal";
 import { useRegistryReinstall } from "./_parts/use-registry-reinstall";
+import { useReinstallNeed } from "./_parts/use-reinstall-need";
 
 /**
  * /next: the reader's MCP servers under what they can add, or as the
@@ -257,7 +257,15 @@ function McpRegistry() {
   // One search finds both, until the available ones have a search of their own.
   const searchesBoth =
     !myList.onRegistry && !availableOpen && search.trim() !== "";
-  const list = searchesBoth ? "reachable" : myList.list;
+  // The alerts view keeps every server of theirs: one they created can need
+  // them while it is installed for somebody else only.
+  const list = searchesBoth
+    ? "reachable"
+    : myList.onRegistry
+      ? undefined
+      : facet
+        ? "mine"
+        : "installed";
   const deviceServers = useDeviceServers({ enabled: !myList.onRegistry });
   const deviceOnly =
     deviceServers.length > 0 && searchParams.get(DEVICE_PARAM) === "1";
@@ -612,7 +620,10 @@ function McpRegistry() {
         installValues.map((value) => labelOf(STATUS_OPTIONS, value)),
       ),
       active: installValues.length > 0,
-      visible: facet === null || installValues.length > 0,
+      // The reader's own page is split by it already.
+      visible:
+        (facet === null && (myList.onRegistry || searchesBoth)) ||
+        installValues.length > 0,
       onClear: () =>
         setGroup(
           "status",
@@ -653,6 +664,12 @@ function McpRegistry() {
           server.name.toLowerCase().includes(search.trim().toLowerCase()),
         )
       : [];
+  // "Reinstall" is a button in words: its column makes room for it.
+  const reinstalls = rows.some(
+    (row) =>
+      row.catalogReinstallRequired ||
+      serversByCatalog.get(row.id)?.some((server) => server.reinstallRequired),
+  );
   const empty = rows.length === 0 && shownDeviceServers.length === 0;
   // Clearing keeps the alerts view: it is the question being asked, and the
   // filters are what narrowed its answer.
@@ -819,24 +836,14 @@ function McpRegistry() {
           />
         )}
         <section
-          aria-label={myList.onRegistry ? myList.title : "Yours"}
+          aria-label={myList.onRegistry ? myList.title : "Installed"}
           className={cn("flex flex-col", myList.onRegistry ? "gap-8" : "gap-3")}
         >
           {!myList.onRegistry && (
-            <div>
-              <div className="flex min-h-8 items-center gap-3">
-                <SectionTitle>
-                  {searchesBoth ? "Results" : "Yours"}
-                </SectionTitle>
-                {!searchesBoth && (
-                  <TextLink href={GATEWAYS_HREF}>In My Gateway</TextLink>
-                )}
-              </div>
-              {!searchesBoth && (
-                <p className="text-sm text-muted-foreground">
-                  Servers you created or added, and ones set up for you.
-                </p>
-              )}
+            <div className="flex min-h-8 items-center">
+              <SectionTitle>
+                {searchesBoth ? "Results" : "Installed"}
+              </SectionTitle>
             </div>
           )}
           <FilterBar
@@ -848,7 +855,7 @@ function McpRegistry() {
                 ),
               placeholder:
                 availableOpen && !myList.onRegistry
-                  ? "Search yours"
+                  ? "Search installed"
                   : "Search by name",
               loading: page.isFetching,
             }}
@@ -964,7 +971,7 @@ function McpRegistry() {
                 title={
                   myList.onRegistry
                     ? "No MCP servers yet"
-                    : "No MCP servers of yours yet"
+                    : "No MCP servers installed yet"
                 }
                 description="Add an MCP server to give your agents its tools."
                 action={<NewServerButton />}
@@ -1027,7 +1034,7 @@ function McpRegistry() {
                       </Th>
                       <Th
                         className={cn(
-                          "w-[112px]",
+                          reinstalls ? "w-[144px]" : "w-[112px]",
                           shownDeviceServers.length > 0 && "@md:w-[176px]",
                         )}
                       >
@@ -1062,9 +1069,11 @@ function McpRegistry() {
                             problem={issuesByCatalog
                               .get(row.id)
                               ?.some((issue) => !issue.muted)}
+                            servers={serversByCatalog.get(row.id) ?? []}
                             onOpen={() => router.push(serverHref(row.id))}
-                            status={
+                            status={(needsReinstall) => (
                               <RegistryStatus
+                                needsReinstall={needsReinstall}
                                 serverType={row.serverType}
                                 installed={
                                   !!installed && row.install.installedForViewer
@@ -1077,13 +1086,11 @@ function McpRegistry() {
                                 issues={issuesByCatalog.get(row.id)}
                                 deployment={deploymentOf(row)}
                               />
-                            }
+                            )}
                             actions={
                               <RegistryRowActions
-                                onOwnPage={!myList.onRegistry}
                                 item={row}
                                 servers={serversByCatalog.get(row.id) ?? []}
-                                installedServer={installed}
                                 issues={issuesByCatalog.get(row.id) ?? []}
                                 isInstalling={
                                   installingItemId === row.id ||
@@ -1174,7 +1181,8 @@ function RegistryRow({
   onToggle,
   onShift,
   onOpen,
-  status,
+  servers,
+  status: statusFor,
   problem,
   actions,
 }: {
@@ -1188,11 +1196,14 @@ function RegistryRow({
   onToggle: () => void;
   onShift: (held: boolean) => void;
   onOpen: () => void;
-  status: React.ReactNode;
+  servers: InstalledServer[];
+  status: (needsReinstall: boolean) => React.ReactNode;
   /** The status is trouble, so a card too narrow for its column shows it too. */
   problem: boolean | undefined;
   actions: React.ReactNode;
 }) {
+  const { needed } = useReinstallNeed({ item: row, servers });
+  const status = statusFor(needed);
   return (
     <Tr
       selected={checked}
@@ -1243,7 +1254,8 @@ function RegistryRow({
         <div
           className={cn(
             "flex justify-end",
-            TABLE_ROW_ACTION_CLASS,
+            // A reinstall is work that waits: its button doesn't hide.
+            !needed && TABLE_ROW_ACTION_CLASS,
             "has-[[data-state=open]]:opacity-100",
           )}
         >
@@ -1335,7 +1347,6 @@ const COLUMN = {
 };
 
 const DEVICE_PARAM = "device";
-const GATEWAYS_HREF = "/next/mcp/gateways";
 
 type AccessOptionId = "mine" | "shared" | "others";
 

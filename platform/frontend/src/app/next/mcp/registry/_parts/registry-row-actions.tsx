@@ -7,7 +7,6 @@ import {
   FileSearch,
   KeyRound,
   Laptop,
-  ListMinus,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -41,7 +40,6 @@ import {
   type UninstallServerInstall,
 } from "@/app/mcp/registry/_parts/uninstall-server-dialog";
 import { useChatWithCatalogItem } from "@/app/mcp/registry/_parts/use-chat-with-catalog-item";
-import { useRowState } from "@/app/next/_parts/my-list-row";
 import { Button } from "@/components/kit/button";
 import {
   Menu,
@@ -58,14 +56,13 @@ import { DESKTOP_MCP_COPY } from "@/lib/mcp/desktop-mcp";
 import { useReinstallInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
   canFixInstall,
-  canReinstallInstall,
   type McpServerIssue,
 } from "@/lib/mcp/mcp-server-issues";
 import { useRestoreMcpServerAlerts } from "@/lib/mcp/mcp-server.query";
-import { useSetInMyList } from "@/lib/my-list.query";
-import { registryListItem, toNextRegistryHref } from "./registry-links";
+import { toNextRegistryHref } from "./registry-links";
 import { useInstallRefusal, useMissing } from "./use-install-refusal";
 import type { ReinstallHandler } from "./use-registry-reinstall";
+import { useReinstallNeed } from "./use-reinstall-need";
 
 type Action = {
   key: string;
@@ -80,30 +77,24 @@ type Action = {
 
 /**
  * A registry row's actions, the same set the old list offered: fix first
- * (Re-authenticate, logs of a server that won't start), then use it (Chat,
- * Install), then the rest in the ⋯ menu (Reinstall, Uninstall, alerts, Edit,
+ * (Reinstall, Re-authenticate, logs of a server that won't start), then use it
+ * (Chat, Install), then the rest in the ⋯ menu (Uninstall, alerts, Edit,
  * Installations, Guardrails, logs). Up to two of the first kind sit in the
  * row; anything refused moves to the menu, where it says why.
  */
 export function RegistryRowActions({
   item,
   servers,
-  installedServer,
   issues,
   isInstalling,
   desktopState,
   onInstall,
   onReinstall,
   onCancelInstallation,
-  onOwnPage = false,
 }: {
-  /** Shown among the reader's own servers, not in the registry. */
-  onOwnPage?: boolean;
   item: CatalogItem;
   /** Every install of this catalog item the page loaded. */
   servers: InstalledServer[];
-  /** Its installs folded into one, with every user of them. */
-  installedServer: InstalledServer | undefined;
   issues: McpServerIssue[];
   isInstalling: boolean;
   /** The viewer's state with a desktop MCP item; null for other items. */
@@ -119,8 +110,6 @@ export function RegistryRowActions({
   const { startChatById, isCreating: isChatCreating } =
     useChatWithCatalogItem();
   const installRefusal = useInstallRefusal(item, desktopState);
-  const listState = useRowState(registryListItem(item));
-  const setInMyList = useSetInMyList();
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const { data: canManageInstalls } = useHasPermissions(
@@ -166,34 +155,21 @@ export function RegistryRowActions({
     hasInstallation: isInstalledForViewer,
   });
 
-  // Reinstall: flagged installs the viewer may reinstall, or a multi-tenant
-  // catalog whose shared pod needs restarting (its editors only).
+  const reinstallNeed = useReinstallNeed({ item, servers });
   const viewer = {
     userId: currentUserId ?? null,
     canManageInstalls: !!canManageInstalls,
   };
-  const flaggedInstalls = servers.filter(
-    (server) =>
-      server.reinstallRequired && canReinstallInstall({ server, viewer }),
-  );
-  const needsReinstall = flaggedInstalls.length > 0;
-  const needsCatalogReinstall =
-    isLocal &&
-    item.multitenant === true &&
-    item.catalogReinstallRequired === true;
-  const showAdminCatalogReinstall = needsCatalogReinstall && canEditCatalog;
-  const isCurrentUserAuthenticated =
-    !!currentUserId && !!installedServer?.users?.includes(currentUserId);
-  const showReinstall =
-    showAdminCatalogReinstall ||
-    (needsReinstall && !needsCatalogReinstall && isCurrentUserAuthenticated);
   const awaitingApproval = item.imageApprovalRequired === true;
-  const reinstall = () => {
-    const flagged = flaggedInstalls.map(({ id, name }) => ({ id, name }));
-    if (showAdminCatalogReinstall && needsReinstall) {
+  const startReinstall = () => {
+    const flagged = reinstallNeed.flaggedInstalls.map(({ id, name }) => ({
+      id,
+      name,
+    }));
+    if (reinstallNeed.sharedPod && flagged.length > 0) {
       return onReinstall(item, flagged, { alsoReinstallCatalog: true });
     }
-    if (showAdminCatalogReinstall) {
+    if (reinstallNeed.sharedPod) {
       return reinstallCatalogMutation.mutate(item.id);
     }
     return onReinstall(item, flagged);
@@ -278,20 +254,20 @@ export function RegistryRowActions({
     });
   }
   let install: Action | null = null;
+  let reinstall: Action | null = null;
   if (!isInstalling && !isBuiltin) {
-    if (showReinstall && !isDesktopMcp) {
-      more.push({
+    if (reinstallNeed.needed) {
+      reinstall = {
         key: "reinstall",
         icon: <RefreshCw />,
         label: "Reinstall",
-        destructive: true,
         reason: awaitingApproval
           ? "The Docker image needs admin approval first"
-          : showAdminCatalogReinstall
+          : reinstallNeed.sharedPod
             ? updateCatalogRefusal
             : createRefusal,
-        onSelect: () => void reinstall(),
-      });
+        onSelect: () => void startReinstall(),
+      };
     }
     if (hasPersonalConnection || removableConnection) {
       more.push({
@@ -331,9 +307,7 @@ export function RegistryRowActions({
       install = {
         key: "install",
         icon: null,
-        // On the reader's own page, one that isn't theirs yet is added.
-        label:
-          onOwnPage && (!listState || listState === "new") ? "Add" : "Install",
+        label: "Install",
         reason: installRefusal,
         onSelect: () => onInstall(item),
       };
@@ -391,39 +365,28 @@ export function RegistryRowActions({
     });
   }
 
-  // Listed after its install was lost, until it is installed again or let go.
-  if (
-    listState === "added" &&
-    !isInstalledForViewer &&
-    !hasPersonalConnection
-  ) {
-    more.push({
-      key: "remove",
-      icon: <ListMinus />,
-      label: "Remove from Yours",
-      onSelect: () =>
-        setInMyList.mutate({
-          resource: "mcpRegistry",
-          id: item.id,
-          inList: false,
-        }),
-    });
-  }
-
-  // Two in the row at most, and only ones that can be taken.
-  const inline = primary.filter((action) => !action.reason).slice(0, 2);
+  // Two in the row at most, and only ones that can be taken. A reinstall is
+  // named in words and has the row to itself.
+  const reinstallInline = reinstall && !reinstall.reason ? reinstall : null;
+  const inline = reinstallInline
+    ? []
+    : primary.filter((action) => !action.reason).slice(0, 2);
   const inlineKeys = new Set(inline.map((action) => action.key));
   const menuFirst = primary.filter((action) => !inlineKeys.has(action.key));
   const installInline = install && !install.reason ? install : null;
   const menuGroups = [
-    [...menuFirst, ...(install && !installInline ? [install] : [])],
+    [
+      ...menuFirst,
+      ...(install && !installInline ? [install] : []),
+      ...(reinstall && !reinstallInline ? [reinstall] : []),
+    ],
     alerts,
     settings,
     more,
   ].filter((group) => group.length > 0);
 
   const hasMenu = menuGroups.length > 0;
-  if (inline.length === 0 && !installInline && !hasMenu) {
+  if (inline.length === 0 && !installInline && !reinstallInline && !hasMenu) {
     return null;
   }
 
@@ -439,6 +402,15 @@ export function RegistryRowActions({
           >
             {installInline.icon}
             <span>{installInline.label}</span>
+          </Button>
+        )}
+        {reinstallInline && (
+          <Button
+            type="button"
+            onClick={reinstallInline.onSelect}
+            aria-label={`Reinstall ${item.name}`}
+          >
+            <span>Reinstall</span>
           </Button>
         )}
         {inline.map((action) =>

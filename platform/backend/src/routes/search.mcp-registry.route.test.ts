@@ -649,6 +649,104 @@ describe("MCP registry list routes", () => {
       ]);
     });
 
+    test("splits the caller's servers into installed and available", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const other = await makeUser();
+      await makeMember(other.id, ctx.organizationId, { role: "member" });
+      const theirs = (name: string, access: "org" | "personal") =>
+        makeItem(makeInternalMcpCatalog, name, { access, authorId: other.id });
+      const own = await makeItem(makeInternalMcpCatalog, "a-own-installed");
+      await makeItem(makeInternalMcpCatalog, "b-own-not-installed");
+      const shared = await theirs("c-shared-copy", "org");
+      const colleagues = await theirs("d-colleague-installed", "org");
+      await theirs("e-not-installed", "org");
+      await theirs("f-not-shared", "personal");
+      await makeMcpServer({
+        catalogId: own.id,
+        ownerId: ctx.user.id,
+        scope: "personal",
+      });
+      await makeMcpServer({
+        catalogId: shared.id,
+        ownerId: other.id,
+        scope: "org",
+      });
+      await makeMcpServer({
+        catalogId: colleagues.id,
+        ownerId: other.id,
+        scope: "personal",
+      });
+
+      expect(names(await search({ list: "installed" }))).toEqual([
+        "a-own-installed",
+        "c-shared-copy",
+      ]);
+      expect(names(await search({ list: "available" }))).toEqual([
+        "b-own-not-installed",
+        "d-colleague-installed",
+        "e-not-installed",
+      ]);
+    });
+
+    test("the default order puts an install that waits for the caller's reinstall first", async ({
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeUser,
+      makeMember,
+    }) => {
+      const other = await makeUser();
+      await makeMember(other.id, ctx.organizationId, { role: "member" });
+      const healthy = await makeItem(makeInternalMcpCatalog, "a-healthy");
+      const notMine = await makeItem(makeInternalMcpCatalog, "b-not-mine");
+      const outdated = await makeItem(makeInternalMcpCatalog, "c-outdated");
+      for (const { id } of [healthy, notMine, outdated]) {
+        await makeMcpServer({
+          catalogId: id,
+          ownerId: ctx.user.id,
+          scope: "personal",
+        });
+      }
+      const mine = (await McpServerModel.findByCatalogId(outdated.id))[0];
+      await McpServerModel.update(mine.id, {
+        reinstallRequired: true,
+        reinstallReason: "new-input",
+      });
+      const theirs = await makeMcpServer({
+        catalogId: notMine.id,
+        ownerId: other.id,
+        scope: "personal",
+      });
+      await McpServerModel.update(theirs.id, {
+        reinstallRequired: true,
+        reinstallReason: "new-input",
+      });
+
+      expect(names(await search({ sortBy: "attention" }))).toEqual([
+        "c-outdated",
+        "a-healthy",
+        "b-not-mine",
+      ]);
+
+      // Its shared pod, which only its editors restart.
+      const sharedPod = await makeItem(makeInternalMcpCatalog, "d-shared-pod", {
+        serverType: "local",
+        multitenant: true,
+      });
+      await db
+        .update(schema.internalMcpCatalogTable)
+        .set({ catalogReinstallRequired: true })
+        .where(eq(schema.internalMcpCatalogTable.id, sharedPod.id));
+      expect(
+        names(await search({ sortBy: "attention" }))
+          .slice(0, 2)
+          .sort(),
+      ).toEqual(["c-outdated", "d-shared-pod"]);
+    });
+
     test("orders by name, creation time and tool count", async ({
       makeInternalMcpCatalog,
       makeTool,

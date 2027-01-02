@@ -35,8 +35,9 @@ const DEPLOYMENT_TONE: Record<DeploymentState, ChipTone> = {
 /**
  * A registry row's status in one chip, the same order of questions the old
  * list asked: the viewer's desktop device, an install running now, built-in,
- * the viewer's own issue (muted issues shown muted), then whether it is
- * installed for the viewer and, for a server in a pod, how its pods are.
+ * the viewer's own issue (muted issues shown muted), a reinstall it waits
+ * for, then whether it is installed for the viewer and, for a server in a pod,
+ * how its pods are.
  * Nothing when it isn't installed for the viewer: the row offers Install.
  */
 export function RegistryStatus({
@@ -45,6 +46,7 @@ export function RegistryStatus({
   installing,
   desktopState,
   issues,
+  needsReinstall = false,
   deployment,
 }: {
   serverType: string;
@@ -53,6 +55,8 @@ export function RegistryStatus({
   installing: boolean;
   desktopState: DesktopMcpInstallState | null;
   issues: McpServerIssue[] | undefined;
+  /** It waits for the viewer to reinstall it. */
+  needsReinstall?: boolean;
   deployment: DeploymentStatusSummary | null;
 }) {
   if (desktopState === "waiting") {
@@ -93,6 +97,13 @@ export function RegistryStatus({
         tone={issue.kind === "needs-reauth" ? "warning" : "destructive"}
       >
         {label}
+      </Chip>
+    );
+  }
+  if (needsReinstall) {
+    return (
+      <Chip dot tone="warning">
+        Needs reinstall
       </Chip>
     );
   }

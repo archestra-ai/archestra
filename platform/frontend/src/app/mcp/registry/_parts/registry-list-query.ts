@@ -1,5 +1,5 @@
 import {
-  type MyListFilter,
+  type McpRegistryListFilter,
   RESOURCE_ACCESS_RELATIONS,
   type ResourceAccessRelation,
 } from "@archestra/shared";
@@ -204,8 +204,8 @@ export function buildRegistryListQuery({
   };
   access: {
     access?: ResourceAccessRelation[];
-    /** The reader's own list, or what is suggested to them. */
-    list?: MyListFilter;
+    /** What is installed for the reader, what they could install, and so on. */
+    list?: McpRegistryListFilter;
     sharedWith?: string[];
     owner?: string[];
   };

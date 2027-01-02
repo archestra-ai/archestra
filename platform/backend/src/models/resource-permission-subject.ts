@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import {
-  type MyListFilter,
+  type McpRegistryListFilter,
   type PermissionSubject,
   PredefinedRoleNameSchema,
   type ResourceAccessRelation,
@@ -60,7 +60,7 @@ export type ResourceAccessSelection = {
   relations?: ResourceAccessRelation[];
   sharedWith?: PermissionSubject[];
   ownerIds?: string[];
-  list?: MyListFilter;
+  list?: McpRegistryListFilter;
 };
 
 /**
@@ -71,7 +71,7 @@ export function resourceAccessSelection(query: {
   access?: ResourceAccessRelation[];
   sharedWith?: PermissionSubject[];
   owner?: string[];
-  list?: MyListFilter;
+  list?: McpRegistryListFilter;
 }): ResourceAccessSelection | undefined {
   if (
     !query.access?.length &&
@@ -179,7 +179,7 @@ export default class ResourcePermissionSubjectModel {
     relations?: ResourceAccessRelation[];
     sharedWith?: PermissionSubject[];
     ownerIds?: string[];
-    list?: MyListFilter;
+    list?: McpRegistryListFilter;
   }): Promise<ResourceAccessFilter | undefined> {
     const selection = resourceAccessSelection({
       access: params.relations,

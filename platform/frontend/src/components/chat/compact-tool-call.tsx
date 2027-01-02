@@ -83,9 +83,9 @@ import {
 } from "./openappa-remedy-target";
 import {
   PreviewedChangeReview,
-  proposalApprovalText,
-  usePinnedPreviewToolCallIds,
+  policyApprovalText,
   usePreviewedChange,
+  usePreviewsAwaitingApproval,
 } from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
 import { RuntimeCredentialSetupTool } from "./runtime-credential-setup-tool";
@@ -492,12 +492,9 @@ export function CompactToolGroup({
   const [dismissedApprovalKeys, setDismissedApprovalKeys] = useState<
     ReadonlySet<string>
   >(() => new Set());
-  const [dismissedPinnedPreviewKeys, setDismissedPinnedPreviewKeys] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
   const { isToolName, getToolShortName } = useArchestraMcpIdentity();
   const { isAppOpen, toggleAppOpen, portalTarget } = useApps();
-  const pinnedPreviewToolCallIds = usePinnedPreviewToolCallIds();
+  const previewsAwaitingApproval = usePreviewsAwaitingApproval();
   // The latest proposed or saved Guardrails change opens its circle once, so
   // the diff or the save result shows without a click; a circle the user
   // picked is left alone. It opens for every reader, also one who cannot
@@ -515,16 +512,29 @@ export function CompactToolGroup({
     [tools, getToolShortName],
   );
   const remedyTargets = remedyContext ?? localRemedyTargets;
-  const policyChangeKey =
+  const latestPolicyChangeKey =
     autoOpenPolicyKey !== undefined
       ? autoOpenPolicyKey &&
         tools.some((entry) => entry.key === autoOpenPolicyKey)
         ? autoOpenPolicyKey
         : undefined
       : findLatestPolicyChangeKey({ entries: tools, getToolShortName });
+  // While a previewed change waits for approval, its approval card shows the
+  // diff: the preview closes, so the change is on screen once.
+  const awaitsApproval = tools.some(
+    (entry) =>
+      entry.key === latestPolicyChangeKey &&
+      entry.kind !== "hook" &&
+      entry.part.toolCallId !== undefined &&
+      previewsAwaitingApproval.has(entry.part.toolCallId),
+  );
+  const policyChangeKey = awaitsApproval ? undefined : latestPolicyChangeKey;
   useEffect(() => {
     if (!policyChangeKey) {
-      if (autoOpenPolicyKey !== undefined && !userToggledRef.current) {
+      if (
+        (awaitsApproval || autoOpenPolicyKey !== undefined) &&
+        !userToggledRef.current
+      ) {
         setExpandedKey((prev) =>
           prev && autoOpenedRef.current.has(prev) ? null : prev,
         );
@@ -534,33 +544,17 @@ export function CompactToolGroup({
     if (autoOpenedRef.current.has(policyChangeKey)) return;
     autoOpenedRef.current.add(policyChangeKey);
     if (!userToggledRef.current) setExpandedKey(policyChangeKey);
-  }, [policyChangeKey, autoOpenPolicyKey]);
+  }, [policyChangeKey, autoOpenPolicyKey, awaitsApproval]);
 
   // Tool calls waiting on user approval stay open directly under their circles,
-  // even alongside an auto-opened policy diff preview in the same row and even
-  // for viewers who cannot expand ordinary tool calls.
+  // even for viewers who cannot expand ordinary tool calls.
   const approvalPendingKeys = new Set(
     tools.filter(isApprovalPendingEntry).map((entry) => entry.key),
   );
-  // Previews still referenced by an unresolved proposal ("The change previewed
-  // above") stay open even when a newer preview arrives in this or a later row.
-  const pinnedPreviewKeys = new Set(
-    tools
-      .filter(
-        (entry) =>
-          entry.kind !== "hook" &&
-          entry.part.toolCallId !== undefined &&
-          pinnedPreviewToolCallIds.has(entry.part.toolCallId),
-      )
-      .map((entry) => entry.key),
-  );
-
   const isEntryExpanded = (key: string) =>
     approvalPendingKeys.has(key)
       ? !dismissedApprovalKeys.has(key)
-      : pinnedPreviewKeys.has(key)
-        ? !dismissedPinnedPreviewKeys.has(key)
-        : expandedKey === key;
+      : expandedKey === key;
 
   const handleToggle = (key: string) => {
     onBeforeToggle?.();
@@ -578,19 +572,6 @@ export function CompactToolGroup({
     }
     if (!canExpandToolCalls) return;
     userToggledRef.current = true;
-    if (pinnedPreviewKeys.has(key)) {
-      setDismissedPinnedPreviewKeys((prev) => {
-        const next = new Set(prev);
-        if (next.has(key)) {
-          next.delete(key);
-        } else {
-          next.add(key);
-        }
-        return next;
-      });
-      setExpandedKey((prev) => (prev === key ? null : prev));
-      return;
-    }
     // Expanding a tool card collapses any inline app open in this row — the
     // mirror of an app pill collapsing an expanded tool card, so only one
     // thing unfolds under the row at a time. Panel-hosted apps are untouched
@@ -1079,7 +1060,11 @@ function ExpandedToolCard({
             isCancelling={isCancellingTask}
           />
         ) : null}
-        {hasToolRequest(input) ? <ToolInput input={input} defaultOpen /> : null}
+        {/* While the person decides on a previewed change, its diff stands in
+            for the raw request. */}
+        {hasToolRequest(input) && !previewedChange?.pendingApproval ? (
+          <ToolInput input={input} defaultOpen />
+        ) : null}
         {previewedChange ? (
           <PreviewedChangeReview previewed={previewedChange} input={input} />
         ) : null}
@@ -1095,7 +1080,7 @@ function ExpandedToolCard({
               title="Approval required"
               description={
                 previewedChange
-                  ? proposalApprovalText(previewedChange)
+                  ? policyApprovalText(previewedChange)
                   : "Review this tool call before it can continue."
               }
               actions={[

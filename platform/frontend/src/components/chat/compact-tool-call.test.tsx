@@ -455,42 +455,31 @@ describe("CompactToolGroup", () => {
     return onToolApprovalResponse;
   };
 
-  it("asks the person to approve a proposed file by pointing at its preview, printing no second diff, and opens no pull request before they do", () => {
+  it("asks the person to approve a proposed file with its diff on the same card, and opens no pull request before they do", () => {
     const onToolApprovalResponse = renderProposal(RULES_AFTER);
-    // Both the preview's diff and the pending approval card open automatically
-    // under their circles in order; the proposal carries no duplicate diff,
-    // and its request shows as for any tool.
     expect(
       screen.getByRole("button", {
         name: "propose guardrails server rules change (approval required)",
       }),
     ).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
+    // The change is on screen once: its preview is closed, and the diff
+    // stands in for the raw request.
     expect(
-      screen.queryByRole("button", { name: "Arguments" }),
-    ).not.toBeInTheDocument();
-    // One request per card: the preview's and the proposal's.
-    expect(screen.getAllByText("expectedCommit")).toHaveLength(2);
-    expect(
-      screen.getAllByText("Adds a note to the Helpdesk rules.").length,
-    ).toBeGreaterThan(0);
-    expect(screen.getByText("The change previewed above")).toBeVisible();
-    expect(screen.getAllByText("mcp/helpdesk.toml")).toHaveLength(2);
-    expect(
-      screen.getByText(
-        "Approving opens a pull request with the change previewed above on the policy repository. It merges by itself once its checks pass.",
-      ),
-    ).toBeVisible();
-    // Collapsing the preview leaves only the proposal open, confirming the
-    // proposal card itself renders no diff of its own.
-    fireEvent.click(
       screen.getByRole("button", {
         name: "preview guardrails server rules change",
       }),
-    );
-    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
-    expect(screen.getByText("The change previewed above")).toBeVisible();
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
+    expect(screen.queryByText("expectedCommit")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Adds a note to the Helpdesk rules."),
+    ).toBeVisible();
     expect(screen.getByText("mcp/helpdesk.toml")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Approving opens a pull request with this change. It merges by itself once its checks pass.",
+      ),
+    ).toBeVisible();
     expect(onToolApprovalResponse).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
     expect(onToolApprovalResponse).toHaveBeenCalledWith({
@@ -499,7 +488,97 @@ describe("CompactToolGroup", () => {
     });
   });
 
-  it("keeps the diff on the preview's card when its file is proposed: the preview stays open, in every flow", () => {
+  it.each([
+    [
+      { delivery: "revision", turnsOnEnforcement: false },
+      "Approving saves this policy.",
+    ],
+    [
+      { delivery: "revision", turnsOnEnforcement: true },
+      "Approving saves this policy and turns Guardrails on.",
+    ],
+    [
+      { delivery: "pull_request", autoMerge: false },
+      "Approving opens a pull request with this change. Nothing applies until it is merged.",
+    ],
+  ] as const)(
+    "asks the person to approve a policy save with its diff on the same card, and says what approving does (%o)",
+    (delivery, consequence) => {
+      const shortName = (name: string) =>
+        name.replace(/^archestra__/, "") as never;
+      mockGetToolShortName.mockImplementation(shortName);
+      const entry = (key: string, tool: string, part: object) => ({
+        kind: "tool" as const,
+        key,
+        toolName: `archestra__${tool}`,
+        part: {
+          type: `tool-archestra__${tool}`,
+          toolCallId: key,
+          ...part,
+        } as never,
+        toolResultPart: null,
+        errorText: undefined,
+      });
+      const input = {
+        expectedRevision: 3,
+        edits: [{ oldText: "version = 2", newText: "version = 2\n# note" }],
+      };
+      const preview = entry("preview", "preview_guardrails_policy_change", {
+        state: "output-available",
+        input,
+        output: {
+          structuredContent: {
+            stage: "preview",
+            valid: true,
+            before: "[policy]\nversion = 2\n",
+            after: "[policy]\nversion = 2\n# note\n",
+            diff: "--- a/organization.appa.toml\n+++ b/organization.appa.toml\n@@ -1,2 +1,3 @@\n [policy]\n version = 2\n+# note\n",
+            ...delivery,
+          },
+        },
+      });
+      const save = entry("save", "update_guardrails_policy", {
+        state: "approval-requested",
+        approval: { id: "approval-1" },
+        input: { ...input, title: "Add a note", summary: "Explains the rule." },
+      });
+      const onToolApprovalResponse = vi.fn();
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PreviewedChangesProvider
+            value={collectPreviewedChanges(
+              [
+                {
+                  id: "m1",
+                  role: "assistant",
+                  parts: [preview.part, save.part],
+                } as never,
+              ],
+              shortName,
+            )}
+          >
+            <CompactToolGroup
+              tools={[preview, save]}
+              onToolApprovalResponse={onToolApprovalResponse}
+            />
+          </PreviewedChangesProvider>
+        </QueryClientProvider>,
+      );
+      expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
+      expect(screen.getByText("# note")).toBeVisible();
+      expect(screen.getByText("Add a note")).toBeVisible();
+      expect(screen.getByText("Explains the rule.")).toBeVisible();
+      expect(screen.getByText(consequence)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: /Decline/ }));
+      expect(onToolApprovalResponse).toHaveBeenCalledWith({
+        id: "approval-1",
+        approved: false,
+        reason: "User denied",
+      });
+    },
+  );
+
+  it("closes the preview once its change waits for approval, and opens it again on a click", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.replace(/^archestra__/, ""),
     );
@@ -515,7 +594,7 @@ describe("CompactToolGroup", () => {
             shortName,
           )}
         >
-          {/* The preview's own row: a call awaiting approval has its own card. */}
+          {/* The preview's own row: text stands between it and the call. */}
           <CompactToolGroup tools={[preview]} />
         </PreviewedChangesProvider>
       </QueryClientProvider>
@@ -526,11 +605,11 @@ describe("CompactToolGroup", () => {
         name: "preview guardrails server rules change",
       });
     expect(circle()).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByLabelText("Policy diff")).toBeVisible();
-    // The model proposes that file: the preview still shows its diff.
     view.rerender(group([preview.part, propose.part]));
-    expect(circle()).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByLabelText("Policy diff")).toHaveLength(1);
+    expect(circle()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
+    fireEvent.click(circle());
+    expect(screen.getByLabelText("Policy diff")).toBeVisible();
   });
 
   it("shows what a proposal sends when its file is not the one previewed", () => {
@@ -1543,7 +1622,7 @@ describe("CompactToolGroup", () => {
     expect(screen.queryByLabelText("Policy diff")).not.toBeInTheDocument();
   });
 
-  it("keeps a preview referenced by a pending proposal open alongside a newer preview even when canExpandToolCalls is false", () => {
+  it("shows the diff of a change waiting for approval alongside a newer preview even when canExpandToolCalls is false", () => {
     mockGetToolShortName.mockImplementation((name: string) =>
       name.replace(/^archestra__/, ""),
     );
@@ -1600,7 +1679,11 @@ describe("CompactToolGroup", () => {
     );
 
     expect(screen.getAllByLabelText("Policy diff")).toHaveLength(2);
-    expect(screen.getByText("The change previewed above")).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "propose guardrails server rules change (approval required)",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /Approve/ })).toBeVisible();
     expect(screen.getByText("mcp/billing.toml")).toBeVisible();
   });

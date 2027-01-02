@@ -224,4 +224,67 @@ describe("collectPreviewedChanges", () => {
         collectPreviewedChanges(conversation({ output }), shortName).size,
       ).toBe(0);
   });
+
+  describe("a save of the organization policy", () => {
+    const edit = { oldText: "x", newText: "x\ny" };
+    const output = stored({
+      valid: true,
+      delivery: "revision",
+      before: "x\n",
+      after: "x\ny\n",
+      diff: "--- a/organization.appa.toml\n+++ b/organization.appa.toml\n@@ -1 +1,2 @@\n x\n+y\n",
+    });
+    const saved = (previewInput: unknown, saveInput: unknown) =>
+      collectPreviewedChanges(
+        [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [
+              {
+                type: `tool-${PREFIX}preview_guardrails_policy_change`,
+                toolCallId: "preview-1",
+                state: "output-available",
+                input: previewInput,
+                output,
+              },
+              {
+                type: `tool-${PREFIX}update_guardrails_policy`,
+                toolCallId: "save-1",
+                state: "approval-requested",
+                input: saveInput,
+              },
+            ],
+          } as unknown as UIMessage,
+        ],
+        shortName,
+      ).get("save-1");
+
+    it("points at the preview of the same edits, however the model fills the field it does not use", () => {
+      expect(
+        saved(
+          { expectedRevision: 3, edits: [edit] },
+          {
+            expectedRevision: 3,
+            edits: [{ ...edit, replaceAll: null }],
+            content: "",
+            title: "Add y",
+          },
+        ),
+      ).toMatchObject({
+        previewToolCallId: "preview-1",
+        pendingApproval: true,
+      });
+    });
+
+    it.each([
+      ["another edit", { edits: [{ ...edit, newText: "x\nz" }] }],
+      ["every match", { edits: [{ ...edit, replaceAll: true }] }],
+      ["another revision", { expectedRevision: 4 }],
+      ["a full rewrite", { edits: [], content: "x\ny\n" }],
+    ])("stays unmatched when it sends %s than the preview did", (_, change) => {
+      const input = { expectedRevision: 3, edits: [edit] };
+      expect(saved(input, { ...input, ...change })).toBeUndefined();
+    });
+  });
 });

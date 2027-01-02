@@ -295,7 +295,8 @@ the policy tools, and only in the ways the user asked for.
    ask the user with \`ask_user\` first, then call it again with
    \`allowUnknownTools: true\` only if they approve.
 3. Explain the diff and any warnings to the user.
-4. \`update_guardrails_policy\` with the same edits and revision. When GitHub
+4. \`update_guardrails_policy\` with the same edits and revision. The chat asks the
+   user to approve this call before it runs, so do not ask separately. When GitHub
    sync is configured this opens a pull request; check it with
    \`get_guardrails_policy_change_status\`. Otherwise it saves a new revision.
 

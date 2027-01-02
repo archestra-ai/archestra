@@ -2530,7 +2530,7 @@ describe("ChatMessages", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps an earlier row's preview open when a pending proposal references it and a newer preview arrives (even without full-view)", () => {
+  it("shows a pending proposal's diff on its own card when a newer preview arrives (even without full-view)", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
     } as ReturnType<typeof useHasPermissions>);
@@ -2619,15 +2619,14 @@ describe("ChatMessages", () => {
       />,
     );
 
-    // Even without chat:full-view, Alpha's preview stays open alongside Beta's
-    // newer preview because the pending proposal points to Alpha's diff.
+    // Even without chat:full-view, Alpha's diff shows on its approval card
+    // alongside Beta's newer preview.
     expect(screen.getAllByLabelText("Policy diff")).toHaveLength(2);
     expect(screen.getByText("# allow alpha")).toBeInTheDocument();
     expect(screen.getByText("# allow beta")).toBeInTheDocument();
-    expect(screen.getByText("The change previewed above")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
 
-    // Once the proposal is resolved, Alpha's earlier preview collapses cleanly,
+    // Once the proposal is resolved, its approval card closes with Alpha's diff,
     // leaving only Beta's newer preview open.
     rerender(
       <ChatMessages

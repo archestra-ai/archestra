@@ -1258,12 +1258,15 @@ export const OPENAPPA_SERVER_RULES_CHANGE_TOOL_SHORT_NAMES = [
 ] as const satisfies readonly ArchestraToolShortName[];
 
 /**
- * The call that opens a pull request on the policy repository in a member's
- * name. A chat asks the person to approve it before it runs, every time:
- * nothing reaches the repository on the model's word alone.
+ * The calls that change a Guardrails policy in a person's name: the
+ * organization's, or one MCP server's own rules. A chat asks the person to
+ * approve each before it runs, every time: no policy is saved, and no pull
+ * request opened, on the model's word alone.
  */
-export const OPENAPPA_SERVER_RULES_PROPOSE_TOOL_SHORT_NAME =
-  "propose_guardrails_server_rules_change" as const satisfies ArchestraToolShortName;
+export const OPENAPPA_PERSON_APPROVED_TOOL_SHORT_NAMES = [
+  "update_guardrails_policy",
+  "propose_guardrails_server_rules_change",
+] as const satisfies readonly ArchestraToolShortName[];
 
 export function isImplicitOpenAppaReadToolShortName(
   shortName: string | null | undefined,

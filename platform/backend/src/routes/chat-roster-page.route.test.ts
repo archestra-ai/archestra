@@ -73,17 +73,20 @@ describe("bounded chat roster", () => {
       name: "Shared",
       description: "Needle match",
     });
+    // Named, because the chat order sorts each group by name.
     const system = await makeAgent({
       organizationId: ctx.organizationId,
       agentType: "agent",
       builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG },
       access: "org",
+      name: "Policy keeper",
     });
     const keeper = await makeAgent({
       organizationId: ctx.organizationId,
       agentType: "agent",
       builtInAgentConfig: { name: BUILT_IN_AGENT_IDS.PLATFORM_KEEPER },
       access: "org",
+      name: "Setup keeper",
     });
     const compaction = await makeAgent({
       organizationId: ctx.organizationId,

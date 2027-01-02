@@ -21,11 +21,13 @@ test.describe(
       await adminPage.waitForLoadState("domcontentloaded");
 
       // Audit is rendered with auditLog:read permission, which admin has.
-      await expect(
-        adminPage.getByRole("link", { name: "Audit", exact: true }),
-      ).toBeVisible({ timeout: 15_000 });
+      // The sidebar has a link of the same name.
+      const tab = adminPage
+        .locator("#main-content")
+        .getByRole("link", { name: "Audit", exact: true });
+      await expect(tab).toBeVisible({ timeout: 15_000 });
 
-      await adminPage.getByRole("link", { name: "Audit", exact: true }).click();
+      await tab.click();
 
       await adminPage.waitForURL(`**${AUDIT_LOGS_PATH}**`, { timeout: 15_000 });
       expect(adminPage.url()).toContain(AUDIT_LOGS_PATH);

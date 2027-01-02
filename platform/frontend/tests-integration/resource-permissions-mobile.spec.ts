@@ -198,9 +198,18 @@ for (const viewport of [
       page,
       dialog.getByRole("button", { name: "Done", exact: true }),
     );
+    // Each level is text, not a greyed-out control.
+    const levels = dialog.getByText("Full access", { exact: true });
+    await expect(levels).toHaveCount(policy.grants.length);
+    for (const level of await levels.all()) {
+      await expectInsideViewport(page, level);
+    }
     await expect(
-      dialog.getByRole("combobox", { name: "Permission for Admin" }),
-    ).toBeDisabled();
+      dialog.getByRole("combobox", { name: /^Permission for/ }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: /^Remove direct access/ }),
+    ).toHaveCount(0);
     await expect(
       dialog.getByRole("button", { name: "Add access" }),
     ).toHaveCount(0);

@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.0-rc.17](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.16...platform-v1.6.0-rc.17) (2027-01-02)
+
+
+### Features
+
+* **chat:** one line for agent work, clearer questions, and scrollable chat history ([#13258](https://github.com/archestra-ai/archestra/issues/13258)) ([ebc1d2f](https://github.com/archestra-ai/archestra/commit/ebc1d2f801c6020100b267bf9b1aa24ee9c254f9))
+* **frontend:** move Guardrails to All settings and leave a placeholder in the sidebar ([#13256](https://github.com/archestra-ai/archestra/issues/13256)) ([75a73a5](https://github.com/archestra-ai/archestra/commit/75a73a55a79859f633034088f72588a363ac38c2))
+* **frontend:** split the MCPs page into Available and Installed ([#13257](https://github.com/archestra-ai/archestra/issues/13257)) ([ef7be8d](https://github.com/archestra-ai/archestra/commit/ef7be8d006e12e4a21415073cbbeffb0464026aa))
+* **guardrails:** ask for approval before an agent saves the policy in chat ([#13254](https://github.com/archestra-ai/archestra/issues/13254)) ([8b726c1](https://github.com/archestra-ai/archestra/commit/8b726c1d75fa6124b6604a88e86c7316c073171e))
+
 ## [1.6.0-rc.16](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.15...platform-v1.6.0-rc.16) (2027-01-02)
 
 

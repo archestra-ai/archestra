@@ -140,20 +140,31 @@ export function isSingleChoiceForm(fields: ElicitationField[]) {
 /**
  * The answer a chat message gives the open question. With one question
  * waiting, and it a single pick that takes a typed answer, the composer is
- * that typed answer: the card shows no text box of its own.
+ * that typed answer: the card shows no text box of its own. A message that
+ * carries more than text (a file, a skill) cannot be an answer, so it
+ * dismisses the question: otherwise the message would wait in the queue
+ * behind a question that itself waits for this person.
  */
 export function getComposerAnswer({
   requests,
   text,
+  carriesMore = false,
 }: {
   requests: ChatMcpElicitationRequest[];
   text: string;
+  carriesMore?: boolean;
 }): ElicitationResponse | null {
-  const typed = text.trim();
-  if (!typed || !takesComposerAnswer(requests)) {
+  if (!takesComposerAnswer(requests)) {
     return null;
   }
   const [request] = requests;
+  if (carriesMore) {
+    return { id: request.id, action: "cancel" };
+  }
+  const typed = text.trim();
+  if (!typed) {
+    return null;
+  }
   const fields = getElicitationFields(request.requestedSchema);
   const other = fields.find(isOtherTextField);
   if (!other) {

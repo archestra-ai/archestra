@@ -462,7 +462,7 @@ describe("a result its tool marked as an error", () => {
 
     expect(getCompactToolState({ part, toolResultPart: null })).toBe("denied");
     expect(getHumanRulingDisplay({ part, toolResultPart: null })?.label).toBe(
-      "Denied by you",
+      "Declined by you",
     );
   });
 });
@@ -579,7 +579,7 @@ describe("reviewed remedy rulings", () => {
     expect(getCompactToolState({ part, toolResultPart: null })).toBe("denied");
     expect(getHumanRulingDisplay({ part, toolResultPart: null })).toEqual({
       ruling: "deny",
-      label: "Denied by you",
+      label: "Declined by you",
     });
   });
 

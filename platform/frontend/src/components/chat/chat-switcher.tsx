@@ -138,14 +138,14 @@ function ChatList({ offersNewChat }: { offersNewChat: boolean }) {
             {offersNewChat && (
               <SidebarPrefetchLink
                 href={NEW_CHAT_HREF}
-                className={CHAT_ROW_CLASS}
+                className={cn(CHAT_ROW_CLASS, "mb-2")}
               >
                 <Plus aria-hidden />
                 <span>New chat</span>
               </SidebarPrefetchLink>
             )}
             <ChatSidebarSection
-              slots={15}
+              wholeHistory
               flat
               fadeIn={fadeIn}
               empty={<ChatListNote>No past chats</ChatListNote>}

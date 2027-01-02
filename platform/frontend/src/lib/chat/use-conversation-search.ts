@@ -16,11 +16,15 @@ import { useRouter } from "@/lib/navigation";
 export function useConversationSearch() {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  const [allChats, setAllChats] = useState(false);
   const { isMac } = usePlatform();
   const encryptedChatEnabled = useFeature("encryptedChatEnabled") ?? false;
 
   useEffect(() => {
-    const handleOpenPalette = () => {
+    const handleOpenPalette = (event: Event) => {
+      setAllChats(
+        event instanceof CustomEvent && event.detail?.allChats === true,
+      );
       setIsOpen(true);
     };
 
@@ -37,6 +41,7 @@ export function useConversationSearch() {
       ) {
         event.preventDefault();
         event.stopPropagation();
+        setAllChats(false);
         // Using functional update (prev => !prev) to avoid stale closure issues.
         // This ensures we always toggle relative to current state without needing
         // isOpen in the dependency array.
@@ -95,6 +100,8 @@ export function useConversationSearch() {
   return {
     isOpen,
     setIsOpen,
+    /** Opened to browse the whole chat history, not to jump somewhere. */
+    allChats,
   };
 }
 

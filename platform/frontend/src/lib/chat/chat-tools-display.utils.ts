@@ -282,7 +282,7 @@ export function withParsedArguments(
 
 const HUMAN_RULING_LABELS: Record<McpHumanRuling, string> = {
   approve: "Approved by you",
-  deny: "Denied by you",
+  deny: "Declined by you",
   superseded: "Policy changed, the agent will ask again",
 };
 

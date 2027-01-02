@@ -1,4 +1,5 @@
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
+import { isCancelledToolOutput } from "@/lib/chat/chat-tools-display.utils";
 
 export type AskUserOutcome =
   | { status: "waiting" }
@@ -18,8 +19,8 @@ export type AskUserGroupMember = {
 
 /**
  * What came of an `ask_user` call: still waiting, the option(s) the user
- * picked or typed, or that they dismissed or declined the question or never
- * answered. Reads the structured result (`{ action, selected, text?, timedOut? }`) Chat stores
+ * picked or typed, or that they dismissed or declined the question, never
+ * answered, or stopped the run while it waited. Reads the structured result (`{ action, selected, text?, timedOut? }`) Chat stores
  * with the call. Returns null when it cannot be read, or for approval states,
  * so the caller keeps the generic tool card.
  */
@@ -37,6 +38,8 @@ export function getAskUserOutcome({
       : null;
   }
 
+  if (isCancelledToolOutput(output)) return { status: "stopped" };
+
   const structured = isRecord(output) ? output.structuredContent : undefined;
   return isRecord(structured) ? outcomeFromStructured(structured) : null;
 }
@@ -48,11 +51,13 @@ export function getAskUserQuestion(input: unknown): string | undefined {
     : undefined;
 }
 
+/** The labels offered. An option is an object with a label, or the label alone. */
 export function getAskUserOptions(input: unknown): string[] {
   if (!isRecord(input) || !Array.isArray(input.options)) return [];
-  return input.options.flatMap((option) =>
-    isRecord(option) && typeof option.label === "string" ? [option.label] : [],
-  );
+  return input.options.flatMap((option) => {
+    const label = isRecord(option) ? option.label : option;
+    return typeof label === "string" ? [label] : [];
+  });
 }
 
 // === Internal helpers ===

@@ -1001,8 +1001,8 @@ describe("CompactToolGroup", () => {
     {
       ruling: "deny",
       text: "[appa] Denied: the human reviewer refused this call to archestra__todo_write.",
-      circle: "execute remedy plan (denied by you)",
-      header: "Denied by you",
+      circle: "execute remedy plan (declined by you)",
+      header: "Declined by you",
     },
     {
       ruling: "approve",

@@ -2459,16 +2459,17 @@ export function ChatPageContent({
     };
 
     // An open single-pick question takes the composer's text as its typed
-    // answer instead of a new message waiting behind it in the queue.
+    // answer instead of a new message waiting behind it in the queue. A message
+    // with a file or a skill dismisses the question and is sent after it.
     const composerAnswer =
-      chatSession &&
-      !message.files?.length &&
-      !options?.skill &&
-      !options?.externalMcpSkill &&
-      !options?.sandboxCommand
+      chatSession && !options?.sandboxCommand
         ? getComposerAnswer({
             requests: chatSession.pendingMcpElicitations ?? [],
             text: message.text ?? "",
+            carriesMore:
+              !!message.files?.length ||
+              !!options?.skill ||
+              !!options?.externalMcpSkill,
           })
         : null;
     if (composerAnswer && chatSession) {
@@ -2476,7 +2477,7 @@ export function ChatPageContent({
         // Already reported; keep the text for another try (onSubmit contract).
         throw new Error("elicitation-answer-not-saved");
       }
-      return;
+      if (composerAnswer.action === "accept") return;
     }
 
     const queueEnabled = !!conversationId;

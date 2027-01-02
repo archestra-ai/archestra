@@ -4,6 +4,7 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   type ArchestraToolShortName,
   extractMcpExecutedAs,
+  getArchestraToolGroupId,
   isRequiredOpenAppaToolShortName,
   parseFullToolName,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -13,6 +14,7 @@ import {
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { BotIcon, CheckCircleIcon, ClockIcon, WebhookIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Response } from "@/components/ai-elements/response";
 import {
   SectionLabel,
   Tool,
@@ -88,13 +90,23 @@ import {
   usePreviewsAwaitingApproval,
 } from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
+import type { CallReview } from "./reviewed-call";
 import { RuntimeCredentialSetupTool } from "./runtime-credential-setup-tool";
+import { SkillApprovalInput } from "./skill-approval-input";
+import { getSkillApprovalView } from "./skill-approval-presentation";
 import { getSkillPillDisplay, SkillPill } from "./skill-pill";
 import { ToolErrorLogsButton } from "./tool-error-logs-button";
 import type { ToolIconMap } from "./tool-icon-map";
 import { ToolStatusRow } from "./tool-status-row";
+import { HookStep, RepeatedStep, ToolStep } from "./work-step";
+import { layOutSteps } from "./work-step.utils";
 
-type CompactToolEntry = {
+type EntryPosition = {
+  /** Its part's index in the message; absent for a call announced early. */
+  partIndex?: number;
+};
+
+type CompactToolEntry = EntryPosition & {
   kind: "tool";
   key: string;
   toolName: string;
@@ -104,9 +116,11 @@ type CompactToolEntry = {
   /** A delegation call's surfaced subagent tool calls, rendered between its
    * Request and Result once the circle is expanded. */
   nestedToolCalls?: React.ReactNode;
+  /** Set while Guardrails asks the person about this call. */
+  review?: CallReview;
 };
 
-type CompactAppEntry = {
+type CompactAppEntry = EntryPosition & {
   /** An MCP-App-rendering call: app pill in the row, app content below it. */
   kind: "app";
   key: string;
@@ -118,13 +132,16 @@ type CompactAppEntry = {
   nestedToolCalls?: React.ReactNode;
 };
 
-type CompactHookEntry = {
+type CompactHookEntry = EntryPosition & {
   kind: "hook";
   key: string;
   data: HookRunChipData;
 };
 
-type CompactEntry = CompactToolEntry | CompactAppEntry | CompactHookEntry;
+export type CompactEntry =
+  | CompactToolEntry
+  | CompactAppEntry
+  | CompactHookEntry;
 
 /**
  * Conversation-level context an app entry needs to mount its runtime. Absent
@@ -150,6 +167,83 @@ type CompactAppContext = {
   onSendMessage?: (text: string) => void;
 };
 
+/** The mark of the server a call goes to, in its circle, step or work line. */
+export function ToolCallIcon({
+  icon,
+  catalogId,
+  isGuardrailsTool = false,
+}: {
+  icon?: string | null;
+  catalogId?: string;
+  isGuardrailsTool?: boolean;
+}) {
+  if (isGuardrailsTool) return <OpenAppaIcon className="size-4" />;
+  if (icon || catalogId) {
+    return <McpCatalogIcon icon={icon} catalogId={catalogId} size={16} />;
+  }
+  return <BotIcon className="size-3.5 text-muted-foreground" />;
+}
+
+/**
+ * The tool a call stands for, and its mark.
+ *
+ * A run_tool dispatch belongs visually to its *target* tool, so it shows the
+ * underlying server's icon and name instead of the generic built-in one.
+ * Approval prompts also fall back to the raw short name so branded prefixes
+ * unwrap before identity data resolves. A denial notice stands for the call
+ * the model tried, which the policy blocked: it reads as blocked once the
+ * notice call has delivered the ruling.
+ */
+export function getToolCallDisplay({
+  entry,
+  state,
+  toolIconMap,
+  isToolName,
+  getToolShortName,
+}: {
+  entry: CompactToolEntry | CompactAppEntry;
+  state: CompactToolState;
+  toolIconMap?: ToolIconMap;
+  isToolName: (toolName: string) => boolean;
+  getToolShortName: (toolName: string) => ArchestraToolShortName | null;
+}): {
+  toolName: string;
+  isBlocked: boolean;
+  icon?: string | null;
+  catalogId?: string;
+  isGuardrailsTool: boolean;
+} {
+  const blockedAttempt = getBlockedAttempt({
+    part: entry.part,
+    toolName: entry.toolName,
+    getToolShortName,
+  });
+  const toolName = blockedAttempt
+    ? blockedAttempt.toolName
+    : state === "approval-requested"
+      ? getApprovalToolDisplay({
+          toolName: entry.toolName,
+          input: entry.part.input,
+          isApprovalRequested: true,
+          getToolShortName,
+        }).toolName
+      : resolveRunToolTargetName(entry.part, entry.toolName, {
+          getToolShortName,
+        });
+  const iconInfo = toolIconMap?.get(toolName);
+  return {
+    toolName,
+    isBlocked: blockedAttempt !== null && state === "completed",
+    icon: iconInfo?.icon,
+    catalogId:
+      iconInfo?.catalogId ??
+      (isToolName(toolName) ? ARCHESTRA_MCP_CATALOG_ID : undefined),
+    isGuardrailsTool:
+      getArchestraToolGroupId(getToolShortName(toolName) ?? toolName) ===
+      "openappa",
+  };
+}
+
 function CompactCircle({
   toolName,
   toolCallId,
@@ -164,7 +258,7 @@ function CompactCircle({
 }: {
   toolName: string;
   toolCallId?: string;
-  /** A call to one of the Guardrails runtime's own tools. */
+  /** A call to one of the built-in Guardrails tools. */
   isGuardrailsTool?: boolean;
   state: CompactToolState;
   /** Displays specific status text, such as a user review decision. */
@@ -236,13 +330,11 @@ function CompactCircle({
                 : "bg-background",
             )}
           >
-            {isGuardrailsTool ? (
-              <OpenAppaIcon className="size-4" />
-            ) : icon || catalogId ? (
-              <McpCatalogIcon icon={icon} catalogId={catalogId} size={16} />
-            ) : (
-              <BotIcon className="size-3.5 text-muted-foreground" />
-            )}
+            <ToolCallIcon
+              icon={icon}
+              catalogId={catalogId}
+              isGuardrailsTool={isGuardrailsTool}
+            />
             <span
               className={cn(
                 "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background",
@@ -455,8 +547,21 @@ export function CompactToolGroup({
   autoOpenPolicyKey,
   renderAuthCard,
   onBeforeToggle,
+  steps,
+  className,
 }: {
   tools: CompactEntry[];
+  /**
+   * Draws the calls as steps under a work line instead of circles. Closed,
+   * only what needs the person, or is theirs to see, stays: approvals,
+   * sign-in and setup cards, the latest policy change, apps and their pills.
+   */
+  steps?: {
+    isOpen: boolean;
+    /** The thinking between the calls, each shown where it happened. */
+    thoughts: { partIndex: number; node: React.ReactNode }[];
+  };
+  className?: string;
   /** The row's turn is still running, so a call without a result reads as running. */
   turnActive?: boolean;
   toolIconMap?: ToolIconMap;
@@ -622,6 +727,15 @@ export function CompactToolGroup({
   const openEntries = orderedTools.filter((entry) =>
     isEntryExpanded(entry.key),
   );
+  // An open line has each card under its own step.
+  const cardsBelow = !steps
+    ? openEntries
+    : steps.isOpen
+      ? []
+      : openEntries.filter(
+          (entry) =>
+            approvalPendingKeys.has(entry.key) || entry.key === policyChangeKey,
+        );
 
   const authCards = renderAuthCard
     ? orderedTools.flatMap((entry) => {
@@ -631,170 +745,212 @@ export function CompactToolGroup({
       })
     : [];
 
-  const circleIconProps = (displayToolName: string) => {
-    const iconInfo = toolIconMap?.get(displayToolName);
-    return {
-      icon: iconInfo?.icon,
-      catalogId:
-        iconInfo?.catalogId ??
-        (isToolName(displayToolName) ? ARCHESTRA_MCP_CATALOG_ID : undefined),
+  const renderAppPill = (entry: CompactEntry) => {
+    const render = appRenders.get(entry.key);
+    if (!render || entry.kind === "hook") return null;
+    // The pill resolves its own icon from the app it names, not from the
+    // server that serves it.
+    return (
+      <McpAppEntryPill
+        key={entry.key}
+        appId={render.appId}
+        appName={render.appName}
+        toolName={render.mcpAppToolName}
+        toolCallId={entry.part.toolCallId}
+        state={getCompactToolState({
+          part: entry.part,
+          toolResultPart: entry.toolResultPart,
+          turnActive,
+        })}
+        // Opening an app collapses an expanded tool-call card so only
+        // one thing unfolds under the row at a time.
+        onClick={() => setExpandedKey(null)}
+      />
+    );
+  };
+
+  const renderCard = (entry: CompactEntry) => {
+    if (entry.kind === "hook") {
+      return (
+        <HookRunChip
+          key={entry.key}
+          data={entry.data}
+          defaultOpen
+          className="mb-0"
+        />
+      );
+    }
+    // A denial notice opens as the call it blocked.
+    const blockedAttempt = getBlockedAttempt({
+      part: entry.part,
+      toolName: entry.toolName,
+      getToolShortName,
+    });
+    return blockedAttempt ? (
+      <BlockedAttemptCard
+        key={entry.key}
+        attempt={blockedAttempt}
+        notice={entry}
+        turnActive={turnActive}
+        className="mb-0"
+      />
+    ) : (
+      <ExpandedToolCard
+        key={entry.key}
+        tool={entry}
+        turnActive={turnActive}
+        onToolApprovalResponse={onToolApprovalResponse}
+      />
+    );
+  };
+
+  const renderStep = (entry: CompactEntry, isRepeat: boolean) => {
+    if (appRenders.has(entry.key)) return renderAppPill(entry);
+    const isExpanded = isEntryExpanded(entry.key);
+    const common = {
+      isExpanded,
+      isExpandable: canExpandToolCalls || approvalPendingKeys.has(entry.key),
+      onClick: () => handleToggle(entry.key),
     };
+    return (
+      <div key={entry.key} className="flex flex-col">
+        {entry.kind === "hook" ? (
+          <HookStep data={entry.data} {...common} />
+        ) : (
+          <ToolStep
+            entry={entry}
+            turnActive={turnActive}
+            toolIconMap={toolIconMap}
+            isRepeat={isRepeat}
+            {...common}
+          />
+        )}
+        {isExpanded && <div className="pt-1 pb-2">{renderCard(entry)}</div>}
+      </div>
+    );
+  };
+
+  const renderSteps = (thoughts: NonNullable<typeof steps>["thoughts"]) =>
+    layOutSteps({
+      entries: orderedTools,
+      thoughts,
+      // A call that needs the person, or opens an app, keeps its own row.
+      getRepeatName: (entry) =>
+        entry.kind !== "tool" ||
+        approvalPendingKeys.has(entry.key) ||
+        getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME ||
+        getBlockedAttempt({
+          part: entry.part,
+          toolName: entry.toolName,
+          getToolShortName,
+        })
+          ? null
+          : resolveRunToolTargetName(entry.part, entry.toolName, {
+              getToolShortName,
+            }),
+    }).map((step) =>
+      step.kind === "thought" ? (
+        step.thought.node
+      ) : step.kind === "call" ? (
+        renderStep(step.entry, false)
+      ) : (
+        <RepeatedStep
+          key={`repeat-${step.entries[0].key}`}
+          entries={step.entries.flatMap((entry) =>
+            entry.kind === "hook" ? [] : [entry],
+          )}
+          turnActive={turnActive}
+          toolIconMap={toolIconMap}
+          onBeforeToggle={onBeforeToggle}
+        >
+          {step.entries.map((entry) => renderStep(entry, true))}
+        </RepeatedStep>
+      ),
+    );
+
+  const renderCircle = (entry: CompactEntry) => {
+    if (appRenders.has(entry.key)) return renderAppPill(entry);
+    const common = {
+      isExpanded: isEntryExpanded(entry.key),
+      onClick: () => handleToggle(entry.key),
+    };
+    if (entry.kind === "hook") {
+      return (
+        <HookCircle
+          key={entry.key}
+          data={entry.data}
+          isExpandable={canExpandToolCalls}
+          {...common}
+        />
+      );
+    }
+    const state = getCompactToolState({
+      part: entry.part,
+      toolResultPart: entry.toolResultPart,
+      turnActive,
+    });
+    if (
+      getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME &&
+      state !== "approval-requested"
+    ) {
+      const input = (entry.part.input ?? {}) as {
+        name?: unknown;
+        path?: unknown;
+      };
+      // A `load_skill` call with a `path` reads a bundled file from an
+      // already-loaded skill, a sub-action and not a new skill trigger. Only
+      // activation calls (no path) get the "Skill:" pill; file reads fall
+      // through to the normal tool circle below (#6184).
+      const isFileRead = typeof input.path === "string" && input.path !== "";
+      if (!isFileRead) {
+        return (
+          <ToolCallSkillPill
+            key={entry.key}
+            toolName={entry.toolName}
+            skillName={
+              typeof input.name === "string" && input.name ? input.name : null
+            }
+            state={state}
+          />
+        );
+      }
+    }
+    const { isBlocked, ...display } = getToolCallDisplay({
+      entry,
+      state,
+      toolIconMap,
+      isToolName,
+      getToolShortName,
+    });
+    return (
+      <CompactCircle
+        key={entry.key}
+        toolCallId={entry.part.toolCallId}
+        state={isBlocked ? "denied" : state}
+        stateLabel={
+          isBlocked
+            ? BLOCKED_ATTEMPT_LABEL
+            : getHumanRulingDisplay({
+                part: entry.part,
+                toolResultPart: entry.toolResultPart,
+              })?.label
+        }
+        isExpandable={canExpandToolCalls || approvalPendingKeys.has(entry.key)}
+        {...common}
+        {...display}
+      />
+    );
   };
 
   return (
-    <div className="mb-4">
-      <div className="flex flex-wrap gap-1.5 items-center">
-        {orderedTools.map((entry) => {
-          const entryExpanded = isEntryExpanded(entry.key);
-          const entryExpandable =
-            canExpandToolCalls || approvalPendingKeys.has(entry.key);
-
-          if (entry.kind === "hook") {
-            return (
-              <HookCircle
-                key={entry.key}
-                data={entry.data}
-                isExpanded={entryExpanded}
-                isExpandable={canExpandToolCalls}
-                onClick={() => handleToggle(entry.key)}
-              />
-            );
-          }
-          const state = getCompactToolState({
-            part: entry.part,
-            toolResultPart: entry.toolResultPart,
-            turnActive,
-          });
-          if (entry.kind === "app") {
-            const render = appRenders.get(entry.key);
-            if (!render) {
-              // No render to mount (still streaming, or no agent context):
-              // a regular circle that expands the tool details.
-              const displayToolName = resolveRunToolTargetName(
-                entry.part,
-                entry.toolName,
-                { getToolShortName },
-              );
-              const iconProps = circleIconProps(displayToolName);
-              return (
-                <CompactCircle
-                  key={entry.key}
-                  toolName={displayToolName}
-                  toolCallId={entry.part.toolCallId}
-                  state={state}
-                  isExpanded={entryExpanded}
-                  isExpandable={entryExpandable}
-                  onClick={() => handleToggle(entry.key)}
-                  {...iconProps}
-                />
-              );
-            }
-            // The pill resolves its own icon from the app it names — this row
-            // deliberately passes none, because the app pill identifies the
-            // APP, not the serving MCP catalog.
-            return (
-              <McpAppEntryPill
-                key={entry.key}
-                appId={render.appId}
-                appName={render.appName}
-                toolName={render.mcpAppToolName}
-                toolCallId={entry.part.toolCallId}
-                state={state}
-                // Opening an app collapses an expanded tool-call card so only
-                // one thing unfolds under the row at a time.
-                onClick={() => setExpandedKey(null)}
-              />
-            );
-          }
-          if (
-            getToolShortName(entry.toolName) === TOOL_LOAD_SKILL_SHORT_NAME &&
-            state !== "approval-requested"
-          ) {
-            const input = (entry.part.input ?? {}) as {
-              name?: unknown;
-              path?: unknown;
-            };
-            // A `load_skill` call with a `path` reads a bundled file from an
-            // already-loaded skill — a sub-action, not a new skill trigger.
-            // Only activation calls (no path) get the "Skill:" pill; file reads
-            // fall through to the normal tool circle below (#6184).
-            const skillPath =
-              typeof input.path === "string" && input.path.length > 0
-                ? input.path
-                : null;
-            if (!skillPath) {
-              const skillName =
-                typeof input.name === "string" && input.name.length > 0
-                  ? input.name
-                  : null;
-              return (
-                <ToolCallSkillPill
-                  key={entry.key}
-                  toolName={entry.toolName}
-                  skillName={skillName}
-                  state={state}
-                />
-              );
-            }
-          }
-          // A run_tool dispatch belongs visually to its *target* tool: unwrap
-          // so the circle shows the underlying MCP server's icon (and tooltip
-          // name) instead of the generic Archestra built-in icon. Approval
-          // prompts also fall back to the raw short name so branded prefixes
-          // unwrap before identity data resolves.
-          // A denial notice stands for the call the model tried, which the
-          // policy blocked: one circle, under that tool's name and icon. It
-          // reads as blocked once the notice call has delivered the ruling.
-          const blockedAttempt = getBlockedAttempt({
-            part: entry.part,
-            toolName: entry.toolName,
-            getToolShortName,
-          });
-          const isBlocked = blockedAttempt !== null && state === "completed";
-          const displayToolName = blockedAttempt
-            ? blockedAttempt.toolName
-            : state === "approval-requested"
-              ? getApprovalToolDisplay({
-                  toolName: entry.toolName,
-                  input: entry.part.input,
-                  isApprovalRequested: true,
-                  getToolShortName,
-                }).toolName
-              : resolveRunToolTargetName(entry.part, entry.toolName, {
-                  getToolShortName,
-                });
-          const iconInfo = toolIconMap?.get(displayToolName);
-          const fallbackCatalogId =
-            iconInfo?.catalogId ??
-            (isToolName(displayToolName)
-              ? ARCHESTRA_MCP_CATALOG_ID
-              : undefined);
-          return (
-            <CompactCircle
-              key={entry.key}
-              toolName={displayToolName}
-              toolCallId={entry.part.toolCallId}
-              state={isBlocked ? "denied" : state}
-              stateLabel={
-                isBlocked
-                  ? BLOCKED_ATTEMPT_LABEL
-                  : getHumanRulingDisplay({
-                      part: entry.part,
-                      toolResultPart: entry.toolResultPart,
-                    })?.label
-              }
-              isExpanded={entryExpanded}
-              isExpandable={entryExpandable}
-              onClick={() => handleToggle(entry.key)}
-              icon={iconInfo?.icon}
-              catalogId={fallbackCatalogId}
-              isGuardrailsTool={isRequiredOpenAppaToolShortName(
-                getToolShortName(displayToolName) ?? displayToolName,
-              )}
-            />
-          );
-        })}
-      </div>
+    <div className={cn("mb-4", className)}>
+      {steps?.isOpen ? (
+        renderSteps(steps.thoughts)
+      ) : !steps || appRenders.size > 0 ? (
+        <div className="flex flex-wrap gap-1.5 items-center">
+          {orderedTools.map(steps ? renderAppPill : renderCircle)}
+        </div>
+      ) : null}
       {tools.map((entry) => {
         if (entry.kind === "hook" || entry.errorText) return null;
         const name = resolveRunToolTargetName(entry.part, entry.toolName, {
@@ -842,42 +998,9 @@ export function CompactToolGroup({
           ))}
         </div>
       )}
-      {openEntries.length > 0 && (
+      {cardsBelow.length > 0 && (
         <div className="mt-2 flex flex-col gap-2">
-          {openEntries.map((entry) => {
-            if (entry.kind === "hook") {
-              return (
-                <HookRunChip
-                  key={entry.key}
-                  data={entry.data}
-                  defaultOpen
-                  className="mb-0"
-                />
-              );
-            }
-            // A denial notice opens as the call it blocked.
-            const blockedAttempt = getBlockedAttempt({
-              part: entry.part,
-              toolName: entry.toolName,
-              getToolShortName,
-            });
-            return blockedAttempt ? (
-              <BlockedAttemptCard
-                key={entry.key}
-                attempt={blockedAttempt}
-                notice={entry}
-                turnActive={turnActive}
-                className="mb-0"
-              />
-            ) : (
-              <ExpandedToolCard
-                key={entry.key}
-                tool={entry}
-                turnActive={turnActive}
-                onToolApprovalResponse={onToolApprovalResponse}
-              />
-            );
-          })}
+          {cardsBelow.map(renderCard)}
         </div>
       )}
       {appContext?.agentId
@@ -932,6 +1055,36 @@ export function CompactToolGroup({
 function isApprovalPendingEntry(entry: CompactEntry): boolean {
   if (entry.kind === "hook") return false;
   return !entry.toolResultPart && entry.part.state === "approval-requested";
+}
+
+/** What approving a Guardrails review takes on, above the decision. */
+function ReviewTerms({ review }: { review: CallReview }) {
+  if (!review.coverage && !review.details) return null;
+  return (
+    <div className="space-y-2 px-3 py-2 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+      {review.coverage ? (
+        <>
+          <p className="font-medium text-foreground">Approving also accepts:</p>
+          <ul
+            aria-label="Approval consequences"
+            className="list-disc space-y-2 pl-4"
+          >
+            {review.coverage.map((line, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- coverage is an immutable review snapshot and may repeat a line
+              <li key={index} className="pl-1">
+                <Response preserveLineBreaks className="[&_code]:text-xs">
+                  {line}
+                </Response>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {review.details ? (
+        <p className="whitespace-pre-wrap">{review.details}</p>
+      ) : null}
+    </div>
+  );
 }
 
 function ExpandedToolCard({
@@ -1008,6 +1161,11 @@ function ExpandedToolCard({
     toolResultPart ? toolResultPart.output : part.output,
   );
 
+  const review = tool.kind === "tool" ? tool.review : undefined;
+  const reviewedSkill = review
+    ? getSkillApprovalView(toolShortName, review.rawArguments)
+    : null;
+
   const logsButton = errorText ? (
     <ToolErrorLogsButton toolName={displayToolName} />
   ) : null;
@@ -1062,9 +1220,14 @@ function ExpandedToolCard({
         ) : null}
         {/* While the person decides on a previewed change, its diff stands in
             for the raw request. */}
-        {hasToolRequest(input) && !previewedChange?.pendingApproval ? (
+        {reviewedSkill ? (
+          <div className="p-3">
+            <SkillApprovalInput skill={reviewedSkill} />
+          </div>
+        ) : hasToolRequest(input) && !previewedChange?.pendingApproval ? (
           <ToolInput input={input} defaultOpen />
         ) : null}
+        {review ? <ReviewTerms review={review} /> : null}
         {previewedChange ? (
           <PreviewedChangeReview previewed={previewedChange} input={input} />
         ) : null}
@@ -1088,6 +1251,7 @@ function ExpandedToolCard({
                   label: "Approve",
                   variant: "secondary",
                   icon: <CheckCircleIcon className="size-4" />,
+                  disabled: review?.isAnswering,
                   onClick: () =>
                     onToolApprovalResponse({
                       id: (part as { approval: { id: string } }).approval.id,
@@ -1097,6 +1261,7 @@ function ExpandedToolCard({
                 {
                   label: "Decline",
                   variant: "outline",
+                  disabled: review?.isAnswering,
                   onClick: () =>
                     onToolApprovalResponse({
                       id: (part as { approval: { id: string } }).approval.id,

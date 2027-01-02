@@ -202,6 +202,25 @@ describe("useConversationSearch", () => {
     expect(result.current.isOpen).toBe(true);
   });
 
+  it("opens on every chat when asked to, and on the short view from the shortcut", () => {
+    mockPlatform("MacIntel");
+    const { result } = renderHook(() => useConversationSearch());
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("open-conversation-search", {
+          detail: { allChats: true },
+        }),
+      );
+    });
+    expect(result.current).toMatchObject({ isOpen: true, allChats: true });
+
+    act(() => result.current.setIsOpen(false));
+    act(() => {
+      dispatchKeydown({ key: "k", metaKey: true });
+    });
+    expect(result.current).toMatchObject({ isOpen: true, allChats: false });
+  });
+
   it("starts a new encrypted chat on Alt+I", () => {
     mockPlatform("MacIntel");
     renderHook(() => useConversationSearch());

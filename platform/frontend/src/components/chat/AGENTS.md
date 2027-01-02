@@ -4,6 +4,8 @@ When touching anything under `components/chat/` (or the `ai-elements/` building 
 
 Every block in an assistant turn — Thinking row, SkillPill, tool-call card, MCP app panel, file attachment, bubble row — must sit on the same vertical rhythm. The canonical gap is **16 px (`mb-4`)** between consecutive blocks. Anything else needs a specific, documented reason.
 
+In the new design, a person's message opens a new exchange: 32 px above it, twice the gap inside one. Assistant text, the work line and questions start on the column's edge, where the composer starts, so there is no `pl-2` shift. The column sets this through `--chat-inset`, `--chat-prose` and `--chat-prose-leading` (`chat-messages.tsx`).
+
 ## Before changing or adding a block
 
 1. **Measure the visible gap**, not the wrapper-to-wrapper margin. Internal `py-*` padding, negative `-mt-*` margins, and `pt-0` / `pb-0` overrides compound silently. A `mb-4` wrapper around a block whose neighbour has its own `py-2` produces a 24 px gap, not 16 px.

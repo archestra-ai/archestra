@@ -54305,6 +54305,10 @@ export type GetChatConversationsData = {
          */
         limit?: number;
         /**
+         * Page back through the history: only unpinned conversations last active at or before this time. Pass the last one's `lastMessageAt` to get the next page, which starts with that conversation again. Ignored when searching.
+         */
+        until?: unknown;
+        /**
          * Include each chat's artifact and todo list (default true). False returns them as null for lightweight lists.
          */
         includeArtifacts?: boolean;

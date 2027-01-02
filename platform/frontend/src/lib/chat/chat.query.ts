@@ -9,10 +9,17 @@ import {
   keepPreviousData,
   type QueryClient,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { agentCatalogToolsQueryKey } from "@/lib/agent-query-keys";
 import { appInteractive } from "@/lib/app-interactive";
@@ -26,6 +33,7 @@ import {
 import {
   conversationQueryKey,
   conversationsQueryKey,
+  SIDEBAR_CONVERSATION_LIMIT,
 } from "@/lib/chat/conversations-query-key";
 import {
   ENCRYPTED_CHAT_KEY_HEADER,
@@ -437,6 +445,84 @@ export function useConversations({
     // show at once; titles are on screen already and the list revalidates.
     meta: search ? undefined : PERSISTED_QUERY_META,
   });
+}
+
+/**
+ * The conversations before the first page of `useConversations`, read a page at
+ * a time as the reader scrolls. Each page is a list of its own in the cache, so
+ * a rename, a pin or a delete reaches it like the first page.
+ */
+export function useOlderConversations({
+  enabled,
+  newest,
+}: {
+  enabled: boolean;
+  /** The first page, read with the default limit; undefined while it loads. */
+  newest: archestraApiTypes.GetChatConversationsResponses["200"] | undefined;
+}) {
+  const [cursors, setCursors] = useState<string[]>([]);
+  const { older, last, count } = useQueries({
+    queries: cursors.map((until) => ({
+      queryKey: conversationsQueryKey({ until }),
+      queryFn: async () => {
+        const { data, error } = await getChatConversations({
+          query: {
+            includeArtifacts: false,
+            limit: SIDEBAR_CONVERSATION_LIMIT,
+            until,
+          },
+        });
+        throwOnApiError(error, { toastOnError: false });
+        return data ?? [];
+      },
+      enabled,
+      staleTime: 30_000,
+    })),
+    combine: (pages) => ({
+      older: pages.flatMap((page) => page.data ?? []),
+      last: pages.at(-1),
+      count: pages.length,
+    }),
+  });
+
+  // Closed and opened again, a list starts from its first page.
+  useEffect(() => {
+    if (!enabled) setCursors([]);
+  }, [enabled]);
+
+  // A page starts with the conversation the one before it ended on.
+  const data = useMemo(() => {
+    if (!enabled) return [];
+    const seen = new Set(newest?.map(({ id }) => id));
+    return older.filter(({ id }) => !seen.has(id) && seen.add(id));
+  }, [enabled, newest, older]);
+
+  const lastPage = last ? last.data : newest;
+  // The first page also carries pinned conversations of any age, so its own
+  // end is its oldest unpinned one.
+  const end =
+    lastPage?.findLast((conversation) => !conversation.pinnedAt) ??
+    lastPage?.at(0);
+  const isPageFull = (lastPage?.length ?? 0) >= SIDEBAR_CONVERSATION_LIMIT;
+  // A page just asked for reaches the combined result a render later.
+  const isPending = count !== cursors.length || last?.isPending === true;
+  const isFailed = !isPending && last?.isLoadingError === true;
+
+  return {
+    data,
+    pageCount: cursors.length,
+    hasNextPage:
+      enabled &&
+      (isPending ||
+        isFailed ||
+        (isPageFull && !!end && !cursors.includes(end.lastMessageAt))),
+    isFetchingNextPage: isPending,
+    isFetchNextPageError: isFailed,
+    fetchNextPage: () => {
+      if (isFailed) void last?.refetch();
+      else if (end && !isPending) setCursors([...cursors, end.lastMessageAt]);
+    },
+  };
 }
 
 /**

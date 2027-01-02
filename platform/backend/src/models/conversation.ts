@@ -9,6 +9,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   or,
   type SQL,
   sql,
@@ -121,6 +122,11 @@ class ConversationModel {
     options: {
       /** Non-search rows to return, newest first; pinned chats are always added. */
       limit?: number;
+      /**
+       * Non-search rows last active at or before this time, without the pinned
+       * ones: an older page of a list whose first page already has those.
+       */
+      until?: Date;
       /** False returns null `artifact` and `todoList` without reading them. */
       includeArtifacts?: boolean;
     } = {},
@@ -374,13 +380,31 @@ class ConversationModel {
       // Pinned chats show in the sidebar however old they are, so they are
       // read on their own rather than cut off by the recent-chats limit, up
       // to the list's own cap.
-      const [recentRows, pinnedRows] = await Promise.all([
-        listQuery(and(...conditions), limit),
-        listQuery(
-          and(...conditions, isNotNull(schema.conversationsTable.pinnedAt)),
-          ConversationModel.LIST_RESULT_LIMIT,
-        ),
-      ]);
+      const [recentRows, pinnedRows] = options.until
+        ? [
+            await listQuery(
+              and(
+                ...conditions,
+                isNull(schema.conversationsTable.pinnedAt),
+                // The column keeps microseconds and a caller's time has only
+                // milliseconds: without the rest of that millisecond, a chat
+                // sharing it with the last one seen would be skipped.
+                lt(
+                  schema.conversationsTable.lastMessageAt,
+                  new Date(options.until.getTime() + 1),
+                ),
+              ),
+              limit,
+            ),
+            [],
+          ]
+        : await Promise.all([
+            listQuery(and(...conditions), limit),
+            listQuery(
+              and(...conditions, isNotNull(schema.conversationsTable.pinnedAt)),
+              ConversationModel.LIST_RESULT_LIMIT,
+            ),
+          ]);
       const recentIds = new Set(recentRows.map((row) => row.conversation.id));
       const rows = [
         ...recentRows,

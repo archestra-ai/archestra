@@ -167,6 +167,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         },
       ]);
 
+      // Circles are the old design's look.
+      await page.addInitScript(() =>
+        localStorage.setItem("archestra-design", "old"),
+      );
       await page.goto(`/chat/${conversation.id}`);
 
       const skillPill = page.getByRole("status", { name: "guardrails" });

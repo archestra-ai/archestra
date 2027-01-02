@@ -197,6 +197,7 @@ test("shows scheduled output while running and replays it after refresh", async 
   await expect(
     page.getByText("I am checking the report now.", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: /1 tool call/ }).click();
   await expect(
     page.getByRole("button", { name: /lookup report/ }),
   ).toBeVisible();

@@ -1,8 +1,17 @@
 import { ASK_USER_OTHER_ANSWER_FIELD } from "@archestra/shared";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { preloadResponseMarkdown } from "@/components/ai-elements/response";
+import { nextPages } from "@/lib/next-pages";
 
 vi.mock("@/lib/hooks/use-app-name");
 
@@ -24,7 +33,76 @@ global.ResizeObserver = class ResizeObserver {
 
 const CONVERSATION_ID = "00000000-0000-4000-8000-000000000100";
 
+describe("finished questions in the new design", () => {
+  const renderFinished = (...members: AskUserGroupMember[]) => {
+    render(
+      <McpElicitationCard
+        groupId="assistant-1-ask-user-1"
+        members={members}
+        requests={[]}
+        onRespond={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+    return screen
+      .getAllByRole("list", { name: "Offered options" })
+      .map((list) =>
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      );
+  };
+
+  it("reads as a question, its options and the answer as the person's message", () => {
+    const offered = renderFinished(
+      groupMember(
+        "call-1",
+        "Who do you mean?",
+        { status: "answered", selected: ["Omar"] },
+        ["Mark", "Omar"],
+      ),
+      groupMember(
+        "call-2",
+        "Which site?",
+        { status: "answered", selected: [], text: "The intranet" },
+        ["Blog"],
+      ),
+    );
+
+    expect(offered).toEqual([["Mark", "Omar"], ["Blog"]]);
+    expect(
+      screen
+        .getAllByRole("listitem", { current: true })
+        .map((item) => item.textContent),
+    ).toEqual(["Omar"]);
+    for (const answer of ["Omar", "The intranet"]) {
+      const message = screen
+        .getAllByText(answer)
+        .find((element) => element.closest(".is-user"));
+      expect(message).toBeVisible();
+    }
+  });
+
+  it.each([
+    ["dismissed", "Skipped"],
+    ["declined", "Declined"],
+    ["timed-out", "No answer in time"],
+    ["stopped", "Stopped without an answer"],
+  ] as const)("says why a %s question has no answer", (status, words) => {
+    const offered = renderFinished(
+      groupMember("call-1", "Archive it?", { status }, ["Archive", "Leave"]),
+    );
+
+    expect(offered).toEqual([["Archive", "Leave"]]);
+    expect(screen.getByText(words)).toBeVisible();
+    expect(document.querySelector(".is-user")).toBeNull();
+  });
+});
+
 describe("McpElicitationCard", () => {
+  // Finished questions look different in the new design, covered above.
+  beforeEach(() => {
+    vi.spyOn(nextPages, "isOldDesign", "get").mockReturnValue(true);
+  });
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -1441,7 +1519,7 @@ describe("McpElicitationCard", () => {
     ).getAllByRole("listitem");
     expect(picked).toHaveTextContent("Pick a colorBlue");
     expect(picked).not.toHaveTextContent("Typed answer");
-    expect(typed).toHaveTextContent("Which site?Google·Typed answer");
+    expect(typed).toHaveTextContent("Which site?GoogleTyped answer");
   });
 
   it("marks multi-select answers with custom text as typed", () => {
@@ -1465,7 +1543,7 @@ describe("McpElicitationCard", () => {
       screen.getByRole("list", { name: "Answers" }),
     ).getAllByRole("listitem");
     expect(item).toHaveTextContent(
-      "Which checks should run?Run tests, lint·Typed answer",
+      "Which checks should run?Run tests, lintTyped answer",
     );
     expect(
       screen.queryByRole("button", { name: /Show .* option/i }),
@@ -1545,7 +1623,7 @@ describe("McpElicitationCard", () => {
     );
 
     expect(screen.getByRole("list", { name: "Answers" })).toHaveTextContent(
-      "Apply this policy?Dismissed·Show 2 options",
+      "Apply this policy?DismissedShow 2 options",
     );
     await user.click(screen.getByRole("button", { name: "Show 2 options" }));
     for (const option of within(

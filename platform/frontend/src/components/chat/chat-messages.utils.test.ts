@@ -20,6 +20,7 @@ import {
   hasTextPart,
   identifyCompactToolGroups,
   identifyReasoningRuns,
+  identifyWorkSegments,
   isBlankAssistantTextPart,
   isBlankReasoningPart,
   mcpToolLabel,
@@ -2010,5 +2011,112 @@ describe("openedAppMetadataFromApps", () => {
     expect(
       openedAppMetadataFromApps([panelApp({ appId: null, mcpServerId: null })]),
     ).toBeUndefined();
+  });
+});
+
+describe("identifyWorkSegments", () => {
+  const thinking = (text: string) => ({ type: "reasoning", text });
+  const say = (text: string) => ({ type: "text", text });
+  const toolCall = (toolCallId: string) => ({
+    type: "tool-google__search",
+    toolCallId,
+    state: "output-available",
+    input: { q: "weather" },
+    output: "sunny",
+  });
+
+  /** Segments as the chat computes them: the grouping pass first. */
+  const segmentsFor = (parts: unknown[], nonCompactToolNames?: Set<string>) => {
+    const messageParts = parts as UIMessage["parts"];
+    return [
+      ...identifyWorkSegments({
+        parts: messageParts,
+        role: "assistant",
+        ...identifyCompactToolGroups(messageParts, {
+          getToolShortName,
+          nonCompactToolNames,
+        }),
+      }).values(),
+    ];
+  };
+
+  it("gathers the thinking around and between tool calls into one segment", () => {
+    expect(
+      segmentsFor([
+        thinking("first"),
+        toolCall("call_1"),
+        thinking("second"),
+        toolCall("call_2"),
+        thinking("third"),
+      ]),
+    ).toEqual([
+      {
+        startIndex: 0,
+        groupIndex: 1,
+        thoughts: [
+          { partIndex: 0, text: "first" },
+          { partIndex: 2, text: "second" },
+          { partIndex: 4, text: "third" },
+        ],
+        lastThinkingIndex: 4,
+        isTrailing: true,
+      },
+    ]);
+  });
+
+  it.each([
+    ["narration", say("Here are the tasks."), undefined],
+    ["a standalone tool card", toolCall("c9"), new Set(["google__search"])],
+    ["a turn notice", { type: TURN_NOTICE_PART_TYPE, data: {} }, undefined],
+  ])("starts a new segment after %s", (_name, part, nonCompact) => {
+    expect(
+      segmentsFor([thinking("before"), part, thinking("after")], nonCompact),
+    ).toMatchObject([
+      { startIndex: 0, thoughts: [{ text: "before" }], isTrailing: false },
+      { startIndex: 2, thoughts: [{ text: "after" }], isTrailing: true },
+    ]);
+  });
+
+  it("splits at a part the grouping pass left behind", () => {
+    // Grouping normally consumes these; were it to stop, work must not lift
+    // above an app panel or a hook chip.
+    for (const part of [
+      { type: "data-tool-ui-start", data: { toolCallId: "call_2" } },
+      { type: HOOK_RUN_PART_TYPE, data: { hookName: "PreToolUse" } },
+    ]) {
+      const segments = identifyWorkSegments({
+        parts: [thinking("a"), part, thinking("b")] as UIMessage["parts"],
+        role: "assistant",
+        groupMap: new Map(),
+        consumedIndices: new Set(),
+      });
+      expect([...segments.keys()]).toEqual([0, 2]);
+    }
+  });
+
+  it("sees through redacted thinking, blank text and step markers", () => {
+    expect(
+      segmentsFor([
+        thinking("first"),
+        thinking("   "),
+        say("\n\n"),
+        { type: "step-start" },
+        thinking("second"),
+      ]),
+    ).toMatchObject([
+      { startIndex: 0, thoughts: [{ text: "first\n\nsecond" }] },
+    ]);
+  });
+
+  it("has no segment without work", () => {
+    expect(segmentsFor([thinking(""), say("done")])).toEqual([]);
+    expect(
+      identifyWorkSegments({
+        parts: undefined,
+        role: "assistant",
+        groupMap: new Map(),
+        consumedIndices: new Set(),
+      }).size,
+    ).toBe(0);
   });
 });

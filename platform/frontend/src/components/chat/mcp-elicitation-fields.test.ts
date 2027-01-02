@@ -76,6 +76,20 @@ describe("getComposerAnswer", () => {
     });
   });
 
+  it("dismisses the open question for a message that carries more than text, so the message does not wait behind it", () => {
+    for (const text of ["See the file", ""])
+      expect(
+        getComposerAnswer({
+          requests: [question("q-1", withTypedAnswer)],
+          text,
+          carriesMore: true,
+        }),
+      ).toEqual({ id: "q-1", action: "cancel" });
+    expect(
+      getComposerAnswer({ requests: [], text: "See it", carriesMore: true }),
+    ).toBeNull();
+  });
+
   it("leaves the message alone when it cannot answer exactly one question", () => {
     expect(
       getComposerAnswer({

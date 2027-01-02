@@ -60,6 +60,8 @@ const {
 
 // The server applies the search; a disabled query has no rows, like the real
 // hook's.
+let mockOlderConversations: unknown[] = [];
+
 vi.mock("@/lib/agent-options.query", () => ({
   useAgentOptionsPage: (params: { enabled?: boolean }) => {
     const rows = params.enabled ? (mockUseAgentOptions(params).data ?? []) : [];
@@ -101,6 +103,14 @@ vi.mock("@/lib/chat/chat-utils", () => ({
 
 vi.mock("@/lib/chat/chat.query", () => ({
   useConversations: mockUseConversations,
+  useOlderConversations: ({ enabled }: { enabled: boolean }) => ({
+    data: enabled ? mockOlderConversations : [],
+    pageCount: 0,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: vi.fn(),
+  }),
   useDeleteConversation: () => ({
     mutate: mockDeleteMutate,
   }),
@@ -1146,15 +1156,36 @@ describe("ConversationSearchPalette", () => {
       });
     });
 
-    it("lists the five newest and points to search for the rest", () => {
+    it("lists the five newest, and every chat once asked", () => {
+      mockOlderConversations = [
+        {
+          id: "old",
+          title: "Very old chat",
+          updatedAt: "2025-01-01T00:00:00Z",
+          lastMessageAt: "2025-01-01T00:00:00Z",
+          messages: [],
+        },
+      ];
       render(<ConversationSearchPalette {...defaultProps} />);
 
       expect(screen.getByText("Recent chat 4")).toBeInTheDocument();
       expect(screen.queryByText("Recent chat 5")).not.toBeInTheDocument();
-      expect(
-        screen.getByText("Type to search older chats"),
-      ).toBeInTheDocument();
       expect(screen.getByText("Pages")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("More chats"));
+
+      expect(screen.getByText("Recent chat 7")).toBeInTheDocument();
+      expect(screen.getByText("Very old chat")).toBeInTheDocument();
+      expect(screen.queryByText("More chats")).not.toBeInTheDocument();
+      // Nobody would scroll past the whole history to reach them.
+      expect(screen.queryByText("Pages")).not.toBeInTheDocument();
+    });
+
+    it("opens on every chat when that is what was asked for", () => {
+      render(<ConversationSearchPalette {...defaultProps} allChats />);
+
+      expect(screen.getByText("Recent chat 7")).toBeInTheDocument();
+      expect(screen.queryByText("Pages")).not.toBeInTheDocument();
     });
 
     it("finds an older chat by typing", () => {

@@ -95,6 +95,7 @@ import {
 } from "@/lib/chat/chat-utils";
 import {
   useConversations,
+  useOlderConversations,
   useGenerateConversationTitle,
   useUpdateConversation,
 } from "@/lib/chat/chat.query";
@@ -104,6 +105,7 @@ import { useGlobalChat } from "@/lib/chat/global-chat.context";
 import { groupConversationsByAge } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
+import { useLoadOnView } from "@/lib/hooks/use-load-on-view";
 import type { Once } from "@/lib/hooks/use-once";
 import { isNavigationPending, usePathname, useRouter } from "@/lib/navigation";
 import {
@@ -158,15 +160,10 @@ function ChatListFadeIn({
 }
 
 /**
- * Loads a run list's next page once its last row scrolls into view, so the
- * sidebar scrolls through every run with no "More runs" control to aim for.
- *
- * Re-observes after each page lands: a page too short to fill the sidebar
- * leaves the row visible, and the next page follows on its own. A failed page
- * stops that loop and waits for a click, or the still-visible row would retry
- * the request back to back.
+ * Loads a list's next page once its last row scrolls into view, so the reader
+ * scrolls through all of it with no "More" control to aim for.
  */
-function RunsPageSentinel({
+function NextPageSentinel({
   label,
   retryLabel,
   query,
@@ -179,19 +176,8 @@ function RunsPageSentinel({
     fetchNextPage: () => unknown;
   };
 }) {
-  const ref = useRef<HTMLLIElement>(null);
   const { isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
-
-  useEffect(() => {
-    const element = ref.current;
-    if (isFetchingNextPage || isFetchNextPageError || !element) return;
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+  const ref = useLoadOnView<HTMLLIElement>(query);
 
   if (isFetchNextPageError && !isFetchingNextPage) {
     return (
@@ -230,6 +216,7 @@ function AISparkleIcon({ isAnimating = false }: { isAnimating?: boolean }) {
 
 export function ChatSidebarSection({
   slots = DEFAULT_SIDEBAR_CHAT_SLOTS,
+  wholeHistory = false,
   flat = false,
   fadeIn,
   searchAction,
@@ -237,6 +224,8 @@ export function ChatSidebarSection({
 }: {
   /** How many chats to show before the "More" affordance. */
   slots?: number;
+  /** Show every chat instead, loading older ones as the list scrolls. */
+  wholeHistory?: boolean;
   /** Render without the sub-menu indentation (used by the Chats tab). */
   flat?: boolean;
   /** One-shot latch so the list fades in only the first time it's shown this session. */
@@ -252,9 +241,18 @@ export function ChatSidebarSection({
   const { data: canReadConversation } = useHasPermissions({
     chat: ["read"],
   });
-  const { data: conversations = [], isLoading } = useConversations({
-    enabled: isAuthenticated && canReadConversation === true,
+  const chatsEnabled = isAuthenticated && canReadConversation === true;
+  const { data: newestConversations, isLoading } = useConversations({
+    enabled: chatsEnabled,
   });
+  const olderConversations = useOlderConversations({
+    enabled: chatsEnabled && wholeHistory,
+    newest: newestConversations,
+  });
+  const conversations = [
+    ...(newestConversations ?? []),
+    ...olderConversations.data,
+  ];
   const runtimeEnabled = useFeature("agentRuntime") === true;
   const runsEnabled =
     isAuthenticated && canReadConversation === true && runtimeEnabled;
@@ -507,8 +505,13 @@ export function ChatSidebarSection({
     });
   };
 
-  const openConversationSearch = () => {
-    window.dispatchEvent(new CustomEvent("open-conversation-search"));
+  // "More" leads to the whole history, so the palette opens on it.
+  const openAllChats = () => {
+    window.dispatchEvent(
+      new CustomEvent("open-conversation-search", {
+        detail: { allChats: true },
+      }),
+    );
   };
 
   const renderConversationItem = (conv: (typeof conversations)[number]) => {
@@ -1099,7 +1102,10 @@ export function ChatSidebarSection({
       "mx-0 translate-x-0 border-l-0 px-0 py-0"
     : "mx-0 ml-3.5 px-0 pl-2.5";
   const recentItems = [
-    ...recentUnpinnedChats.slice(0, slots).map((item) => ({
+    ...(wholeHistory
+      ? recentUnpinnedChats
+      : recentUnpinnedChats.slice(0, slots)
+    ).map((item) => ({
       kind: "conversation" as const,
       item,
       timestamp: item.lastMessageAt,
@@ -1114,7 +1120,11 @@ export function ChatSidebarSection({
       new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime(),
   );
   // Every loaded run remains visible; only conversations consume chat slots.
-  const showMore = recentUnpinnedChats.length > slots;
+  const showMore = !wholeHistory && recentUnpinnedChats.length > slots;
+  // Chats and runs are one list, so its end loads the next of both.
+  const nextPages = [olderConversations, recentRunsQuery].filter(
+    (query) => query.hasNextPage,
+  );
 
   // The list arrives sorted by lastMessageAt desc, so grouping the visible
   // slice by the same timestamp yields contiguous age sections.
@@ -1148,7 +1158,7 @@ export function ChatSidebarSection({
                                 : renderRunItem(it.item),
                         )}
                         {pinnedRunsQuery.hasNextPage && (
-                          <RunsPageSentinel
+                          <NextPageSentinel
                             label="Loading more pinned runs"
                             retryLabel="Retry loading pinned runs"
                             query={pinnedRunsQuery}
@@ -1184,7 +1194,7 @@ export function ChatSidebarSection({
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton
                               className="h-8 cursor-pointer text-sidebar-foreground/70"
-                              onClick={openConversationSearch}
+                              onClick={openAllChats}
                             >
                               <LeadingSlot>
                                 <MoreHorizontal />
@@ -1193,12 +1203,34 @@ export function ChatSidebarSection({
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         )}
-                      {recentRunsQuery.hasNextPage &&
+                      {nextPages.length > 0 &&
                         groupIndex === recentChatGroups.length - 1 && (
-                          <RunsPageSentinel
-                            label="Loading more runs"
-                            retryLabel="Retry loading runs"
-                            query={recentRunsQuery}
+                          <NextPageSentinel
+                            // A page from the cache lands without a fetch;
+                            // the new key watches for the row again.
+                            key={olderConversations.pageCount}
+                            label={
+                              olderConversations.hasNextPage
+                                ? "Loading more chats"
+                                : "Loading more runs"
+                            }
+                            retryLabel={
+                              olderConversations.hasNextPage
+                                ? "Retry loading chats"
+                                : "Retry loading runs"
+                            }
+                            query={{
+                              isFetchingNextPage: nextPages.some(
+                                (query) => query.isFetchingNextPage,
+                              ),
+                              isFetchNextPageError: nextPages.some(
+                                (query) => query.isFetchNextPageError,
+                              ),
+                              fetchNextPage: () => {
+                                for (const query of nextPages)
+                                  void query.fetchNextPage();
+                              },
+                            }}
                           />
                         )}
                     </SidebarMenuSub>

@@ -12,6 +12,20 @@
  * is doubled so it outranks the white-label theme classes in themes.css.
  */
 
+/* Status words in kit parts that also sit on pages without this palette (the
+   work line in Chat). */
+:root {
+  --success: #007739;
+  --warning: #7b3900;
+  --info: #0d65ab;
+}
+
+.dark {
+  --success: #68b87f;
+  --warning: #e19c4b;
+  --info: #69a8e8;
+}
+
 html.kit-palette.kit-palette {
   --background: #fbfaf9;
   --foreground: #383531;

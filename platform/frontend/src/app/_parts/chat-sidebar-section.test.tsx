@@ -39,6 +39,11 @@ const { mockUpdateRunMutate, mockUpdateRunMutateAsync } = vi.hoisted(() => ({
   mockUpdateRunMutateAsync: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockOlderConversations = vi.hoisted(() => ({
+  loaded: [] as unknown[],
+  fetchNextPage: vi.fn(),
+}));
+
 // Mutable holder so the status-indicator matrix can vary the viewed route, the
 // per-conversation session status, and the unread set per test (object props
 // stay reassignable without tripping the prefer-const lint).
@@ -171,6 +176,14 @@ vi.mock("@/lib/agent-runtime.query", async (importOriginal) => {
 });
 
 vi.mock("@/lib/chat/chat.query", () => ({
+  useOlderConversations: ({ enabled }: { enabled: boolean }) => ({
+    data: enabled ? mockOlderConversations.loaded : [],
+    pageCount: mockOlderConversations.loaded.length,
+    hasNextPage: enabled && mockOlderConversations.loaded.length === 0,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage: mockOlderConversations.fetchNextPage,
+  }),
   useConversations: () => ({
     data: mockConversations,
     isLoading: false,
@@ -540,6 +553,8 @@ describe("ChatSidebarSection", () => {
     mockSelectedRun = undefined;
     mockChatState.pathname = "/chat";
     mockChatState.sessionStatusById = {};
+    mockOlderConversations.loaded = [];
+    mockOlderConversations.fetchNextPage.mockClear();
   });
 
   it("keeps project actions in the picker without a separate create action", () => {
@@ -1187,6 +1202,39 @@ describe("ChatSidebarSection", () => {
 
     // Should show "More" to open search
     expect(screen.getByText("More")).toBeInTheDocument();
+  });
+
+  it('"More" opens the palette on every chat', () => {
+    mockConversations = Array.from({ length: 5 }, (_, index) =>
+      makeConv(`c${index}`, `Chat ${index}`),
+    );
+    const opened = vi.fn();
+    window.addEventListener("open-conversation-search", opened);
+    render(<ChatSidebarSection fadeIn={fadeIn} />);
+
+    fireEvent.click(screen.getByText("More"));
+
+    expect(opened.mock.calls[0][0].detail).toEqual({ allChats: true });
+    window.removeEventListener("open-conversation-search", opened);
+  });
+
+  it("lists the whole history and loads older chats as it scrolls", async () => {
+    const scrollIntoView = stubSidebarLoaderObserver();
+    mockConversations = Array.from({ length: 5 }, (_, index) =>
+      makeConv(`c${index}`, `Chat ${index}`),
+    );
+    const view = render(<ChatSidebarSection wholeHistory fadeIn={fadeIn} />);
+
+    expect(screen.getByText("Chat 4")).toBeInTheDocument();
+    expect(screen.queryByText("More")).not.toBeInTheDocument();
+
+    await scrollIntoView("Loading more chats");
+    expect(mockOlderConversations.fetchNextPage).toHaveBeenCalled();
+
+    mockOlderConversations.loaded = [makeConv("old", "Very old chat")];
+    view.rerender(<ChatSidebarSection wholeHistory fadeIn={fadeIn} />);
+    expect(screen.getByText("Very old chat")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("shows pinned and recents in separate sections", () => {

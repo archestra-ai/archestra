@@ -54,10 +54,11 @@ export function Disclosure({
 
 /**
  * One quiet line in running content that opens more under it: what an agent
- * did in a chat. Small marks first, then a few words, then a status in its
- * own colour; the chevron follows the words. No box of its own, so many of
- * them read as text. The caller renders what opens, because part of it can
- * stay on screen while the line is closed.
+ * did in a chat. A few words on the text's own edge, then a status in its own
+ * colour, small marks and the chevron; a step has its mark first. No box of
+ * its own, so many of them read as text. The whole row is pressed, so closing
+ * it again needs no aiming when its marks have gone. The caller renders what
+ * opens, because part of it can stay on screen while the line is closed.
  */
 export function DisclosureLine({
   chips = [],
@@ -72,7 +73,7 @@ export function DisclosureLine({
   open,
   onOpenChange,
 }: {
-  /** Named things the line is about, after its icons and as quiet as its words. */
+  /** Named things the line is about, after its icons. */
   chips?: { label: string; icon?: React.ReactNode }[];
   icons?: React.ReactNode;
   title: string;
@@ -89,6 +90,11 @@ export function DisclosureLine({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const marks = icons && (
+    <span aria-hidden className="flex shrink-0 items-center gap-2">
+      {icons}
+    </span>
+  );
   return (
     <PlainButton
       data-kit
@@ -97,23 +103,12 @@ export function DisclosureLine({
       aria-label={label}
       disabled={disabled}
       onClick={() => onOpenChange(!open)}
-      className="flex min-h-8 max-w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground outline-none transition-colors enabled:hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [@media(hover:none)]:min-h-11"
-    >
-      {icons && (
-        <span aria-hidden className="flex shrink-0 items-center gap-2">
-          {icons}
-        </span>
+      className={cn(
+        "flex min-h-8 max-w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground outline-none transition-colors enabled:hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [@media(hover:none)]:min-h-11",
+        !isStep && "w-full",
       )}
-      {chips.map((chip) => (
-        <Chip
-          key={chip.label}
-          tone="muted"
-          icon={chip.icon}
-          className="shrink text-muted-foreground"
-        >
-          {chip.label}
-        </Chip>
-      ))}
+    >
+      {isStep && marks}
       <span
         className={cn(
           LINE_TONES[tone],
@@ -138,6 +133,17 @@ export function DisclosureLine({
           {status.icon}
           <span>{status.label}</span>
         </span>
+      ))}
+      {!isStep && marks}
+      {chips.map((chip) => (
+        <Chip
+          key={chip.label}
+          tone="muted"
+          icon={chip.icon}
+          className="shrink text-muted-foreground"
+        >
+          {chip.label}
+        </Chip>
       ))}
       {!isStep && (
         <ChevronRight

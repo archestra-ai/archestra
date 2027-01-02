@@ -370,12 +370,12 @@ describe("WorkLine in a chat", () => {
     openWorkLines();
     expect(screen.getAllByRole("button", { name: "search" })).toHaveLength(2);
     expect(steps()).toEqual([
-      "Thought for a few seconds",
-      "Searchq: c1Done",
-      "Thought for a few seconds",
-      "Searchq: c2Done",
+      "Thought",
+      "Searchq: c1",
+      "Thought",
+      "Searchq: c2",
     ]);
-    fireEvent.click(screen.getAllByRole("button", { name: /^Thought for/ })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Thought/ })[1]);
     expect(screen.getByText("second pass")).toBeInTheDocument();
     expect(screen.queryByText("first pass")).not.toBeInTheDocument();
   });
@@ -383,9 +383,7 @@ describe("WorkLine in a chat", () => {
   it("opens a line with only thinking straight to the text", () => {
     render(chat([thinking("weighing the options"), say("Done.")]));
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Thought for a few seconds" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Thought" }));
     expect(screen.getByText("weighing the options")).toBeInTheDocument();
   });
 
@@ -399,10 +397,7 @@ describe("WorkLine in a chat", () => {
       ]),
     );
 
-    expect(workLines()).toEqual([
-      "Thought for a few seconds",
-      "Made 1 tool call",
-    ]);
+    expect(workLines()).toEqual(["Thought", "Made 1 tool call"]);
   });
 
   it("counts up while the agent works and settles with the time it took", () => {
@@ -528,9 +523,9 @@ describe("WorkLine in a chat", () => {
     fireEvent.click(screen.getByRole("button", { name: /3 times/ }));
     expect(steps()).toEqual([
       "Search, 3 times1 failed",
-      "q: c1Done",
+      "q: c1",
       "q: c2Failed",
-      "q: c3Done",
+      "q: c3",
     ]);
   });
 
@@ -556,11 +551,13 @@ describe("WorkLine in a chat", () => {
         },
       ]),
     );
-    expect(workLines()).toEqual(["Build AppMade 1 tool call"]);
+    expect(workLines()).toEqual(["Made 2 tool callsBuild App"]);
     openWorkLines();
+    // Open, the steps name the skill, so the line itself no longer does.
+    expect(workLines()).toEqual(["Made 2 tool calls"]);
     expect(steps()).toEqual([
-      "Load skill Build AppDone",
-      "Archive goalid: G-40, include_tasks: trueDone",
+      "Load skill Build App",
+      "Archive goalid: G-40, include_tasks: true",
     ]);
   });
 

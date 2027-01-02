@@ -55,7 +55,10 @@ type StepProps = {
   onClick: () => void;
 };
 
-/** One call: the server's mark, what it did, what it was sent, how it went. */
+/**
+ * One call: the server's mark, what it did, what it was sent, and a status
+ * when there is something to say. A call that simply worked has none.
+ */
 export function ToolStep({
   entry,
   turnActive,
@@ -113,8 +116,8 @@ export function ToolStep({
       title={isRepeat ? detail || title : title}
       tone={isRepeat ? "muted" : "strong"}
       detail={isRepeat ? undefined : detail}
-      statuses={[status]}
-      label={`${spokenName}${status.spoken ? ` (${status.spoken})` : ""}`}
+      statuses={status ? [status] : []}
+      label={`${spokenName}${status?.spoken ? ` (${status.spoken})` : ""}`}
       disabled={!isExpandable}
       open={isExpanded}
       onOpenChange={onClick}
@@ -168,7 +171,6 @@ export function RepeatedStep({
     if (count(state) > 0)
       statuses.push({ label: `${count(state)} ${word}`, tone });
   }
-  if (statuses.length === 0) statuses.push(STATUS.done);
 
   return (
     <div className="flex flex-col">
@@ -208,11 +210,10 @@ export function HookStep({
       tone="strong"
       detail={data.fileName}
       statuses={[
-        data.outcome === "blocked"
-          ? STATUS.blocked
-          : data.outcome === "error" || data.outcome === "timeout"
-            ? STATUS.failed
-            : STATUS.done,
+        ...(data.outcome === "blocked" ? [STATUS.blocked] : []),
+        ...(data.outcome === "error" || data.outcome === "timeout"
+          ? [STATUS.failed]
+          : []),
       ]}
       disabled={!isExpandable}
       open={isExpanded}
@@ -243,8 +244,8 @@ export function getLoadedSkill(
 const ICON = "size-3.5";
 
 const STATUS = {
-  done: {
-    label: "Done",
+  approved: {
+    label: "Approved by you",
     tone: "success",
     icon: <CheckIcon className={ICON} />,
   },
@@ -302,7 +303,7 @@ function useCallStatus({
 }: {
   entry: ToolEntry;
   turnActive: boolean;
-}): StepStatus {
+}): StepStatus | null {
   const { getToolShortName } = useArchestraMcpIdentity();
   const { task, isQueued } = useMcpTaskFor(entry.part.toolCallId);
   const state = getCompactToolState({
@@ -338,7 +339,7 @@ function useCallStatus({
   if (ruling) {
     const look =
       ruling.ruling === "approve"
-        ? STATUS.done
+        ? STATUS.approved
         : ruling.ruling === "deny"
           ? STATUS.declined
           : STATUS.queued;
@@ -364,7 +365,7 @@ function useCallStatus({
     case "cancelled":
       return STATUS.cancelled;
     case "completed":
-      return STATUS.done;
+      return null;
   }
 }
 

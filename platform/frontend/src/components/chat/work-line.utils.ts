@@ -24,7 +24,7 @@ export function summarizeWork({
   seconds,
 }: {
   calls: readonly WorkCallState[];
-  /** How many of the calls loaded a skill: those are named, not counted. */
+  /** How many of the calls loaded a skill; work that did only that says so. */
   skillCount?: number;
   hookCount: number;
   hasThinking: boolean;
@@ -61,12 +61,11 @@ export function summarizeWork({
         return `Ran ${plural(hookCount, "hook")}`;
       return thinkingTitle({ isLive, seconds });
     }
-    const toolCount = calls.length - skillCount;
-    if (toolCount === 0) {
+    if (calls.length === skillCount) {
       const skills = skillCount === 1 ? "skill" : `${skillCount} skills`;
       return `${isLive ? "Loading" : "Loaded"} ${skills}`;
     }
-    const made = plural(toolCount, "tool call");
+    const made = plural(calls.length, "tool call");
     if (isLive) return `Working, ${made} so far`;
     if (wasStopped) return `Stopped after ${made}`;
     if (allDeclined) return `${made} declined`;
@@ -90,7 +89,9 @@ export function thinkingTitle({
   seconds: number | undefined;
 }): string {
   if (isLive) return "Thinking";
-  return `Thought for ${seconds === undefined ? "a few seconds" : formatDuration(seconds)}`;
+  return seconds === undefined
+    ? "Thought"
+    : `Thought for ${formatDuration(seconds)}`;
 }
 
 export function formatDuration(seconds: number): string {

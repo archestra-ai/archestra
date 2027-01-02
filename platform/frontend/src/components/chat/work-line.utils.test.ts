@@ -63,10 +63,10 @@ describe("summarizeWork", () => {
     ).toBe(title);
   });
 
-  it("does not count a loaded skill as a tool call", () => {
+  it("counts a loaded skill as a call, and names work that did only that", () => {
     const calls = ["completed", "completed", "completed"] as const;
     expect(summarizeWork({ ...settled, calls, skillCount: 1 }).title).toBe(
-      "Made 2 tool calls",
+      "Made 3 tool calls",
     );
     expect(summarizeWork({ ...settled, calls, skillCount: 3 }).title).toBe(
       "Loaded 3 skills",

@@ -1,7 +1,17 @@
 // @vitest-environment node
 import type { DynamicToolUIPart } from "ai";
 import { describe, expect, it } from "vitest";
-import { getAskUserOutcome } from "./ask-user-outcome";
+import { getAskUserOptions, getAskUserOutcome } from "./ask-user-outcome";
+
+describe("getAskUserOptions", () => {
+  it("reads options sent as labels alone or as objects", () => {
+    expect(
+      getAskUserOptions({
+        options: ["Only me", { label: "Team", description: "All of it" }, 3],
+      }),
+    ).toEqual(["Only me", "Team"]);
+  });
+});
 
 describe("getAskUserOutcome", () => {
   it("reads the structured result", () => {
@@ -38,6 +48,17 @@ describe("getAskUserOutcome", () => {
         toolResultPart: null,
       }),
     ).toEqual({ status: "waiting" });
+  });
+
+  it("reads a run stopped while the question waited as stopped", () => {
+    expect(
+      outcomeOf({
+        content: "Chat run stopped",
+        _meta: {
+          archestraError: { type: "cancelled", message: "Chat run stopped" },
+        },
+      }),
+    ).toEqual({ status: "stopped" });
   });
 
   it("gives up on a result it cannot read, so the generic card shows", () => {

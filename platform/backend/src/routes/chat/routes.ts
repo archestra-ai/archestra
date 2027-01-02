@@ -2817,6 +2817,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .describe(
               "Recent conversations to return when not searching. Pinned ones are always added.",
             ),
+          until: z.coerce
+            .date()
+            .optional()
+            .describe(
+              "Page back through the history: only unpinned conversations last active at or before this time. Pass the last one's `lastMessageAt` to get the next page, which starts with that conversation again. Ignored when searching.",
+            ),
           includeArtifacts: z
             .preprocess((val) => val !== "false" && val !== false, z.boolean())
             .optional()
@@ -2842,12 +2848,12 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request, reply) => {
-      const { search, limit, includeArtifacts } = request.query;
+      const { search, limit, until, includeArtifacts } = request.query;
       const conversations = await ConversationModel.findAll(
         request.user.id,
         request.organizationId,
         search,
-        { limit, includeArtifacts },
+        { limit, until, includeArtifacts },
       );
       const runs = await ScheduleTriggerRunModel.findByChatConversationIds({
         organizationId: request.organizationId,

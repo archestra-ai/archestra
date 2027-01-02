@@ -203318,6 +203318,13 @@
             "description": "Recent conversations to return when not searching. Pinned ones are always added."
           },
           {
+            "schema": {},
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "description": "Page back through the history: only unpinned conversations last active at or before this time. Pass the last one's `lastMessageAt` to get the next page, which starts with that conversation again. Ignored when searching."
+          },
+          {
             "schema": {
               "type": "boolean"
             },

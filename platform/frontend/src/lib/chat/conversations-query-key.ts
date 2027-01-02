@@ -1,6 +1,7 @@
 /**
- * Recent conversations the sidebar loads: it shows up to 15 and the rest go
- * through search, so this leaves a margin without paying for 250 rows.
+ * Recent conversations the sidebar loads: it shows up to 15, so this leaves a
+ * margin without paying for 250 rows. The chat list in a chat's title pages
+ * back from here (see `useOlderConversations`).
  */
 import { SIDEBAR_CONVERSATION_LIMIT } from "@archestra/shared/document-seed";
 
@@ -14,11 +15,16 @@ export { SIDEBAR_CONVERSATION_LIMIT };
 export function conversationsQueryKey({
   search,
   limit = SIDEBAR_CONVERSATION_LIMIT,
+  until,
 }: {
   search?: string;
   limit?: number;
+  /** An older page: conversations last active at or before this time. */
+  until?: string;
 } = {}) {
-  return ["conversations", search, limit] as const;
+  return until
+    ? (["conversations", search, limit, until] as const)
+    : (["conversations", search, limit] as const);
 }
 
 /** The cache key of one conversation with its messages. */

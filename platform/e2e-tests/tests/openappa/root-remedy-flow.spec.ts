@@ -637,6 +637,12 @@ test("rules a run_tool dispatch by its target: notice names it, remedy clears it
  * card holds the ruling the notice call returned.
  */
 async function expectGuardedCallCircles(page: Page): Promise<void> {
+  // The circles sit inside the chat's work lines, closed by default.
+  const closedLines = page.locator(
+    '[data-slot="disclosure-line"][aria-expanded="false"]',
+  );
+  await expect(closedLines.first()).toBeVisible();
+  while ((await closedLines.count()) > 0) await closedLines.first().click();
   const circles = page.getByRole("button", {
     name: /^(list skills \(blocked\)|execute remedy plan|list skills)$/,
   });

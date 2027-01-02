@@ -63,4 +63,13 @@ export function useMcpTaskFor(toolCallId: string | undefined): {
   };
 }
 
+/** Looks up the background task of any tool call, for a row that sums up many. */
+export function useMcpTaskLookup(): (
+  toolCallId: string | undefined,
+) => McpTaskPartData | undefined {
+  const byToolCallId = useContext(McpTaskContext)?.byToolCallId;
+  return (toolCallId) =>
+    toolCallId ? byToolCallId?.get(toolCallId) : undefined;
+}
+
 function noop() {}

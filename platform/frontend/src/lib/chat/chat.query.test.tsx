@@ -7,7 +7,10 @@ import {
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
-import { conversationsQueryKey } from "@/lib/chat/conversations-query-key";
+import {
+  conversationsQueryKey,
+  SIDEBAR_CONVERSATION_LIMIT,
+} from "@/lib/chat/conversations-query-key";
 import { usePathname } from "@/lib/navigation";
 import {
   clearPersistedQueryCache,
@@ -31,6 +34,7 @@ import {
   useHasPlaywrightMcpTools,
   useKeepViewedConversationRead,
   useMarkConversationRead,
+  useOlderConversations,
   useRefreshConversationFilesAfterTurn,
   useResolveChatMcpElicitation,
   useStopChatStream,
@@ -336,6 +340,121 @@ test("does not poll a scheduled chat while the tab is hidden", async () => {
     unmount();
     vi.useRealTimers();
   }
+});
+
+describe("useOlderConversations", () => {
+  const FIRST_PAGE = SIDEBAR_CONVERSATION_LIMIT;
+  type Row = archestraApiTypes.GetChatConversationsResponses["200"][number];
+  // Chat 0 is the newest; each is a minute older than the one before it.
+  const history = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `chat-${index}`,
+      title: `Chat ${index}`,
+      pinnedAt: null,
+      lastMessageAt: new Date(
+        Date.UTC(2026, 0, 31) - index * 60_000,
+      ).toISOString(),
+    })) as unknown as Row[];
+
+  /** Answers like the endpoint: the newest `limit` at or before `until`. */
+  function serve(all: Row[]) {
+    vi.mocked(archestraApiSdk.getChatConversations).mockImplementation((async ({
+      query,
+    }: {
+      query: { until?: string; limit: number };
+    }) => ({
+      data: all
+        .filter((c) => !query.until || c.lastMessageAt <= query.until)
+        .slice(0, query.limit),
+    })) as never);
+  }
+
+  function renderHistory(newest: Row[], enabled = true) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return renderHook(
+      (props: { enabled: boolean }) =>
+        useOlderConversations({ newest, ...props }),
+      {
+        initialProps: { enabled },
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    );
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("reaches every older chat once, then stops", async () => {
+    const all = history(FIRST_PAGE + 105);
+    serve(all);
+    const { result } = renderHistory(all.slice(0, FIRST_PAGE));
+    expect(result.current.data).toEqual([]);
+
+    for (let page = 0; result.current.hasNextPage && page < 10; page++) {
+      act(() => result.current.fetchNextPage());
+      await waitFor(() =>
+        expect(result.current.isFetchingNextPage).toBe(false),
+      );
+    }
+
+    expect(result.current.data.map(({ id }) => id)).toEqual(
+      all.slice(FIRST_PAGE).map(({ id }) => id),
+    );
+  });
+
+  it("continues from the oldest unpinned chat, not from an old pinned one", async () => {
+    const all = history(FIRST_PAGE + 35);
+    serve(all);
+    const oldPinned = {
+      ...all[FIRST_PAGE + 34],
+      pinnedAt: "2026-02-01T00:00:00.000Z",
+    };
+    const { result } = renderHistory([
+      ...all.slice(0, FIRST_PAGE),
+      oldPinned,
+    ] as Row[]);
+
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.data).toHaveLength(34));
+    expect(result.current.data[0].id).toBe(`chat-${FIRST_PAGE}`);
+  });
+
+  it("has nothing more to load when the first page holds every chat", () => {
+    const { result } = renderHistory(history(8));
+    expect(result.current.hasNextPage).toBe(false);
+  });
+
+  it("tries a failed page again", async () => {
+    const all = history(FIRST_PAGE + 15);
+    vi.mocked(archestraApiSdk.getChatConversations).mockResolvedValueOnce({
+      error: { error: { message: "down", type: "api_internal_server_error" } },
+    } as never);
+    const { result } = renderHistory(all.slice(0, FIRST_PAGE));
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.isFetchNextPageError).toBe(true));
+    expect(result.current.hasNextPage).toBe(true);
+
+    serve(all);
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.data).toHaveLength(15));
+  });
+
+  it("starts from the first page again after it was closed", async () => {
+    const all = history(FIRST_PAGE + 35);
+    serve(all);
+    const { result, rerender } = renderHistory(all.slice(0, FIRST_PAGE));
+    act(() => result.current.fetchNextPage());
+    await waitFor(() => expect(result.current.data).toHaveLength(35));
+
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect(result.current.data).toEqual([]);
+  });
 });
 
 describe("useConversation error handling", () => {

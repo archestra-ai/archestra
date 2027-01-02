@@ -366,7 +366,7 @@ test.describe("Chat thinking block layout", () => {
     // Thinking stays collapsed while it streams; the reader opens it. Then wait
     // for the widest content — the long code line — before measuring.
     await page
-      .getByText(/^(Thinking\.\.\.|Thought for)/)
+      .getByText(/^(Thinking|Thought for)/)
       .first()
       .click({ timeout: 90_000 });
     const thinkingCodeLine = page.getByText("reconcileEverything").first();

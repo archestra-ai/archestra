@@ -15,9 +15,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { Message, MessageContent } from "@/components/ai-elements/message";
 import { QuestionMarkdown } from "@/components/chat/question-markdown";
+import { Chip } from "@/components/kit/chip";
+import { Truncate } from "@/components/kit/truncate";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { nextPages } from "@/lib/next-pages";
 import { cn } from "@/lib/utils/tailwind";
 import type { AskUserGroupMember } from "./ask-user-outcome";
 import {
@@ -881,17 +885,71 @@ function AnswerSummary({
   members: AskUserGroupMember[];
   label?: string;
 }) {
+  const SummaryItem = nextPages.isOldDesign
+    ? AnswerSummaryItem
+    : QuestionAndAnswer;
   return (
     <ul aria-label={label} className="flex min-w-0 flex-col gap-4">
       {members.map((member) => (
-        <AnswerSummaryItem key={member.toolCallId} member={member} />
+        <SummaryItem key={member.toolCallId} member={member} />
       ))}
     </ul>
   );
 }
 
 /**
- * Answered questions show only the question and the chosen (or typed) answer.
+ * A question and its answer, read as the chat they are: the agent asks, with
+ * the options it offered and the picked ones outlined, and the answer is the
+ * person's own message. An answer with no option outlined was typed.
+ */
+function QuestionAndAnswer({ member }: { member: AskUserGroupMember }) {
+  const summary = getOutcomeSummary(member);
+  const picked =
+    member.outcome?.status === "answered" ? member.outcome.selected : [];
+  return (
+    <li className="flex min-w-0 flex-col gap-2">
+      <div className="flex max-w-[80%] min-w-0 flex-col gap-2 pl-2">
+        <AnsweredQuestionText
+          question={member.question || "Question"}
+          className="font-medium text-strong"
+        />
+        {member.options.length > 0 ? (
+          <ul aria-label="Offered options" className="flex flex-wrap gap-2">
+            {member.options.map((option) => (
+              <li
+                key={option}
+                aria-current={picked.includes(option) || undefined}
+                className="flex max-w-full min-w-0"
+              >
+                <Chip
+                  tone="muted"
+                  className={cn(picked.includes(option) && "border-primary")}
+                >
+                  <Truncate>{option}</Truncate>
+                </Chip>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {member.outcome?.status === "answered" ? null : (
+          <span className="text-sm text-muted-foreground">{summary}</span>
+        )}
+      </div>
+      {member.outcome?.status === "answered" ? (
+        <Message from="user" className="mt-2 mb-0">
+          <MessageContent>
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {summary}
+            </p>
+          </MessageContent>
+        </Message>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * The old design's row. Answered questions show only the question and the chosen (or typed) answer.
  * Unanswered outcomes (dismissed, declined, timed out, stopped) keep the
  * offered choices folded behind a link as context on demand.
  */
@@ -903,11 +961,6 @@ function AnswerSummaryItem({ member }: { member: AskUserGroupMember }) {
     member.outcome?.status === "answered" && member.outcome.text !== undefined;
   const count = member.options.length;
   const showOptionsToggle = !isAnswered && count > 0;
-  const separator = (
-    <span aria-hidden className="text-xs text-muted-foreground">
-      ·
-    </span>
-  );
 
   return (
     <li className="flex min-w-0 max-w-[80%] items-start gap-2 pl-2">
@@ -934,31 +987,23 @@ function AnswerSummaryItem({ member }: { member: AskUserGroupMember }) {
             </span>
           )}
           {isTyped ? (
-            <>
-              {separator}
-              <span className="text-xs text-muted-foreground">
-                Typed answer
-              </span>
-            </>
+            <span className="text-xs text-muted-foreground">Typed answer</span>
           ) : null}
           {showOptionsToggle ? (
-            <>
-              {separator}
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                className="h-auto px-0 text-muted-foreground"
-                aria-expanded={expanded}
-                onClick={() => setExpanded((current) => !current)}
-              >
-                <span>
-                  {expanded
-                    ? "Hide options"
-                    : `Show ${count} ${count === 1 ? "option" : "options"}`}
-                </span>
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0 text-muted-foreground"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((current) => !current)}
+            >
+              <span>
+                {expanded
+                  ? "Hide options"
+                  : `Show ${count} ${count === 1 ? "option" : "options"}`}
+              </span>
+            </Button>
           ) : null}
         </div>
         {showOptionsToggle && expanded ? (
@@ -985,7 +1030,13 @@ function OfferedOptionList({ options }: { options: string[] }) {
 }
 
 /** A long question folds to three lines so the answer stays in view. */
-function AnsweredQuestionText({ question }: { question: string }) {
+function AnsweredQuestionText({
+  question,
+  className,
+}: {
+  question: string;
+  className?: string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const isLong = question.length > LONG_QUESTION_CHARACTERS;
   return (
@@ -996,6 +1047,7 @@ function AnsweredQuestionText({ question }: { question: string }) {
           // question is the agent talking, so it should not read as UI chrome.
           "text-[0.9375rem] leading-relaxed",
           isLong && !expanded && "line-clamp-3",
+          className,
         )}
         text={question}
       />
@@ -1027,7 +1079,8 @@ function getOutcomeSummary(member: AskUserGroupMember) {
     case "declined":
       return "Declined";
     case "dismissed":
-      return "Dismissed";
+      // The button that does it says Skip.
+      return nextPages.isOldDesign ? "Dismissed" : "Skipped";
     case "timed-out":
       return "No answer in time";
     case "stopped":

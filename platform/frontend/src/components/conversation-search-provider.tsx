@@ -19,7 +19,7 @@ const ConversationSearchPalette = lazyComponent(() =>
  * as soon as its chunk arrives.
  */
 export function ConversationSearchProvider() {
-  const { isOpen, setIsOpen } = useConversationSearch();
+  const { isOpen, setIsOpen, allChats } = useConversationSearch();
   const [idle, setIdle] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -32,5 +32,11 @@ export function ConversationSearchProvider() {
   }, []);
 
   if (!isOpen && !idle) return null;
-  return <ConversationSearchPalette open={isOpen} onOpenChange={setIsOpen} />;
+  return (
+    <ConversationSearchPalette
+      open={isOpen}
+      onOpenChange={setIsOpen}
+      allChats={allChats}
+    />
+  );
 }

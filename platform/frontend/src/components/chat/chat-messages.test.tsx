@@ -343,8 +343,15 @@ vi.mock("@/lib/mcp/archestra-mcp-server", () => ({
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { PERSISTED_MESSAGE_ID_METADATA_KEY } from "@/lib/chat/chat-utils";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
+import { nextPages } from "@/lib/next-pages";
 import { useOrganization } from "@/lib/organization.query";
 import { ChatMessages } from "./chat-messages";
+
+// Circles and thinking blocks are the old design; work-line.test.tsx covers the
+// new one.
+beforeEach(() => {
+  vi.spyOn(nextPages, "isOldDesign", "get").mockReturnValue(true);
+});
 
 describe("ChatMessages", () => {
   it.each([

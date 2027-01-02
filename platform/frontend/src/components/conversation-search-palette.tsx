@@ -6,11 +6,14 @@ import {
   Boxes,
   Database,
   FolderKanban,
+  Loader2,
   type LucideIcon,
   MessageCircle,
+  MoreHorizontal,
   Pencil,
   Pin,
   Puzzle,
+  RotateCw,
   Route,
   Sparkles,
   UsersRound,
@@ -65,6 +68,7 @@ import {
 import {
   useConversations,
   useDeleteConversation,
+  useOlderConversations,
   usePinConversation,
 } from "@/lib/chat/chat.query";
 import { conversationHref } from "@/lib/chat/conversation-href";
@@ -73,6 +77,7 @@ import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
 import { useEnvironments } from "@/lib/environment.query";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
+import { useLoadOnView } from "@/lib/hooks/use-load-on-view";
 import { usePlatform } from "@/lib/hooks/use-platform";
 import { useKnowledgeBases } from "@/lib/knowledge/knowledge-base.query";
 import { useMcpRegistryPage } from "@/lib/mcp/mcp-registry.query";
@@ -188,16 +193,20 @@ function useNavigationDestinations(
 interface ConversationSearchPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Open on the whole chat history instead of the few newest and the pages. */
+  allChats?: boolean;
 }
 
 export function ConversationSearchPalette({
   open,
   onOpenChange,
+  allChats = false,
 }: ConversationSearchPaletteProps) {
   const router = useRouter();
   const pathname = usePathname();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedValue, setSelectedValue] = useState("");
+  const [showsAllChats, setShowsAllChats] = useState(allChats);
   const [isPendingDeletion, setIsPendingDeletion] = useState<string | null>(
     null,
   );
@@ -220,14 +229,26 @@ export function ConversationSearchPalette({
 
   // Fetch conversations with backend search
   const {
-    data: conversations = [],
+    data: loadedConversations,
     isLoading,
     isFetching,
   } = useConversations({
     enabled: open && isAuthenticated && canReadConversation === true,
     search: debouncedSearch,
-    limit: PALETTE_CONVERSATION_LIMIT,
   });
+  const olderConversations = useOlderConversations({
+    enabled:
+      open &&
+      showsAllChats &&
+      isAuthenticated &&
+      canReadConversation === true &&
+      !debouncedSearch.trim(),
+    newest: loadedConversations,
+  });
+  const conversations = useMemo(
+    () => [...(loadedConversations ?? []), ...olderConversations.data],
+    [loadedConversations, olderConversations.data],
+  );
 
   // Agent Runtime sessions live in the same sidebar timeline as chats,
   // so the palette lists them too. Server-side title search reaches older
@@ -550,14 +571,28 @@ export function ConversationSearchPalette({
     };
   }, [conversations, runs, debouncedSearch]);
 
-  // The browse view keeps recents short so pages stay in reach; older chats
-  // are still found by typing.
-  const visibleRecent = browseItems
-    ? browseItems.recent.slice(0, RECENT_CHATS_LIMIT)
+  // The browse view keeps recents short so pages stay in reach, until the
+  // reader asks for every chat.
+  const recent = browseItems?.recent ?? [];
+  const visibleRecent = showsAllChats
+    ? recent
+    : recent.slice(0, RECENT_CHATS_LIMIT);
+  const nextHidden = recent.at(visibleRecent.length);
+  const handleShowAllChats = () => {
+    setShowsAllChats(true);
+    // The pressed row goes away; the selection moves to the chat in its place.
+    if (nextHidden) {
+      setSelectedValue(
+        nextHidden.kind === "conversation"
+          ? `conv-${nextHidden.item.id}`
+          : `exec-${nextHidden.item.taskId}`,
+      );
+    }
+  };
+  // Chats and runs are one list, so its end loads the next of both.
+  const nextPages = showsAllChats
+    ? [olderConversations, runsQuery].filter((query) => query.hasNextPage)
     : [];
-  const hiddenRecentCount = browseItems
-    ? browseItems.recent.length - visibleRecent.length
-    : 0;
 
   // Reset state on every open/close transition.
   // Clearing on open handles stale chars from macOS dead keys (e.g. Option+N inserts ˜
@@ -566,8 +601,9 @@ export function ConversationSearchPalette({
     setSearchQuery("");
     setSelectedValue("");
     setIsPendingDeletion(null);
+    setShowsAllChats(allChats);
     deletingIdsRef.current.clear();
-  }, [open]);
+  }, [open, allChats]);
 
   // Reset pending deletion when selection or search query changes
   useEffect(() => {
@@ -1086,23 +1122,50 @@ export function ConversationSearchPalette({
                                 dateLabel: getDateBucketLabel(entry.timestamp),
                               }),
                         )}
-                        {hiddenRecentCount > 0 && (
-                          // On the left edge shared by the group heading and the
-                          // row icons. A fixed indent to the title column missed
-                          // it by a few px once the dialog resized the icons.
-                          <p className="px-2 py-1 text-xs text-muted-foreground">
-                            Type to search older chats
-                          </p>
+                        {nextHidden && (
+                          <CommandItem
+                            value="more-chats"
+                            onSelect={handleShowAllChats}
+                            className="flex items-center gap-2 px-3 py-2.5 cursor-pointer aria-selected:bg-accent"
+                          >
+                            <MoreHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="text-sm">More chats</span>
+                          </CommandItem>
+                        )}
+                        {nextPages.length > 0 && (
+                          <NextChats
+                            // A page from the cache lands without a fetch;
+                            // the new key watches for the row again.
+                            key={olderConversations.pageCount}
+                            isFetchingNextPage={nextPages.some(
+                              (query) => query.isFetchingNextPage,
+                            )}
+                            isFetchNextPageError={nextPages.some(
+                              (query) => query.isFetchNextPageError,
+                            )}
+                            fetchNextPage={() => {
+                              for (const query of nextPages)
+                                void query.fetchNextPage();
+                            }}
+                          />
                         )}
                       </CommandGroup>
                     )}
                   </>
                 ) : null}
 
-                <CommandSeparator className="my-2" />
-                <CommandGroup heading="Pages" className={PAGES_GRID_CLASS_NAME}>
-                  {renderNavigationItems()}
-                </CommandGroup>
+                {/* After an endless list no one would reach them. */}
+                {!showsAllChats && (
+                  <>
+                    <CommandSeparator className="my-2" />
+                    <CommandGroup
+                      heading="Pages"
+                      className={PAGES_GRID_CLASS_NAME}
+                    >
+                      {renderNavigationItems()}
+                    </CommandGroup>
+                  </>
+                )}
               </>
             )}
           </>
@@ -1167,6 +1230,32 @@ export function ConversationSearchPalette({
   );
 }
 
+/** The end of the chat history: loads more of it when scrolled to. */
+function NextChats(query: Parameters<typeof useLoadOnView>[0]) {
+  const ref = useLoadOnView<HTMLOutputElement>(query);
+  if (query.isFetchNextPageError && !query.isFetchingNextPage) {
+    return (
+      <CommandItem
+        value="retry-older-chats"
+        onSelect={() => void query.fetchNextPage()}
+        className="flex items-center gap-2 px-3 py-2.5 cursor-pointer aria-selected:bg-accent"
+      >
+        <RotateCw className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="text-sm">Retry loading chats</span>
+      </CommandItem>
+    );
+  }
+  return (
+    <output
+      ref={ref}
+      aria-label="Loading more chats"
+      className="flex h-10 items-center justify-center text-muted-foreground"
+    >
+      <Loader2 aria-hidden className="size-4 animate-spin" />
+    </output>
+  );
+}
+
 /** One footer hint: its key caps followed by the action label. */
 function FooterShortcut({ keys, label }: { keys: string[]; label: string }) {
   return (
@@ -1188,7 +1277,7 @@ function FooterShortcut({ keys, label }: { keys: string[]; label: string }) {
   );
 }
 
-/** Recent chats shown before a search; older ones are found by typing. */
+/** Recent chats shown above the pages, before "More chats". */
 const RECENT_CHATS_LIMIT = 5;
 
 /** Rows per entity group; a longer list pushes the chat matches out of view. */
@@ -1200,9 +1289,3 @@ const GRID_GROUP_CLASS_NAME =
   "[&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:grid-cols-2 [&_[cmdk-group-items]]:gap-1";
 const PAGES_GRID_CLASS_NAME =
   "[&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:grid-cols-2 sm:[&_[cmdk-group-items]]:grid-cols-3 [&_[cmdk-group-items]]:gap-x-1";
-
-/**
- * The palette's recent list before a query is typed: the server's maximum, as
- * this is where the sidebar's "More" leads.
- */
-const PALETTE_CONVERSATION_LIMIT = 250;

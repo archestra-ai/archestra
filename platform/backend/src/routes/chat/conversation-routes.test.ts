@@ -447,6 +447,58 @@ describe("chat conversation and message routes", () => {
     expect(byDefault.json()).toHaveLength(4);
   });
 
+  test("pages back through the whole history, without repeating pinned chats", async ({
+    makeAgent,
+  }) => {
+    const agent = await makeAgent({ organizationId, authorId: currentUser.id });
+    const ids: string[] = [];
+    for (let index = 0; index < 6; index++) {
+      const conversation = await ConversationModel.create({
+        organizationId,
+        userId: currentUser.id,
+        agentId: agent.id,
+        title: `Chat ${index}`,
+      });
+      ids.push(conversation.id);
+      // Chats 2 and 3 fall within one millisecond, which is all a caller sees.
+      const day = index === 3 ? 2 : index;
+      await db
+        .update(schema.conversationsTable)
+        .set({
+          lastMessageAt: sql`${`2026-01-0${day + 1}T00:00:00.000${index}00Z`}::timestamptz`,
+        })
+        .where(eq(schema.conversationsTable.id, conversation.id));
+    }
+    await db
+      .update(schema.conversationsTable)
+      .set({ pinnedAt: new Date() })
+      .where(eq(schema.conversationsTable.id, ids[1]));
+
+    const page = async (query: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/chat/conversations?limit=3&${query}`,
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json() as { id: string; lastMessageAt: string }[];
+    };
+    const idsOf = (rows: { id: string }[]) => rows.map(({ id }) => id);
+
+    const first = await page("");
+    expect(idsOf(first)).toEqual([ids[5], ids[4], ids[3], ids[1]]);
+
+    // Each page starts again with the chat the previous one ended on.
+    const second = await page(
+      `until=${encodeURIComponent(first[2].lastMessageAt)}`,
+    );
+    expect(idsOf(second)).toEqual([ids[3], ids[2], ids[0]]);
+
+    const last = await page(
+      `until=${encodeURIComponent(second[2].lastMessageAt)}`,
+    );
+    expect(idsOf(last)).toEqual([ids[0]]);
+  });
+
   test("hides an app-opened chat from the list until the user writes into it", async ({
     makeAgent,
   }) => {

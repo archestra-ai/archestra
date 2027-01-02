@@ -103,6 +103,7 @@ import { useStableCallback } from "@/lib/hooks/use-stable-callback";
 import { useArchestraMcpIdentity } from "@/lib/mcp/archestra-mcp-server";
 import { useMcpCatalogDirectory } from "@/lib/mcp/mcp-registry.query";
 import { useMcpInstallOrchestrator } from "@/lib/mcp/use-mcp-install-orchestrator";
+import { nextPages } from "@/lib/next-pages";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import { identifyAskUserGroups } from "./ask-user-groups";
@@ -123,11 +124,15 @@ import {
   hasTextPart,
   identifyCompactToolGroups,
   identifyReasoningRuns,
+  identifyWorkSegments,
   isBlankAssistantTextPart,
   resolveRunToolTargetName,
+  type ReasoningRun,
   type SubagentChildEntry,
+  type WorkSegment,
 } from "./chat-messages.utils";
 import {
+  type CompactEntry,
   CompactToolGroup,
   findLatestPolicyChangeKey,
 } from "./compact-tool-call";
@@ -151,6 +156,7 @@ import {
   linearizeGuardedCalls,
   RemedyTargetsProvider,
 } from "./openappa-remedy-target";
+import { getReviewDecisionContent } from "./openappa-review-presentation";
 import { PolicyDiffReferenceCollector } from "./policy-diff-deduplication";
 import {
   collectPreviewedChanges,
@@ -160,12 +166,14 @@ import {
   usePreviewedChange,
 } from "./previewed-policy-change";
 import { withoutProxyTransportArguments } from "./proxy-transport-arguments";
+import { isGuardrailsReview, toReviewedCall } from "./reviewed-call";
 import { TodoWriteTool } from "./todo-write-tool";
 import { resolveToolAuthPrompt } from "./tool-auth-prompt";
 import { ToolErrorLogsButton } from "./tool-error-logs-button";
 import { buildToolIconMap, type ToolIconMap } from "./tool-icon-map";
 import { ToolStatusRow } from "./tool-status-row";
 import { TranscriptWindowEdge, useTranscriptWindow } from "./transcript-window";
+import { WorkLine } from "./work-line";
 
 interface ChatMessagesProps {
   conversationId: string | undefined;
@@ -440,10 +448,64 @@ export function ChatMessages({
       ),
     [askUserGroupsByMessage],
   );
-  const ungroupedPendingChoiceElicitations = pendingChoiceElicitations.filter(
-    (request) =>
-      !request.toolCallId || !groupedAskUserToolCallIds.has(request.toolCallId),
-  );
+  // The new design shows a Guardrails review as the call it is about.
+  const pendingReviews = nextPages.isOldDesign
+    ? []
+    : pendingChoiceElicitations.filter(isGuardrailsReview);
+  const [answeringReviewIds, setAnsweringReviewIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const answerApproval: typeof onToolApprovalResponse = (response) => {
+    const review = pendingReviews.find(({ id }) => id === response.id);
+    if (!review || !session) {
+      onToolApprovalResponse?.(response);
+      return;
+    }
+    const setAnswering = (isAnswering: boolean) =>
+      setAnsweringReviewIds((previous) => {
+        const next = new Set(previous);
+        if (isAnswering) next.add(review.id);
+        else next.delete(review.id);
+        return next;
+      });
+    setAnswering(true);
+    void session
+      .resolveMcpElicitation({
+        id: review.id,
+        action: "accept",
+        content: getReviewDecisionContent({
+          requestedSchema: review.requestedSchema,
+          decision: response.approved ? "approve" : "deny",
+        }),
+      })
+      .catch(() => false)
+      .then((isSettled) => {
+        if (!isSettled) setAnswering(false);
+      });
+  };
+  const withReview = (entry: CompactEntry): CompactEntry => {
+    const request =
+      entry.kind === "hook" || entry.toolResultPart
+        ? undefined
+        : pendingReviews.find(
+            ({ toolCallId }) =>
+              !!toolCallId && toolCallId === entry.part.toolCallId,
+          );
+    return request
+      ? toReviewedCall({
+          request,
+          asking: entry,
+          isAnswering: answeringReviewIds.has(request.id),
+        })
+      : entry;
+  };
+  const ungroupedPendingChoiceElicitations = pendingChoiceElicitations
+    .filter((request) => !pendingReviews.includes(request))
+    .filter(
+      (request) =>
+        !request.toolCallId ||
+        !groupedAskUserToolCallIds.has(request.toolCallId),
+    );
   const liveMcpTasks = useMemo(() => session?.mcpTasks ?? {}, [session]);
 
   /**
@@ -675,11 +737,24 @@ export function ChatMessages({
     },
     [nonCompactToolNames, getToolShortName],
   );
-  const compactPendingToolCalls = useMemo(
+  const announcedToolEntries = useMemo(
     () =>
-      pendingToolCalls.filter(
-        (toolCall) => !isStandalonePendingToolCall(toolCall.toolName),
-      ),
+      pendingToolCalls
+        .filter((toolCall) => !isStandalonePendingToolCall(toolCall.toolName))
+        .map((toolCall) => ({
+          kind: "tool" as const,
+          key: `optimistic-tool-${toolCall.toolCallId}`,
+          toolName: toolCall.toolName,
+          part: {
+            type: "dynamic-tool" as const,
+            toolName: toolCall.toolName,
+            toolCallId: toolCall.toolCallId,
+            state: "input-available" as const,
+            input: toolCall.input,
+          },
+          toolResultPart: null,
+          errorText: undefined,
+        })),
     [pendingToolCalls, isStandalonePendingToolCall],
   );
   const nonCompactPendingToolCalls = useMemo(
@@ -689,6 +764,70 @@ export function ChatMessages({
       ),
     [pendingToolCalls, isStandalonePendingToolCall],
   );
+
+  const pendingToolEntries: CompactEntry[] = [
+    ...announcedToolEntries.map(withReview),
+    // A review whose call the chat does not show, such as a subagent's.
+    ...pendingReviews
+      .filter(
+        ({ toolCallId }) =>
+          !toolCallId ||
+          (!toolCallOrderInMessages.has(toolCallId) &&
+            !announcedToolEntries.some(
+              ({ part }) => part.toolCallId === toolCallId,
+            )),
+      )
+      .map((request) =>
+        toReviewedCall({
+          request,
+          isAnswering: answeringReviewIds.has(request.id),
+        }),
+      ),
+  ];
+
+  // Only a turn sent from here can be timed: one already running when the chat
+  // opened replays what it did so far in an instant.
+  const [isTurnObserved, setIsTurnObserved] = useState(status === "submitted");
+  if (status === "submitted" && !isTurnObserved) setIsTurnObserved(true);
+
+  const layOutWork = (message: UIMessage) => {
+    const { groupMap, consumedIndices } = identifyCompactToolGroups(
+      message.parts,
+      {
+        role: message.role,
+        nonCompactToolNames,
+        getToolShortName,
+        mcpAppToolCallIds: new Set(Object.keys(earlyToolUiStarts)),
+      },
+    );
+    const layout = {
+      parts: message.parts,
+      role: message.role,
+      groupMap,
+      consumedIndices,
+    };
+    return {
+      groupMap,
+      consumedIndices,
+      // The old design draws circles and thinking blocks; the new one puts
+      // both on work lines.
+      workSegments: nextPages.isOldDesign
+        ? new Map<number, WorkSegment>()
+        : identifyWorkSegments(layout),
+      reasoningRuns: nextPages.isOldDesign
+        ? identifyReasoningRuns(layout)
+        : new Map<number, ReasoningRun>(),
+    };
+  };
+  // A call announced before its part reaches the message counts on the line
+  // it is about to join, not on a second line under it.
+  const lastMessage = messages.at(-1);
+  const pendingCallsJoinLastLine =
+    pendingToolEntries.length > 0 &&
+    lastMessage?.role === "assistant" &&
+    [...layOutWork(lastMessage).workSegments.values()].some(
+      (segment) => segment.isTrailing,
+    );
 
   const timelineItems = useMemo(
     () =>
@@ -827,15 +966,12 @@ export function ChatMessages({
                       isTurnLive &&
                       message.role === "assistant" &&
                       idx === messages.length - 1;
-                    const { groupMap, consumedIndices } =
-                      identifyCompactToolGroups(message.parts, {
-                        role: message.role,
-                        nonCompactToolNames,
-                        getToolShortName,
-                        mcpAppToolCallIds: new Set(
-                          Object.keys(earlyToolUiStarts),
-                        ),
-                      });
+                    const {
+                      groupMap,
+                      consumedIndices,
+                      workSegments,
+                      reasoningRuns,
+                    } = layOutWork(message);
                     const compactEntriesByStartIndex = new Map(
                       [...groupMap.entries()].map(([startIndex, group]) => [
                         startIndex,
@@ -844,12 +980,14 @@ export function ChatMessages({
                             ? {
                                 kind: "hook" as const,
                                 key: `${message.id}-hook-${entry.partIndex}`,
+                                partIndex: entry.partIndex,
                                 data: entry.data,
                               }
                             : entry.kind === "app"
                               ? {
                                   kind: "app" as const,
                                   key: getToolEntryKey(message.id, entry),
+                                  partIndex: entry.partIndex,
                                   toolName: entry.toolName,
                                   part: entry.part,
                                   toolResultPart: entry.toolResultPart,
@@ -858,6 +996,7 @@ export function ChatMessages({
                               : {
                                   kind: "tool" as const,
                                   key: getToolEntryKey(message.id, entry),
+                                  partIndex: entry.partIndex,
                                   toolName: entry.toolName,
                                   part: entry.part,
                                   toolResultPart: entry.toolResultPart,
@@ -879,14 +1018,6 @@ export function ChatMessages({
                         ].flat(),
                         getToolShortName,
                       }) ?? null;
-                    // Thinking blocks left touching once compact rows fold
-                    // silent tool calls between them merge into one accordion.
-                    const reasoningRuns = identifyReasoningRuns({
-                      parts: message.parts,
-                      role: message.role,
-                      groupMap,
-                      consumedIndices,
-                    });
                     const askUserGroups =
                       askUserGroupsByMessage.get(message.id) ?? [];
                     const askUserGroupStarts = new Map(
@@ -904,8 +1035,51 @@ export function ChatMessages({
                         part,
                         partKeyTracker,
                       );
-                      // Render compact group at its start index
-                      if (groupMap.has(i)) {
+                      const work = workSegments.get(i);
+                      if (work) {
+                        const isLastMessage = idx === messages.length - 1;
+                        return (
+                          <ChatWorkLine
+                            key={`${message.id}-work-${work.startIndex}`}
+                            tools={[
+                              ...(work.groupIndex === null
+                                ? []
+                                : (
+                                    compactEntriesByStartIndex.get(
+                                      work.groupIndex,
+                                    ) ?? []
+                                  ).map(withReview)),
+                              ...(pendingCallsJoinLastLine &&
+                              isLastMessage &&
+                              work.isTrailing
+                                ? pendingToolEntries
+                                : []),
+                            ]}
+                            thoughts={work.thoughts}
+                            isTurnObserved={isTurnObserved}
+                            isTrailing={work.isTrailing && isLastMessage}
+                            isThinkingLive={
+                              status === "streaming" &&
+                              isLastMessage &&
+                              work.lastThinkingIndex ===
+                                message.parts.length - 1
+                            }
+                            toolIconMap={toolIconMap}
+                            canExpandToolCalls={canExpandToolCalls}
+                            onToolApprovalResponse={answerApproval}
+                            turnActive={turnActive}
+                            autoOpenPolicyKey={autoOpenPolicyKey}
+                            renderAuthCard={renderCompactAuthCard}
+                            appContext={{
+                              agentId,
+                              earlyToolUiStarts,
+                              onSendMessage: sendUserText,
+                            }}
+                          />
+                        );
+                      }
+                      // Old design: the circle row, at its first call.
+                      if (nextPages.isOldDesign && groupMap.has(i)) {
                         const group = groupMap.get(i);
                         const compactTools = compactEntriesByStartIndex.get(i);
                         if (!group || !compactTools) return null;
@@ -1128,16 +1302,37 @@ export function ChatMessages({
                                   {parsedParts.map((parsedPart, parsedIdx) => {
                                     const parsedKey = `${partKey}-parsed-${parsedIdx}`;
                                     if (parsedPart.type === "reasoning") {
+                                      const isThinkingLive =
+                                        isStreamingThisPart &&
+                                        parsedIdx === parsedParts.length - 1;
+                                      if (nextPages.isOldDesign) {
+                                        return (
+                                          <Reasoning
+                                            key={parsedKey}
+                                            className="w-full"
+                                          >
+                                            <ReasoningTrigger />
+                                            <ReasoningContent>
+                                              {parsedPart.text}
+                                            </ReasoningContent>
+                                          </Reasoning>
+                                        );
+                                      }
                                       return (
-                                        <Reasoning
+                                        <ChatWorkLine
                                           key={parsedKey}
-                                          className="w-full"
-                                        >
-                                          <ReasoningTrigger />
-                                          <ReasoningContent>
-                                            {parsedPart.text}
-                                          </ReasoningContent>
-                                        </Reasoning>
+                                          tools={[]}
+                                          thoughts={[
+                                            {
+                                              partIndex: 0,
+                                              text: parsedPart.text,
+                                            },
+                                          ]}
+                                          isTurnObserved={isTurnObserved}
+                                          turnActive={turnActive}
+                                          isTrailing={isThinkingLive}
+                                          isThinkingLive={isThinkingLive}
+                                        />
                                       );
                                     }
                                     // Render text parts - show actions only on the last text part
@@ -1273,7 +1468,8 @@ export function ChatMessages({
                           // redacted/signature-only block (empty, kept for
                           // provider replay, never an empty "Thinking…"
                           // accordion) or a block already folded into a run that
-                          // rendered at an earlier index.
+                          // rendered at an earlier index. In the new design its work
+                          // line draws it.
                           if (!run) {
                             return null;
                           }
@@ -1719,23 +1915,10 @@ export function ChatMessages({
                 onRetry={onChatErrorRetry}
               />
             )}
-            {compactPendingToolCalls.length > 0 && (
+            {nextPages.isOldDesign && pendingToolEntries.length > 0 && (
               <ChatToolGroup
                 key="optimistic-compact-tools"
-                tools={compactPendingToolCalls.map((toolCall) => ({
-                  kind: "tool" as const,
-                  key: `optimistic-tool-${toolCall.toolCallId}`,
-                  toolName: toolCall.toolName,
-                  part: {
-                    type: "dynamic-tool",
-                    toolName: toolCall.toolName,
-                    toolCallId: toolCall.toolCallId,
-                    state: "input-available",
-                    input: toolCall.input,
-                  },
-                  toolResultPart: null,
-                  errorText: undefined,
-                }))}
+                tools={pendingToolEntries}
                 toolIconMap={toolIconMap}
                 canExpandToolCalls={canExpandToolCalls}
                 onToolApprovalResponse={onToolApprovalResponse}
@@ -1744,6 +1927,24 @@ export function ChatMessages({
                 renderAuthCard={renderCompactAuthCard}
               />
             )}
+            {!nextPages.isOldDesign &&
+              pendingToolEntries.length > 0 &&
+              !pendingCallsJoinLastLine && (
+                <ChatWorkLine
+                  key="optimistic-compact-tools"
+                  tools={pendingToolEntries}
+                  thoughts={[]}
+                  isTurnObserved={isTurnObserved}
+                  isTrailing
+                  isThinkingLive={false}
+                  toolIconMap={toolIconMap}
+                  canExpandToolCalls={canExpandToolCalls}
+                  onToolApprovalResponse={answerApproval}
+                  turnActive={isTurnLive}
+                  autoOpenPolicyKey={null}
+                  renderAuthCard={renderCompactAuthCard}
+                />
+              )}
             {nonCompactPendingToolCalls.map((toolCall) => (
               <MessageTool
                 part={{
@@ -1895,6 +2096,19 @@ function OpenAtEnd() {
 function ChatToolGroup(props: ComponentProps<typeof CompactToolGroup>) {
   const { stopScroll } = useStickToBottomContext();
   return <CompactToolGroup {...props} onBeforeToggle={stopScroll} />;
+}
+
+/**
+ * The chat's work line. A click on it or on one of its circles is the person
+ * reading that work, so the chat stops following its own bottom: what they
+ * clicked stays where it is while the rest opens or closes under it. The chat
+ * follows the bottom again once they scroll back down to it.
+ */
+function ChatWorkLine(
+  props: Omit<ComponentProps<typeof WorkLine>, "onBeforeToggle">,
+) {
+  const { stopScroll } = useStickToBottomContext();
+  return <WorkLine {...props} onBeforeToggle={stopScroll} />;
 }
 
 // Re-engage stick-to-bottom when the user sends a new message.

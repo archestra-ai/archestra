@@ -94,6 +94,23 @@ export type ReasoningRun = {
 };
 
 /**
+ * One uninterrupted stretch of an agent's work: the thinking and tool calls
+ * between two things the person reads (narration, a question, a card).
+ */
+export type WorkSegment = {
+  /** Where its line renders; every other index in the segment draws nothing. */
+  startIndex: number;
+  /** Key of its tool row in `groupMap`, or null when it is thinking only. */
+  groupIndex: number | null;
+  /** Its thinking, in order: one entry per stretch between tool calls. */
+  thoughts: { partIndex: number; text: string }[];
+  /** The part its latest thinking came from, or -1. */
+  lastThinkingIndex: number;
+  /** Nothing renders below it yet, so more work can still join it. */
+  isTrailing: boolean;
+};
+
+/**
  * Extract file attachments from message parts.
  * Filters for file parts and maps them to FileAttachment format.
  */
@@ -1051,6 +1068,91 @@ export function identifyReasoningRuns(params: {
   finalize();
 
   return runs;
+}
+
+/**
+ * Splits a message into its stretches of work, one line each.
+ *
+ * `identifyCompactToolGroups` already folds the calls between two visible
+ * parts into one row; this adds the thinking around and between them, so a
+ * model that thinks before every call still reads as one line. Anything that
+ * renders on its own (narration, a question, a standalone card) closes the
+ * segment.
+ *
+ * Keyed by `startIndex`. Every tool row and every non-blank reasoning part
+ * belongs to exactly one segment, so the caller renders what `get(i)` returns
+ * and drops every other reasoning index.
+ *
+ * Deliberately not modelled: the auth-state-dependent `return null` branches in
+ * the text renderer, whose inputs are not part data. Those parts count as
+ * visible, so they only split a line in two, never reorder anything.
+ */
+export function identifyWorkSegments(params: {
+  parts: UIMessage["parts"] | undefined;
+  role: UIMessage["role"];
+  groupMap: Map<number, CompactToolGroup>;
+  consumedIndices: Set<number>;
+}): Map<number, WorkSegment> {
+  const { parts, role, groupMap, consumedIndices } = params;
+  const segments = new Map<number, WorkSegment>();
+  if (!parts) return segments;
+
+  let current: WorkSegment | null = null;
+  let isThoughtOpen = false;
+  const startAt = (index: number): WorkSegment => {
+    const segment: WorkSegment = {
+      startIndex: index,
+      groupIndex: null,
+      thoughts: [],
+      lastThinkingIndex: -1,
+      isTrailing: false,
+    };
+    segments.set(index, segment);
+    return segment;
+  };
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (groupMap.has(i)) {
+      current ??= startAt(i);
+      current.groupIndex = i;
+      isThoughtOpen = false;
+    } else if (part.type === "reasoning" && !isBlankReasoningPart(part)) {
+      current ??= startAt(i);
+      const text = part.text.trim();
+      const thought = isThoughtOpen ? current.thoughts.at(-1) : undefined;
+      if (thought) thought.text += `\n\n${text}`;
+      else current.thoughts.push({ partIndex: i, text });
+      isThoughtOpen = true;
+      current.lastThinkingIndex = i;
+    } else if (consumedIndices.has(i)) {
+      isThoughtOpen = false;
+    } else if (rendersOnItsOwn(part, role)) {
+      current = null;
+      isThoughtOpen = false;
+    }
+  }
+
+  if (current) current.isTrailing = true;
+  return segments;
+}
+
+/**
+ * Whether a part outside the tool rows draws something. Mirrors the part
+ * renderer in chat-messages.tsx; keep the two in sync. Over-reporting only
+ * splits a line in two, under-reporting would lift work above content that
+ * came before it.
+ */
+function rendersOnItsOwn(
+  part: UIMessage["parts"][number],
+  role: UIMessage["role"],
+): boolean {
+  return (
+    isVisibleBreakPart(part, role) ||
+    isToolPart(part) ||
+    isHookRunPart(part) ||
+    part.type.startsWith("data-tool-ui-start")
+  );
 }
 
 /**

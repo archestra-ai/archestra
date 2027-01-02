@@ -139,7 +139,10 @@ for (const viewport of [
       );
       await page.goto(`/chat/${conversation.id}`);
 
-      const card = page.getByTestId("mcp-elicitation-card");
+      const card = page
+        .locator('[data-state="open"]')
+        .filter({ hasText: "Approving also accepts:" })
+        .first();
       const consequences = card.getByRole("list", {
         name: "Approval consequences",
       });
@@ -167,7 +170,7 @@ for (const viewport of [
         name: "Approve",
         exact: true,
       });
-      const deny = card.getByRole("button", { name: "Deny", exact: true });
+      const deny = card.getByRole("button", { name: "Decline", exact: true });
       await expect(approve).toBeEnabled();
       await expect(deny).toBeEnabled();
 
@@ -203,15 +206,14 @@ for (const viewport of [
       expect(layout.rightEdge).toBeLessThanOrEqual(viewport.width);
       expect(layout.noOverflow).toBe(true);
 
-      // The review reads as a question about the call, not as a tool call
-      // card: it names the call, and has no call status and no header to
-      // collapse. The arguments stay in view for as long as it is asked.
-      await expect(card).toContainText("Run github__delete_file?");
-      await expect(card.getByText("Arguments", { exact: true })).toBeVisible();
-      await expect(card.getByText("Approval requested")).toHaveCount(0);
+      // The review reads as the call it is about, waiting for approval like
+      // any other call, under a line that says so while it is closed.
       await expect(
-        card.getByRole("button", { name: /github__delete_file/ }),
-      ).toHaveCount(0);
+        page.getByRole("button", { name: "Waiting for your approval" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      await expect(card).toContainText("github__delete_file");
+      await expect(card.getByText("Approval requested")).toBeVisible();
+      await expect(card.getByText("Request", { exact: true })).toBeVisible();
 
       if (viewport.width === 1280) {
         await card.screenshot({ path: testInfo.outputPath("review.png") });

@@ -37,6 +37,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot; `handle` + `ROW_HANDLE_CLASS` and `highlighted` for drag and drop; `href` makes a row a link to its page (hover fill, chevron), as on the Settings overview; `onOpen` does the same for a row that opens a dialog; `wrap` puts the trailing buttons under the text on a narrow row |
 | `RowCard`, `CardRow` | `row-card.tsx` | Rows that are a name over a value (base URL, key, password); `wrap` for chips or a sentence |
 | `Disclosure` | `disclosure.tsx` | A row that opens help under it ("How to connect") |
+| `DisclosureLine` | `disclosure.tsx` | One quiet line in running content that opens more under it: what an agent did in a chat |
 | `DisclosureCard` | `disclosure.tsx` | A card whose header folds it to one line with a `summary`; `highlighted` as a drop target |
 | `Chip`, `CHIP_TRIGGER_CLASS` | `chip.tsx` | A fact in a few words; a picker trigger that reads as one; `success`, `warning`, `info` statuses with `dot` (or `dot="hollow"` for off) |
 | `Notice` | `notice.tsx` | Info, warning, error or success strip |

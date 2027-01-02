@@ -1,10 +1,11 @@
 "use client";
 
 import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type * as React from "react";
 
-import { Button } from "@/components/kit/button";
+import { Button, PlainButton } from "@/components/kit/button";
+import { Chip } from "@/components/kit/chip";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -50,6 +51,112 @@ export function Disclosure({
     </CollapsiblePrimitive.Root>
   );
 }
+
+/**
+ * One quiet line in running content that opens more under it: what an agent
+ * did in a chat. Small marks first, then a few words, then a status in its
+ * own colour; the chevron follows the words. No box of its own, so many of
+ * them read as text. The caller renders what opens, because part of it can
+ * stay on screen while the line is closed.
+ */
+export function DisclosureLine({
+  chips = [],
+  icons,
+  title,
+  tone = "muted",
+  detail,
+  statuses = [],
+  label,
+  isStep = false,
+  disabled = false,
+  open,
+  onOpenChange,
+}: {
+  /** Named things the line is about, before its icons. */
+  chips?: { label: string; icon?: React.ReactNode }[];
+  icons?: React.ReactNode;
+  title: string;
+  /** `strong` names a step, `warning` waits for the person. */
+  tone?: LineTone;
+  /** What the step was called with, in code type, cut to fit. */
+  detail?: string;
+  statuses?: { label: string; tone: LineTone; icon?: React.ReactNode }[];
+  /** The name for screen readers, when the words alone say too much. */
+  label?: string;
+  /** One of the rows a line opens to: no chevron of its own. */
+  isStep?: boolean;
+  disabled?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <PlainButton
+      data-kit
+      data-slot={isStep ? "disclosure-step" : "disclosure-line"}
+      aria-expanded={disabled ? undefined : open}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onOpenChange(!open)}
+      className="flex min-h-8 max-w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground outline-none transition-colors enabled:hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [@media(hover:none)]:min-h-11"
+    >
+      {chips.map((chip) => (
+        <Chip key={chip.label} tone="muted" icon={chip.icon} className="shrink">
+          {chip.label}
+        </Chip>
+      ))}
+      {icons && (
+        <span aria-hidden className="flex shrink-0 items-center gap-2">
+          {icons}
+        </span>
+      )}
+      <span
+        className={cn(
+          LINE_TONES[tone],
+          detail && "max-w-3/5 shrink-0",
+          chips.length > 0 && "shrink-0",
+        )}
+      >
+        {title}
+      </span>
+      {detail && (
+        <span className="min-w-0 truncate font-mono text-xs">{detail}</span>
+      )}
+      {statuses.map((status) => (
+        <span
+          key={status.label}
+          className={cn(
+            "flex shrink-0 items-center gap-1",
+            isStep && "text-xs",
+            LINE_TONES[status.tone],
+          )}
+        >
+          {status.icon}
+          <span>{status.label}</span>
+        </span>
+      ))}
+      {!isStep && (
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-4 shrink-0 transition-transform motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+      )}
+    </PlainButton>
+  );
+}
+
+type LineTone = keyof typeof LINE_TONES;
+
+const LINE_TONES = {
+  muted: undefined,
+  strong: "text-foreground",
+  info: "text-info",
+  success: "text-success",
+  warning: "text-warning",
+  destructive: "text-destructive",
+};
 
 /**
  * A card whose header folds it to one line: a group of rows (a pool's

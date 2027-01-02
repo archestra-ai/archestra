@@ -22,6 +22,8 @@ describe("areaForPath", () => {
     ["/audit/logs", "settings"],
     ["/connection", "main"],
     ["/hand-offs", "main"],
+    ["/guardrails", "main"],
+    ["/openappa/policy", "settings"],
     ["/settings", "settings"],
     ["/settings/appearance/branding", "settings"],
   ])("puts %s in %s", (pathname, area) => {

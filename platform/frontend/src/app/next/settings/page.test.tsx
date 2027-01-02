@@ -50,6 +50,7 @@ vi.mock("@/app/_parts/use-settings-area-access", () => ({
     "/registries/agents": true,
     "/registries/skills": true,
     "/registries/mcp": true,
+    "/openappa": true,
     "/knowledge/knowledge-bases": true,
     "/audit/logs": true,
   }),
@@ -275,7 +276,7 @@ describe("Settings Overview", () => {
       ["Agents", "/next/registries/agents"],
       ["Skills", "/next/registries/skills"],
       ["MCPs", "/next/registries/mcp"],
-      ["Guardrails", "/settings/guardrails"],
+      ["Guardrails", "/openappa"],
       ["Knowledge", "/knowledge/knowledge-bases"],
     ]);
     expect(section("System").map(([label]) => label)).toEqual([

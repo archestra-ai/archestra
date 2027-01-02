@@ -130,6 +130,7 @@ const SETTINGS_PREFIXES = [
   "/mcp/logs",
   "/consults",
   "/usage",
+  "/openappa",
 ];
 
 const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms"];
@@ -146,7 +147,7 @@ const MAIN_PREFIXES = [
   "/skills",
   "/plugins",
   "/mcp",
-  "/openappa",
+  "/guardrails",
   "/llm",
   "/nocturne",
 ];

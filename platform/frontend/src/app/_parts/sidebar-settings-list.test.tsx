@@ -37,6 +37,7 @@ const LOGS = {
   "/registries/skills": true,
   "/registries/mcp": true,
   "/knowledge/knowledge-bases": true,
+  "/openappa": true,
   "/audit/logs": true,
   "/llm/logs": true,
 };
@@ -134,6 +135,8 @@ describe("SidebarSettingsList", () => {
     ["/registries/agents", "All agents"],
     ["/agents/agent-1", "All agents"],
     ["/mcp/registry/server-1", "All MCP servers"],
+    ["/openappa/policy", "All guardrails"],
+    ["/settings/guardrails", "Settings"],
     ["/settings/agents/runtimes", "Runtimes"],
     ["/nocturne?tab=settings", "Dreamer"],
     ["/llm/logs/1", "LLM Proxy"],

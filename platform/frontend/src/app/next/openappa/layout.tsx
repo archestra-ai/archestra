@@ -84,7 +84,7 @@ const OPENAPPA_URL = "https://www.openappa.com/";
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageBar title="Guardrails" />
+      <PageBar title="All guardrails" />
       <GuardrailsColumn>{children}</GuardrailsColumn>
     </div>
   );

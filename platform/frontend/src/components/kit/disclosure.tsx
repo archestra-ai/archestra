@@ -72,7 +72,7 @@ export function DisclosureLine({
   open,
   onOpenChange,
 }: {
-  /** Named things the line is about, before its icons. */
+  /** Named things the line is about, after its icons and as quiet as its words. */
   chips?: { label: string; icon?: React.ReactNode }[];
   icons?: React.ReactNode;
   title: string;
@@ -99,16 +99,21 @@ export function DisclosureLine({
       onClick={() => onOpenChange(!open)}
       className="flex min-h-8 max-w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground outline-none transition-colors enabled:hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [@media(hover:none)]:min-h-11"
     >
-      {chips.map((chip) => (
-        <Chip key={chip.label} tone="muted" icon={chip.icon} className="shrink">
-          {chip.label}
-        </Chip>
-      ))}
       {icons && (
         <span aria-hidden className="flex shrink-0 items-center gap-2">
           {icons}
         </span>
       )}
+      {chips.map((chip) => (
+        <Chip
+          key={chip.label}
+          tone="muted"
+          icon={chip.icon}
+          className="shrink text-muted-foreground"
+        >
+          {chip.label}
+        </Chip>
+      ))}
       <span
         className={cn(
           LINE_TONES[tone],

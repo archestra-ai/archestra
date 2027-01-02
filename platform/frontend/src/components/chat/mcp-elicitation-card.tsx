@@ -908,7 +908,7 @@ function QuestionAndAnswer({ member }: { member: AskUserGroupMember }) {
     member.outcome?.status === "answered" ? member.outcome.selected : [];
   return (
     <li className="flex min-w-0 flex-col gap-2">
-      <div className="flex max-w-[80%] min-w-0 flex-col gap-2 pl-2">
+      <div className="flex max-w-[80%] min-w-0 flex-col gap-2">
         <AnsweredQuestionText
           question={member.question || "Question"}
           className="font-medium text-strong"
@@ -1045,7 +1045,7 @@ function AnsweredQuestionText({
         className={cn(
           // Same reading type as assistant prose (MessageContent): the
           // question is the agent talking, so it should not read as UI chrome.
-          "text-[0.9375rem] leading-relaxed",
+          "text-[length:var(--chat-prose,0.9375rem)] leading-[var(--chat-prose-leading,1.625)]",
           isLong && !expanded && "line-clamp-3",
           className,
         )}

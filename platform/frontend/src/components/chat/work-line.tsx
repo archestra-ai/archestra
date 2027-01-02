@@ -152,23 +152,25 @@ export function WorkLine({
   };
 
   return (
-    <div className="mb-4 pl-2">
+    <div className="mb-4">
       <DisclosureLine
         chips={skillChips(skills)}
         icons={
-          <>
-            {isLive && (
-              <Loader2Icon className="size-4 animate-spin text-info motion-reduce:animate-none" />
-            )}
-            {[...marks].slice(0, MAX_MARKS).map(([key, mark]) => (
-              <span
-                key={key}
-                className="flex size-4 items-center justify-center"
-              >
-                {mark}
-              </span>
-            ))}
-          </>
+          (isLive || marks.size > 0) && (
+            <>
+              {isLive && (
+                <Loader2Icon className="size-4 animate-spin text-info motion-reduce:animate-none" />
+              )}
+              {[...marks].slice(0, MAX_MARKS).map(([key, mark]) => (
+                <span
+                  key={key}
+                  className="flex size-4 items-center justify-center"
+                >
+                  {mark}
+                </span>
+              ))}
+            </>
+          )
         }
         {...summary}
         open={isOpen}

@@ -102,8 +102,8 @@ export function InlineChatError({
   // Padding is explicit: assistant MessageContent is flat/unpadded by default,
   // but this renders as a bordered card and needs the inset back.
   const containerClassName = isNeutralOutcome
-    ? "bg-muted/30 border border-border rounded-lg px-4 py-3"
-    : "bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-3";
+    ? "bg-muted/30 border border-border rounded-lg px-4 py-3 group-[.is-assistant]:pl-4"
+    : "bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-3 group-[.is-assistant]:pl-4";
   const iconClassName = isNeutralOutcome
     ? "text-muted-foreground"
     : "text-destructive";

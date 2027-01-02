@@ -908,7 +908,15 @@ export function ChatMessages({
           feedback={contextCompactionFeedback}
         />
         <ConversationContent scrollClassName={OPEN_AT_END_SCROLL_CLASS}>
-          <div className="@container/chat max-w-4xl mx-auto relative pb-8">
+          <div
+            className={cn(
+              "@container/chat max-w-4xl mx-auto relative pb-8",
+              // The agent's text starts on the composer's edge, in the size of
+              // the lines around it.
+              !nextPages.isOldDesign &&
+                "[--chat-inset:0rem] [--chat-prose:0.875rem] [--chat-prose-leading:1.5rem]",
+            )}
+          >
             <TranscriptWindowEdge
               hiddenCount={transcriptWindow.start}
               onShowEarlier={transcriptWindow.showEarlier}
@@ -957,7 +965,14 @@ export function ChatMessages({
                   key={message.id || idx}
                   // Deep-link target (#message-<id>, see useTranscriptWindow).
                   id={message.id ? `message-${message.id}` : undefined}
-                  className={cn(isDimmed && "opacity-40 transition-opacity")}
+                  className={cn(
+                    isDimmed && "opacity-40 transition-opacity",
+                    // A new exchange: twice the gap between the blocks of one.
+                    !nextPages.isOldDesign &&
+                      message.role === "user" &&
+                      idx > 0 &&
+                      "pt-4",
+                  )}
                 >
                   {(() => {
                     // Calls in the turn still running read as running

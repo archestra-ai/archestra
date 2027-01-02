@@ -137,7 +137,7 @@ export const EditableAssistantMessage = memo(function EditableAssistantMessage({
     // The preview replaces the content, but the original message still needs
     // copy, edit and feedback actions. Keep them visible without an empty bubble.
     return showActions ? (
-      <Message from="assistant" className="pl-2">
+      <Message from="assistant" className="pl-[var(--chat-inset,0.5rem)]">
         {actions}
       </Message>
     ) : null;

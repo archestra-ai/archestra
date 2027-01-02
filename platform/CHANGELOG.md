@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.6.0-rc.16](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.15...platform-v1.6.0-rc.16) (2027-01-02)
+
+
+### Features
+
+* **a2a:** add cache tokens to usage and background delegation for OAuth applications ([#13211](https://github.com/archestra-ai/archestra/issues/13211)) ([4288148](https://github.com/archestra-ai/archestra/commit/428814821e512de065a7ee90c5b850601f254633))
+* **a2a:** open workspace and thread tools to an OAuth application's own runs ([#13230](https://github.com/archestra-ai/archestra/issues/13230)) ([2589810](https://github.com/archestra-ai/archestra/commit/258981083716a6a8d49ab069671f4ca4cf0ec2cc))
+* **chatops:** add channel reply modes and make every agent skill a mention command ([#13185](https://github.com/archestra-ai/archestra/issues/13185)) ([443e312](https://github.com/archestra-ai/archestra/commit/443e312af7d5c34775393976597bd18af47d8a2c))
+* **frontend:** chat as an ordinary page, creating in chat, and Archestra Keeper ([#13245](https://github.com/archestra-ai/archestra/issues/13245)) ([e801d7c](https://github.com/archestra-ai/archestra/commit/e801d7c7ac6a0a001ed6e3f045b8afae4748f40d))
+* **frontend:** edit MCP servers in place on the redesigned details page ([#13241](https://github.com/archestra-ai/archestra/issues/13241)) ([ba39785](https://github.com/archestra-ai/archestra/commit/ba397855f8ed1e92c2a43beacdb52b2632b49449))
+* **frontend:** flag custom styling on /next as "Not kit", move MCP table look to the kit ([#13246](https://github.com/archestra-ai/archestra/issues/13246)) ([2189164](https://github.com/archestra-ai/archestra/commit/21891642bf881bb1e799700552eec73ff8b74ac5))
+* **frontend:** personal MCP list, All settings, and a switch for the new design ([#13244](https://github.com/archestra-ai/archestra/issues/13244)) ([498fecf](https://github.com/archestra-ai/archestra/commit/498fecf44de0b70da899077ee5324ec367a4d85a))
+* **frontend:** switch the whole app between the new and old design ([#13240](https://github.com/archestra-ai/archestra/issues/13240)) ([630464c](https://github.com/archestra-ai/archestra/commit/630464c96ddc28680adc5a727d3c445a3cef505a))
+* **models:** let administrators hide reasoning effort levels per model ([#13208](https://github.com/archestra-ai/archestra/issues/13208)) ([8a6510a](https://github.com/archestra-ai/archestra/commit/8a6510a6626fad986743592fd3132c6a038ff2be))
+* **observability:** make OOM reports diagnosable and add context to error reports ([#13227](https://github.com/archestra-ai/archestra/issues/13227)) ([a98ddbd](https://github.com/archestra-ai/archestra/commit/a98ddbdaced757270dc62653b0a5ac783d0cfa52))
+
+
+### Bug Fixes
+
+* **agent-runtime:** start a service account's run on its person's Claude subscription ([#13231](https://github.com/archestra-ai/archestra/issues/13231)) ([4f82e0b](https://github.com/archestra-ai/archestra/commit/4f82e0b62258f9e5b579e91d3fddcd14566f24e0))
+* **database:** warn when backend pods can open more connections than PostgreSQL allows ([#13228](https://github.com/archestra-ai/archestra/issues/13228)) ([16e8e8c](https://github.com/archestra-ai/archestra/commit/16e8e8c37e0a0ec7267e1df83225cbd58a4e246f))
+* **dev:** start the desktop build after the backend so it does not hold the dev stack ([#13234](https://github.com/archestra-ai/archestra/issues/13234)) ([63438ba](https://github.com/archestra-ai/archestra/commit/63438badad0702040f2a94636c46693cf632241a))
+* **frontend:** chat choice, MCP list descriptions and sidebar tagline in the new design ([#13249](https://github.com/archestra-ai/archestra/issues/13249)) ([aa5c988](https://github.com/archestra-ai/archestra/commit/aa5c9885f7c329d4e52ae750bab1174f07755f36))
+* **frontend:** say clearly when an MCP server can't be edited ([#13242](https://github.com/archestra-ai/archestra/issues/13242)) ([bda5133](https://github.com/archestra-ai/archestra/commit/bda5133f4c4a6184dbf6c5e79e0d65bbcdd195b1))
+* **frontend:** show "Not kit" outlines on dialogs ([#13248](https://github.com/archestra-ai/archestra/issues/13248)) ([0f7df18](https://github.com/archestra-ai/archestra/commit/0f7df1863e1bebc97b36639a1216b7b719c56622))
+* **guardrails:** admit a service account's run on a person's Claude subscription ([#13220](https://github.com/archestra-ai/archestra/issues/13220)) ([74c67f5](https://github.com/archestra-ai/archestra/commit/74c67f56fcb0fdc382f37bd0b8619f3b2ce50c66))
+* **guardrails:** name the pinned OpenAPPA v0.54.0 commit in the replay engine version ([#13236](https://github.com/archestra-ai/archestra/issues/13236)) ([49774d0](https://github.com/archestra-ai/archestra/commit/49774d086f9e7c28369dbb2353073f8c471f6eb3))
+* **guardrails:** rule update_kubernetes_defaults under the default policy ([#13233](https://github.com/archestra-ai/archestra/issues/13233)) ([a3103a1](https://github.com/archestra-ai/archestra/commit/a3103a1e43624adfbd3fab9c58fcc76e50c7048c))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump OpenAPPA to v0.54.0 ([#13235](https://github.com/archestra-ai/archestra/issues/13235)) ([f1c1837](https://github.com/archestra-ai/archestra/commit/f1c18372e23ad54d279b51537d74e435b673580a))
+* update agent runtime CLIs ([#13218](https://github.com/archestra-ai/archestra/issues/13218)) ([02c9494](https://github.com/archestra-ai/archestra/commit/02c94943bd10676ba58d24dc8eb9812b38ae1d4a))
+
 ## [1.6.0-rc.15](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.14...platform-v1.6.0-rc.15) (2027-01-01)
 
 

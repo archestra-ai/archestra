@@ -4,7 +4,7 @@ import {
   grantsAudience,
   isResourcePermissionPreset,
   ManagedResourceSchema,
-  type MyListFilter,
+  type McpRegistryListFilter,
   type MyListResource,
   MyListResourceSchema,
   type PermissionSubject,
@@ -867,7 +867,7 @@ export default class ResourcePermissionPolicyModel {
     relations?: ResourceAccessRelation[];
     sharedWith?: PermissionSubject[];
     ownerIds?: string[];
-    list?: MyListFilter;
+    list?: McpRegistryListFilter;
     /** MCP servers: an install the caller can use, their own or a shared one. */
     installedForCaller?: SQL;
   }): SQL<boolean> | undefined {
@@ -1698,7 +1698,8 @@ function relationCondition(params: {
  * they made it, added it, or a team of theirs or everyone is required to have
  * it. New: suggested the same way, and they neither added nor dismissed it.
  * An MCP server is also in while it is installed for them, and dismissing one
- * means nothing: they uninstall it.
+ * means nothing: they uninstall it. Its registry also asks for the two halves
+ * of that: what is installed for them, and what they could install.
  */
 function myListCondition(
   params: {
@@ -1711,7 +1712,7 @@ function myListCondition(
     intrinsicOrgAudience?: SQL;
     installedForCaller?: SQL;
   },
-  list: MyListFilter,
+  list: McpRegistryListFilter,
 ): SQL<boolean> {
   const isMcpServer = params.resource === "mcpRegistry";
   const chosen = (state: "added" | "dismissed") =>
@@ -1736,21 +1737,25 @@ function myListCondition(
   const installed = isMcpServer
     ? sql<boolean>`(${params.scopeColumn}::text IN (${installedCatalogIds(params.userId)}) OR ${params.installedForCaller ?? sql`false`})`
     : sql<boolean>`false`;
+  const own = sql<boolean>`coalesce(${params.ownerColumn}::text = ${params.userId}, false)`;
+  const sharedWithCaller = () =>
+    relationCondition({
+      ...params,
+      relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
+    }) ?? sql<boolean>`true`;
+  if (list === "installed") return installed;
+  if (list === "available")
+    return sql<boolean>`((${own} OR ${promoted("required")} OR ${sharedWithCaller()}) AND NOT ${installed})`;
   const inList = sql<boolean>`(
-    coalesce(${params.ownerColumn}::text = ${params.userId}, false)
+    ${own}
     OR ${chosen("added")}
     OR ${installed}
     OR ${promoted("required")}
   )`;
   if (list === "mine") return inList;
   if (list === "others") return sql<boolean>`NOT ${inList}`;
-  if (list === "reachable") {
-    const shared = relationCondition({
-      ...params,
-      relations: DEFAULT_RESOURCE_ACCESS_RELATIONS,
-    });
-    return sql<boolean>`(${inList} OR ${shared ?? sql`true`})`;
-  }
+  if (list === "reachable")
+    return sql<boolean>`(${inList} OR ${sharedWithCaller()})`;
   const dismissed = isMcpServer ? sql<boolean>`false` : chosen("dismissed");
   return sql<boolean>`(${promoted("suggested")} AND NOT ${dismissed} AND NOT ${inList})`;
 }

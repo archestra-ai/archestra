@@ -105176,9 +105176,9 @@ export type SearchMcpRegistryData = {
          */
         owner?: Array<string>;
         /**
-         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         * Keep only servers by the caller's own list: installed (an install the caller can use), available (not installed for them, and created by them, required for them or shared with them), mine (created by them, added by them, required for them or installed for them), others (not in their list), new (suggested to them and not yet added), reachable (in their list or shared with them). Omit for every readable server.
          */
-        list?: 'mine' | 'others' | 'new' | 'reachable';
+        list?: 'mine' | 'others' | 'new' | 'reachable' | 'installed' | 'available';
         /**
          * Items in these environments. An empty list matches nothing; omit it for every environment.
          */
@@ -105455,9 +105455,9 @@ export type SearchMcpRegistryIdsData = {
          */
         owner?: Array<string>;
         /**
-         * Keep only objects by the caller's own list: mine (created by them, added by them, required for them, or an MCP server that is installed for them), others (not in their list), new (suggested to them and not yet added or dismissed), reachable (in their list or shared with them). Omit for every readable object.
+         * Keep only servers by the caller's own list: installed (an install the caller can use), available (not installed for them, and created by them, required for them or shared with them), mine (created by them, added by them, required for them or installed for them), others (not in their list), new (suggested to them and not yet added), reachable (in their list or shared with them). Omit for every readable server.
          */
-        list?: 'mine' | 'others' | 'new' | 'reachable';
+        list?: 'mine' | 'others' | 'new' | 'reachable' | 'installed' | 'available';
         /**
          * Items in these environments. An empty list matches nothing; omit it for every environment.
          */

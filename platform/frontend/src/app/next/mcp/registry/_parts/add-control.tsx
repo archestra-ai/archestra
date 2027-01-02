@@ -9,8 +9,9 @@ import Link from "@/components/link";
 import type { AddProgress } from "./use-add-progress";
 
 /**
- * Add, and what came of it, in one place at the row's end: the row stays
- * where it is while the button turns into "Added" and the way to the server.
+ * Install, and what came of it, in one place at the row's end: the row stays
+ * where it is while the button turns into "Installed" and the way to the
+ * server.
  */
 export function AddControl({
   name,
@@ -21,7 +22,7 @@ export function AddControl({
 }: {
   name: string;
   progress: AddProgress;
-  /** Why it can't be added; the button then says so on hover. */
+  /** Why it can't be installed; the button then says so on hover. */
   refusal?: string;
   openHref: string;
   onAdd: () => void;
@@ -44,7 +45,7 @@ export function AddControl({
       {progress === "added" ? (
         <>
           <Chip tone="success" icon={<Check aria-hidden />}>
-            Added
+            Installed
           </Chip>
           <Button variant="ghost" asChild>
             <Link ref={open} href={openHref} aria-label={`Open ${name}`}>
@@ -60,8 +61,8 @@ export function AddControl({
               progress === "installing"
                 ? `Installing ${name}`
                 : progress === "failed"
-                  ? `Try again to add ${name}`
-                  : `Add ${name}`
+                  ? `Try again to install ${name}`
+                  : `Install ${name}`
             }
             aria-disabled={blocked || undefined}
             onClick={blocked ? undefined : onAdd}
@@ -71,7 +72,7 @@ export function AddControl({
                 ? "Installing…"
                 : progress === "failed"
                   ? "Try again"
-                  : "Add"}
+                  : "Install"}
             </span>
           </Button>
         </Tooltip>

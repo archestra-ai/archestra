@@ -90,6 +90,27 @@ export const MyListQuerySchema = MyListFilterSchema.optional().describe(
 );
 
 /**
+ * {@link MyListFilterSchema} for the MCP registry, where having a server is
+ * more than listing it:
+ *
+ * - `installed`: an install of it serves the caller, their own or a shared one.
+ * - `available`: not installed for them, and theirs to install: they made it,
+ *   it is required for them, or it is shared with them.
+ */
+export const McpRegistryListFilterSchema = z.enum([
+  ...MyListFilterSchema.options,
+  "installed",
+  "available",
+]);
+export type McpRegistryListFilter = z.infer<typeof McpRegistryListFilterSchema>;
+
+/** The MCP registry's `list` parameter. Absent means no filtering. */
+export const McpRegistryListQuerySchema =
+  McpRegistryListFilterSchema.optional().describe(
+    "Keep only servers by the caller's own list: installed (an install the caller can use), available (not installed for them, and created by them, required for them or shared with them), mine (created by them, added by them, required for them or installed for them), others (not in their list), new (suggested to them and not yet added), reachable (in their list or shared with them). Omit for every readable server.",
+  );
+
+/**
  * The `sharedWith` list query parameter: comma-separated
  * {@link permissionSubjectKey} tokens, parsed into subjects. Keeps objects
  * whose own policy grants read to any of them. Absent means no filtering.

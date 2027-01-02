@@ -190,6 +190,13 @@ function filterItems(
         installs.some((server) => server.catalogId === item.id);
       if (mine !== (body.list === "mine")) return false;
     }
+    if (body.list === "installed" || body.list === "available") {
+      const installed = installs.some(
+        (server) =>
+          server.catalogId === item.id && server.canUseCredential !== false,
+      );
+      if (installed !== (body.list === "installed")) return false;
+    }
     if (body.installState) {
       const installed = installs.some(
         (server) =>
@@ -243,7 +250,12 @@ function sortRows(
         (server.localInstallationStatus === "error" ||
           !!server.oauthRefreshFailedAt),
     );
-    return needsAttention ? 0 : 1;
+    if (needsAttention) return 0;
+    return installs.some(
+      (server) => server.catalogId === item.id && server.reinstallRequired,
+    )
+      ? 1
+      : 2;
   };
   return [...items].sort((a, b) => tierOf(a) - tierOf(b) || byName(a, b));
 }

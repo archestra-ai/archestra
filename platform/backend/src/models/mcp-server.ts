@@ -959,6 +959,42 @@ class McpServerModel {
   }
 
   /**
+   * True for a catalog item (correlated on `catalogIdColumn`) with an install
+   * that serves the viewer, waits for a reinstall, and is theirs to reinstall
+   * (`canReinstallInstall`): new values for a personal install are its
+   * owner's to enter.
+   */
+  static reinstallOwedByViewerCondition(params: {
+    viewer: RegistryInstallViewer;
+    catalogIdColumn: SQLWrapper;
+  }): SQL {
+    if (!params.viewer.canReadInstalls) return sql`false`;
+    const server = schema.mcpServersTable;
+    const { userId, isMcpServerAdmin } = params.viewer;
+    return exists(
+      db
+        .select({ one: sql`1` })
+        .from(server)
+        .where(
+          and(
+            sql`${server.catalogId} = ${params.catalogIdColumn}`,
+            notDeleted(server),
+            eq(server.reinstallRequired, true),
+            McpServerModel.visibleToViewerCondition(params.viewer),
+            McpServerModel.credentialUsableCondition(userId),
+            isMcpServerAdmin
+              ? or(
+                  eq(server.ownerId, userId),
+                  ne(server.scope, "personal"),
+                  sql`${server.reinstallReason} IS DISTINCT FROM 'new-input'`,
+                )
+              : eq(server.ownerId, userId),
+          ),
+        ),
+    );
+  }
+
+  /**
    * The installs of `catalogIds` the viewer can see, reduced to what the
    * registry list needs to summarize them per catalog item: how many there
    * are, whether one is usable by the viewer, and which one stands in for the

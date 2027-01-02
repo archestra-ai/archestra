@@ -1,6 +1,6 @@
 import type { Permissions } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -58,15 +58,18 @@ const install = {
 function renderRow({
   servers,
   installedForViewer,
+  awaitingApproval = false,
 }: {
   servers: InstalledServer[];
   installedForViewer: boolean;
+  awaitingApproval?: boolean;
 }) {
   const item = {
     id: "cat-1",
     name: "some-local-server",
     serverType: "local",
     toolCount: 0,
+    imageApprovalRequired: awaitingApproval,
     install: {
       visibleCount: servers.length,
       installedForViewer,
@@ -85,22 +88,22 @@ function renderRow({
     mutedReason: null,
   }));
   const onInstall = vi.fn();
+  const onReinstall = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
       <RegistryRowActions
         item={item}
         servers={servers}
-        installedServer={servers[0]}
         issues={issues}
         isInstalling={false}
         desktopState={null}
         onInstall={onInstall}
-        onReinstall={vi.fn()}
+        onReinstall={onReinstall}
         onCancelInstallation={vi.fn()}
       />
     </QueryClientProvider>,
   );
-  return { item, onInstall };
+  return { item, onInstall, onReinstall };
 }
 
 describe("RegistryRowActions", () => {
@@ -151,6 +154,42 @@ describe("RegistryRowActions", () => {
         /uninstall colleague@example\.com's connection to "some-local-server"\?/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("offers a pending reinstall in the row, and in the menu with the reason when it can't be taken", async () => {
+    const user = userEvent.setup();
+    const servers = [
+      {
+        ...install,
+        ownerId: VIEWER_ID,
+        reinstallRequired: true,
+        reinstallReason: "restart",
+      } as unknown as InstalledServer,
+    ];
+    const { item, onReinstall } = renderRow({
+      servers,
+      installedForViewer: true,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Reinstall some-local-server" }),
+    );
+    expect(onReinstall).toHaveBeenCalledWith(item, [
+      { id: "srv-1", name: "some-local-server" },
+    ]);
+
+    cleanup();
+    renderRow({ servers, installedForViewer: true, awaitingApproval: true });
+    expect(
+      screen.queryByRole("button", { name: "Reinstall some-local-server" }),
+    ).toBeNull();
+    await user.click(
+      screen.getByRole("button", {
+        name: "More actions for some-local-server",
+      }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: /^Reinstall/ }),
+    ).toHaveTextContent("The Docker image needs admin approval first");
   });
 
   it("offers Uninstall in place of Install for the viewer's own install", async () => {

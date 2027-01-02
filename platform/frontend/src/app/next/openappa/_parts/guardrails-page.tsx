@@ -27,7 +27,7 @@ const TABS: { value: GuardrailsTab; label: string; href: string }[] = [
 ];
 
 /**
- * A Guardrails page: "Guardrails" with its pages as tabs in the page bar,
+ * A Guardrails page: "All guardrails" with its pages as tabs in the page bar,
  * then the content column. Until a policy is saved the Overview is only its
  * first step, so it shows no tabs; neither does a reader of MCP servers'
  * rules alone, who has only the Policy page.
@@ -47,14 +47,14 @@ export function GuardrailsPage({
   const { isFresh } = useOpenAppaSetupState();
   usePageTitle(
     tab === "overview"
-      ? "Guardrails"
+      ? "All guardrails"
       : (TABS.find((each) => each.value === tab)?.label ?? "Guardrails"),
   );
   const showTabs = canReadPolicy && !(tab === "overview" && isFresh === true);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
-        title="Guardrails"
+        title="All guardrails"
         tabs={
           showTabs
             ? { items: TABS, value: tab, "aria-label": "Guardrails pages" }

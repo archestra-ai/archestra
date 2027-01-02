@@ -4,9 +4,11 @@ import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
 import { DesignSwitchRow } from "@/app/_parts/design-switch-row";
 import {
+  allGuardrailsUrl,
   chatNavItems,
   hasOnlyChat,
   mainNavGroups,
+  PLACEHOLDER_PAGES,
   WORKSPACE_SETTINGS_ITEM,
 } from "@/app/_parts/main-nav";
 import { ShortcutHint } from "@/app/_parts/shortcut-hint";
@@ -104,25 +106,30 @@ export function AppSidebar() {
     ? NO_UNSEEN_KEYS
     : onboarding.unseenKeys;
 
-  const groups = React.useMemo(
-    () =>
-      permissionMap
-        ? mainNavGroups
-            .map((group) => ({
-              ...group,
-              items: group.items
-                .filter((item) =>
-                  item.url === CONNECT_HREF
-                    ? showConnect
-                    : isNavItemPermitted(item, permissionMap) &&
-                      !(isUsage(item.url) && permissionMap["/settings"]),
-                )
-                .map((item) => withLandingUrl(item, permissionMap)),
-            }))
-            .filter((group) => group.items.length > 0)
-        : [],
-    [permissionMap, showConnect],
-  );
+  const groups = React.useMemo(() => {
+    if (!permissionMap) return [];
+    const showSettings = permissionMap["/settings"] === true;
+    // Without All settings, the built Guardrails pages keep their row here,
+    // in place of the placeholder's.
+    const ownGuardrailsRow =
+      !showSettings && allGuardrailsUrl(permissionMap) !== undefined;
+    const isShown = (item: NavItem) => {
+      if (item.url === CONNECT_HREF) return showConnect;
+      if (item.url === PLACEHOLDER_PAGES.guardrails.url)
+        return !ownGuardrailsRow;
+      if (isGuardrails(item.url)) return ownGuardrailsRow;
+      if (isUsage(item.url) && showSettings) return false;
+      return isNavItemPermitted(item, permissionMap);
+    };
+    return mainNavGroups
+      .map((group) => ({
+        ...group,
+        items: group.items
+          .filter(isShown)
+          .map((item) => withLandingUrl(item, permissionMap)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [permissionMap, showConnect]);
 
   const onlyChat = permissionMap !== null && hasOnlyChat(groups);
   // Chat is a page of the main list; its own list is for a reader who has
@@ -130,7 +137,9 @@ export function AppSidebar() {
   const showSettings = permissionMap?.["/settings"] === true;
   const inSettings =
     routeArea === "settings" &&
-    (showSettings || permissionMap === null || !isUsage(pathname));
+    (showSettings ||
+      permissionMap === null ||
+      !(isUsage(pathname) || isGuardrails(pathname)));
   const area = inSettings ? "settings" : onlyChat ? "chat" : "main";
   const firstPage = groups[0]?.items[0]?.url ?? NEW_CHAT_HREF;
 
@@ -375,6 +384,11 @@ function MainList({
 /** In All settings; a row of the main list for a reader without them. */
 function isUsage(pathname: string): boolean {
   return pathname === "/usage" || pathname.startsWith("/usage/");
+}
+
+/** As Usage: the built Guardrails pages, not the placeholder. */
+function isGuardrails(pathname: string): boolean {
+  return pathname === "/openappa" || pathname.startsWith("/openappa/");
 }
 
 /** The row of the page the reader left for chat leads back to it as it was. */

@@ -45,6 +45,11 @@ export const PLACEHOLDER_PAGES = {
     url: "/next/token-saving",
     icon: Coins,
   },
+  guardrails: {
+    title: "Guardrails",
+    url: "/next/guardrails",
+    icon: Shield,
+  },
 } satisfies Record<string, NavItem>;
 
 export const DEPLOY_FOR_TEAM_ITEM: NavItem = {
@@ -91,6 +96,9 @@ export const mainNavGroups: NavGroup[] = [
     id: "safety",
     label: "Safety",
     items: [
+      placeholderRow(PLACEHOLDER_PAGES.guardrails),
+      // For a reader without All settings, where the built pages are listed:
+      // the sidebar shows one of the two.
       {
         ...row("Guardrails", "/openappa", Shield),
         permissionUrls: studioItem("/openappa").permissionUrls,
@@ -132,6 +140,16 @@ export function hasOnlyChat(groups: NavGroup[]): boolean {
   return groups
     .flatMap((group) => group.items)
     .every((item) => OPEN_TO_EVERYONE.includes(item.url));
+}
+
+/**
+ * The first built Guardrails page the reader may open. A reader of some MCP
+ * servers' rules alone has only the Policy page.
+ */
+export function allGuardrailsUrl(
+  permissionMap: Record<string, boolean>,
+): string | undefined {
+  return ["/openappa", "/openappa/policy"].find((url) => permissionMap[url]);
 }
 
 /**

@@ -78,8 +78,8 @@ export const SETTINGS_NAV_GROUPS: {
       {
         label: "Guardrails",
         icon: Shield,
-        summary: "How the tool-call policy is enforced",
-        pages: ["/settings/guardrails"],
+        summary: "The tool-call policy, and how it is enforced",
+        pages: ["/openappa", "/settings/guardrails"],
       },
       {
         label: "Knowledge",

@@ -1,3 +1,4 @@
+import { allGuardrailsUrl } from "@/app/_parts/main-nav";
 import {
   SETTINGS_NAV_GROUPS,
   type SettingsNavRow,
@@ -56,6 +57,13 @@ function useSettingsPages(
   if (permissionMap["/settings"]) {
     pages.push(pageOfRow("Dreamer", "/nocturne?tab=settings"));
   }
+  const guardrailsUrl = allGuardrailsUrl(permissionMap);
+  if (guardrailsUrl) {
+    pages.push({
+      ...pageOfRow("All guardrails", "/openappa"),
+      url: guardrailsUrl,
+    });
+  }
   for (const [label, href] of [...REGISTRY_PAGES, ...SYSTEM_PAGES]) {
     if (permissionMap[href]) pages.push(pageOfRow(label, href));
   }
@@ -75,6 +83,7 @@ const REGISTRY_SETTINGS = [
   "/settings/agents",
   "/settings/skills",
   "/settings/mcp",
+  "/settings/guardrails",
   "/settings/knowledge",
 ];
 

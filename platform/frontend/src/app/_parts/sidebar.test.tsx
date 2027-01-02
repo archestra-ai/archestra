@@ -165,7 +165,7 @@ describe("AppSidebar", () => {
     ["/agents/123", "Agents"],
     ["/skills", "Skills & Prompts"],
     ["/mcp/registry/1", "MCPs"],
-    ["/openappa/policy", "Guardrails"],
+    ["/next/guardrails", "Guardrails"],
     ["/connection", "Devices"],
     // Virtual keys live on the LLM Proxy page.
     ["/llm/proxy/virtual-keys", "LLM Proxy"],
@@ -218,6 +218,35 @@ describe("AppSidebar", () => {
     expect(currentRows()).toEqual(["Usage"]);
   });
 
+  it("has a placeholder for Guardrails, and the built pages in All settings", () => {
+    renderAt("/agents");
+    expect(screen.getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/next/guardrails",
+    );
+    cleanup();
+    renderAt("/next/openappa/policy");
+    expect(screen.getByText("Settings pages")).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ "/openappa": true, "/openappa/policy": true }, "/openappa"],
+    // A reader of some MCP servers' rules alone.
+    [{ "/openappa": false, "/openappa/policy": true }, "/openappa/policy"],
+  ])(
+    "keeps the built Guardrails pages in its own list for a reader without All settings: %j",
+    (access, href) => {
+      state.permissionMap = { ...ADMIN, ...access, "/settings": false };
+      renderAt("/next/openappa/policy");
+      expect(screen.queryByText("Settings pages")).toBeNull();
+      expect(screen.getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+        "href",
+        href,
+      );
+      expect(currentRows()).toEqual(["Guardrails"]);
+    },
+  );
+
   it("keeps the reader's projects in chat, and every project in All settings", () => {
     renderAt("/next/projects");
     expect(screen.queryByText("Settings pages")).toBeNull();
@@ -267,13 +296,24 @@ describe("AppSidebar", () => {
 
   it("drops what the reader may not open, and a group with its last row", () => {
     state.permissionMap = {
-      ...ADMIN,
+      "/agents": true,
+      "/llm/proxy": false,
+      "/llm/model-pools": false,
+      "/llm/auto-routing": false,
+      "/llm/limits": false,
+      "/mcp/gateways": false,
+      "/skills": false,
       "/openappa": false,
       "/settings": false,
     };
+    state.showConnect = false;
     renderAt("/agents");
-    expect(screen.queryByRole("heading", { name: "Safety" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Guardrails" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Connect" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "LLM Proxy" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/next/guardrails",
+    );
     expect(settingsRow()).toBeNull();
   });
 

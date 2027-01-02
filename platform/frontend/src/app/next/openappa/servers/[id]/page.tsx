@@ -32,7 +32,7 @@ export default function NextGuardrailsServerPage() {
   });
   const entity = query.data?.data.find((each) => each.id === id) ?? null;
   usePageTitle(entity?.name ?? null);
-  const back = { label: "Guardrails", href: GUARDRAILS_HREF };
+  const back = { label: "All guardrails", href: GUARDRAILS_HREF };
 
   if (query.isPending) return <PageBar back={back} />;
   if (query.isLoadingError || !entity) {

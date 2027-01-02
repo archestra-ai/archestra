@@ -561,6 +561,30 @@ describe("WorkLine in a chat", () => {
     ]);
   });
 
+  it.each([
+    ["sparky__execute_remedy_plan", true],
+    ["sparky__get_guardrails_policy", true],
+    ["sparky__run_openappa_policy_tests", true],
+    ["sparky__list_agents", false],
+    ["tracker__get_guardrails_policy", false],
+  ])("marks %s as a Guardrails tool: %s", (toolName, isMarked) => {
+    render(
+      chat([
+        {
+          type: `tool-${toolName}`,
+          toolCallId: "c1",
+          state: "output-available",
+          input: {},
+          output: "ok",
+        },
+      ]),
+    );
+    const marks = () => document.querySelectorAll("svg.lucide-open-appa");
+    expect(marks()).toHaveLength(isMarked ? 1 : 0);
+    openWorkLines();
+    expect(marks()).toHaveLength(isMarked ? 1 : 0);
+  });
+
   it("keeps a call that waits for approval on screen while its line is closed", () => {
     render(
       chat(

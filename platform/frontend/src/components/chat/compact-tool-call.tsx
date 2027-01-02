@@ -4,6 +4,7 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   type ArchestraToolShortName,
   extractMcpExecutedAs,
+  getArchestraToolGroupId,
   isRequiredOpenAppaToolShortName,
   parseFullToolName,
   TOOL_GET_REMEDY_PLANS_SHORT_NAME,
@@ -237,9 +238,9 @@ export function getToolCallDisplay({
     catalogId:
       iconInfo?.catalogId ??
       (isToolName(toolName) ? ARCHESTRA_MCP_CATALOG_ID : undefined),
-    isGuardrailsTool: isRequiredOpenAppaToolShortName(
-      getToolShortName(toolName) ?? toolName,
-    ),
+    isGuardrailsTool:
+      getArchestraToolGroupId(getToolShortName(toolName) ?? toolName) ===
+      "openappa",
   };
 }
 
@@ -257,7 +258,7 @@ function CompactCircle({
 }: {
   toolName: string;
   toolCallId?: string;
-  /** A call to one of the Guardrails runtime's own tools. */
+  /** A call to one of the built-in Guardrails tools. */
   isGuardrailsTool?: boolean;
   state: CompactToolState;
   /** Displays specific status text, such as a user review decision. */

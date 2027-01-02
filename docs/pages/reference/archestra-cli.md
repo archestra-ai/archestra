@@ -14,11 +14,12 @@ beta: "The MCP bridge is in Beta."
 
 You do not download it by hand: Archestra gives you a command made for your account. See [Link Your Device](/docs/mcp/servers/desktop#link-your-device).
 
-The first start on a device does three things:
+The first start on a device does two things:
 
 - It links the device to your account, after you approve it in Archestra.
 - It puts the `archestra` command on your `PATH`. Open a new terminal to use it.
-- It turns auto-start on, so the MCP bridge starts each time you log in.
+
+Nothing starts when you log in. The MCP bridge runs until you log out. After you log in again, open the Archestra app, which starts the MCP bridge, or run `archestra bridge start`.
 
 ## Commands
 
@@ -27,10 +28,8 @@ Every command acts on your own device. Add `--help` to any of them for details.
 | Command | What it does |
 | --- | --- |
 | `archestra bridge start` | Starts the MCP bridge in the background. |
-| `archestra bridge stop` | Stops the MCP bridge. With auto-start on, it starts again at the next login. |
+| `archestra bridge stop` | Stops the MCP bridge until you run `archestra bridge start` or open the Archestra app again. |
 | `archestra bridge status` | Shows if the MCP bridge runs, the state of each MCP server, the version, and where the log file is. |
-| `archestra bridge enable-auto-start` | Starts the MCP bridge at each login. It does not start it now. |
-| `archestra bridge disable-auto-start` | Stops starting the MCP bridge at each login. It does not stop it now. |
 | `archestra update` | Gets the version that your Archestra offers, and starts the MCP bridge again with it. |
 | `archestra uninstall` | Removes the program and the MCP bridge from your device. |
 

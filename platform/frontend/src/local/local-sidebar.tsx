@@ -40,7 +40,7 @@ export function LocalSidebar({ foot = <LocalFoot /> }: { foot?: ReactNode }) {
             href="/nocturne"
             className="block min-w-0 px-2 group-data-[collapsible=icon]:hidden"
           >
-            <DefaultAppLogo size="wordmark" />
+            <DefaultAppLogo size="compact" />
           </Link>
           <Link
             href="/nocturne"

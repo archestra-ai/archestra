@@ -14,7 +14,7 @@ import {
 } from "@/components/kit/popover";
 import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { chatsWithAgent, useAgentChats } from "@/lib/chat/agent-chats.query";
 import { type ChatLaunch, chatHrefWithDraft } from "@/lib/chat/chat-launch";
 import { chatPicker, useChatPick } from "@/lib/chat/chat-picker";
 import { getConversationDisplayTitle } from "@/lib/chat/chat-utils";
@@ -25,8 +25,8 @@ import { usePathname } from "@/lib/navigation";
 
 /**
  * The chats a prompt can go to, at the button that was pressed: a new one
- * first, then the reader's own, found by name. In an existing chat the prompt
- * waits in the composer.
+ * first, then the reader's own with the same agent. In an existing chat the
+ * prompt waits in the composer. Opened only when there is a chat to choose.
  */
 export function ChatPicker() {
   const pick = useChatPick();
@@ -49,7 +49,7 @@ export function ChatPicker() {
         collisionPadding={8}
         className="flex max-h-[min(32rem,70vh)] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-2"
         onInteractOutside={(event) => {
-          // A link closes the list itself: see `chatPicker.toggle`.
+          // A link closes the list itself: see `chatPicker.closeAt`.
           if (
             anchor instanceof HTMLAnchorElement &&
             anchor.contains(event.target as Node)
@@ -69,6 +69,9 @@ export function ChatPicker() {
 
 // === Internal helpers
 
+/** As many as are found at a glance, without a search. */
+const FEW_CHATS = 6;
+
 function Chats({
   launch,
   offersNewChat,
@@ -77,9 +80,15 @@ function Chats({
   offersNewChat: boolean;
 }) {
   const [term, setTerm] = useState("");
+  const { data: chats } = useAgentChats({
+    agentId: launch.agentId,
+    enabled: true,
+  });
   return (
     <>
-      <ChatSearchInput value={term} onChange={setTerm} />
+      {(chats?.length ?? 0) > FEW_CHATS && (
+        <ChatSearchInput value={term} onChange={setTerm} />
+      )}
       <div className="flex min-h-0 flex-col overflow-y-auto">
         {offersNewChat && !term.trim() && (
           <Link href={launch.href} className={CHAT_ROW_CLASS}>
@@ -95,20 +104,16 @@ function Chats({
 
 function ExistingChats({ launch, term }: { launch: ChatLaunch; term: string }) {
   const search = useDebouncedValue(term, 250);
-  const { data: canReadChats } = useHasPermissions({ chat: ["read"] });
-  const chats = useConversations({
-    enabled: canReadChats === true,
-    search: search || undefined,
-    limit: 30,
-  });
+  const all = useAgentChats({ agentId: launch.agentId, enabled: true });
+  // The server also looks inside the messages.
+  const found = useConversations({ enabled: !!search, search });
+  const chats = search ? found : all;
   if (search !== term || chats.isLoading)
     return <ChatListNote>{term ? "Searching…" : "Loading…"}</ChatListNote>;
   if (chats.isError) return <ChatListNote>Could not load chats</ChatListNote>;
-  if (!chats.data?.length)
-    return (
-      <ChatListNote>{term ? "No chats found" : "No past chats"}</ChatListNote>
-    );
-  return chats.data.map((chat) => (
+  const rows = chatsWithAgent(chats.data ?? [], launch.agentId);
+  if (rows.length === 0) return <ChatListNote>No chats found</ChatListNote>;
+  return rows.map((chat) => (
     <Link
       key={chat.id}
       href={chatHrefWithDraft({

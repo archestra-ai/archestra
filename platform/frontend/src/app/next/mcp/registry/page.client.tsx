@@ -823,10 +823,19 @@ function McpRegistry() {
           className={cn("flex flex-col", myList.onRegistry ? "gap-8" : "gap-3")}
         >
           {!myList.onRegistry && (
-            <div className="flex min-h-8 items-center gap-3">
-              <SectionTitle>{searchesBoth ? "Results" : "Yours"}</SectionTitle>
+            <div>
+              <div className="flex min-h-8 items-center gap-3">
+                <SectionTitle>
+                  {searchesBoth ? "Results" : "Yours"}
+                </SectionTitle>
+                {!searchesBoth && (
+                  <TextLink href={GATEWAYS_HREF}>In My Gateway</TextLink>
+                )}
+              </div>
               {!searchesBoth && (
-                <TextLink href={GATEWAYS_HREF}>In My Gateway</TextLink>
+                <p className="text-sm text-muted-foreground">
+                  Servers you created or added, and ones set up for you.
+                </p>
               )}
             </div>
           )}

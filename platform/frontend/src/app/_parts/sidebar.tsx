@@ -146,7 +146,7 @@ export function AppSidebar() {
         <SidebarHeader className="pt-3 pb-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:pt-2">
           <div className="px-2 group-data-[collapsible=icon]:hidden">
             <SidebarPrefetchLink href="/chat" className="block min-w-0">
-              <AppLogo size="wordmark" />
+              <AppLogo size="compact" />
             </SidebarPrefetchLink>
           </div>
           <SidebarPrefetchLink

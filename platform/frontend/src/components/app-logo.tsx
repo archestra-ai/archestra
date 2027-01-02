@@ -67,12 +67,7 @@ export function DefaultAppLogo({
   size?: LogoSize;
 } = {}) {
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-1",
-        size !== "wordmark" && "items-center",
-      )}
-    >
+    <div className="flex flex-col items-center gap-1">
       {/* The wordmark is drawn in near-black, so invert it for dark mode. */}
       <Image
         src={DEFAULT_APP_WORDMARK}
@@ -81,31 +76,24 @@ export function DefaultAppLogo({
         height={24}
         className={cn("w-auto shrink-0 dark:invert", WORDMARK_CLASS[size])}
       />
-      {size !== "wordmark" && (
-        <p className="text-xs leading-4 text-muted-foreground">
-          Secure AI Platform
-        </p>
-      )}
+      <p className="text-xs leading-4 text-muted-foreground">
+        Secure AI Platform
+      </p>
     </div>
   );
 }
 
 // === Internal helpers
 
-/**
- * "compact" is the old design's sidebar: a 16px wordmark over the tagline.
- * "wordmark" is the sidebar's: 20px on the left edge, without the tagline.
- */
-type LogoSize = "default" | "compact" | "wordmark";
+/** "compact" is the sidebar's: a 16px wordmark over the tagline. */
+type LogoSize = "default" | "compact";
 
 const WORDMARK_CLASS: Record<LogoSize, string> = {
   default: "h-6",
   compact: "h-4",
-  wordmark: "h-5 self-start",
 };
 
 const LOADING_HEIGHT: Record<LogoSize, string> = {
   default: "h-[47px]",
   compact: "h-9",
-  wordmark: "h-5",
 };
